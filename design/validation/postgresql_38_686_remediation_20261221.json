@@ -1,0 +1,2234 @@
+{
+  "review": "2026-12-21 • DB-01–10 • R01–R15",
+  "scope": "仅空库设计与隔离合成数据。所有实例和会话标识都是测试值。没有真实平台或模型请求，没有迁移或应用接入。",
+  "base_commit": "d0b2cb28750cca4ef1ab27b6a7363221c4733795",
+  "sha256_encoding": "UTF-8 without BOM, LF, terminal newline retained. Lines start at 1.",
+  "previous_review": {
+    "file": "design/validation/postgresql_38_686_review_20261221.json",
+    "sha256": "c8d9546d38d567f2f89414f1599191125f9d85303f388ffb27a80dbbd8b83f29"
+  },
+  "files": {
+    "design/postgresql/research_schema.sql": {
+      "base_sha256": "bf9aca2593a0c5dcadd1879a3312a6b2493caaacad51cfd55b86fd2b03e61ae2",
+      "sha256": "0f5a4b4b43acd259a9d2c5df80783b030ffcb0e1080f28f1eb8d4e7b12464d2d",
+      "lines": 6373
+    },
+    "design/postgresql/contract_examples.sql": {
+      "base_sha256": "bc98f22362da9e64f2891fc93e65f72d8954afc98b3a6b29a450df0a274226fc",
+      "sha256": "6e226255336facfd341aaae6cf5fc6e665fbc630694a49bf3947a7d6b2f669ad",
+      "lines": 4199
+    },
+    "design/postgresql/data_dictionary.html": {
+      "base_sha256": "0aae1aac0982bf04e96d02c34598ccc9d07eec955038205b67e750b775061958",
+      "sha256": "08deff3c4439ec4eeb0e5be4f9f7b2c1d3f58cfa7c4b6b076a12daaa186e3536",
+      "lines": 128
+    },
+    "design/CURRENT_DESIGN.md": {
+      "base_sha256": "97887bda6075ea90c865551da36baa7ef3a39ccc631822a31003ef620ca5779f",
+      "sha256": "4de65c45d1c49789a0f9816753753648229362bfc07ecbd7ea0338eaee29e891",
+      "lines": 3104
+    }
+  },
+  "issues": {
+    "R01": {
+      "priority": "P0",
+      "result": "定向恢复拒绝 Regular 与 Super 仅有 PREPARED 的首发，第二连接仍见 PREPARED、未扣记、0 尝试。原批可重派核对，不能借用新建、扣费或首发权限。",
+      "design_lines": [
+        581
+      ],
+      "schema_functions": {
+        "execution_scope_permitted": 3483,
+        "verify_execution_binding": 3524,
+        "guard_event": 3700,
+        "guard_attempt": 5385
+      },
+      "contract_lines": [
+        1965,
+        2467,
+        3964
+      ],
+      "example": 2467
+    },
+    "R02": {
+      "priority": "P0",
+      "result": "未发证明绑定发送原件及独立异常，错误类型、标记副本、错摘要、错时序、确认后改判和重复认领父地址均被拒。专用角色重复签发只留 1 份，签发后仍有 1 次待结和 2 把键，原尝试结算后才释放。",
+      "design_lines": [
+        582
+      ],
+      "schema_functions": {
+        "record_unsent_evidence": 5255,
+        "marker_identity": 5201,
+        "valid_send_marker": 5210,
+        "verified_unsent": 5224,
+        "require_receipt_writer": 5294,
+        "collect_receipt": 5553
+      },
+      "contract_lines": [
+        728,
+        2769,
+        2992
+      ],
+      "example": 2992
+    },
+    "R03": {
+      "priority": "P0",
+      "result": "跨代在途、旧派发、未派发推进游标、同代清停止码、独立 Case 重叠调用均被拒。同一 Campaign 代次的合法字段并行保留。",
+      "design_lines": [
+        583
+      ],
+      "schema_functions": {
+        "require_batch_dispatch": 4122,
+        "guard_model_call": 4500,
+        "guard_run": 3421,
+        "guard_batch": 4161
+      },
+      "contract_lines": [
+        1953,
+        2075,
+        2218,
+        2319,
+        2349
+      ],
+      "example": 2319
+    },
+    "R04": {
+      "priority": "P1",
+      "result": "Super 原批 pending 时只重试已扣记、有未发证明和新授权的原意图。单意图不能结整批。监督器凭据按修订、终态和原因核对。",
+      "design_lines": [
+        584
+      ],
+      "schema_functions": {
+        "require_simulation_work": 4908,
+        "require_batch_settlement": 4135,
+        "guard_batch": 4161
+      },
+      "contract_lines": [
+        87,
+        2735,
+        3828,
+        4014
+      ],
+      "example": 2735
+    },
+    "R05": {
+      "priority": "P1",
+      "result": "拒绝零工作项、待展开、未建子项、部分排程和未决 Case 的正常完成。核实空范围、全缓存、原生实测提前结束和有原因的终止。取消测试中外部占用已清，剩余三次访问仍待处理。",
+      "design_lines": [
+        589,
+        597
+      ],
+      "schema_functions": {
+        "research_work_outstanding": 3296,
+        "task_has_unsettled": 3332,
+        "profile_work_outstanding": 3195,
+        "profile_items_missing": 3179
+      },
+      "contract_lines": [
+        1326,
+        1381,
+        1638,
+        1824,
+        1860,
+        2057,
+        2102,
+        3265,
+        3357
+      ],
+      "example": 1860
+    },
+    "R06": {
+      "priority": "P1",
+      "result": "持续模式停机后仍不能按有限排程封口。单 Dataset 截断及三个 Dataset 全局前四位通过，按顺序分得 2、1、1 次，复盘清单与结清判定一致。",
+      "design_lines": [
+        590
+      ],
+      "schema_functions": {
+        "dataset_expected_visits": 3001,
+        "campaign_is_continuous": 2988,
+        "effective_continuation": 3469,
+        "dataset_positions_complete": 3028
+      },
+      "contract_lines": [
+        1073,
+        1885,
+        1942
+      ],
+      "example": 1885
+    },
+    "R07": {
+      "priority": "P1",
+      "result": "有额度时拒绝跳过，确实耗尽时保存跳过依据。已发布组受阻核原组和原因。停止与耗尽各自处理，全跳过或全阻断不能冒充生产结果。",
+      "design_lines": [
+        591
+      ],
+      "schema_functions": {
+        "guard_unit": 4973,
+        "budget_exceeded": 4959,
+        "guard_batch": 4161
+      },
+      "contract_lines": [
+        2402,
+        2450,
+        3743
+      ],
+      "example": 2402
+    },
+    "R08": {
+      "priority": "P1",
+      "result": "4、5、8 成员各采纳 1、2、2 片，分别只有 1 个完成事件。验证逆序、失败补片、空摘要、同批多组、跨读回重复 Alpha、先结排程后补片及复盘和内嵌优化的先后关系。",
+      "design_lines": [
+        592,
+        593
+      ],
+      "schema_functions": {
+        "attribution_parts": 2957,
+        "require_attribution_part": 3661,
+        "attribution_summary": 3647,
+        "batch_attribution_outstanding": 2975,
+        "dataset_review_manifest": 3052
+      },
+      "contract_lines": [
+        781,
+        3275,
+        3342,
+        3384,
+        3883
+      ],
+      "example": 3883
+    },
+    "R09": {
+      "priority": "P1",
+      "result": "冻结前核计划依赖与实际边两端，缺边、错边或前置未完成不能准入。在途调用不能靠失败结项绕过，原调用可补记。",
+      "design_lines": [
+        597
+      ],
+      "schema_functions": {
+        "guard_profile_item": 3803,
+        "guard_dependency": 3956,
+        "guard_profile_expansion": 3757
+      },
+      "contract_lines": [
+        1333,
+        1464
+      ],
+      "example": 1333
+    },
+    "R10": {
+      "priority": "P1",
+      "result": "同来源同内容的不同取证号允许按原发布复用，回执引用本次取证。原件、成员、定义、模型或输入变化均按原契约重判。",
+      "design_lines": [
+        598
+      ],
+      "schema_functions": {
+        "reusable_profile_input": 3780,
+        "guard_profile_item": 3803
+      },
+      "contract_lines": [
+        1107,
+        1369
+      ],
+      "example": 1369
+    },
+    "R11": {
+      "priority": "P1",
+      "result": "新认领受活动状态约束，未结认领阻止结批和清理。失败核探针和阶段，已读回不能错报失败。有效 UNKNOWN 可复用，保留未知和实测双零的区别。",
+      "design_lines": [
+        599
+      ],
+      "schema_functions": {
+        "probe_claim_open": 3224,
+        "verified_probe_failure": 5585,
+        "guard_probe": 5619
+      },
+      "contract_lines": [
+        1226,
+        3144,
+        3628
+      ],
+      "example": 3144
+    },
+    "R12": {
+      "priority": "P1",
+      "result": "同正文两份引用逐份批准，缺一、正文错或事务中断均未清除。齐备后原子删除、留下两条可重读回执。并发新增提交时保留 2 份引用与 1 份正文，未生成清理事件。",
+      "design_lines": [
+        603
+      ],
+      "schema_functions": {
+        "purge_task_artifact": 6300,
+        "guard_task_artifact": 3274,
+        "require_receipt_writer": 5294
+      },
+      "contract_lines": [
+        4115
+      ],
+      "example": 4115
+    },
+    "R13": {
+      "priority": "P1",
+      "result": "204 组时间输入与 Python 一致。Chrome 原字节下载与文件导入回写同摘要，5,242,738 字节，改名后未知键和大整数仍在。过期版本和超限输入被拒，原版未变。使用独立浏览器验例，正式页面尚未接入。",
+      "design_lines": [
+        604
+      ],
+      "schema_functions": {
+        "manual_history_time": 69,
+        "replace_manual_records": 336,
+        "read_manual_records": 347
+      },
+      "contract_lines": [
+        284
+      ],
+      "example": 284
+    },
+    "R14": {
+      "priority": "P1",
+      "result": "预锁和直接 INSERT 两种顺序都观测到 B 等待 A，A 可继续锁批次，两条路径均无 40P01。逆向 UPDATE 返回 55P03。受限角色直接发布被拒。",
+      "design_lines": [
+        585
+      ],
+      "schema_functions": {
+        "guard_unit": 4973,
+        "lock_task_write": 2871
+      },
+      "contract_lines": [
+        2276
+      ],
+      "example": 2276
+    },
+    "R15": {
+      "priority": "P2",
+      "result": "补归因后运行方案第 6 条查询，6 行派发者均仅 session-r，参与者含两个会话，归因仅 next-session。删除后保留受理，不返回会话明细。",
+      "design_lines": [
+        605
+      ],
+      "schema_functions": {
+        "batch_session_ids": 6132
+      },
+      "contract_lines": [
+        1726,
+        3947
+      ],
+      "example": 3947
+    }
+  },
+  "catalog": {
+    "tables": 38,
+    "views": 22,
+    "table_fields": 686,
+    "view_fields": 398,
+    "jsonb": 14,
+    "foreign_keys": 158,
+    "checks": 181,
+    "unique_constraints": 84,
+    "explicit_indexes": 66,
+    "functions": 111,
+    "non_internal_triggers": 103,
+    "dictionary_operations": 55,
+    "assert_lines": 378,
+    "exception_sentinel_lines": 297
+  },
+  "run_instructions": [
+    "仅在隔离的 PostgreSQL 15 UTF-8 空库执行。为主验例、每种变体和每个多连接场景分别建库。先执行 research_schema.sql，设置 search_path=ar,pg_catalog 和 plpgsql.check_asserts=on。主验例按文件顺序执行 contract_examples.sql，失败即停止。",
+    "每个变体按原行号计算。before 表示在该行前插入 sql，replace=true 则替换原行。执行后核验 SHA-256、NOTICE 及回滚后的剩余行数。查询 6 的补片检查单独使用 q6_insert。",
+    "多连接实验中的 [fixture 1..N] 代表从 contract_examples.sql 的开头到第 N 行（含）。其余 [fixture before ...] 使用指定注释或语句之前的完整行。按日志顺序在各连接提交语句，需要等待时异步发起并由另一连接观察阻塞。每一组以独立库开始。角色实验仅在隔离实例创建 NOLOGIN 角色，函数参数由日志中的合成 SELECT 依序提供。",
+    "R13 时间样本列为原值、Python 预期。每个原值序列化为只含一个字符串的 JSON 数组文本后，汇总绑定到 q 的 text[] 参数。原件浏览器验例使用 R13 的同一份大对象。Chrome 通过 Blob 下载、文件选择器和 File.arrayBuffer 读回原始字节，再调用参数化 SQL。服务端使用现有 _validate_workbench_records 和 workbench_revision，第一次编辑仅将 cases[0].name 改成更新资产。ID 以字符串记录，防止查看器再次舍入。",
+    "assert_lines 与 exception_sentinel_lines 仅为源码计数。完整运行输出 full_run 同时包含查询、恢复、断连、限额和编辑冲突。回归用的两个 Node 函数以文本保存供核对，调用方 c 与 make() 均连接同一个独立新库，examples 为契约文件，rows 为按 SQL 取行的函数。"
+  ],
+  "full_run": [
+    "PostgreSQL 15.20, compiled by Visual C++ build 1944, 64-bit",
+    "created [",
+    "  { relkind: 'c', count: '3' },",
+    "  { relkind: 'i', count: '188' },",
+    "  { relkind: 'r', count: '38' },",
+    "  { relkind: 'v', count: '22' }",
+    "] [ { functions: '111' } ] [ { triggers: '103' } ]",
+    "contracts [",
+    "  [",
+    "    {",
+    "      outcome: 'Catalog, membership, usage, capacity, simulations and review checks passed'",
+    "    }",
+    "  ],",
+    "  []",
+    "] remaining [ { row_count: 0 } ]",
+    "prepared 6",
+    "positive q1 rows 1",
+    "positive q4 rows 14",
+    "positive q3 rows 1",
+    "q1 rows 0",
+    "q2 rows 5",
+    "q3 rows 0",
+    "q4 rows 0",
+    "q5 rows 3",
+    "trace empty 1 rows",
+    "trace preview 2 rows",
+    "trace 7 linked batch 6 pending targets [ 'B' ] audit rows 1",
+    "deleted target retained without task details 1",
+    "DB04 two recovery permits blocked=true 23514 Original request or recovery position changed",
+    "DB04 after recovery {",
+    "  status: 'OUTCOME_UNKNOWN',",
+    "  same_charge: true,",
+    "  pending: 1,",
+    "  held: 2,",
+    "  history: 0,",
+    "  all_attempts: 2,",
+    "  second: 1",
+    "}",
+    "DB04 disconnect before completion commit blocked=true 23505 submission_guard",
+    "DB04 after connection loss {",
+    "  status: 'OUTCOME_UNKNOWN',",
+    "  same_charge: true,",
+    "  pending: 1,",
+    "  held: 2,",
+    "  history: 0,",
+    "  all_attempts: 2,",
+    "  second: 1",
+    "}",
+    "REPEATABLE READ blocked before locks 25001",
+    "SERIALIZABLE blocked before locks 25001",
+    "DB04 commit before competing admission blocked=true 23514 Known backtest member",
+    "DB04 after completed handoff {",
+    "  status: 'RESPONSE_RECEIVED',",
+    "  same_charge: true,",
+    "  pending: 0,",
+    "  held: 0,",
+    "  history: 2,",
+    "  all_attempts: 2,",
+    "  second: 1",
+    "}",
+    "last expression { blocked: true, code: '23514', message: 'Expression budget exceeded' }",
+    "empty native completion refused 23514",
+    "batch close versus model reservation {",
+    "  blocked: true,",
+    "  code: '23514',",
+    "  message: 'Model work outside active batch or Dataset'",
+    "}",
+    "last slot { blocked: true, code: '23514', message: 'Invalid launch reservation' }",
+    "manual etag { blocked: true, code: '40001', message: 'Stale manual ETag' }",
+    "editor privileges: 4 forbidden commands denied",
+    "passed"
+  ],
+  "r08_variants": {
+    "4": {
+      "changes": [
+        {
+          "before": 774,
+          "sql": "            'member_no',x.member_no,'key_sha',x.key_sha,'alpha_id',CASE WHEN x.member_no=i.member_count THEN p_alpha ELSE 'OTHER'||x.member_no END,",
+          "replace": true
+        },
+        {
+          "before": 887,
+          "sql": "        VALUES(a,'t',proj,ws,'isolated','op',x,y,raw_id,raw_id,'alpha','regular','campaign','running',3,2,7,x,now(),now());",
+          "replace": true
+        },
+        {
+          "before": 2262,
+          "sql": "        cnt:=CASE WHEN n=3 THEN 4 WHEN n=1 THEN 2 ELSE 1 END;",
+          "replace": true
+        },
+        {
+          "before": 3234,
+          "sql": "            alpha:=CASE WHEN j=cnt THEN 'SAME' ELSE 'OTHER'||j END;",
+          "replace": true
+        },
+        {
+          "before": 3755,
+          "sql": "        WHERE task_id='t' AND charged_at IS NOT NULL)=7;",
+          "replace": true
+        },
+        {
+          "before": 3757,
+          "sql": "    ASSERT (SELECT count(*) FROM backtest_fingerprint WHERE domain_key='PLATFORM_REGULAR')=5;",
+          "replace": true
+        },
+        {
+          "before": 3758,
+          "sql": "    ASSERT (SELECT count(*) FROM backtest_fingerprint WHERE domain_key='WORKSPACE:'||ws)=5;",
+          "replace": true
+        },
+        {
+          "before": 3763,
+          "sql": "    ASSERT (SELECT count(*) FROM alpha_result WHERE sharpe=1.2)=6;",
+          "replace": true
+        },
+        {
+          "before": 3764,
+          "sql": "    ASSERT (SELECT count(*) FROM field_results WHERE field_id='F' AND result_id IS NOT NULL)=4;",
+          "replace": true
+        },
+        {
+          "before": 3946,
+          "sql": "                    RAISE NOTICE 'R08 members=% fragments=% applied=% failed=% terminal=%',\n                       (SELECT count(*) FROM alpha_result WHERE readback_id=original), fragments,\n                       (SELECT count(*) FROM research_event WHERE stream_kind='attribution' AND stream_id=original::text),\n                       (SELECT count(*) FROM model_call WHERE readback_id=original AND status='ERROR'),\n                       (SELECT count(*) FROM research_event WHERE kind='attribution.complete' AND stream_id=original::text);"
+        }
+      ],
+      "sha256": "cb379615b824dfd4b7becb1f693946c1d8ef3f1c12172a4839fea16da7ebecc2",
+      "observed": "R08 members=4 fragments=1 applied=1 failed=0 terminal=1",
+      "residual_rows": 0
+    },
+    "5": {
+      "changes": [
+        {
+          "before": 774,
+          "sql": "            'member_no',x.member_no,'key_sha',x.key_sha,'alpha_id',CASE WHEN x.member_no=i.member_count THEN p_alpha ELSE 'OTHER'||x.member_no END,",
+          "replace": true
+        },
+        {
+          "before": 887,
+          "sql": "        VALUES(a,'t',proj,ws,'isolated','op',x,y,raw_id,raw_id,'alpha','regular','campaign','running',3,2,8,x,now(),now());",
+          "replace": true
+        },
+        {
+          "before": 2262,
+          "sql": "        cnt:=CASE WHEN n=3 THEN 5 WHEN n=1 THEN 2 ELSE 1 END;",
+          "replace": true
+        },
+        {
+          "before": 3234,
+          "sql": "            alpha:=CASE WHEN j=cnt THEN 'SAME' ELSE 'OTHER'||j END;",
+          "replace": true
+        },
+        {
+          "before": 3755,
+          "sql": "        WHERE task_id='t' AND charged_at IS NOT NULL)=8;",
+          "replace": true
+        },
+        {
+          "before": 3757,
+          "sql": "    ASSERT (SELECT count(*) FROM backtest_fingerprint WHERE domain_key='PLATFORM_REGULAR')=6;",
+          "replace": true
+        },
+        {
+          "before": 3758,
+          "sql": "    ASSERT (SELECT count(*) FROM backtest_fingerprint WHERE domain_key='WORKSPACE:'||ws)=6;",
+          "replace": true
+        },
+        {
+          "before": 3763,
+          "sql": "    ASSERT (SELECT count(*) FROM alpha_result WHERE sharpe=1.2)=7;",
+          "replace": true
+        },
+        {
+          "before": 3764,
+          "sql": "    ASSERT (SELECT count(*) FROM field_results WHERE field_id='F' AND result_id IS NOT NULL)=5;",
+          "replace": true
+        },
+        {
+          "before": 3946,
+          "sql": "                    RAISE NOTICE 'R08 members=% fragments=% applied=% failed=% terminal=%',\n                       (SELECT count(*) FROM alpha_result WHERE readback_id=original), fragments,\n                       (SELECT count(*) FROM research_event WHERE stream_kind='attribution' AND stream_id=original::text),\n                       (SELECT count(*) FROM model_call WHERE readback_id=original AND status='ERROR'),\n                       (SELECT count(*) FROM research_event WHERE kind='attribution.complete' AND stream_id=original::text);"
+        }
+      ],
+      "sha256": "61356bf99ab7910ecb34e0ba6246e524ba61f57efec2a96397d77f15153a710f",
+      "observed": "R08 members=5 fragments=2 applied=2 failed=1 terminal=1",
+      "residual_rows": 0
+    },
+    "8": {
+      "changes": [
+        {
+          "before": 774,
+          "sql": "            'member_no',x.member_no,'key_sha',x.key_sha,'alpha_id',CASE WHEN x.member_no=i.member_count THEN p_alpha ELSE 'OTHER'||x.member_no END,",
+          "replace": true
+        },
+        {
+          "before": 887,
+          "sql": "        VALUES(a,'t',proj,ws,'isolated','op',x,y,raw_id,raw_id,'alpha','regular','campaign','running',3,2,11,x,now(),now());",
+          "replace": true
+        },
+        {
+          "before": 2262,
+          "sql": "        cnt:=CASE WHEN n=3 THEN 8 WHEN n=1 THEN 2 ELSE 1 END;",
+          "replace": true
+        },
+        {
+          "before": 3234,
+          "sql": "            alpha:=CASE WHEN j=cnt THEN 'SAME' ELSE 'OTHER'||j END;",
+          "replace": true
+        },
+        {
+          "before": 3755,
+          "sql": "        WHERE task_id='t' AND charged_at IS NOT NULL)=11;",
+          "replace": true
+        },
+        {
+          "before": 3757,
+          "sql": "    ASSERT (SELECT count(*) FROM backtest_fingerprint WHERE domain_key='PLATFORM_REGULAR')=9;",
+          "replace": true
+        },
+        {
+          "before": 3758,
+          "sql": "    ASSERT (SELECT count(*) FROM backtest_fingerprint WHERE domain_key='WORKSPACE:'||ws)=9;",
+          "replace": true
+        },
+        {
+          "before": 3763,
+          "sql": "    ASSERT (SELECT count(*) FROM alpha_result WHERE sharpe=1.2)=10;",
+          "replace": true
+        },
+        {
+          "before": 3764,
+          "sql": "    ASSERT (SELECT count(*) FROM field_results WHERE field_id='F' AND result_id IS NOT NULL)=8;",
+          "replace": true
+        },
+        {
+          "before": 3946,
+          "sql": "                    RAISE NOTICE 'R08 members=% fragments=% applied=% failed=% terminal=%',\n                       (SELECT count(*) FROM alpha_result WHERE readback_id=original), fragments,\n                       (SELECT count(*) FROM research_event WHERE stream_kind='attribution' AND stream_id=original::text),\n                       (SELECT count(*) FROM model_call WHERE readback_id=original AND status='ERROR'),\n                       (SELECT count(*) FROM research_event WHERE kind='attribution.complete' AND stream_id=original::text);"
+        }
+      ],
+      "sha256": "f7db5e03806ed4962a512e5cce4d85563789bc0db5da329ea3292bfede69eb72",
+      "observed": "R08 members=8 fragments=2 applied=2 failed=1 terminal=1",
+      "residual_rows": 0
+    }
+  },
+  "r01_r14_commits": [
+    {
+      "id": "A",
+      "sql": "[fixture 1..2497]\n        EXIT;\n    END LOOP;\n    SET CONSTRAINTS ALL IMMEDIATE;\nEND $research$;\nCOMMIT;",
+      "rows": [],
+      "sqlstate": "00000"
+    },
+    {
+      "id": "B",
+      "sql": "SET search_path=ar,pg_catalog; SET statement_timeout=8000; SET lock_timeout=5000",
+      "rows": [],
+      "sqlstate": "00000"
+    },
+    {
+      "id": "A",
+      "sql": "SET search_path=ar,pg_catalog; SET statement_timeout=8000; SET lock_timeout=5000",
+      "rows": [],
+      "sqlstate": "00000"
+    },
+    {
+      "id": "B",
+      "sql": "SELECT i.status,i.charged_at IS NOT NULL AS charged,(SELECT count(*)::int FROM submission_attempt s WHERE s.intent_id=i.intent_id) AS attempts FROM simulation_intent i WHERE i.group_key='unit-1'",
+      "rows": [
+        {
+          "status": "PREPARED",
+          "charged": false,
+          "attempts": 0
+        }
+      ],
+      "sqlstate": "00000"
+    },
+    {
+      "id": "A",
+      "sql": "BEGIN",
+      "rows": [],
+      "sqlstate": "00000"
+    },
+    {
+      "id": "A",
+      "sql": "SELECT lock_task_write(account_id,task_id) FROM research_task WHERE task_id='t'",
+      "rows": [
+        {
+          "lock_task_write": ""
+        }
+      ],
+      "sqlstate": "00000"
+    },
+    {
+      "id": "B",
+      "sql": "BEGIN",
+      "rows": [],
+      "sqlstate": "00000"
+    },
+    {
+      "id": "B",
+      "sql": "SELECT lock_task_write(account_id,task_id) FROM research_task WHERE task_id='t'",
+      "rows": [
+        {
+          "lock_task_write": ""
+        }
+      ],
+      "sqlstate": "00000"
+    },
+    {
+      "id": "A",
+      "sql": "SELECT count(*)::int AS waiting_for_a FROM pg_stat_activity WHERE datname=current_database() AND pg_backend_pid()=ANY(pg_blocking_pids(pid))",
+      "rows": [
+        {
+          "waiting_for_a": 1
+        }
+      ],
+      "sqlstate": "00000"
+    },
+    {
+      "id": "A",
+      "sql": "SELECT batch_id FROM research_batch WHERE batch_id='b' FOR UPDATE",
+      "rows": [
+        {
+          "batch_id": "b"
+        }
+      ],
+      "sqlstate": "00000"
+    },
+    {
+      "id": "A",
+      "sql": "ROLLBACK",
+      "rows": [],
+      "sqlstate": "00000"
+    },
+    {
+      "id": "B",
+      "sql": "INSERT INTO simulation_intent(account_id,dispatch_id,unit_id,research_id,batch_id,kind,group_key,member_count,group_sha,\n  inputs_id,published_at,status,revision,updated_at,instrument_type,region,delay,universe,decay,\n  neutralization,truncation,pasteurization,unit_handling,nan_handling,language,visualization,max_trade,settings_sha)\n  SELECT account_id,dispatch_id,gen_random_uuid(),research_id,batch_id,kind,'other-unit',member_count,group_sha,\n  inputs_id,now(),'PUBLISHED',1,now(),instrument_type,region,delay,universe,decay,\n  neutralization,truncation,pasteurization,unit_handling,nan_handling,language,visualization,max_trade,settings_sha\n  FROM simulation_intent WHERE group_key='unit-1'",
+      "rows": [],
+      "sqlstate": "00000"
+    },
+    {
+      "id": "B",
+      "sql": "ROLLBACK",
+      "rows": [],
+      "sqlstate": "00000"
+    },
+    {
+      "id": "A",
+      "sql": "BEGIN",
+      "rows": [],
+      "sqlstate": "00000"
+    },
+    {
+      "id": "A",
+      "sql": "SELECT lock_task_write(account_id,task_id) FROM research_task WHERE task_id='t'",
+      "rows": [
+        {
+          "lock_task_write": ""
+        }
+      ],
+      "sqlstate": "00000"
+    },
+    {
+      "id": "B",
+      "sql": "BEGIN",
+      "rows": [],
+      "sqlstate": "00000"
+    },
+    {
+      "id": "B",
+      "sql": "INSERT INTO simulation_intent(account_id,dispatch_id,unit_id,research_id,batch_id,kind,group_key,member_count,group_sha,\n  inputs_id,published_at,status,revision,updated_at,instrument_type,region,delay,universe,decay,\n  neutralization,truncation,pasteurization,unit_handling,nan_handling,language,visualization,max_trade,settings_sha)\n  SELECT account_id,dispatch_id,gen_random_uuid(),research_id,batch_id,kind,'other-unit',member_count,group_sha,\n  inputs_id,now(),'PUBLISHED',1,now(),instrument_type,region,delay,universe,decay,\n  neutralization,truncation,pasteurization,unit_handling,nan_handling,language,visualization,max_trade,settings_sha\n  FROM simulation_intent WHERE group_key='unit-1'",
+      "rows": [],
+      "sqlstate": "00000"
+    },
+    {
+      "id": "A",
+      "sql": "SELECT count(*)::int AS waiting_for_a FROM pg_stat_activity WHERE datname=current_database() AND pg_backend_pid()=ANY(pg_blocking_pids(pid))",
+      "rows": [
+        {
+          "waiting_for_a": 1
+        }
+      ],
+      "sqlstate": "00000"
+    },
+    {
+      "id": "A",
+      "sql": "SELECT batch_id FROM research_batch WHERE batch_id='b' FOR UPDATE",
+      "rows": [
+        {
+          "batch_id": "b"
+        }
+      ],
+      "sqlstate": "00000"
+    },
+    {
+      "id": "A",
+      "sql": "ROLLBACK",
+      "rows": [],
+      "sqlstate": "00000"
+    },
+    {
+      "id": "B",
+      "sql": "ROLLBACK",
+      "rows": [],
+      "sqlstate": "00000"
+    }
+  ],
+  "r02_r12_r14_roles": {
+    "log": [
+      {
+        "sql": "[fixture before IF n=1 OR n=3 THEN]\n EXIT;\n END LOOP;\n SET CONSTRAINTS ALL IMMEDIATE;\nEND $research$;\nCOMMIT; SET search_path=ar,pg_catalog;",
+        "state": "00000"
+      },
+      {
+        "sql": "DO $$BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname='lab_append') THEN CREATE ROLE lab_append NOLOGIN; CREATE ROLE lab_runtime NOLOGIN; END IF; END $$; GRANT USAGE ON SCHEMA ar TO lab_append,lab_runtime; GRANT INSERT ON ar.research_evidence,ar.research_event TO lab_append; GRANT EXECUTE ON FUNCTION ar.record_unsent_evidence(uuid,uuid,ar.digest_hex,uuid,text,uuid,bytea) TO lab_runtime",
+        "state": "00000"
+      },
+      {
+        "sql": "SELECT i.account_id,i.intent_id,i.request_sha,s.attempt_id,s.launch_id,gen_random_uuid() AS id,convert_to(jsonb_build_object('proof','connect_timeout_v1','observed_at',clock_timestamp(),'operation','POST_SIMULATIONS','kind','ConnectTimeout','outcome','NOT_SUBMITTED','marker',evidence_json(i.account_id,s.marker_id))::text,'UTF8') AS raw FROM simulation_intent i JOIN submission_attempt s USING(account_id,unit_id,intent_id) WHERE i.group_key='unit-1'",
+        "state": "00000"
+      },
+      {
+        "sql": "SET ROLE lab_append",
+        "state": "00000"
+      },
+      {
+        "sql": "INSERT INTO research_evidence(kind) VALUES('proven_unsent')",
+        "state": "42501",
+        "message": "Dedicated receipt writer required"
+      },
+      {
+        "sql": "INSERT INTO research_event(stream_kind,kind) VALUES('artifact_purge','task.artifact_purged')",
+        "state": "42501",
+        "message": "Dedicated receipt writer required"
+      },
+      {
+        "sql": "SELECT ar.record_unsent_evidence($1,$2,$3,$4,$5,$6,$7) AS id",
+        "state": "42501",
+        "message": "permission denied for function record_unsent_evidence"
+      },
+      {
+        "sql": "INSERT INTO simulation_intent(kind) VALUES('regular')",
+        "state": "42501",
+        "message": "permission denied for table simulation_intent"
+      },
+      {
+        "sql": "RESET ROLE; SET ROLE lab_runtime",
+        "state": "00000"
+      },
+      {
+        "sql": "SELECT ar.record_unsent_evidence($1,$2,$3,$4,$5,$6,$7) AS id",
+        "state": "00000"
+      },
+      {
+        "sql": "SELECT ar.record_unsent_evidence($1,$2,$3,$4,$5,$6,$7) AS id",
+        "state": "00000"
+      },
+      {
+        "sql": "RESET ROLE",
+        "state": "00000"
+      },
+      {
+        "sql": "SELECT (SELECT count(*)::int FROM research_evidence WHERE kind='proven_unsent') AS proofs, (SELECT count(*)::int FROM submission_attempt WHERE settled_at IS NULL) AS pending, (SELECT count(*)::int FROM research_expression WHERE key_held) AS held",
+        "state": "00000"
+      },
+      {
+        "sql": "GRANT EXECUTE ON FUNCTION ar.settle_attempt(uuid,uuid,ar.digest_hex,uuid,text,uuid) TO lab_runtime; SET ROLE lab_runtime",
+        "state": "00000"
+      },
+      {
+        "sql": "SELECT ar.settle_attempt($1,$2,$3,$4,'PROVEN_UNSENT',$5)",
+        "state": "00000"
+      },
+      {
+        "sql": "RESET ROLE",
+        "state": "00000"
+      },
+      {
+        "sql": "SELECT status,settled_at IS NOT NULL AS settled,(SELECT count(*)::int FROM research_expression WHERE key_held) AS held FROM submission_attempt",
+        "state": "00000"
+      }
+    ],
+    "check": {
+      "proofs": 1,
+      "pending": 1,
+      "held": 2
+    },
+    "after": {
+      "status": "PROVEN_UNSENT",
+      "settled": true,
+      "held": 0
+    }
+  },
+  "r04_r05_r07_r14_cancel_recovery": [
+    {
+      "connection": "A",
+      "sql": "[fixture 1..2699]\n        EXIT;\n    END LOOP;\n    SET CONSTRAINTS ALL IMMEDIATE;\nEND $research$;\nCOMMIT;",
+      "expected": "00000",
+      "actual": "00000",
+      "rows": []
+    },
+    {
+      "connection": "B",
+      "sql": "SET statement_timeout=15000; SET search_path=ar,pg_catalog",
+      "expected": "00000",
+      "actual": "00000",
+      "rows": []
+    },
+    {
+      "connection": "A",
+      "sql": "SELECT pg_temp.sim_proof(i.account_id,r.project_id,i.account_id,'history_sync',s.platform_request_id,i.request_sha) IS NOT NULL AS prepared FROM simulation_intent i JOIN submission_attempt s USING(account_id,intent_id,unit_id) JOIN research_run r USING(account_id,research_id) WHERE i.group_key='unit-1'",
+      "expected": "00000",
+      "actual": "00000",
+      "rows": [
+        {
+          "prepared": true
+        }
+      ]
+    },
+    {
+      "connection": "B",
+      "sql": "INSERT INTO backtest_fingerprint(account_id,domain_key,contract,fingerprint,source_id,observed_at) SELECT i.account_id,'PLATFORM_REGULAR','backtest_v2',m.history_fingerprint,e.evidence_id,clock_timestamp() FROM simulation_intent i JOIN research_expression m USING(account_id,unit_id) JOIN research_evidence e ON e.account_id=i.account_id AND e.kind='history_sync' WHERE i.group_key='unit-1' AND m.member_no=1 LIMIT 1",
+      "expected": "00000",
+      "actual": "00000",
+      "rows": []
+    },
+    {
+      "connection": "A",
+      "sql": "SELECT mark_post_started(i.account_id,i.intent_id,i.request_sha,s.attempt_id,pg_temp.sim_proof(i.account_id,r.project_id,s.attempt_id,'post_started',s.platform_request_id,i.request_sha,submission_manifest(i.account_id,i.unit_id))) FROM simulation_intent i JOIN submission_attempt s USING(account_id,intent_id,unit_id) JOIN research_run r USING(account_id,research_id) WHERE i.group_key='unit-1'",
+      "expected": "23514",
+      "actual": "23514",
+      "message": "Known backtest member"
+    },
+    {
+      "connection": "A",
+      "sql": "SELECT settle_attempt(i.account_id,i.intent_id,i.request_sha,s.attempt_id,'PROVEN_UNSENT',pg_temp.sim_proof(i.account_id,r.project_id,s.attempt_id,'proven_unsent',s.platform_request_id,i.request_sha,NULL,'submission_gate_v1')) FROM simulation_intent i JOIN submission_attempt s USING(account_id,intent_id,unit_id) JOIN research_run r USING(account_id,research_id) WHERE i.group_key='unit-1'",
+      "expected": "00000",
+      "actual": "00000",
+      "rows": [
+        {
+          "settle_attempt": ""
+        }
+      ]
+    },
+    {
+      "connection": "A",
+      "sql": "SELECT admit_attempt(i.account_id,i.intent_id,i.request_sha,'12340000-0000-4000-8000-000000000000','launch',s.platform_request_id,pg_temp.sim_proof(i.account_id,r.project_id,'12340000-0000-4000-8000-000000000000','recovery_authorization',s.settlement_id,i.request_sha),s.attempt_id) FROM simulation_intent i JOIN submission_attempt s USING(account_id,intent_id,unit_id) JOIN research_run r USING(account_id,research_id) WHERE i.group_key='unit-1'",
+      "expected": "23514",
+      "actual": "23514",
+      "message": "Known backtest member"
+    },
+    {
+      "connection": "A",
+      "sql": "SELECT close_unsubmitted(i.account_id,i.intent_id,i.request_sha,'CANCELLED_UNSENT',pg_temp.sim_proof(i.account_id,r.project_id,i.intent_id,'cancel_unsubmitted',i.request_id,i.request_sha)) FROM simulation_intent i JOIN submission_attempt s USING(account_id,intent_id,unit_id) JOIN research_run r USING(account_id,research_id) WHERE i.group_key='unit-1'",
+      "expected": "23514",
+      "actual": "23514",
+      "message": "Current cancellation authority required"
+    },
+    {
+      "connection": "A",
+      "sql": "SELECT pg_temp.sim_proof(i.account_id,r.project_id,i.intent_id,'cancel_unsubmitted',s.settlement_id,i.request_sha) IS NOT NULL AS approved FROM simulation_intent i JOIN submission_attempt s USING(account_id,intent_id,unit_id) JOIN research_run r USING(account_id,research_id) WHERE i.group_key='unit-1'",
+      "expected": "00000",
+      "actual": "00000",
+      "rows": [
+        {
+          "approved": true
+        }
+      ]
+    },
+    {
+      "connection": "A",
+      "sql": "SELECT pg_temp.sim_proof(i.account_id,r.project_id,'12340000-0000-4000-8000-000000000001','recovery_authorization',s.settlement_id,i.request_sha) IS NOT NULL AS retry_authorized FROM simulation_intent i JOIN submission_attempt s USING(account_id,intent_id,unit_id) JOIN research_run r USING(account_id,research_id) WHERE i.group_key='unit-1'",
+      "expected": "00000",
+      "actual": "00000",
+      "rows": [
+        {
+          "retry_authorized": true
+        }
+      ]
+    },
+    {
+      "connection": "A",
+      "sql": "BEGIN",
+      "expected": "00000",
+      "actual": "00000",
+      "rows": []
+    },
+    {
+      "connection": "A",
+      "sql": "SELECT close_unsubmitted(i.account_id,i.intent_id,i.request_sha,'CANCELLED_UNSENT',(SELECT evidence_id FROM research_evidence WHERE owner_id=i.intent_id::text AND parent_id=s.settlement_id AND kind='cancel_unsubmitted')) FROM simulation_intent i JOIN submission_attempt s USING(account_id,intent_id,unit_id) JOIN research_run r USING(account_id,research_id) WHERE i.group_key='unit-1'",
+      "expected": "00000",
+      "actual": "00000",
+      "rows": [
+        {
+          "close_unsubmitted": ""
+        }
+      ]
+    },
+    {
+      "connection": "B",
+      "sql": "UPDATE research_batch SET revision=revision+1 WHERE batch_id='sup'",
+      "expected": "55P03",
+      "actual": "55P03",
+      "message": "could not obtain lock on row in relation \"platform_account\""
+    },
+    {
+      "connection": "A",
+      "sql": "COMMIT",
+      "expected": "00000",
+      "actual": "00000",
+      "rows": []
+    },
+    {
+      "connection": "B",
+      "sql": "SELECT admit_attempt(i.account_id,i.intent_id,i.request_sha,'12340000-0000-4000-8000-000000000001','launch',s.platform_request_id,(SELECT evidence_id FROM research_evidence WHERE owner_id='12340000-0000-4000-8000-000000000001' AND kind='recovery_authorization'),s.attempt_id) FROM simulation_intent i JOIN submission_attempt s USING(account_id,intent_id,unit_id) JOIN research_run r USING(account_id,research_id) WHERE i.group_key='unit-1'",
+      "expected": "23514",
+      "actual": "23514",
+      "message": "Unsafe retry",
+      "sent_before": "A COMMIT",
+      "lock_wait_observed": true
+    },
+    {
+      "connection": "A",
+      "sql": "SELECT close_unsubmitted(i.account_id,i.intent_id,i.request_sha,'CANCELLED_UNSENT',(SELECT evidence_id FROM research_evidence WHERE owner_id=i.intent_id::text AND parent_id=s.settlement_id AND kind='cancel_unsubmitted')) FROM simulation_intent i JOIN submission_attempt s USING(account_id,intent_id,unit_id) JOIN research_run r USING(account_id,research_id) WHERE i.group_key='unit-1'",
+      "expected": "00000",
+      "actual": "00000",
+      "rows": [
+        {
+          "close_unsubmitted": ""
+        }
+      ]
+    },
+    {
+      "connection": "A",
+      "sql": "UPDATE research_batch SET status='stopped',reason_code='known_history',settled_at=clock_timestamp(),revision=revision+1 WHERE batch_id='b'",
+      "expected": "00000",
+      "actual": "00000",
+      "rows": []
+    },
+    {
+      "connection": "B",
+      "sql": "SELECT i.status AS unit_status,s.status AS attempt_status,task_has_unsettled_external(i.account_id,r.task_id) AS external_pending,task_has_unsettled(i.account_id,r.task_id) AS unsettled, (SELECT count(*)::int FROM research_expression WHERE key_held) AS held, (SELECT count(*)::int FROM submission_attempt WHERE settled_at IS NULL) AS pending, (SELECT status FROM research_batch WHERE batch_id='b') AS batch_status, (SELECT count(*)::int FROM backtest_fingerprint WHERE domain_key='PLATFORM_REGULAR') AS history,i.charged_at IS NOT NULL AS charged FROM simulation_intent i JOIN submission_attempt s USING(account_id,intent_id,unit_id) JOIN research_run r USING(account_id,research_id) WHERE i.group_key='unit-1'",
+      "expected": "00000",
+      "actual": "00000",
+      "rows": [
+        {
+          "unit_status": "CANCELLED_UNSENT",
+          "attempt_status": "PROVEN_UNSENT",
+          "external_pending": false,
+          "unsettled": true,
+          "held": 0,
+          "pending": 0,
+          "batch_status": "stopped",
+          "history": 1,
+          "charged": true
+        }
+      ]
+    }
+  ],
+  "r12_concurrent_reference": [
+    {
+      "session": "A",
+      "sql": "[fixture before V24、25 原始附件]\n END;\n SET CONSTRAINTS ALL IMMEDIATE;\nEND $maintenance$;\nCOMMIT;",
+      "rows": [],
+      "state": "00000"
+    },
+    {
+      "session": "A",
+      "sql": "SET search_path=ar,pg_catalog; SET lock_timeout=5000",
+      "rows": [],
+      "state": "00000"
+    },
+    {
+      "session": "B",
+      "sql": "SET search_path=ar,pg_catalog; SET lock_timeout=5000",
+      "rows": [],
+      "state": "00000"
+    },
+    {
+      "session": "A",
+      "sql": "BEGIN",
+      "rows": [],
+      "state": "00000"
+    },
+    {
+      "session": "B",
+      "sql": "BEGIN",
+      "rows": [],
+      "state": "00000"
+    },
+    {
+      "session": "A",
+      "sql": "INSERT INTO research_evidence(account_id,evidence_id,project_id,owner_kind,owner_id,usage_key,kind,contract,retention_key,bytes_sha,observed_at,provenance) SELECT account_id,gen_random_uuid(),project_id,'task','t','concurrent-copy','task_artifact','fixture','task:t',bytes_sha,clock_timestamp(),'{}' FROM research_evidence WHERE retention_key='task:t' AND usage_key='attachment' RETURNING 1 AS inserted",
+      "rows": [
+        {
+          "inserted": 1
+        }
+      ],
+      "state": "00000"
+    },
+    {
+      "session": "B",
+      "sql": "SELECT purge_task_artifact(account_id,'t',usage_key::uuid,evidence_id) FROM research_evidence WHERE kind='artifact_release' AND owner_id='t'",
+      "rows": [
+        {
+          "purge_task_artifact": ""
+        }
+      ],
+      "state": "00000"
+    },
+    {
+      "session": "A",
+      "sql": "SELECT count(*)::int AS waiting_for_a FROM pg_stat_activity WHERE datname=current_database() AND pg_backend_pid()=ANY(pg_blocking_pids(pid))",
+      "rows": [
+        {
+          "waiting_for_a": 1
+        }
+      ],
+      "state": "00000"
+    },
+    {
+      "session": "A",
+      "sql": "ROLLBACK",
+      "rows": [],
+      "state": "00000"
+    },
+    {
+      "session": "B",
+      "sql": "SELECT (SELECT count(*)::int FROM research_evidence WHERE retention_key='task:t') AS refs,(SELECT count(*)::int FROM evidence_blob WHERE retention_key='task:t') AS blobs,(SELECT count(*)::int FROM research_event WHERE stream_kind='artifact_purge') AS released",
+      "rows": [
+        {
+          "refs": 0,
+          "blobs": 0,
+          "released": 1
+        }
+      ],
+      "state": "00000"
+    },
+    {
+      "session": "B",
+      "sql": "ROLLBACK",
+      "rows": [],
+      "state": "00000"
+    },
+    {
+      "session": "A",
+      "sql": "BEGIN",
+      "rows": [],
+      "state": "00000"
+    },
+    {
+      "session": "B",
+      "sql": "BEGIN",
+      "rows": [],
+      "state": "00000"
+    },
+    {
+      "session": "A",
+      "sql": "INSERT INTO research_evidence(account_id,evidence_id,project_id,owner_kind,owner_id,usage_key,kind,contract,retention_key,bytes_sha,observed_at,provenance) SELECT account_id,gen_random_uuid(),project_id,'task','t','concurrent-copy','task_artifact','fixture','task:t',bytes_sha,clock_timestamp(),'{}' FROM research_evidence WHERE retention_key='task:t' AND usage_key='attachment' RETURNING 1 AS inserted",
+      "rows": [
+        {
+          "inserted": 1
+        }
+      ],
+      "state": "00000"
+    },
+    {
+      "session": "B",
+      "sql": "SELECT purge_task_artifact(account_id,'t',usage_key::uuid,evidence_id) FROM research_evidence WHERE kind='artifact_release' AND owner_id='t'",
+      "state": "23514",
+      "message": "Shared attachment or incomplete release approvals"
+    },
+    {
+      "session": "A",
+      "sql": "SELECT count(*)::int AS waiting_for_a FROM pg_stat_activity WHERE datname=current_database() AND pg_backend_pid()=ANY(pg_blocking_pids(pid))",
+      "rows": [
+        {
+          "waiting_for_a": 1
+        }
+      ],
+      "state": "00000"
+    },
+    {
+      "session": "A",
+      "sql": "COMMIT",
+      "rows": [],
+      "state": "00000"
+    },
+    {
+      "session": "B",
+      "sql": "ROLLBACK",
+      "rows": [],
+      "state": "00000"
+    },
+    {
+      "session": "B",
+      "sql": "SELECT (SELECT count(*)::int FROM research_evidence WHERE retention_key='task:t') AS refs,(SELECT count(*)::int FROM evidence_blob WHERE retention_key='task:t') AS blobs,(SELECT count(*)::int FROM research_event WHERE stream_kind='artifact_purge') AS released",
+      "rows": [
+        {
+          "refs": 2,
+          "blobs": 1,
+          "released": 0
+        }
+      ],
+      "state": "00000"
+    }
+  ],
+  "r13_r15_extra": {
+    "q": "SELECT ar.manual_history_time(ar.manual_projection(convert_to(v,'UTF8'))->>0) AS actual FROM unnest($1::text[]) v",
+    "cases": [
+      [
+        "2026-12-21",
+        true
+      ],
+      [
+        "2026-12-21T09:00:01.005+08:00",
+        true
+      ],
+      [
+        "2026-12-21T090001Z",
+        true
+      ],
+      [
+        "2026-12-21T09:00:01+25:00",
+        false
+      ],
+      [
+        "2026-12-21T09:00:01-24:00",
+        false
+      ],
+      [
+        "2026-12-21T09:00:01,01+23:59:59",
+        true
+      ],
+      [
+        "2026-12-21T09:00:01+23:59:60",
+        false
+      ],
+      [
+        "2026-12-21T09:0001",
+        false
+      ],
+      [
+        "2026-12-21T09:00:01+01:0101",
+        false
+      ],
+      [
+        "2026-12-21T09:00:01+01:99:99",
+        true
+      ],
+      [
+        "2026-12-21T24:01:00Z",
+        false
+      ],
+      [
+        "2026-12-21T01:11:60Z",
+        false
+      ],
+      [
+        "2026-12-21T05",
+        true
+      ],
+      [
+        "2026-12-21T01.55Z",
+        true
+      ],
+      [
+        "2026-12-21T09:00:01-03:30",
+        true
+      ],
+      [
+        "2026-12-21\u000009:00:01+08:00",
+        true
+      ],
+      [
+        "2026-12-21\u000109:00:01+08:00",
+        true
+      ],
+      [
+        "20261221",
+        true
+      ],
+      [
+        "20261221T09:00:01.005+08:00",
+        true
+      ],
+      [
+        "20261221T090001Z",
+        true
+      ],
+      [
+        "20261221T09:00:01+25:00",
+        false
+      ],
+      [
+        "20261221T09:00:01-24:00",
+        false
+      ],
+      [
+        "20261221T09:00:01,01+23:59:59",
+        true
+      ],
+      [
+        "20261221T09:00:01+23:59:60",
+        false
+      ],
+      [
+        "20261221T09:0001",
+        false
+      ],
+      [
+        "20261221T09:00:01+01:0101",
+        false
+      ],
+      [
+        "20261221T09:00:01+01:99:99",
+        true
+      ],
+      [
+        "20261221T24:01:00Z",
+        false
+      ],
+      [
+        "20261221T01:11:60Z",
+        false
+      ],
+      [
+        "20261221T05",
+        true
+      ],
+      [
+        "20261221T01.55Z",
+        true
+      ],
+      [
+        "20261221T09:00:01-03:30",
+        true
+      ],
+      [
+        "20261221\u000009:00:01+08:00",
+        true
+      ],
+      [
+        "20261221\u000109:00:01+08:00",
+        true
+      ],
+      [
+        "2026-W52-1",
+        true
+      ],
+      [
+        "2026-W52-1T09:00:01.005+08:00",
+        true
+      ],
+      [
+        "2026-W52-1T090001Z",
+        true
+      ],
+      [
+        "2026-W52-1T09:00:01+25:00",
+        false
+      ],
+      [
+        "2026-W52-1T09:00:01-24:00",
+        false
+      ],
+      [
+        "2026-W52-1T09:00:01,01+23:59:59",
+        true
+      ],
+      [
+        "2026-W52-1T09:00:01+23:59:60",
+        false
+      ],
+      [
+        "2026-W52-1T09:0001",
+        false
+      ],
+      [
+        "2026-W52-1T09:00:01+01:0101",
+        false
+      ],
+      [
+        "2026-W52-1T09:00:01+01:99:99",
+        true
+      ],
+      [
+        "2026-W52-1T24:01:00Z",
+        false
+      ],
+      [
+        "2026-W52-1T01:11:60Z",
+        false
+      ],
+      [
+        "2026-W52-1T05",
+        true
+      ],
+      [
+        "2026-W52-1T01.55Z",
+        true
+      ],
+      [
+        "2026-W52-1T09:00:01-03:30",
+        true
+      ],
+      [
+        "2026-W52-1\u000009:00:01+08:00",
+        true
+      ],
+      [
+        "2026-W52-1\u000109:00:01+08:00",
+        true
+      ],
+      [
+        "2026W521",
+        true
+      ],
+      [
+        "2026W521T09:00:01.005+08:00",
+        true
+      ],
+      [
+        "2026W521T090001Z",
+        true
+      ],
+      [
+        "2026W521T09:00:01+25:00",
+        false
+      ],
+      [
+        "2026W521T09:00:01-24:00",
+        false
+      ],
+      [
+        "2026W521T09:00:01,01+23:59:59",
+        true
+      ],
+      [
+        "2026W521T09:00:01+23:59:60",
+        false
+      ],
+      [
+        "2026W521T09:0001",
+        false
+      ],
+      [
+        "2026W521T09:00:01+01:0101",
+        false
+      ],
+      [
+        "2026W521T09:00:01+01:99:99",
+        true
+      ],
+      [
+        "2026W521T24:01:00Z",
+        false
+      ],
+      [
+        "2026W521T01:11:60Z",
+        false
+      ],
+      [
+        "2026W521T05",
+        true
+      ],
+      [
+        "2026W521T01.55Z",
+        true
+      ],
+      [
+        "2026W521T09:00:01-03:30",
+        true
+      ],
+      [
+        "2026W521\u000009:00:01+08:00",
+        true
+      ],
+      [
+        "2026W521\u000109:00:01+08:00",
+        true
+      ],
+      [
+        "2026-W52",
+        true
+      ],
+      [
+        "2026-W52T09:00:01.005+08:00",
+        true
+      ],
+      [
+        "2026-W52T090001Z",
+        true
+      ],
+      [
+        "2026-W52T09:00:01+25:00",
+        false
+      ],
+      [
+        "2026-W52T09:00:01-24:00",
+        false
+      ],
+      [
+        "2026-W52T09:00:01,01+23:59:59",
+        true
+      ],
+      [
+        "2026-W52T09:00:01+23:59:60",
+        false
+      ],
+      [
+        "2026-W52T09:0001",
+        false
+      ],
+      [
+        "2026-W52T09:00:01+01:0101",
+        false
+      ],
+      [
+        "2026-W52T09:00:01+01:99:99",
+        true
+      ],
+      [
+        "2026-W52T24:01:00Z",
+        false
+      ],
+      [
+        "2026-W52T01:11:60Z",
+        false
+      ],
+      [
+        "2026-W52T05",
+        true
+      ],
+      [
+        "2026-W52T01.55Z",
+        true
+      ],
+      [
+        "2026-W52T09:00:01-03:30",
+        true
+      ],
+      [
+        "2026-W52\u000009:00:01+08:00",
+        true
+      ],
+      [
+        "2026-W52\u000109:00:01+08:00",
+        true
+      ],
+      [
+        "2024-02-29",
+        true
+      ],
+      [
+        "2024-02-29T09:00:01.005+08:00",
+        true
+      ],
+      [
+        "2024-02-29T090001Z",
+        true
+      ],
+      [
+        "2024-02-29T09:00:01+25:00",
+        false
+      ],
+      [
+        "2024-02-29T09:00:01-24:00",
+        false
+      ],
+      [
+        "2024-02-29T09:00:01,01+23:59:59",
+        true
+      ],
+      [
+        "2024-02-29T09:00:01+23:59:60",
+        false
+      ],
+      [
+        "2024-02-29T09:0001",
+        false
+      ],
+      [
+        "2024-02-29T09:00:01+01:0101",
+        false
+      ],
+      [
+        "2024-02-29T09:00:01+01:99:99",
+        true
+      ],
+      [
+        "2024-02-29T24:01:00Z",
+        false
+      ],
+      [
+        "2024-02-29T01:11:60Z",
+        false
+      ],
+      [
+        "2024-02-29T05",
+        true
+      ],
+      [
+        "2024-02-29T01.55Z",
+        true
+      ],
+      [
+        "2024-02-29T09:00:01-03:30",
+        true
+      ],
+      [
+        "2024-02-29\u000009:00:01+08:00",
+        true
+      ],
+      [
+        "2024-02-29\u000109:00:01+08:00",
+        true
+      ],
+      [
+        "2026-02-29",
+        false
+      ],
+      [
+        "2026-02-29T09:00:01.005+08:00",
+        false
+      ],
+      [
+        "2026-02-29T090001Z",
+        false
+      ],
+      [
+        "2026-02-29T09:00:01+25:00",
+        false
+      ],
+      [
+        "2026-02-29T09:00:01-24:00",
+        false
+      ],
+      [
+        "2026-02-29T09:00:01,01+23:59:59",
+        false
+      ],
+      [
+        "2026-02-29T09:00:01+23:59:60",
+        false
+      ],
+      [
+        "2026-02-29T09:0001",
+        false
+      ],
+      [
+        "2026-02-29T09:00:01+01:0101",
+        false
+      ],
+      [
+        "2026-02-29T09:00:01+01:99:99",
+        false
+      ],
+      [
+        "2026-02-29T24:01:00Z",
+        false
+      ],
+      [
+        "2026-02-29T01:11:60Z",
+        false
+      ],
+      [
+        "2026-02-29T05",
+        false
+      ],
+      [
+        "2026-02-29T01.55Z",
+        false
+      ],
+      [
+        "2026-02-29T09:00:01-03:30",
+        false
+      ],
+      [
+        "2026-02-29\u000009:00:01+08:00",
+        false
+      ],
+      [
+        "2026-02-29\u000109:00:01+08:00",
+        false
+      ],
+      [
+        "2026-W54-1",
+        false
+      ],
+      [
+        "2026-W54-1T09:00:01.005+08:00",
+        false
+      ],
+      [
+        "2026-W54-1T090001Z",
+        false
+      ],
+      [
+        "2026-W54-1T09:00:01+25:00",
+        false
+      ],
+      [
+        "2026-W54-1T09:00:01-24:00",
+        false
+      ],
+      [
+        "2026-W54-1T09:00:01,01+23:59:59",
+        false
+      ],
+      [
+        "2026-W54-1T09:00:01+23:59:60",
+        false
+      ],
+      [
+        "2026-W54-1T09:0001",
+        false
+      ],
+      [
+        "2026-W54-1T09:00:01+01:0101",
+        false
+      ],
+      [
+        "2026-W54-1T09:00:01+01:99:99",
+        false
+      ],
+      [
+        "2026-W54-1T24:01:00Z",
+        false
+      ],
+      [
+        "2026-W54-1T01:11:60Z",
+        false
+      ],
+      [
+        "2026-W54-1T05",
+        false
+      ],
+      [
+        "2026-W54-1T01.55Z",
+        false
+      ],
+      [
+        "2026-W54-1T09:00:01-03:30",
+        false
+      ],
+      [
+        "2026-W54-1\u000009:00:01+08:00",
+        false
+      ],
+      [
+        "2026-W54-1\u000109:00:01+08:00",
+        false
+      ],
+      [
+        "2026-1221",
+        false
+      ],
+      [
+        "2026-1221T09:00:01.005+08:00",
+        false
+      ],
+      [
+        "2026-1221T090001Z",
+        false
+      ],
+      [
+        "2026-1221T09:00:01+25:00",
+        false
+      ],
+      [
+        "2026-1221T09:00:01-24:00",
+        false
+      ],
+      [
+        "2026-1221T09:00:01,01+23:59:59",
+        false
+      ],
+      [
+        "2026-1221T09:00:01+23:59:60",
+        false
+      ],
+      [
+        "2026-1221T09:0001",
+        false
+      ],
+      [
+        "2026-1221T09:00:01+01:0101",
+        false
+      ],
+      [
+        "2026-1221T09:00:01+01:99:99",
+        false
+      ],
+      [
+        "2026-1221T24:01:00Z",
+        false
+      ],
+      [
+        "2026-1221T01:11:60Z",
+        false
+      ],
+      [
+        "2026-1221T05",
+        false
+      ],
+      [
+        "2026-1221T01.55Z",
+        false
+      ],
+      [
+        "2026-1221T09:00:01-03:30",
+        false
+      ],
+      [
+        "2026-1221\u000009:00:01+08:00",
+        false
+      ],
+      [
+        "2026-1221\u000109:00:01+08:00",
+        false
+      ],
+      [
+        "202612-21",
+        false
+      ],
+      [
+        "202612-21T09:00:01.005+08:00",
+        false
+      ],
+      [
+        "202612-21T090001Z",
+        false
+      ],
+      [
+        "202612-21T09:00:01+25:00",
+        false
+      ],
+      [
+        "202612-21T09:00:01-24:00",
+        false
+      ],
+      [
+        "202612-21T09:00:01,01+23:59:59",
+        false
+      ],
+      [
+        "202612-21T09:00:01+23:59:60",
+        false
+      ],
+      [
+        "202612-21T09:0001",
+        false
+      ],
+      [
+        "202612-21T09:00:01+01:0101",
+        false
+      ],
+      [
+        "202612-21T09:00:01+01:99:99",
+        false
+      ],
+      [
+        "202612-21T24:01:00Z",
+        false
+      ],
+      [
+        "202612-21T01:11:60Z",
+        false
+      ],
+      [
+        "202612-21T05",
+        false
+      ],
+      [
+        "202612-21T01.55Z",
+        false
+      ],
+      [
+        "202612-21T09:00:01-03:30",
+        false
+      ],
+      [
+        "202612-21\u000009:00:01+08:00",
+        false
+      ],
+      [
+        "202612-21\u000109:00:01+08:00",
+        false
+      ],
+      [
+        "2026-W521",
+        false
+      ],
+      [
+        "2026-W521T09:00:01.005+08:00",
+        false
+      ],
+      [
+        "2026-W521T090001Z",
+        false
+      ],
+      [
+        "2026-W521T09:00:01+25:00",
+        false
+      ],
+      [
+        "2026-W521T09:00:01-24:00",
+        false
+      ],
+      [
+        "2026-W521T09:00:01,01+23:59:59",
+        false
+      ],
+      [
+        "2026-W521T09:00:01+23:59:60",
+        false
+      ],
+      [
+        "2026-W521T09:0001",
+        false
+      ],
+      [
+        "2026-W521T09:00:01+01:0101",
+        false
+      ],
+      [
+        "2026-W521T09:00:01+01:99:99",
+        false
+      ],
+      [
+        "2026-W521T24:01:00Z",
+        false
+      ],
+      [
+        "2026-W521T01:11:60Z",
+        false
+      ],
+      [
+        "2026-W521T05",
+        false
+      ],
+      [
+        "2026-W521T01.55Z",
+        false
+      ],
+      [
+        "2026-W521T09:00:01-03:30",
+        false
+      ],
+      [
+        "2026-W521\u000009:00:01+08:00",
+        false
+      ],
+      [
+        "2026-W521\u000109:00:01+08:00",
+        false
+      ],
+      [
+        "2026W52-1",
+        false
+      ],
+      [
+        "2026W52-1T09:00:01.005+08:00",
+        false
+      ],
+      [
+        "2026W52-1T090001Z",
+        false
+      ],
+      [
+        "2026W52-1T09:00:01+25:00",
+        false
+      ],
+      [
+        "2026W52-1T09:00:01-24:00",
+        false
+      ],
+      [
+        "2026W52-1T09:00:01,01+23:59:59",
+        false
+      ],
+      [
+        "2026W52-1T09:00:01+23:59:60",
+        false
+      ],
+      [
+        "2026W52-1T09:0001",
+        false
+      ],
+      [
+        "2026W52-1T09:00:01+01:0101",
+        false
+      ],
+      [
+        "2026W52-1T09:00:01+01:99:99",
+        false
+      ],
+      [
+        "2026W52-1T24:01:00Z",
+        false
+      ],
+      [
+        "2026W52-1T01:11:60Z",
+        false
+      ],
+      [
+        "2026W52-1T05",
+        false
+      ],
+      [
+        "2026W52-1T01.55Z",
+        false
+      ],
+      [
+        "2026W52-1T09:00:01-03:30",
+        false
+      ],
+      [
+        "2026W52-1\u000009:00:01+08:00",
+        false
+      ],
+      [
+        "2026W52-1\u000109:00:01+08:00",
+        false
+      ]
+    ],
+    "differences": 0,
+    "q6_insert": {
+      "before": 3947,
+      "sql": "                    DECLARE n integer; ok boolean;\n                    BEGIN\n                       EXECUTE $trace$ SELECT count(*),bool_and(execution_ids=ARRAY['session-r'] AND participating_execution_ids=ARRAY['next-session','session-r'] AND attribution_execution_ids=ARRAY['next-session']) FROM (SELECT root.plan_id, root.preview_status, root.admission_status, g.target_id, g.position, g.reason_code, coalesce(g.task_deleted, false) AS task_deleted,\n       p.source_type, t.task_id, t.launch_id AS latest_launch_id, t.launch_status, r.research_id, r.parent_research_id,\n       b.batch_id, b.status AS batch_status,\n       sessions.execution_ids,\n       sessions.participating_execution_ids,\n       sessions.attribution_execution_ids,\n       i.unit_id, i.kind AS simulation_kind, i.status AS group_status, x.member_no, a.result_id, a.alpha_id,\n       h.review_id, h.review_no, h.candidate_status AS recorded_candidate\nFROM ar.plan_progress root\nLEFT JOIN ar.admitted_target g USING (account_id, project_id, plan_id)\nLEFT JOIN ar.task_summary t ON t.account_id = root.account_id AND t.project_id = root.project_id AND t.task_id = g.task_id\nJOIN ar.platform_account p ON p.account_id = root.account_id\nLEFT JOIN ar.visible_run r ON r.account_id = root.account_id AND r.project_id = root.project_id\n  AND r.task_id = t.task_id AND (r.plan_id = root.plan_id OR EXISTS (\n      SELECT FROM ar.visible_run parent WHERE parent.account_id = r.account_id\n        AND parent.research_id = r.parent_research_id AND parent.plan_id = root.plan_id AND parent.task_id = t.task_id))\nLEFT JOIN ar.research_batch b ON b.account_id = r.account_id AND b.research_id = r.research_id\nLEFT JOIN LATERAL ar.batch_session_ids(b.account_id, b.batch_id)\n  AS sessions ON true\nLEFT JOIN ar.simulation_intent i ON i.account_id = b.account_id AND i.batch_id = b.batch_id\nLEFT JOIN ar.research_expression x ON x.account_id = i.account_id AND x.unit_id = i.unit_id\nLEFT JOIN ar.alpha_result a ON a.account_id = x.account_id AND a.unit_id = x.unit_id AND a.member_no = x.member_no\nLEFT JOIN LATERAL (\n    SELECT review_id, review_no, candidate_status FROM ar.assessment_history\n    WHERE account_id = a.account_id AND result_id = a.result_id ORDER BY review_no DESC LIMIT 1\n) h ON true\nWHERE root.account_id = $1 AND root.project_id = $2 AND root.plan_id = $3\n  AND (g.task_id IS NULL OR g.task_deleted OR t.task_id IS NOT NULL)\nORDER BY g.position, r.research_id, b.batch_id, i.unit_id, x.member_no) src WHERE batch_id='b' $trace$ INTO n,ok USING a,proj,'research-plan';\n                       ASSERT n>0 AND ok IS TRUE;\n                       RAISE NOTICE 'R15 rows=% sessions_match=%',n,ok;\n                    END;\n"
+    },
+    "out": [
+      "R15 rows=6 sessions_match=t"
+    ]
+  },
+  "r13_record_validation": {
+    "python": "3.12.10",
+    "node": "v24.14.1",
+    "test": [
+      {
+        "sample": "nul",
+        "accepted": true,
+        "etag": "\"beb43854cb22b9ffa68b2fee8414a18d71fbf1bad025fdd56fb0853751eb9a8e\"",
+        "validated_bytes": 366
+      },
+      {
+        "sample": "offset",
+        "accepted": false,
+        "reason": "研究阶段历史时间无效"
+      },
+      {
+        "sample": "size",
+        "accepted": true,
+        "etag": "\"e429c5f44e380b5e7adb6c77a5a0f4d59f83cf01e4fc60f420b21ada31a7b17e\"",
+        "validated_bytes": 5242780,
+        "canonical_bytes": 5242738,
+        "original_id": "9007199254740993",
+        "limit": 5242880,
+        "updated_tag": "\"7b742b392feb3a65d4e3a6054109ec82464f3849bebbf645c4e439ee87193cf8\"",
+        "js": "const obj=JSON.parse(require('fs').readFileSync(0,'utf8'));const out=JSON.stringify(obj,null,2);console.log(JSON.stringify({export_bytes:Buffer.byteLength(out),id:obj.cases[0].extra.id}))",
+        "node_roundtrip": {
+          "export_bytes": 5242998,
+          "id": "9007199254740992"
+        }
+      }
+    ]
+  },
+  "r13_chrome_roundtrip": {
+    "chrome": "159.0.8154.110",
+    "sql": {
+      "start": "INSERT INTO project(project_id,project_key) VALUES(gen_random_uuid(),'sample') RETURNING project_id AS id,manual_etag AS tag",
+      "put": "SELECT ar.replace_manual_records($1,$2,$3) AS tag",
+      "get": "SELECT manual_bytes,manual_etag FROM ar.read_manual_records($1)"
+    },
+    "original": "e429c5f44e380b5e7adb6c77a5a0f4d59f83cf01e4fc60f420b21ada31a7b17e",
+    "download": "e429c5f44e380b5e7adb6c77a5a0f4d59f83cf01e4fc60f420b21ada31a7b17e",
+    "uploaded": "e429c5f44e380b5e7adb6c77a5a0f4d59f83cf01e4fc60f420b21ada31a7b17e",
+    "edited": "7b742b392feb3a65d4e3a6054109ec82464f3849bebbf645c4e439ee87193cf8",
+    "bytes": 5242738,
+    "rejected": [
+      "40001",
+      "23514"
+    ],
+    "after_failures": "7b742b392feb3a65d4e3a6054109ec82464f3849bebbf645c4e439ee87193cf8",
+    "exact_id": "9007199254740993"
+  },
+  "dictionary_browser": [
+    "tabs { width: 1366, tabs: 249, objects: 60, failures: [] } errors []",
+    "verified search, keyboard, history and JSONB 1366",
+    "tabs { width: 390, tabs: 249, objects: 60, failures: [] } errors []",
+    "verified search, keyboard, history and JSONB 390"
+  ],
+  "dictionary_checks": "60 objects, field order, PostgreSQL types, required columns, generated/default values, column comments, primary/foreign/unique/check constraints, explicit indexes, source SQL, view dependencies, operation signatures.",
+  "regression_reference": {
+    "db04-7.cjs": [
+      "const assert = require('node:assert/strict')",
+      "const {setTimeout: delay} = require('node:timers/promises')",
+      "",
+      "// Only called by lab.cjs in a fresh, disposable PostgreSQL cluster.",
+      "module.exports = async function verifyDb04({c,make,examples,console}) {",
+      "    const first = examples.indexOf('IF n=1 OR n=3 THEN')",
+      "    const nested = examples.indexOf('DECLARE dup_unit uuid')",
+      "    const end = examples.indexOf('PERFORM admit_attempt(a,dup_intent,')",
+      "    assert(first>0 && nested>first && end>nested, 'DB04 fixture sentinels changed')",
+      "    const extra=examples.slice(nested,examples.indexOf('PERFORM reserve_unit(a,dup_intent',nested))",
+      "    assert(extra.length>300 && extra.length<3800)",
+      "    const budgets=['paid','win','second'].map(k=>extra.replace(\"'duplicate'\",\"'budget-\"+k+\"'\")+\"END;\").join(\"\\n\")",
+      "    const seed = examples.slice(0,first) + `",
+      "        -- Freeze a verified unsent attempt, two valid retry permits for the same previous",
+      "        -- attempt, and a separate group containing one duplicate member.",
+      "        PERFORM collect_receipt(a,intent,x,att,'UNKNOWN');",
+      "        proof_ref:=pg_temp.sim_proof(a,proj,att,'proven_unsent',(SELECT marker_id FROM submission_attempt WHERE attempt_id=att),x,NULL,'connect_timeout_v1');",
+      "        PERFORM settle_attempt(a,intent,x,att,'PROVEN_UNSENT',proof_ref);",
+      "        CREATE TEMP TABLE race_inputs (",
+      "            k integer PRIMARY KEY, acct uuid, owner_id uuid, digest text, next_id uuid,",
+      "            raw_req uuid, permit uuid, prev uuid, proof uuid, original_charge timestamptz,marker uuid",
+      "        ) ON COMMIT PRESERVE ROWS;",
+      "        FOR j IN 1..2 LOOP",
+      "            retry_ref:=gen_random_uuid();",
+      "            admission_ref:=pg_temp.sim_proof(a,proj,retry_ref,'recovery_authorization',proof_ref,x);",
+      "            settlement_ref:=NULL;",
+      "            INSERT INTO race_inputs VALUES (j,a,intent,x,retry_ref,platform_ref,admission_ref,att,settlement_ref,charged,NULL);",
+      "        END LOOP;",
+      "        ` + examples.slice(nested,end) + `",
+      "            INSERT INTO race_inputs VALUES (3,a,dup_intent,x,dup_att,dup_platform,dup_admission,NULL,NULL,NULL,NULL);",
+      "        END;",
+      "        ${budgets}",
+      "        EXIT;",
+      "    END LOOP;",
+      "    SET CONSTRAINTS ALL IMMEDIATE;",
+      "END $research$;",
+      "COMMIT;`",
+      "    await c.query(seed)",
+      "    const inputs = (await c.query('select * from race_inputs order by k')).rows",
+      "    assert.equal(inputs.length,3)",
+      "    const [winner,loser,duplicate] = inputs",
+      "    const contend = (client,row) => client.query(",
+      "        \"SELECT ar.admit_attempt($1,$2,$3,$4,'launch',$5,$6,$7) AS seq\",",
+      "        [row.acct,row.owner_id,row.digest,row.next_id,row.raw_req,row.permit,row.prev])",
+      "    const complete = client => client.query(",
+      "        \"SELECT ar.settle_attempt($1,$2,$3,$4,'COMPLETE',$5)\",",
+      "        [winner.acct,winner.owner_id,winner.digest,winner.next_id,winner.proof])",
+      "    const snapshot = async (stage,status,pending,held,history) => {",
+      "        const {rows:[actual]} = await c.query(`",
+      "            SELECT i.status, i.charged_at=q.original_charge AS same_charge,",
+      "                (SELECT count(*)::int FROM ar.submission_attempt t WHERE t.account_id=i.account_id AND",
+      "                    t.intent_id=i.intent_id AND t.settled_at IS NULL) AS pending,",
+      "                (SELECT count(*)::int FROM ar.research_expression m WHERE m.account_id=i.account_id",
+      "                    AND m.unit_id=i.unit_id AND m.key_held) AS held,",
+      "                (SELECT count(*)::int FROM ar.backtest_fingerprint h WHERE h.account_id=i.account_id",
+      "                    AND h.intent_id=i.intent_id AND h.domain_key='PLATFORM_REGULAR') AS history,",
+      "                (SELECT count(*)::int FROM ar.submission_attempt t WHERE t.account_id=i.account_id) AS all_attempts,",
+      "                (SELECT count(*)::int FROM ar.submission_attempt t WHERE t.account_id=i.account_id AND",
+      "                    t.attempt_id=q.next_id AND t.attempt_no=2) AS second",
+      "            FROM ar.simulation_intent i JOIN race_inputs q ON q.acct=i.account_id AND q.owner_id=i.intent_id",
+      "            WHERE q.k=1`)",
+      "        assert.deepEqual(actual, {status,same_charge:true,pending,held,history,all_attempts:2,second:1},stage)",
+      "        console.log('DB04 '+stage,actual)",
+      "    }",
+      "",
+      "    // Three independent clients. The fixture owner (c) observes backend lock graphs,",
+      "    // only the other two connections write. No sleep is used as evidence of blocking.",
+      "    const waiting = await make()",
+      "    const begin = \"BEGIN ISOLATION LEVEL READ COMMITTED; SET LOCAL statement_timeout='20s'; SET LOCAL lock_timeout='15s'\"",
+      "    async function race(name,write,other,disconnect,expectedCode,expectedMessage) {",
+      "        const lead=await make()",
+      "        let waitingResult",
+      "        let closed=false",
+      "        let blocked=false",
+      "        try {",
+      "            await lead.query(begin)",
+      "            await waiting.query(begin)",
+      "            await write(lead)",
+      "            if(name==='commit before competing admission') {",
+      "                for(const iso of ['REPEATABLE READ','SERIALIZABLE']){",
+      "                    const old=await make()",
+      "                    try{",
+      "                        await old.query(\"BEGIN ISOLATION LEVEL \"+iso+\"; SET LOCAL lock_timeout='1500ms'; SELECT 1\")",
+      "                        await assert.rejects(contend(old,other),{code:'25001'})",
+      "                        console.log(iso,'blocked before locks 25001')",
+      "                    } finally {await old.query('ROLLBACK');await old.end()}",
+      "                }",
+      "            }",
+      "            waitingResult = contend(waiting,other).then(",
+      "                () => new Error('Contender was accepted: '+name),",
+      "                err=>err)",
+      "            for(let n=0;n<160;n++) {",
+      "                const {rows:[{blocking}]} = await c.query(",
+      "                    'SELECT $1::int=ANY(pg_blocking_pids($2::int)) AS blocking',",
+      "                    [lead.processID,waiting.processID])",
+      "                if(blocking) { blocked=true; break }",
+      "                await delay(20)",
+      "            }",
+      "            if(disconnect) {",
+      "                await lead.end()",
+      "                closed=true",
+      "            } else {",
+      "                await lead.query('COMMIT')",
+      "            }",
+      "            const err=await waitingResult",
+      "            assert.equal(blocked,true,'Missing lock wait: '+name)",
+      "            assert.equal(err.code,expectedCode,err.message)",
+      "            if(expectedCode==='23505') assert.equal(err.constraint,expectedMessage)",
+      "            else assert.equal(err.message,expectedMessage)",
+      "            console.log('DB04 '+name,'blocked=true',err.code,err.constraint||err.message)",
+      "        } finally {",
+      "            if(!closed) await lead.query('ROLLBACK').catch(()=>{})",
+      "            if(waitingResult) await waitingResult.catch(()=>{})",
+      "            await waiting.query('ROLLBACK')",
+      "        }",
+      "    }",
+      "    await race('two recovery permits',async lead=>{",
+      "        const result=await contend(lead,winner)",
+      "        assert.equal(result.rows[0].seq,'2')",
+      "    },loser,false,'23514','Original request or recovery position changed')",
+      "    await snapshot('after recovery','OUTCOME_UNKNOWN',1,2,0)",
+      "    winner.marker=(await c.query(\"SELECT pg_temp.sim_proof($1,r.project_id,$2,'post_started',$3,$4,ar.submission_manifest($1,i.unit_id)) AS marker FROM ar.simulation_intent i JOIN ar.research_run r USING(account_id,research_id) WHERE i.account_id=$1 AND i.intent_id=$5\",[winner.acct,winner.next_id,winner.raw_req,winner.digest,winner.owner_id])).rows[0].marker",
+      "    await c.query(\"SELECT ar.mark_post_started($1,$2,$3,$4,$5)\",[winner.acct,winner.owner_id,winner.digest,winner.next_id,winner.marker])",
+      "    await c.query(\"SELECT ar.collect_receipt($1,$2,$3,$4,'SUBMITTED','/simulations/durable',clock_timestamp())\",[winner.acct,winner.owner_id,winner.digest,winner.next_id])",
+      "    winner.proof=(await c.query(\"SELECT pg_temp.sim_proof($1,r.project_id,$2,'simulation_complete',$3,$4,ar.submission_manifest($1,i.unit_id)) AS marker FROM ar.simulation_intent i JOIN ar.research_run r USING(account_id,research_id) WHERE i.account_id=$1 AND i.intent_id=$5\",[winner.acct,winner.next_id,winner.raw_req,winner.digest,winner.owner_id])).rows[0].marker",
+      "    await race('disconnect before completion commit',complete,duplicate,true,'23505','submission_guard')",
+      "    await snapshot('after connection loss','OUTCOME_UNKNOWN',1,2,0)",
+      "    await race('commit before competing admission',complete,duplicate,false,'23514','Known backtest member')",
+      "    await snapshot('after completed handoff','RESPONSE_RECEIVED',0,0,2)",
+      "}",
+      "",
+      ""
+    ],
+    "races7.cjs": [
+      "const assert=require(\"node:assert/strict\")",
+      "const {setTimeout:sleep}=require(\"node:timers/promises\")",
+      "module.exports=async function runRaces({c,make,examples,rows,console}){",
+      " await require('./db04-7.cjs')({c,make,examples,console})",
+      " const leader=await make(),other=await make()",
+      " const race=async (name,write,code)=>{",
+      "    await Promise.all([leader,other].map(x=>x.query(\"BEGIN; SET LOCAL search_path=ar,pg_catalog; SET LOCAL statement_timeout='20s'\")))",
+      "    await write(leader,'win')",
+      "    let pending=write(other,'second').then(()=>({}),e=>e)",
+      "    let blocked=false",
+      "    for(let i=0;i<80;i++){",
+      "       if((await c.query(\"select $1::int=any(pg_blocking_pids($2)) b\",[leader.processID,other.processID])).rows[0].b){blocked=true;break}",
+      "       await sleep(20)",
+      "    }",
+      "    await leader.query('COMMIT')",
+      "    let error=await pending",
+      "    await other.query('ROLLBACK')",
+      "    console.log(name,{blocked,code:error.code,message:error.message})",
+      "    assert(blocked);assert.equal(error.code,code)",
+      " }",
+      " const charge=(db,id)=>db.query(`select ar.reserve_unit(account_id,intent_id,request_sha,dispatch_id) from ar.simulation_intent where group_key=$1`,['budget-'+id])",
+      " await charge(c,'paid')",
+      " await race('last expression',charge,'23514')",
+      " assert.equal((await rows('select sum(member_count)::int n from simulation_intent where charged_at is not null'))[0].n,5)",
+      " await c.query(\"SELECT close_unsubmitted(account_id,intent_id,request_sha,'BUDGET_EXHAUSTED') FROM simulation_intent WHERE group_key='budget-second'\")",
+      " assert.equal((await rows(\"select count(*)::int n from simulation_intent where group_key='budget-second' and status='BUDGET_EXHAUSTED' and charged_at is null\"))[0].n,1)",
+      " await assert.rejects(c.query(\"UPDATE ar.research_batch SET status='completed',revision=revision+1,settled_at=clock_timestamp() where batch_id='sup'\"),{code:'23514',message:'Native batch requires readback and source recheck'})",
+      " console.log('empty native completion refused 23514')",
+      " await race('batch close versus model reservation', (db,id)=> id==='win'?",
+      "    db.query(\"UPDATE ar.research_batch SET status='failed',reason_code='no_candidate',revision=revision+1,settled_at=clock_timestamp() where batch_id='sup'\"):",
+      "    db.query(`INSERT INTO ar.model_call(account_id,launch_id,call_id,research_id,batch_id,role_name,position_key,attempt_no,",
+      "          invocation_sha,route_sha,backend_sha,context_id,status,session_info,reserved_at,call_task,backend,reservation_no)",
+      "      SELECT account_id,'launch-s','compete','s','sup','lead','late',1,request_sha,request_sha,configuration_sha,",
+      "             request_id,'IN_FLIGHT','{}',now(),'construct_super','local',1 FROM research_task WHERE task_id='t-s'`),'23514')",
+      " assert.equal((await rows(\"select count(*)::int n from model_call where call_id='compete'\"))[0].n,0)",
+      " await c.query(`INSERT INTO research_task(account_id,task_id,project_id,workspace_id,layout,operation_id,request_sha,configuration_sha,",
+      "        request_id,configuration_id,kind,workflow,mode,status,contract_version,slots,revision,created_at,updated_at)",
+      "   SELECT t.account_id,q.id,t.project_id,gen_random_uuid(),t.layout,q.id,request_sha,configuration_sha,",
+      "        t.request_id,t.configuration_id,t.kind,t.workflow,t.mode,t.status,t.contract_version,q.slots,t.revision,now(),now()",
+      "   FROM research_task t CROSS JOIN (VALUES('base',2),('win',1),('second',1)) q(id,slots) WHERE t.task_id='t'`)",
+      " const launch=(db,id)=>db.query(`insert into task_execution(account_id,launch_id,task_id,generation,status,manifest_id,created_at,runtime_id,runtime_epoch,reserved_slots,started_at)",
+      "   select account_id,task_id,task_id,1,'running',request_id,now(),'runtime',1,slots,now() from research_task where task_id=$1`,[id])",
+      " await launch(c,'base')",
+      " assert.equal((await rows(\"select max(occupied)::int n from account_capacity\"))[0].n,7)",
+      " await race('last slot',launch,'23514')",
+      " assert.equal((await rows(\"select max(occupied)::int n from account_capacity\"))[0].n,8)",
+      " const {project_id:id,manual_etag:tag}= (await rows(\"select * from project where project_key='fixture'\"))[0]",
+      " await c.query(\"DO $$BEGIN IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='lab_editor') THEN CREATE ROLE lab_editor NOLOGIN;END IF;END$$; GRANT USAGE ON SCHEMA ar TO lab_editor; GRANT EXECUTE ON FUNCTION ar.replace_manual_records(uuid,ar.digest_hex,bytea) TO lab_editor\")",
+      " await race('manual etag',async(db,name)=>{",
+      "    await db.query('SET LOCAL ROLE lab_editor')",
+      "    const payload=Buffer.from(JSON.stringify({version:1,cases:[{id:'X',name,phase:'scope',workflow:'regular',region:'ZZZ'}],alphas:[]}))",
+      "    await db.query('SELECT ar.replace_manual_records($1,$2,$3)',[id,tag,payload])",
+      " },'40001')",
+      " await other.query(\"SET ROLE lab_editor\")",
+      " for(const q of ['delete from ar.backtest_fingerprint','update ar.project set manual_bytes=NULL','update ar.research_expression set key_held=false','select ar.settle_attempt(null,null,null,null,null,null)']){",
+      "    await assert.rejects(other.query(q),{code:'42501'})",
+      " }",
+      " console.log('editor privileges: 4 forbidden commands denied')",
+      " await other.query('RESET ROLE')",
+      "}",
+      "",
+      ""
+    ]
+  },
+  "pending": [
+    "正式部署身份和签发服务的可信输入",
+    "文件与数据库适配器的集成、真实进程和异常恢复",
+    "工作台正式路由的无损编辑、导入和导出",
+    "实际平台与模型、压测、备份恢复"
+  ]
+}

@@ -38,7 +38,7 @@ CREATE TABLE project (
 COMMENT ON TABLE project IS '项目持有一份手工集合。整组条件写入，浏览视图与自动研究和资格判断隔离。';
 COMMENT ON COLUMN project.project_id IS '项目标识，限制手工记录、任务和研究证据的可见范围';
 COMMENT ON COLUMN project.project_key IS '稳定的项目业务键';
-COMMENT ON COLUMN project.manual_bytes IS '记录服务按原接口生成的 UTF-8 规范字节，上限 5 MiB。导出、回读与强 ETag 都以它为准';
+COMMENT ON COLUMN project.manual_bytes IS 'UTF-8 规范原件，上限 5 MiB。按原字节和强 ETag 下载，服务端合并时保留未知键与精确数值';
 COMMENT ON COLUMN project.manual_etag IS '直接对规范字节计算的 SHA-256，接口按原约定加双引号';
 COMMENT ON COLUMN project.manual_revision IS '手工集合在成功保存后递增的修订号';
 COMMENT ON COLUMN project.created_at IS '创建时间';
@@ -64,20 +64,36 @@ LANGUAGE sql IMMUTABLE STRICT SET search_path=pg_catalog AS $$
     SELECT btrim(v,U&'\0009\000A\000B\000C\000D\001C\001D\001E\001F\0020\0085\00A0\1680\2000\2001\2002\2003\2004\2005\2006\2007\2008\2009\200A\2028\2029\202F\205F\3000')
 $$;
 
--- 原接口负责 datetime.fromisoformat。SQL 仅核实日期和时分秒，不重排原件、不依赖 DateStyle。
+-- R13 原件保留 UTF-8 字节。时区实取偏移须小于一天，日历与 ISO 周日期均核实。
+-- manual_projection 将 NUL 与 U+0001 分别映射成两个字符，仅在时间分隔符这里恢复单字符宽度。
 CREATE FUNCTION manual_history_time(v text) RETURNS boolean
 LANGUAGE plpgsql IMMUTABLE STRICT SET search_path=pg_catalog AS $$
-DECLARE m text[]; week_day text;
+DECLARE m text[]; week_day text; zone text[]; tail text;
 BEGIN
+    -- 与工作台 datetime.fromisoformat(entry["at"].replace("Z", "+00:00")) 同步。
+    v:=replace(v,'Z','+00:00');
+    IF v !~ '^[0-9]{4}(-[0-9]{2}-[0-9]{2}|[0-9]{4}|-W[0-9]{2}(-[1-7])?|W[0-9]{2}([1-7])?)' THEN
+        RETURN false;
+    END IF;
     m:=regexp_match(v,'^([0-9]{4})(?:-?W([0-9]{2})(?:-?([1-7]))?|-?([0-9]{2})-?([0-9]{2}))(.*)$');
     IF m IS NULL OR m[1]='0000' THEN RETURN false; END IF;
     IF m[2] IS NOT NULL THEN
+        IF m[3] IS NOT NULL AND v !~ '^[0-9]{4}(-W[0-9]{2}-[1-7]|W[0-9]{2}[1-7])' THEN RETURN false; END IF;
         week_day:=m[1]||'-'||m[2]||'-'||coalesce(m[3],'1');
-        IF to_char(to_date(week_day,'IYYY-IW-ID'),'IYYY-IW-ID')<>week_day THEN RETURN false; END IF;
+        IF to_char(to_date(week_day,'IYYY-IW-ID'),'IYYY-IW-ID')<>week_day
+           OR extract(year FROM to_date(week_day,'IYYY-IW-ID'))>9999 THEN RETURN false; END IF;
     ELSE
         PERFORM make_date(m[1]::integer,m[4]::integer,m[5]::integer);
     END IF;
-    RETURN m[6]='' OR m[6] ~ '^.(?:[01][0-9]|2[0-3])(?::?[0-5][0-9]){0,2}(?:[.,][0-9]+)?(?:Z|[+-][0-9]{2}(?::?[0-9]{2}){0,2}(?:[.,][0-9]+)?)?$';
+    IF m[6]='' THEN RETURN true; END IF;
+    tail:=regexp_replace(m[6],'^'||chr(1)||'[01]','T');
+    IF tail !~ ('^.([01][0-9]|2[0-3])((:[0-5][0-9]){1,2}|([0-5][0-9]){1,2})?([.,][0-9]+)?'||
+                 '([+-][0-9]{2}((:[0-9]{2}){1,2}|([0-9]{2}){1,2})?([.,][0-9]+)?)?$') THEN
+        RETURN false;
+    END IF;
+    zone:=regexp_match(substr(tail,2),'[+-]([0-9]{2})(?::?([0-9]{2})(?::?([0-9]{2}))?)?(?:[.,][0-9]+)?$');
+    RETURN zone IS NULL OR zone[1]::int*3600+coalesce(zone[2]::int,0)*60+coalesce(zone[3]::int,0)<86400;
+EXCEPTION WHEN data_exception THEN RETURN false;
 END $$;
 
 -- 两个只读投影保留手工页的筛选列和原顺序，导出禁止从投影拼回文档。
@@ -327,6 +343,7 @@ BEGIN
     RETURN tag;
 END $$;
 
+-- 下载直接返回 manual_bytes 与 manual_etag。只允许服务端从原件合并、校验后按强 ETag 回写。
 CREATE FUNCTION read_manual_records(p_project uuid)
 RETURNS TABLE(manual_revision revision_no,manual_etag digest_hex,records json,manual_bytes bytea)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,ar,pg_temp AS $$
@@ -762,7 +779,7 @@ COMMENT ON COLUMN research_task.kind IS '受管任务类型';
 COMMENT ON COLUMN research_task.workflow IS '实际采用的研究流程';
 COMMENT ON COLUMN research_task.mode IS '冻结的受理模式，区分 Campaign、独立 Case、单批、字段预研、原生研究和画像等入口';
 COMMENT ON COLUMN research_task.input_id IS '预研绑定获准字段集合，画像建设绑定整份计划清单，其他模式按入口约定。不能用通用请求代替';
-COMMENT ON COLUMN research_task.status IS '任务控制状态，含取消、等待恢复和删除。实际进程状态取 task_execution';
+COMMENT ON COLUMN research_task.status IS '任务周期。正常完成核预期位置、子研究、未结调用和未决组，部分完成及停止单独记录';
 COMMENT ON COLUMN research_task.contract_version IS '执行契约号，继续执行必须精确匹配';
 COMMENT ON COLUMN research_task.slots IS '任务请求的账号槽位数，上限为 8';
 COMMENT ON COLUMN research_task.revision IS '按原任务契约计算的条件更新摘要';
@@ -829,7 +846,7 @@ COMMENT ON COLUMN research_plan.plan_id IS '计划标识';
 COMMENT ON COLUMN research_plan.operation_id IS '用例幂等操作号';
 COMMENT ON COLUMN research_plan.kind IS '计划类型';
 COMMENT ON COLUMN research_plan.request_id IS '请求原件证据';
-COMMENT ON COLUMN research_plan.manifest_id IS '冻结清单及合同证据';
+COMMENT ON COLUMN research_plan.manifest_id IS '冻结清单的原始证据。画像核原始工作项及依赖，分类后的展开另记受批复的子清单';
 COMMENT ON COLUMN research_plan.plan_sha IS '受理时核对的计划摘要';
 COMMENT ON COLUMN research_plan.target_count IS '计划目标总数';
 COMMENT ON COLUMN research_plan.total_limit IS '分组预研显式总预算';
@@ -940,7 +957,7 @@ CREATE TABLE task_execution (
 );
 COMMENT ON TABLE task_execution IS '一次受管启动和至多一个研究主会话。进程和业务状态分别收尾。取消、维护和零槽画像不伪造研究会话。';
 COMMENT ON COLUMN task_execution.research_id IS '本代获准的主研究内键。内嵌子研究通过派发事件归属本代';
-COMMENT ON COLUMN task_execution.command_kind IS '本次生效命令。启动、恢复、持续授权、仅归因、仅核对、单批、单意图或字段预研恢复';
+COMMENT ON COLUMN task_execution.command_kind IS '本代授权动作。整研究续作、原批核对、单意图、仅归因及仅核对的范围单独判定';
 COMMENT ON COLUMN task_execution.target_ref IS '单批或预研恢复指定的原批次内键，单意图恢复指定的原 intent_id';
 COMMENT ON COLUMN task_execution.authorization_id IS '绑定本代、任务、主研究、有效命令、恢复目标、实际请求、策略、Runtime 和额度的准入凭据';
 COMMENT ON COLUMN task_execution.execution_id IS '本次研究主会话原标识。同一研究跨代恢复时使用新标识';
@@ -1072,7 +1089,7 @@ COMMENT ON COLUMN research_run.updated_at IS '最近一次更新的时间';
 COMMENT ON COLUMN research_run.request_region IS '请求原始地区，优化的实际来源另行核实';
 COMMENT ON COLUMN research_run.ppa IS '是否明确要求 PPA';
 COMMENT ON COLUMN research_run.continuous IS '初次请求是否授权持续研究。后续接续授权随代次记录，不修改原请求';
-COMMENT ON COLUMN research_run.stop_code IS '停止原因码';
+COMMENT ON COLUMN research_run.stop_code IS '研究停止原因，原代次不能自行解除停止。任务停止和会话停止仍独立有效';
 CREATE INDEX run_owner ON research_run (account_id, task_id, updated_at DESC);
 CREATE INDEX runs_by_plan ON research_run (account_id,project_id,plan_id) WHERE plan_id IS NOT NULL;
 
@@ -1112,7 +1129,7 @@ COMMENT ON COLUMN dataset_subtask.research_id IS '实际研究运行的标识';
 COMMENT ON COLUMN dataset_subtask.dataset_id IS '平台 Dataset 原标识，须结合账号和范围使用';
 COMMENT ON COLUMN dataset_subtask.position IS '调度顺序';
 COMMENT ON COLUMN dataset_subtask.status IS '当前 Dataset 调度进度，独立于其他 Dataset';
-COMMENT ON COLUMN dataset_subtask.attempt_limit IS '此 Dataset 允许的批次数量';
+COMMENT ON COLUMN dataset_subtask.attempt_limit IS '单 Dataset 批次上限。实际应访数按轮转排程和全局上限截断，未给上限时按冻结组合';
 COMMENT ON COLUMN dataset_subtask.admission_id IS '准入判定的证据标识';
 COMMENT ON COLUMN dataset_subtask.reason IS '处置或未完成的原因';
 COMMENT ON COLUMN dataset_subtask.revision IS '并发写入时比对的当前修订号';
@@ -1309,7 +1326,7 @@ COMMENT ON COLUMN research_batch.combination_id IS '本次实际使用的组合'
 COMMENT ON COLUMN research_batch.pool_id IS 'Regular 及内嵌优化的有序字段池证据。内嵌优化必须与父成果同 Dataset 和设置，独立原生批次留空';
 COMMENT ON COLUMN research_batch.generation_id IS '常规研究正常完成时核验的最终生成凭据，绑定研究、批次、字段池、游标及结论';
 COMMENT ON COLUMN research_batch.generation_outcome IS '生成结论，区分未找到假设和生成错误';
-COMMENT ON COLUMN research_batch.attribution_status IS '结批时归因状态。后续采纳结果按原 readback_id 追加 attribution.complete 事件，所有生产读回已采纳才算补齐';
+COMMENT ON COLUMN research_batch.attribution_status IS '结批时快照。无生产读回留空，已读回时按实际采纳结果记 pending、unresolved 或 complete。后续补记以每份读回的最后采纳事件为准';
 COMMENT ON COLUMN research_batch.reason_code IS '原因代码';
 CREATE UNIQUE INDEX one_running_dataset ON research_batch (account_id, subtask_id)
     WHERE subtask_id IS NOT NULL AND status IN ('reserved','running','pending');
@@ -1424,14 +1441,14 @@ COMMENT ON COLUMN research_item.position_key IS '输入方原始位置标识，�
 COMMENT ON COLUMN research_item.parent_id IS '同一研究内的上级工作项';
 COMMENT ON COLUMN research_item.input_id IS '工作项输入证据';
 COMMENT ON COLUMN research_item.output_id IS '工作项输出证据';
-COMMENT ON COLUMN research_item.status IS '按工作项类型解释的当前进度和处置结论';
+COMMENT ON COLUMN research_item.status IS '冻结前核对完整依赖。模型未结时保留原位置，失败、预算等待和冲突单独记录';
 COMMENT ON COLUMN research_item.revision IS '并发写入时比对的当前修订号';
 COMMENT ON COLUMN research_item.details IS '按类型校验假设设计、阶段解释、归因或反馈。状态、目标、操作、依赖、计划和原件独立存储。';
 COMMENT ON COLUMN research_item.updated_at IS '最近一次更新的时间';
 COMMENT ON COLUMN research_item.stage IS '业务阶段';
 COMMENT ON COLUMN research_item.target_id IS '目标业务标识';
 COMMENT ON COLUMN research_item.packet_no IS '分包位置';
-COMMENT ON COLUMN research_item.action IS '计划操作或反馈重试动作';
+COMMENT ON COLUMN research_item.action IS '画像按主计划或派生清单核动作。复用以等价证据及已发布版本为准';
 COMMENT ON COLUMN research_item.expected_sha IS '写前预期内容摘要';
 COMMENT ON COLUMN research_item.input_sha IS '实际工作输入摘要';
 COMMENT ON COLUMN research_item.plan_sha IS '受理时核对的计划摘要';
@@ -1518,7 +1535,7 @@ CREATE TABLE model_call (
 );
 COMMENT ON TABLE model_call IS '一次模型预约及其结算。原响应独立封存，核正增量按线程的预约顺序计算。';
 COMMENT ON COLUMN model_call.item_id IS '画像 BUILD 的唯一工作项。已登记的调用沿原编号核对，不再次预约';
-COMMENT ON COLUMN model_call.readback_id IS '原批次 attribute_results 所用的已读回生产组凭据';
+COMMENT ON COLUMN model_call.readback_id IS '归因原生产组的完整读回凭据，每个分片最多采纳一次';
 COMMENT ON COLUMN model_call.launch_id IS '本次预约核验过的实际任务启动代次，重启后仍由原代次收尾';
 COMMENT ON COLUMN model_call.account_id IS '经 Runtime 核实的账号标识，区分来源';
 COMMENT ON COLUMN model_call.call_id IS '模型调用标识';
@@ -1526,7 +1543,7 @@ COMMENT ON COLUMN model_call.research_id IS '实际研究运行的标识';
 COMMENT ON COLUMN model_call.batch_id IS '批次或调度位置标识';
 COMMENT ON COLUMN model_call.session_id IS '实际模型会话标识';
 COMMENT ON COLUMN model_call.role_name IS '执行调用的研究角色';
-COMMENT ON COLUMN model_call.position_key IS '研究内的稳定业务位置';
+COMMENT ON COLUMN model_call.position_key IS '研究内的稳定业务位置。归因按原读回和每 4 个有序成员的片号定位，失败补做复用该位置';
 COMMENT ON COLUMN model_call.attempt_no IS '在所属对象内的尝试序号';
 COMMENT ON COLUMN model_call.invocation_sha IS '原模型调用的精确指纹';
 COMMENT ON COLUMN model_call.route_sha IS '模型路由摘要';
@@ -1535,7 +1552,7 @@ COMMENT ON COLUMN model_call.context_id IS '实际执行上下文的证据';
 COMMENT ON COLUMN model_call.response_id IS '原始响应证据';
 COMMENT ON COLUMN model_call.audit_id IS '模型调用审计原件';
 COMMENT ON COLUMN model_call.status IS '调用及用量结算状态，未结时保护原调用位置';
-COMMENT ON COLUMN model_call.session_info IS '后端特有的会话选项。身份、路由、线程与任务走列。';
+COMMENT ON COLUMN model_call.session_info IS '模型会话参数。Campaign 并行字段分析用 live_call_ids 核本代实持的同批在途调用清单';
 COMMENT ON COLUMN model_call.receipt IS '仅供应商附加元数据、缓存说明等。原响应独立封存，用量和错误分类单列。';
 COMMENT ON COLUMN model_call.reserved_at IS '预留费用或用量的时间';
 COMMENT ON COLUMN model_call.settled_at IS '有结算依据的终结时间';
@@ -1644,11 +1661,11 @@ CREATE TABLE simulation_intent (
     UNIQUE (account_id, unit_id, batch_id),
     UNIQUE (account_id, unit_id, intent_id),
     CHECK (member_count BETWEEN 1 AND 8),
-    CHECK ((status IN ('PUBLISHED','BUDGET_SKIPPED','BLOCKED') AND num_nonnulls(intent_id,request_id,request_sha,charged_at,close_id,readback_id)=0)
+    CHECK ((status IN ('PUBLISHED','BUDGET_SKIPPED','BLOCKED') AND num_nonnulls(intent_id,request_id,request_sha,charged_at,readback_id)=0)
         OR (status IN ('PREPARED','BUDGET_EXHAUSTED','CANCELLED_UNSENT','STOPPED_BEFORE_SUBMISSION','POSTING','OUTCOME_UNKNOWN','RESPONSE_RECEIVED','READ_BACK')
             AND num_nonnulls(intent_id,request_id,request_sha)=3)),
     CHECK (status NOT IN ('POSTING','OUTCOME_UNKNOWN','RESPONSE_RECEIVED','READ_BACK') OR charged_at IS NOT NULL),
-    CHECK ((status='CANCELLED_UNSENT')=(close_id IS NOT NULL) AND (status<>'BUDGET_EXHAUSTED' OR charged_at IS NULL)),
+    CHECK ((status IN ('CANCELLED_UNSENT','BLOCKED'))=(close_id IS NOT NULL) AND (status<>'BUDGET_EXHAUSTED' OR charged_at IS NULL)),
     CHECK ((status='READ_BACK')=(readback_id IS NOT NULL)),
     CHECK (status NOT IN ('BUDGET_EXHAUSTED','CANCELLED_UNSENT') OR reason IS NOT DISTINCT FROM status),
     FOREIGN KEY (account_id,research_id,batch_id,branch_id) REFERENCES optimization_branch (account_id,research_id,batch_id,branch_id),
@@ -1657,6 +1674,7 @@ CREATE TABLE simulation_intent (
     CHECK ((kind IN ('regular','diagnostic') AND branch_id IS NULL AND selection IS NULL) OR (kind='super' AND branch_id IS NULL AND member_count=1 AND selection IS NOT NULL) OR (kind='optimization' AND branch_id IS NOT NULL AND member_count=1)),
     CHECK (num_nonnulls(selection,combo,selection_handling,selection_limit,component_activation) IN (0,5) AND btrim(selection)<>'' AND btrim(combo)<>'')
 );
+CREATE UNIQUE INDEX one_intent_readback ON simulation_intent (account_id,readback_id) WHERE readback_id IS NOT NULL;
 COMMENT ON TABLE simulation_intent IS '同一批次内一个已发布实验组的完整生命周期。unit_id 固定，尚未预登记的组无 intent_id。';
 COMMENT ON COLUMN simulation_intent.account_id IS '经 Runtime 核实的账号标识，区分来源';
 COMMENT ON COLUMN simulation_intent.unit_id IS '发布时确定的表达式组标识，早于提交意图';
@@ -1673,9 +1691,9 @@ COMMENT ON COLUMN simulation_intent.intent_id IS '回测预登记的意图号，
 COMMENT ON COLUMN simulation_intent.request_id IS '请求证据标识';
 COMMENT ON COLUMN simulation_intent.request_sha IS '原始请求摘要';
 COMMENT ON COLUMN simulation_intent.charged_at IS '首次成功预留表达式额度的时间，重试沿用';
-COMMENT ON COLUMN simulation_intent.status IS '已预登记的预算不足与授权终止保留原意图。可恢复暂停与最终终止分开。未知请求禁止重发。';
+COMMENT ON COLUMN simulation_intent.status IS '发布后跳过须验证额度，阻断须独立凭据。已预登记的终止保留原意图，未知请求不得重发';
 COMMENT ON COLUMN simulation_intent.reason IS '处置或未完成的原因';
-COMMENT ON COLUMN simulation_intent.close_id IS '无尝试或历次均已证实未发时的独立终止授权，绑定原请求或最新未发证明，保留扣记';
+COMMENT ON COLUMN simulation_intent.close_id IS '已发布组 BLOCKED 所用的独立阻断凭据，或已证未发取消授权。取消绑定原请求或最新未发证明，不退扣记';
 COMMENT ON COLUMN simulation_intent.readback_id IS '平台读回整组结果的原始证据';
 COMMENT ON COLUMN simulation_intent.revision IS '并发写入时比对的当前修订号';
 COMMENT ON COLUMN simulation_intent.updated_at IS '最近一次更新的时间';
@@ -1865,12 +1883,15 @@ COMMENT ON COLUMN submission_attempt.platform_request_id IS '实际发往平台�
 COMMENT ON COLUMN submission_attempt.admission_id IS '本次发送或恢复的独立授权，不能替换原平台预登记回执';
 COMMENT ON COLUMN submission_attempt.status IS '平台受理和结算状态。UNKNOWN 仍占用槽位，TERMINAL_FAILURE 保留防重';
 COMMENT ON COLUMN submission_attempt.started_at IS '本次准入时间';
-COMMENT ON COLUMN submission_attempt.marker_id IS '实际发送前单独提交的 POST 标记。锁定本次尝试、平台请求及发前回执摘要，连接超时必须引用该标记。';
-COMMENT ON COLUMN submission_attempt.location_path IS '平台回执的定位路径，恢复时核对原绑定';
+COMMENT ON COLUMN submission_attempt.marker_id IS '发送前独立提交的原标记，绑定尝试、账号、任务、成员和双摘要。超时另存带原标记的独立观察。';
+COMMENT ON COLUMN submission_attempt.location_path IS '同账号含平台来源的唯一父地址，按规范路径保存，跨尝试冲突必须保留未决';
 COMMENT ON COLUMN submission_attempt.ack_at IS '已收到平台受理回执的时间';
 COMMENT ON COLUMN submission_attempt.settled_at IS '有结算依据的终结时间';
 COMMENT ON COLUMN submission_attempt.settlement_id IS '未发证明或绑定原双摘要、父子观测和完整成员清单的终态凭据';
 COMMENT ON COLUMN submission_attempt.receipt IS '首次收到的受理回执，随确认时间与地址一次写入并冻结。恢复与终态引用独立凭据。';
+-- R02 account_id 已封存平台来源和命名空间。确认地址一经占用，即使已结算也不允许改挂其他尝试。
+CREATE UNIQUE INDEX parent_location_owner ON submission_attempt (account_id,location_path)
+    WHERE location_path IS NOT NULL;
 CREATE UNIQUE INDEX one_effect ON submission_attempt (account_id, intent_id)
     WHERE status <> 'PROVEN_UNSENT';
 CREATE INDEX occupied ON submission_attempt (account_id, task_id, started_at)
@@ -2115,8 +2136,8 @@ COMMENT ON COLUMN research_event.account_id IS '经 Runtime 核实的账号标�
 COMMENT ON COLUMN research_event.event_id IS '不可覆盖的事件标识';
 COMMENT ON COLUMN research_event.execution_id IS '实际发生操作的研究会话。与批次共同定位派发和恢复，不按任务猜测';
 COMMENT ON COLUMN research_event.batch_id IS '本次事件涉及的原批次，跨代恢复仍引用同一批次';
-COMMENT ON COLUMN research_event.stream_kind IS '事件所属业务流类型';
-COMMENT ON COLUMN research_event.stream_id IS '进度、控制、恢复或账号操作的业务流标识';
+COMMENT ON COLUMN research_event.stream_kind IS '区分执行、分片归因、清理及其他事件。归因参与会话不等于派发会话';
+COMMENT ON COLUMN research_event.stream_id IS '进度、控制、恢复或账号操作的业务流标识。归因用 readback_id，seq 按采纳先后递增，最后一片形成 attribution.complete';
 COMMENT ON COLUMN research_event.seq IS '同一业务流内唯一的事件序号';
 COMMENT ON COLUMN research_event.kind IS '事件类型。逐轮审核和模型用量更正由各自的明细表保存';
 COMMENT ON COLUMN research_event.task_id IS '受管任务标识';
@@ -2124,9 +2145,9 @@ COMMENT ON COLUMN research_event.launch_id IS '单次受管启动的标识';
 COMMENT ON COLUMN research_event.research_id IS '实际研究运行的标识';
 COMMENT ON COLUMN research_event.result_id IS '一个已验证读回成员的成果标识，复核时沿用';
 COMMENT ON COLUMN research_event.call_id IS '模型调用标识';
-COMMENT ON COLUMN research_event.operation_id IS '原操作号。一个任务的不同批次或同批续作均沿用受理号';
-COMMENT ON COLUMN research_event.dispatch_id IS '每次派发或恢复的位置操作号，绑定一个会话、实际研究、原批次和凭据';
-COMMENT ON COLUMN research_event.proof_id IS '事件或观测所依据的原始证据';
+COMMENT ON COLUMN research_event.operation_id IS '派发沿用任务受理号。归因使用原读回中的分片位置，每片只采纳一次';
+COMMENT ON COLUMN research_event.dispatch_id IS '实际派发号，仅派发事件有值，补记归因不产生新派发';
+COMMENT ON COLUMN research_event.proof_id IS '原始事件凭据。归因绑定已采纳分片，独占附件清理逐引用绑定原批准';
 COMMENT ON COLUMN research_event.occurred_at IS '实际发生时间';
 COMMENT ON COLUMN research_event.previous_sha IS '需要连续性核验时记录的前序摘要';
 COMMENT ON COLUMN research_event.event_sha IS '按相应事件契约计算的摘要';
@@ -2363,8 +2384,15 @@ CREATE TABLE probe_observation (
     CHECK (reused_id IS NULL OR (reused_id<>observation_id AND claimed_at IS NULL AND unit_id IS NULL AND status='REUSED')),
     CHECK ((status='REUSED')=(reused_id IS NOT NULL) AND (reused_id IS NULL)=(reused_at IS NULL)),
     CHECK (reused_id IS NULL OR num_nonnulls(closed_at,result_id,proof_id,observed_at,expires_at)=0),
-    CHECK (status NOT IN ('OBSERVED','VERIFIED','PARTIAL') OR (result_id IS NOT NULL AND closed_at IS NOT NULL AND observed_at IS NOT NULL AND expires_at IS NOT NULL AND expires_at>observed_at)),
-    CHECK (result_id IS NULL OR closed_at IS NOT NULL),
+    -- R11 “已测未知”有真实读回、无可用计数。跳过、认领、失败、缓存引用都不是测量结果。
+    CHECK (status IN ('PLANNED','IN_FLIGHT','OBSERVED','VERIFIED','PARTIAL','UNKNOWN','FAILED','REUSED',
+        'CATALOG_ONLY','PREVIOUSLY_TESTED','NOT_REQUESTED','UNSUPPORTED','BUDGET_SKIPPED','DUPLICATE_UNRESOLVED','CLAIM_PENDING')),
+    CHECK ((status='IN_FLIGHT')=(claimed_at IS NOT NULL AND closed_at IS NULL)),
+    CHECK ((closed_at IS NOT NULL)=(status IN ('OBSERVED','VERIFIED','PARTIAL','UNKNOWN','FAILED'))),
+    CHECK ((closed_at IS NULL)=(proof_id IS NULL) AND (unit_id IS NULL OR claimed_at IS NOT NULL)),
+    CHECK ((result_id IS NOT NULL)=(status IN ('OBSERVED','VERIFIED','PARTIAL','UNKNOWN'))),
+    CHECK ((result_id IS NULL)=(observed_at IS NULL) AND (observed_at IS NULL)=(expires_at IS NULL)),
+    CHECK (status<>'FAILED' OR nullif(btrim(reason),'') IS NOT NULL),
     CHECK (jsonb_typeof(parameters) = 'object'),
     CHECK (num_nonnulls(parameter_code,parameter_number)=1 AND parameter_code<>''),
     FOREIGN KEY (account_id,batch_id,pool_id) REFERENCES research_batch (account_id,batch_id,pool_id),
@@ -2380,18 +2408,18 @@ COMMENT ON COLUMN probe_observation.condition_sha IS '具体诊断条件指纹�
 COMMENT ON COLUMN probe_observation.dimension IS '所属诊断维度';
 COMMENT ON COLUMN probe_observation.parameters IS '特定诊断模板的附加选项。条件参数、适配器、可比口径和身份摘要使用类型列。';
 COMMENT ON COLUMN probe_observation.plan_id IS '实际采用的诊断计划证据';
-COMMENT ON COLUMN probe_observation.status IS '认领、实测、部分结果、复用或未决等诊断状态';
+COMMENT ON COLUMN probe_observation.status IS '认领、跳过、失败及读回结论。UNKNOWN 表示已测但计数不可用。REUSED 只引用历史结论，不自行判为成功';
 COMMENT ON COLUMN probe_observation.claimed_at IS '成功认领诊断条件的时间';
 COMMENT ON COLUMN probe_observation.closed_at IS '本次处理正式关闭的时间';
 COMMENT ON COLUMN probe_observation.unit_id IS '发布时确定的表达式组标识，早于提交意图';
 COMMENT ON COLUMN probe_observation.member_no IS '组内成员的原始序号，从 1 开始';
 COMMENT ON COLUMN probe_observation.result_id IS '一个已验证读回成员的成果标识，复核时沿用';
-COMMENT ON COLUMN probe_observation.reused_id IS '引用已有有效观测的标识';
+COMMENT ON COLUMN probe_observation.reused_id IS '原观察号。复用时按本次时限核验，已测未知沿用未知，不能推算计数';
 COMMENT ON COLUMN probe_observation.observed_at IS '实际观测时间';
 COMMENT ON COLUMN probe_observation.expires_at IS '采集策略下的截止时间，含截止点。本次复用另按消费计划的有效天数核对';
 COMMENT ON COLUMN probe_observation.ttl_days IS '本次采集或复用计划的有效天数，1 至 365 个连续 24 小时，缺省 7 天';
 COMMENT ON COLUMN probe_observation.reused_at IS '数据库校验并引用历史观测的时间，历史观测时间仍只在原记录保存';
-COMMENT ON COLUMN probe_observation.proof_id IS '事件或观测所依据的原始证据';
+COMMENT ON COLUMN probe_observation.proof_id IS '原读回或与探针、阶段、原计划及处置原因一致的失败证据';
 COMMENT ON COLUMN probe_observation.reason IS '处置或未完成的原因';
 COMMENT ON COLUMN probe_observation.pool_id IS '选用的有序字段池证据';
 COMMENT ON COLUMN probe_observation.definition_sha IS '当时选中字段的完整原生行摘要';
@@ -2861,12 +2889,13 @@ DO $order$
 DECLARE item text;
 BEGIN
     FOREACH item IN ARRAY ARRAY['research_task','task_execution','research_run','research_batch',
-                    'simulation_intent','submission_attempt','dataset_subtask','research_combination','research_item','model_call']
+                    'simulation_intent','submission_attempt','dataset_subtask','research_combination','research_case','research_item','model_call']
     LOOP
         EXECUTE format('CREATE TRIGGER a_write_order BEFORE UPDATE ON ar.%I FOR EACH ROW EXECUTE FUNCTION ar.guard_write_order()',item);
     END LOOP;
 END $order$;
-CREATE FUNCTION verify_member_count() RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog,ar,pg_temp AS $$
+-- 延迟校验可能在专用写函数返回后才执行。只读核验由部署所有者执行，不向调用者开放底表。
+CREATE FUNCTION verify_member_count() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,ar,pg_temp AS $$
 BEGIN
     IF NEW.member_count IS NOT NULL AND NEW.member_count<>(SELECT count(*) FROM evidence_member
         WHERE account_id=NEW.account_id AND evidence_id=NEW.evidence_id) THEN
@@ -2924,33 +2953,146 @@ ALTER TABLE research_run ADD FOREIGN KEY (account_id,parent_research_id,parent_s
     REFERENCES dataset_subtask (account_id,research_id,subtask_id);
 ALTER TABLE research_run ADD FOREIGN KEY (account_id,parent_research_id,source_result_id)
     REFERENCES alpha_result (account_id,research_id,result_id);
+-- R08 同一已读回生产组按成员原序每四个一片。调用位置与取证使用同一清单，不能从返回的子集倒推应处理范围。
+CREATE FUNCTION attribution_parts(p_account uuid,p_readback uuid)
+RETURNS TABLE(part_no integer,position_key text,manifest jsonb)
+LANGUAGE sql STABLE SET search_path=pg_catalog,ar,pg_temp AS $$
+    WITH members AS (
+        SELECT (a.member_no-1)/4+1 AS part_no,a.member_no,a.result_id,a.alpha_id,i.member_count,
+               count(*) OVER () AS measured
+        FROM simulation_intent i JOIN alpha_result a USING(account_id,unit_id,readback_id)
+        WHERE i.account_id=p_account AND i.readback_id=p_readback AND i.kind='regular' AND i.status='READ_BACK'
+    )
+    SELECT m.part_no,'attribution/'||p_readback::text||'/'||m.part_no,
+           jsonb_build_object('readback_id',p_readback,'part_no',m.part_no,'members',
+             jsonb_agg(jsonb_build_object('member_no',m.member_no,'result_id',m.result_id,'alpha_id',m.alpha_id)
+                       ORDER BY m.member_no))
+    FROM members m WHERE m.member_count=m.measured
+    GROUP BY m.part_no ORDER BY m.part_no
+$$;
+
+-- 结批时的状态只保留当时判断。后续未决数按已核验生产组逐个检查，诊断和无读回位置不在分母内。
+CREATE FUNCTION batch_attribution_outstanding(p_account uuid,p_batch text)
+RETURNS boolean LANGUAGE sql STABLE SET search_path=pg_catalog,ar,pg_temp AS $$
+    SELECT EXISTS (
+        SELECT FROM simulation_intent i WHERE i.account_id=p_account AND i.batch_id=p_batch
+          AND i.kind='regular' AND i.status='READ_BACK'
+          AND NOT EXISTS (
+              SELECT FROM research_event e WHERE e.account_id=i.account_id AND e.batch_id=i.batch_id
+                AND e.stream_kind='attribution' AND e.stream_id=i.readback_id::text AND e.kind='attribution.complete'))
+$$;
+
 CREATE UNIQUE INDEX one_dataset_optimization ON research_run(account_id,parent_research_id,parent_subtask_id)
     WHERE parent_subtask_id IS NOT NULL;
+-- R06 持续模式随已生效的授权持久化。能否继续派发由当前代另行判定。
+CREATE FUNCTION campaign_is_continuous(p_account uuid,p_research text) RETURNS boolean
+LANGUAGE sql STABLE SET search_path=pg_catalog,ar,pg_temp AS $$
+    SELECT EXISTS (SELECT FROM research_run r
+        WHERE r.account_id=p_account AND r.research_id=p_research AND r.mode='campaign'
+          AND r.campaign_batch_limit IS NULL AND NOT EXISTS (SELECT FROM dataset_subtask d
+              WHERE d.account_id=p_account AND d.research_id=p_research AND d.attempt_limit IS NOT NULL)
+          AND (r.continuous IS TRUE OR EXISTS (SELECT FROM task_execution l
+            WHERE l.account_id=r.account_id AND l.task_id=r.task_id AND l.research_id=r.research_id
+              AND l.command_kind='continue' AND l.authorization_id IS NOT NULL AND l.session_status<>'prepared')))
+$$;
+
+-- 没有 Dataset 上限时直接截断完整组合表。有上限时按轮次、Dataset 顺序计算全局名次。
+-- 二分最后能分配到的位置，不按用户给出的上限展开中间表。
+CREATE FUNCTION dataset_expected_visits(p_account uuid,p_research text,p_subtask text) RETURNS bigint
+LANGUAGE plpgsql STABLE SET search_path=pg_catalog,ar,pg_temp AS $$
+DECLARE d dataset_subtask%ROWTYPE; cap bigint; lo bigint:=0; hi bigint; n bigint; ordinal numeric;
+BEGIN
+    SELECT * INTO STRICT d FROM dataset_subtask WHERE account_id=p_account AND research_id=p_research AND subtask_id=p_subtask;
+    SELECT campaign_batch_limit INTO STRICT cap FROM research_run WHERE account_id=p_account AND research_id=p_research;
+    IF d.attempt_limit IS NULL THEN
+        RETURN (SELECT count(*) FROM research_combination WHERE account_id=p_account AND research_id=p_research
+            AND subtask_id=p_subtask AND (cap IS NULL OR item_index<cap));
+    END IF;
+    IF NOT EXISTS (SELECT FROM research_combination WHERE account_id=p_account AND research_id=p_research
+                   AND subtask_id=p_subtask) THEN RETURN 0; END IF;
+    IF cap IS NULL THEN RETURN d.attempt_limit; END IF;
+    hi:=least(cap,d.attempt_limit);
+    WHILE lo<hi LOOP
+        n:=hi-(hi-lo)/2;
+        SELECT sum(least(peer.attempt_limit,n-1))+count(*) FILTER (
+                WHERE peer.position<=d.position AND peer.attempt_limit>=n) INTO ordinal
+        FROM dataset_subtask peer WHERE peer.account_id=p_account AND peer.research_id=p_research
+            AND EXISTS (SELECT FROM research_combination c WHERE c.account_id=p_account
+                AND c.research_id=p_research AND c.subtask_id=peer.subtask_id);
+        IF ordinal<=cap THEN lo:=n; ELSE hi:=n-1; END IF;
+    END LOOP;
+    RETURN lo;
+END $$;
+
+-- R05/R06 物理排程结清允许先于归因补记。零位置区分上限截断与核实无有效组合。
+CREATE FUNCTION dataset_positions_complete(p_account uuid,p_research text,p_subtask text) RETURNS boolean
+LANGUAGE plpgsql STABLE SET search_path=pg_catalog,ar,pg_temp AS $$
+DECLARE expected bigint; empty_proof uuid; dataset_ref text;
+BEGIN
+    IF campaign_is_continuous(p_account,p_research) THEN RETURN false; END IF;
+    expected:=dataset_expected_visits(p_account,p_research,p_subtask);
+    IF expected=0 AND NOT EXISTS (SELECT FROM research_combination WHERE account_id=p_account
+            AND research_id=p_research AND subtask_id=p_subtask) THEN
+        SELECT d.admission_id,d.dataset_id INTO empty_proof,dataset_ref FROM dataset_subtask d
+            JOIN research_run r USING(account_id,research_id)
+            JOIN research_evidence e ON e.account_id=d.account_id AND e.project_id=r.project_id AND e.evidence_id=d.admission_id
+            WHERE d.account_id=p_account AND d.research_id=p_research AND d.subtask_id=p_subtask
+              AND d.reason='NO_VALID_COMBINATION' AND e.kind='empty_scope' AND e.contract='empty_scope_v1'
+              AND e.owner_kind='subtask' AND e.owner_id=p_subtask AND e.parent_id=r.request_id AND e.usage_key='no-combination';
+        IF empty_proof IS NULL OR evidence_json(p_account,empty_proof) IS DISTINCT FROM jsonb_build_object(
+            'research_id',p_research,'dataset_id',dataset_ref,'reason','NO_VALID_COMBINATION','combinations','[]'::jsonb)
+        THEN RETURN false; END IF;
+    END IF;
+    RETURN (SELECT count(*)=expected AND (expected=0 OR (min(b.round_no)=1 AND max(b.round_no)=expected
+                   AND bool_and(b.settled_at IS NOT NULL AND b.status IN ('completed','failed','stopped'))))
+            FROM research_batch b WHERE b.account_id=p_account AND b.research_id=p_research AND b.subtask_id=p_subtask);
+END $$;
+
 -- 复盘签发与消费共用原始顺序和终态。一个 Dataset 的排程独立于其他 Dataset。
 CREATE FUNCTION dataset_review_manifest(p_account uuid,p_research text,p_subtask text) RETURNS jsonb
 LANGUAGE plpgsql STABLE SET search_path=pg_catalog,ar,pg_temp AS $$
-DECLARE d dataset_subtask%ROWTYPE; expected bigint; positions jsonb;
+DECLARE d dataset_subtask%ROWTYPE; positions jsonb;
 BEGIN
     SELECT * INTO d FROM dataset_subtask WHERE account_id=p_account AND research_id=p_research AND subtask_id=p_subtask;
     IF NOT FOUND OR d.status<>'completed' OR NOT EXISTS (SELECT FROM visible_run r WHERE r.account_id=p_account
             AND r.research_id=p_research AND r.mode='campaign' AND r.status IN ('running','recovering') AND r.stop_code IS NULL)
-       OR effective_continuation(p_account,p_research) THEN
+       OR campaign_is_continuous(p_account,p_research) THEN
         RAISE EXCEPTION 'Incomplete or continuous Dataset' USING ERRCODE='23514';
     END IF;
-    SELECT coalesce(d.attempt_limit,count(*)) INTO expected FROM research_combination
-        WHERE account_id=p_account AND research_id=p_research AND subtask_id=p_subtask;
-    SELECT jsonb_agg(jsonb_build_array(b.round_no,b.batch_id,b.combination_id,b.status,b.revision) ORDER BY b.round_no)
+    IF NOT dataset_positions_complete(p_account,p_research,p_subtask) THEN
+        RAISE EXCEPTION 'Dataset positions outstanding' USING ERRCODE='23514';
+    END IF;
+    SELECT coalesce(jsonb_agg(jsonb_build_array(b.round_no,b.batch_id,b.combination_id,b.status,b.revision)
+                  ORDER BY b.round_no),'[]'::jsonb)
         INTO positions FROM research_batch b
+        WHERE b.account_id=p_account AND b.research_id=p_research AND b.subtask_id=p_subtask;
+
+    -- R08 排程完成后可补做缺片。模型复盘和子研究都要同一份已采纳清单，跨回执重复 Alpha 保留原始事实但不能选源。
+    IF EXISTS (SELECT FROM research_batch b WHERE b.account_id=p_account AND b.research_id=p_research
+        AND b.subtask_id=p_subtask AND b.status='completed' AND batch_attribution_outstanding(b.account_id,b.batch_id)) THEN
+        RAISE EXCEPTION 'Dataset attribution pending' USING ERRCODE='23514';
+    END IF;
+    IF EXISTS (
+        SELECT FROM research_batch b JOIN simulation_intent i USING(account_id,research_id,batch_id)
+        JOIN alpha_result a USING(account_id,research_id,unit_id,readback_id)
         WHERE b.account_id=p_account AND b.research_id=p_research AND b.subtask_id=p_subtask
-        HAVING count(*)=expected AND min(b.round_no)=1 AND max(b.round_no)=expected
-            AND bool_and(b.settled_at IS NOT NULL AND b.status IN ('completed','failed','stopped'));
-    IF positions IS NULL THEN RAISE EXCEPTION 'Dataset positions outstanding' USING ERRCODE='23514'; END IF;
-    RETURN jsonb_build_object('dataset_id',d.dataset_id,'positions',positions);
+          AND b.status='completed' AND i.kind='regular' AND i.status='READ_BACK'
+        GROUP BY a.alpha_id HAVING count(*)>1) THEN
+        RAISE EXCEPTION 'Repeated Alpha in Dataset receipts' USING ERRCODE='23514';
+    END IF;
+    RETURN jsonb_build_object('dataset_id',d.dataset_id,'positions',positions,'attribution',coalesce((
+        SELECT jsonb_agg(jsonb_build_array(b.batch_id,e.stream_id,e.operation_id,e.proof_id,e.event_sha)
+                         ORDER BY b.round_no,e.stream_id COLLATE "C",e.operation_id COLLATE "C")
+        FROM research_batch b JOIN research_event e USING(account_id,research_id,batch_id)
+        WHERE b.account_id=p_account AND b.research_id=p_research AND b.subtask_id=p_subtask
+          AND b.status='completed' AND e.stream_kind='attribution'), '[]'::jsonb));
 END $$;
 -- 结清与封存排程使用同一判断，避免先写 completed 再发现仍有未访位置。
 CREATE FUNCTION verify_dataset_completion() RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog,ar,pg_temp AS $$
 BEGIN
-    PERFORM dataset_review_manifest(NEW.account_id,NEW.research_id,NEW.subtask_id);
+    IF NOT dataset_positions_complete(NEW.account_id,NEW.research_id,NEW.subtask_id) THEN
+        RAISE EXCEPTION 'Dataset positions outstanding' USING ERRCODE='23514';
+    END IF;
     RETURN NULL;
 END $$;
 CREATE TRIGGER dataset_completion AFTER INSERT OR UPDATE OF status ON dataset_subtask
@@ -2974,6 +3116,10 @@ BEGIN
               AND e.observed_at BETWEEN a.verified_at AND clock_timestamp()
               AND NOT EXISTS (SELECT FROM research_batch pos WHERE pos.account_id=NEW.account_id
                   AND pos.subtask_id=NEW.parent_subtask_id AND pos.settled_at>e.observed_at)
+              AND NOT EXISTS (
+                  SELECT FROM research_batch pos JOIN research_event accepted USING(account_id,research_id,batch_id)
+                  WHERE pos.account_id=NEW.account_id AND pos.subtask_id=NEW.parent_subtask_id AND pos.status='completed'
+                    AND accepted.stream_kind='attribution' AND accepted.occurred_at>e.observed_at)
               AND e.contract='dataset_review_v1'
               AND evidence_json(NEW.account_id,NEW.plan_evidence_id)=
                   dataset_review_manifest(NEW.account_id,NEW.parent_research_id,NEW.parent_subtask_id) AND e.kind='dataset_review' AND e.owner_kind='subtask'
@@ -3028,6 +3174,59 @@ SELECT p.account_id AS account_id,p.project_id AS project_id,p.plan_id AS plan_i
 FROM research_plan p LEFT JOIN admitted_target g USING(account_id,plan_id)
 GROUP BY p.account_id,p.plan_id;
 
+-- R05 常规完成只接受已发布、已复用或已明确为 UNKNOWN 的位置。
+-- 失败、冲突、不可用、预算等待及空派生清单留给部分结果或显式终止，不冒充全量完成。
+CREATE FUNCTION profile_items_missing(p_account uuid,p_research text,p_items jsonb,p_expansion uuid)
+RETURNS boolean LANGUAGE plpgsql STABLE SET search_path=pg_catalog,ar,pg_temp AS $$
+BEGIN
+    IF jsonb_typeof(p_items) IS DISTINCT FROM 'array' OR p_items='[]'::jsonb THEN RETURN true; END IF;
+    RETURN EXISTS (
+        SELECT FROM jsonb_array_elements(p_items) j
+        LEFT JOIN research_item i ON i.account_id=p_account AND i.research_id=p_research AND i.kind='profile'
+           AND i.position_key=j->>'position_key' AND i.target_id=j->>'target_id' AND i.item_sha::text=j->>'item_sha'
+           AND i.expansion_id IS NOT DISTINCT FROM p_expansion AND i.status IN ('PUBLISHED','REUSED','UNKNOWN')
+        GROUP BY j->>'position_key' HAVING count(*)<>1 OR count(i.item_id)<>1);
+END $$;
+
+-- 每个已批准的分类输出只对应一份冻结展开结果。未展开、已展开但未写工作项都不能漏算。
+CREATE UNIQUE INDEX one_profile_expansion ON research_evidence(account_id,project_id,owner_id)
+    WHERE kind='profile_expansion' AND owner_kind='item';
+
+CREATE FUNCTION profile_work_outstanding(p_account uuid,p_research text)
+RETURNS boolean LANGUAGE plpgsql STABLE SET search_path=pg_catalog,ar,pg_temp AS $$
+DECLARE p research_plan%ROWTYPE; doc jsonb; step jsonb; expansion uuid;
+BEGIN
+    SELECT q.* INTO p FROM research_run r JOIN research_plan q USING(account_id,project_id,plan_id)
+        WHERE r.account_id=p_account AND r.research_id=p_research AND r.mode='profile';
+    IF NOT FOUND THEN RETURN false; END IF;
+    doc:=evidence_json(p_account,p.manifest_id);
+    IF profile_items_missing(p_account,p_research,doc->'items',NULL)
+       OR EXISTS (SELECT FROM plan_target g WHERE g.account_id=p_account AND g.plan_id=p.plan_id
+            AND NOT EXISTS (SELECT FROM research_item i WHERE i.account_id=p_account AND i.research_id=p_research
+                AND i.kind='profile' AND i.target_id=g.target_id AND i.input_id=g.input_id AND i.expansion_id IS NULL))
+       OR jsonb_typeof(coalesce(doc->'expansions','[]'::jsonb)) IS DISTINCT FROM 'array'
+       OR EXISTS (SELECT FROM model_call c WHERE c.account_id=p_account AND c.research_id=p_research
+                    AND c.status IN ('IN_FLIGHT','UNKNOWN')) THEN RETURN true; END IF;
+    FOR step IN SELECT value FROM jsonb_array_elements(doc->'expansions') LOOP
+        SELECT e.evidence_id INTO expansion FROM research_item i JOIN research_evidence e
+          ON e.account_id=i.account_id AND e.kind='profile_expansion' AND e.owner_kind='item' AND e.owner_id=i.item_id::text
+         AND e.project_id=p.project_id AND e.parent_id=i.output_id AND e.source_sha=i.proposal_sha AND e.canonical_sha=p.plan_sha
+         WHERE i.account_id=p_account AND i.research_id=p_research AND i.kind='profile' AND i.stage='field_taxonomy'
+           AND i.position_key=step->>'depends_on' AND i.target_id=step->>'target_id' AND i.status IN ('PUBLISHED','REUSED');
+        IF NOT FOUND THEN RETURN true; END IF;
+        IF profile_items_missing(p_account,p_research,evidence_json(p_account,expansion)->'items',expansion)
+            THEN RETURN true; END IF;
+    END LOOP;
+    RETURN false;
+END $$;
+
+-- R11 认领早于回测组，在组创建前、回执入库后都可能仍待核对。
+CREATE FUNCTION probe_claim_open(p_account uuid,p_batch text) RETURNS boolean
+LANGUAGE sql STABLE SET search_path=pg_catalog,ar,pg_temp AS $$
+    SELECT EXISTS (SELECT FROM probe_observation WHERE account_id=p_account AND batch_id=p_batch
+        AND claimed_at IS NOT NULL AND closed_at IS NULL)
+$$;
+
 -- 同一画像恢复复用原研究和限额，唯一键防止并发创建两个额度账本。
 CREATE UNIQUE INDEX profile_plan_run ON research_run (account_id,plan_id) WHERE mode='profile';
 
@@ -3067,6 +3266,8 @@ LANGUAGE sql STABLE SET search_path=pg_catalog,ar,pg_temp AS $$
                      AND i.status IN ('PUBLISHED','PREPARED','STOPPED_BEFORE_SUBMISSION','POSTING','OUTCOME_UNKNOWN','RESPONSE_RECEIVED')
                      AND NOT EXISTS (SELECT FROM submission_attempt a WHERE a.account_id=i.account_id
                            AND a.intent_id=i.intent_id AND a.status='TERMINAL_FAILURE'))
+        OR EXISTS (SELECT FROM research_batch b JOIN research_run r USING(account_id,research_id)
+                   WHERE r.account_id=p_account AND r.task_id=p_task AND probe_claim_open(p_account,b.batch_id))
 $$;
 
 -- 专属附件必须同时受任务锁与保留边界保护，完成后不允许再加入正文或引用。
@@ -3080,7 +3281,9 @@ BEGIN
             RAISE EXCEPTION 'Task artifact collection is sealed' USING ERRCODE='23514';
         END IF;
         IF TG_TABLE_NAME='research_evidence' THEN
-            IF NEW.kind<>'task_artifact' OR NEW.owner_kind<>'task' OR NEW.owner_id<>t.task_id OR NEW.project_id<>t.project_id THEN
+            IF NEW.kind<>'task_artifact' OR NEW.owner_kind<>'task' OR NEW.owner_id<>t.task_id OR NEW.project_id<>t.project_id
+               OR EXISTS (SELECT FROM research_event e WHERE e.account_id=NEW.account_id
+                          AND e.stream_kind='artifact_purge' AND e.stream_id=NEW.evidence_id::text) THEN
                 RAISE EXCEPTION 'Exclusive artifact owner mismatch' USING ERRCODE='23514';
             END IF;
         END IF;
@@ -3089,15 +3292,49 @@ BEGIN
 END $$;
 CREATE TRIGGER task_artifact BEFORE INSERT ON evidence_blob FOR EACH ROW EXECUTE FUNCTION guard_task_artifact();
 CREATE TRIGGER task_artifact BEFORE INSERT ON research_evidence FOR EACH ROW EXECUTE FUNCTION guard_task_artifact();
--- V05 正常完成必须连同无组批次、尚未生成的位置和待补记的工作项一起排空。
+-- R05 按工作范围核对正向清单。只允许正常完成通过此判据，显式停止、失败与清理不冒充正常完成。
+CREATE FUNCTION research_work_outstanding(p_account uuid,p_research text,p_case text DEFAULT NULL) RETURNS boolean
+LANGUAGE plpgsql STABLE SET search_path=pg_catalog,ar,pg_temp AS $$
+DECLARE r research_run%ROWTYPE; total bigint; empty_proof uuid;
+BEGIN
+    SELECT * INTO STRICT r FROM research_run WHERE account_id=p_account AND research_id=p_research;
+    IF EXISTS (SELECT FROM model_call c WHERE c.account_id=p_account AND c.research_id=p_research
+            AND c.status IN ('IN_FLIGHT','UNKNOWN') AND (p_case IS NULL OR EXISTS (SELECT FROM research_batch b
+                WHERE b.account_id=p_account AND b.batch_id=c.batch_id AND b.case_id=p_case)))
+       OR EXISTS (SELECT FROM research_batch b WHERE b.account_id=p_account AND b.research_id=p_research
+            AND (p_case IS NULL OR b.case_id=p_case)
+            AND (b.settled_at IS NULL OR probe_claim_open(p_account,b.batch_id)
+                OR (b.status='completed' AND r.workflow='regular' AND batch_attribution_outstanding(p_account,b.batch_id))))
+    THEN RETURN true; END IF;
+    IF p_case IS NULL THEN
+        IF r.mode='profile' THEN RETURN profile_work_outstanding(p_account,p_research); END IF;
+        IF r.mode='campaign' THEN
+            IF campaign_is_continuous(p_account,p_research) OR EXISTS (SELECT FROM research_run child
+                WHERE child.account_id=p_account AND child.parent_research_id=p_research
+                    AND research_work_outstanding(p_account,child.research_id)) THEN RETURN true; END IF;
+            IF NOT EXISTS (SELECT FROM dataset_subtask d WHERE d.account_id=p_account AND d.research_id=p_research) THEN
+                SELECT e.evidence_id INTO empty_proof FROM research_evidence e WHERE e.account_id=p_account AND e.project_id=r.project_id
+                    AND e.kind='empty_scope' AND e.contract='empty_scope_v1' AND e.owner_kind='research'
+                    AND e.owner_id=p_research AND e.parent_id=r.request_id AND e.usage_key='no-dataset';
+                RETURN empty_proof IS NULL OR evidence_json(p_account,empty_proof) IS DISTINCT FROM jsonb_build_object(
+                    'research_id',p_research,'reason','NO_ELIGIBLE_DATASET','datasets','[]'::jsonb);
+            END IF;
+            RETURN EXISTS (SELECT FROM dataset_subtask d WHERE d.account_id=p_account AND d.research_id=p_research
+                AND (d.status<>'completed' OR NOT dataset_positions_complete(p_account,p_research,d.subtask_id)));
+        END IF;
+    END IF;
+    SELECT count(*) INTO total FROM research_batch b WHERE b.account_id=p_account AND b.research_id=p_research
+        AND (p_case IS NULL OR b.case_id=p_case);
+    -- 原生工作流可提前达到目标。Campaign 的独立 Case 只覆盖已分配给该 Case 的位置。
+    RETURN total=0 OR (p_case IS NULL AND r.mode IN ('batch','case','field_prestudy') AND total<r.campaign_batch_limit);
+END $$;
+
 CREATE FUNCTION task_has_unsettled(p_account uuid,p_task text) RETURNS boolean
 LANGUAGE sql STABLE SET search_path=pg_catalog,ar,pg_temp AS $$
     SELECT task_has_unsettled_external(p_account,p_task)
-        OR EXISTS (SELECT FROM research_batch b JOIN research_run r USING(account_id,research_id)
-                   WHERE r.account_id=p_account AND r.task_id=p_task AND b.settled_at IS NULL)
-        OR EXISTS (SELECT FROM research_item i JOIN research_run r USING(account_id,research_id)
-                   WHERE r.account_id=p_account AND r.task_id=p_task AND i.kind='profile'
-                     AND i.status IN ('PENDING','INPUT_FROZEN','DECISION_RECORDED','PROPOSAL_READY','BUDGET_PENDING'))
+        OR NOT EXISTS (SELECT FROM research_run r WHERE r.account_id=p_account AND r.task_id=p_task)
+        OR EXISTS (SELECT FROM research_run r WHERE r.account_id=p_account AND r.task_id=p_task
+                   AND research_work_outstanding(p_account,r.research_id))
 $$;
 
 CREATE FUNCTION guard_task() RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog,ar,pg_temp AS $$
@@ -3106,6 +3343,7 @@ DECLARE last_launch text;
                                     'deleted_at','deleted_launch_id','deleted_revision','cleanup_status'];
 BEGIN
     IF TG_OP='INSERT' THEN
+        IF NEW.status='completed' THEN RAISE EXCEPTION 'A task cannot start complete' USING ERRCODE='23514'; END IF;
         IF NEW.deleted_at IS NOT NULL THEN RAISE EXCEPTION 'A task cannot start deleted' USING ERRCODE='23514'; END IF;
         RETURN NEW;
     END IF;
@@ -3184,10 +3422,25 @@ CREATE FUNCTION guard_run() RETURNS trigger LANGUAGE plpgsql SET search_path=pg_
 DECLARE mutable_cols text[]:=ARRAY['status','revision','updated_at','stop_code','deleted_at','deleted_revision','deletion_reason'];
         t research_task%ROWTYPE;
 BEGIN
+    IF NEW.status='completed' AND NEW.deleted_at IS NULL THEN
+        IF TG_OP='INSERT' THEN RAISE EXCEPTION 'A research cannot start complete' USING ERRCODE='23514'; END IF;
+        PERFORM lock_task_write(NEW.account_id,NEW.task_id);
+        IF research_work_outstanding(NEW.account_id,NEW.research_id) THEN
+            RAISE EXCEPTION 'Research work outstanding' USING ERRCODE='23514';
+        END IF;
+    END IF;
     IF TG_OP='UPDATE' THEN
         IF OLD.deleted_at IS NOT NULL OR (to_jsonb(NEW)-mutable_cols) IS DISTINCT FROM (to_jsonb(OLD)-mutable_cols)
            OR (NEW.deleted_at IS NULL AND NEW.revision<>OLD.revision+1) THEN
             RAISE EXCEPTION 'Cannot replace research identity or contract' USING ERRCODE='23514';
+        END IF;
+        -- R03 停止保留至本代退出。重启先关闭旧代，再在新代绑定前恢复研究。
+        IF (OLD.status='completed' AND NEW.status<>OLD.status)
+           OR (((OLD.stop_code IS NOT NULL AND NEW.stop_code IS DISTINCT FROM OLD.stop_code)
+                OR (OLD.status IN ('stopped','failed','partial','blocked','cancelled','exited') AND NEW.status<>OLD.status))
+               AND EXISTS (SELECT FROM task_execution WHERE account_id=OLD.account_id AND task_id=OLD.task_id
+                        AND closed_at IS NULL AND authorization_id IS NOT NULL)) THEN
+            RAISE EXCEPTION 'Cannot reopen research or clear a live stop' USING ERRCODE='23514';
         END IF;
         IF NEW.deleted_at IS NOT NULL AND (NEW.deleted_revision IS DISTINCT FROM OLD.revision OR
             EXISTS (SELECT FROM task_execution WHERE account_id=OLD.account_id AND task_id=OLD.task_id AND closed_at IS NULL)) THEN
@@ -3196,7 +3449,7 @@ BEGIN
     ELSE
         SELECT * INTO t FROM research_task WHERE account_id=NEW.account_id AND task_id=NEW.task_id
             AND deleted_at IS NULL FOR SHARE;
-        IF NOT FOUND OR NEW.deleted_at IS NOT NULL OR NEW.revision<>1 OR NEW.contract_version<>t.contract_version
+        IF NOT FOUND OR t.status='completed' OR NEW.deleted_at IS NOT NULL OR NEW.revision<>1 OR NEW.contract_version<>t.contract_version
            OR (NEW.parent_research_id IS NULL AND (t.workflow,t.mode)<>(NEW.workflow,NEW.mode)) THEN
             RAISE EXCEPTION 'Research and task contract mismatch' USING ERRCODE='23514';
         END IF;
@@ -3217,20 +3470,55 @@ CREATE FUNCTION effective_continuation(p_account uuid,p_research text) RETURNS b
 LANGUAGE sql STABLE SET search_path=pg_catalog,ar,pg_temp AS $$
     SELECT EXISTS (SELECT FROM visible_run r JOIN task_execution l USING(account_id,task_id,research_id)
         WHERE r.account_id=p_account AND r.research_id=p_research AND r.mode='campaign'
-          AND r.campaign_batch_limit IS NULL AND r.stop_code IS NULL AND r.status IN ('running','recovering')
-          -- V02 拿到授权且已进入运行状态的代次才可启用续作，排除仅准备后即中断的会话。
-          AND (r.continuous IS TRUE OR EXISTS (
-            SELECT FROM task_execution prior WHERE prior.account_id=l.account_id AND prior.task_id=l.task_id
-              AND prior.research_id=l.research_id AND prior.generation<=l.generation AND prior.command_kind='continue'
-              AND prior.authorization_id IS NOT NULL AND prior.session_status<>'prepared'))
+          AND campaign_is_continuous(p_account,p_research) AND r.stop_code IS NULL AND r.status IN ('running','recovering')
           AND EXISTS (SELECT FROM research_task t JOIN platform_account a USING(account_id)
             WHERE t.account_id=l.account_id AND t.task_id=l.task_id AND t.status IN ('running','recovering')
               AND t.stop_requested_at IS NULL AND a.reconciled AND NOT a.stop_requested
               AND (a.runtime_id,a.runtime_epoch,t.slots)=(l.runtime_id,l.runtime_epoch,l.reserved_slots))
           AND l.command_kind IN ('start','resume','continue') AND l.status='running' AND l.session_status='running'
-          AND l.session_stop_at IS NULL AND NOT EXISTS (SELECT FROM dataset_subtask d
-            WHERE d.account_id=p_account AND d.research_id=p_research AND d.attempt_limit IS NOT NULL))
+          AND l.session_stop_at IS NULL)
 $$;
+
+-- R01 同一张命令与操作矩阵同时用于绑定、派发、逐动作复核。普通新工作与指定旧请求分开。
+CREATE FUNCTION execution_scope_permitted(l task_execution,r research_run,p_operation text,
+    p_batch text DEFAULT NULL,p_intent uuid DEFAULT NULL) RETURNS boolean
+LANGUAGE plpgsql STABLE SET search_path=pg_catalog,ar,pg_temp AS $$
+BEGIN
+    IF l.command_kind IN ('start','resume','continue') THEN
+        IF p_operation='bind' THEN
+            IF l.command_kind='start' THEN
+                RETURN NOT EXISTS (SELECT FROM task_execution prior WHERE prior.account_id=l.account_id
+                   AND prior.task_id=l.task_id AND prior.research_id=l.research_id AND prior.generation<l.generation
+                   AND prior.authorization_id IS NOT NULL AND (prior.session_status<>'prepared' OR prior.execution_id IS NULL)
+                   AND prior.command_kind IN ('start','resume','continue'));
+            END IF;
+            RETURN r.mode='campaign' OR (r.mode='profile' AND l.command_kind='resume');
+        END IF;
+        RETURN p_operation<>'probe' OR r.workflow='regular';
+    END IF;
+    IF r.research_id<>l.research_id THEN RETURN false; END IF;
+    IF l.command_kind='reconcile' THEN RETURN p_operation IN ('bind','reconcile'); END IF;
+    IF l.command_kind='attribution' THEN RETURN r.mode='campaign' AND p_operation IN ('bind','attribution','reconcile'); END IF;
+    IF l.command_kind='intent' THEN
+        IF p_operation<>'bind' AND (p_operation NOT IN ('submit','reconcile')
+            OR p_intent::text IS DISTINCT FROM l.target_ref OR p_batch IS NULL) THEN RETURN false; END IF;
+    ELSIF l.command_kind IN ('batch','prestudy') THEN
+        IF r.workflow<>'regular' OR (r.mode='field_prestudy')<>(l.command_kind='prestudy')
+            OR (p_operation<>'bind' AND p_batch IS DISTINCT FROM l.target_ref)
+            OR (p_operation NOT IN ('bind','reconcile','dispatch')
+                AND NOT (l.command_kind='batch' AND p_operation IN ('attribution','postprocess'))) THEN RETURN false; END IF;
+    ELSE RETURN false;
+    END IF;
+    RETURN EXISTS (SELECT FROM simulation_intent i
+        WHERE i.account_id=l.account_id AND i.research_id=r.research_id
+          AND (p_batch IS NULL OR i.batch_id=p_batch) AND (p_intent IS NULL OR i.intent_id=p_intent)
+          AND CASE l.command_kind WHEN 'intent' THEN i.intent_id::text=l.target_ref
+              WHEN 'prestudy' THEN i.batch_id=l.target_ref AND i.kind='diagnostic'
+              ELSE i.batch_id=l.target_ref AND i.kind='regular' END
+          AND i.status IN ('POSTING','OUTCOME_UNKNOWN','RESPONSE_RECEIVED','READ_BACK')
+          AND EXISTS (SELECT FROM submission_attempt a WHERE a.account_id=i.account_id AND a.intent_id=i.intent_id
+               AND a.status<>'TERMINAL_FAILURE'));
+END $$;
 
 -- 命令与主会话同时绑定。画像走专用零槽授权，不补造 ResearchSession。
 CREATE FUNCTION verify_execution_binding(l task_execution,t research_task) RETURNS void
@@ -3244,14 +3532,7 @@ BEGIN
        OR (r.mode<>'profile' AND (l.session_status IS DISTINCT FROM 'prepared' OR l.session_previous_revision IS NOT NULL
                                  OR l.session_stop_at IS NOT NULL OR l.reserved_slots<1))
        OR (l.command_kind IN ('continue','attribution') AND r.mode<>'campaign')
-       OR (l.command_kind='prestudy' AND r.mode<>'field_prestudy')
-       OR (l.command_kind IN ('batch','prestudy') AND NOT EXISTS (
-           SELECT FROM research_batch b WHERE b.account_id=r.account_id AND b.research_id=r.research_id
-             AND b.batch_id=l.target_ref))
-       OR (l.command_kind='intent' AND NOT EXISTS (
-           SELECT FROM simulation_intent i WHERE i.account_id=r.account_id AND i.research_id=r.research_id
-             AND i.intent_id::text=l.target_ref AND i.status IN ('POSTING','OUTCOME_UNKNOWN','RESPONSE_RECEIVED','READ_BACK')
-             AND EXISTS (SELECT FROM submission_attempt a WHERE a.account_id=i.account_id AND a.intent_id=i.intent_id))) THEN
+       OR NOT execution_scope_permitted(l,r,'bind') THEN
         RAISE EXCEPTION 'Unauthorized execution binding or recovery target' USING ERRCODE='23514';
     END IF;
     PERFORM require_plan_admission(r);
@@ -3321,7 +3602,7 @@ DECLARE a platform_account%ROWTYPE;
         checking boolean:=p_operation='reconcile';
 BEGIN
     PERFORM require_read_committed();
-    IF p_operation IS NULL OR p_operation NOT IN ('model','batch','publish','charge','submit','attribution','reconcile') THEN
+    IF p_operation IS NULL OR p_operation NOT IN ('model','postprocess','batch','publish','charge','submit','attribution','reconcile','probe','dispatch') THEN
         RAISE EXCEPTION 'Unsupported execution permission' USING ERRCODE='23514';
     END IF;
     SELECT * INTO a FROM platform_account WHERE account_id=p_account FOR UPDATE;
@@ -3356,42 +3637,72 @@ BEGIN
     ELSIF l.reserved_slots<1 OR l.session_status IS DISTINCT FROM 'running' THEN
         RAISE EXCEPTION 'Active main session and allocation required' USING ERRCODE='23514';
     END IF;
-    IF (l.command_kind='reconcile' AND NOT checking)
-       OR (l.command_kind='attribution' AND p_operation NOT IN ('attribution','reconcile'))
-       OR (l.command_kind IN ('batch','prestudy') AND (p_batch IS DISTINCT FROM l.target_ref OR r.research_id<>l.research_id))
-       OR (l.command_kind='intent' AND (p_intent::text IS DISTINCT FROM l.target_ref
-                  OR p_operation NOT IN ('submit','reconcile')
-                  OR NOT EXISTS (SELECT FROM simulation_intent i WHERE i.account_id=p_account AND i.intent_id=p_intent
-                        AND i.research_id=r.research_id AND i.batch_id=p_batch
-                        AND i.status IN ('POSTING','OUTCOME_UNKNOWN','RESPONSE_RECEIVED','READ_BACK')
-                        AND EXISTS (SELECT FROM submission_attempt sub WHERE sub.account_id=p_account AND sub.intent_id=p_intent)))) THEN
+    IF NOT execution_scope_permitted(l,r,p_operation,p_batch,p_intent) THEN
         RAISE EXCEPTION 'Operation outside recovery authorization' USING ERRCODE='23514';
     END IF;
 END $$;
 
 -- 派发记录使用原任务操作号，一次真实派发或恢复有独立编号及证据。
+-- 原调用先按模型服务回执结算。无有效判定只表示该片仍须补做，不重写用量或模型服务状态。
+CREATE FUNCTION attribution_summary(p_account uuid,p_response uuid) RETURNS text
+LANGUAGE plpgsql STABLE SET search_path=pg_catalog,ar,pg_temp AS $$
+DECLARE doc jsonb:=evidence_json(p_account,p_response);
+BEGIN
+    IF doc->>'status' IS DISTINCT FROM 'ok' OR NOT doc ? 'result' THEN
+        RAISE EXCEPTION 'Invalid attribution response envelope' USING ERRCODE='23514';
+    END IF;
+    IF jsonb_typeof(doc#>'{result,summary}')='string' AND manual_strip(doc#>>'{result,summary}')<>'' THEN
+        RETURN doc#>>'{result,summary}';
+    END IF;
+    RETURN NULL;
+END $$;
+
+-- R08 顺序号是实际采纳次序，分片位置唯一。若先恢复第二片，第一片最后到达也能封齐整组。
+CREATE FUNCTION require_attribution_part(p research_event) RETURNS void
+LANGUAGE plpgsql SET search_path=pg_catalog,ar,pg_temp AS $$
+DECLARE prior research_event%ROWTYPE; accepted jsonb; expected jsonb; required_parts integer;
+BEGIN
+    PERFORM require_read_committed();
+    PERFORM FROM platform_account WHERE account_id=p.account_id FOR UPDATE;
+    SELECT * INTO prior FROM research_event
+        WHERE account_id=p.account_id AND stream_kind='attribution' AND stream_id=p.stream_id ORDER BY seq DESC LIMIT 1;
+    IF p.stream_kind<>'attribution' OR p.dispatch_id IS NOT NULL OR prior.kind='attribution.complete'
+       OR p.seq<>coalesce(prior.seq,0)+1 OR p.previous_sha IS DISTINCT FROM prior.event_sha
+       OR p.occurred_at<prior.occurred_at OR p.occurred_at>clock_timestamp() THEN
+        RAISE EXCEPTION 'Invalid attribution sequence' USING ERRCODE='23514';
+    END IF;
+    SELECT jsonb_build_object('part',m.manifest,'audit_id',c.audit_id,'response_id',c.response_id,
+                              'summary',attribution_summary(c.account_id,c.response_id)),
+           m.total INTO expected,required_parts
+    FROM model_call c JOIN research_evidence e ON e.account_id=c.account_id AND e.evidence_id=p.proof_id
+    JOIN task_execution l ON l.account_id=c.account_id AND l.launch_id=c.launch_id
+    CROSS JOIN LATERAL (SELECT parts.*,count(*) OVER () AS total
+                        FROM attribution_parts(c.account_id,c.readback_id) parts) m
+    WHERE c.account_id=p.account_id AND c.research_id=p.research_id AND c.batch_id=p.batch_id
+      AND c.call_id=p.call_id AND c.call_task='attribute_results' AND c.status='OK'
+      AND c.readback_id::text=p.stream_id AND c.launch_id=p.launch_id
+      AND c.position_key=m.position_key AND p.operation_id=m.position_key
+      AND l.task_id=p.task_id AND l.execution_id=p.execution_id
+      AND e.kind='attribution_result' AND e.contract='attribution_part_v1'
+      AND e.owner_kind='model_call' AND e.owner_id=c.call_id AND e.parent_id=c.readback_id
+      AND e.source_sha=c.invocation_sha AND e.bytes_sha=p.event_sha
+      AND e.observed_at BETWEEN c.settled_at AND p.occurred_at;
+    IF NOT FOUND OR p.seq>required_parts
+       OR p.kind<>(CASE WHEN p.seq=required_parts THEN 'attribution.complete' ELSE 'attribution.part' END) THEN
+        RAISE EXCEPTION 'Attribution must cover exactly the required parts' USING ERRCODE='23514';
+    END IF;
+    accepted:=evidence_json(p.account_id,p.proof_id);
+    IF jsonb_typeof(expected->'summary') IS DISTINCT FROM 'string' OR accepted IS DISTINCT FROM expected THEN
+        RAISE EXCEPTION 'Attribution must match original members, response and audit' USING ERRCODE='23514';
+    END IF;
+END $$;
+
 CREATE FUNCTION guard_event() RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog,ar,pg_temp AS $$
 DECLARE prior research_event%ROWTYPE; doc jsonb;
 BEGIN
     -- V22 补记独立于已冻结的批次。模型响应本身不能证明归因已被业务服务采纳。
-    IF NEW.stream_kind='attribution' OR NEW.kind='attribution.complete' THEN
-        PERFORM require_read_committed();
-        PERFORM FROM platform_account WHERE account_id=NEW.account_id FOR UPDATE;
-        IF NEW.stream_kind<>'attribution' OR NEW.kind<>'attribution.complete' OR NEW.seq<>1
-           OR NEW.dispatch_id IS NOT NULL OR NEW.previous_sha IS NOT NULL OR NOT EXISTS (
-            SELECT FROM model_call c JOIN simulation_intent i USING(account_id,research_id,batch_id,readback_id)
-            JOIN research_evidence e ON e.account_id=c.account_id AND e.evidence_id=NEW.proof_id
-            JOIN task_execution l ON l.account_id=c.account_id AND l.launch_id=c.launch_id
-            WHERE c.account_id=NEW.account_id AND c.research_id=NEW.research_id AND c.batch_id=NEW.batch_id
-              AND c.call_id=NEW.call_id AND c.call_task='attribute_results' AND c.status='OK'
-              AND c.readback_id::text=NEW.stream_id AND c.launch_id=NEW.launch_id AND l.task_id=NEW.task_id
-              AND l.execution_id=NEW.execution_id AND i.kind='regular' AND i.status='READ_BACK'
-              AND e.kind='attribution_result' AND e.owner_kind='model_call' AND e.owner_id=c.call_id
-              AND e.parent_id=c.readback_id AND e.source_sha=c.invocation_sha AND e.bytes_sha=NEW.event_sha
-              AND e.observed_at BETWEEN c.settled_at AND NEW.occurred_at
-              AND evidence_json(NEW.account_id,NEW.proof_id) @> jsonb_build_object(
-                  'audit_id',c.audit_id,'response_id',c.response_id,'status','complete')
-        ) THEN RAISE EXCEPTION 'Attribution must match original readback, call and accepted result' USING ERRCODE='23514'; END IF;
+    IF NEW.stream_kind='attribution' OR NEW.kind IN ('attribution.part','attribution.complete') THEN
+        PERFORM require_attribution_part(NEW);
     END IF;
     IF NEW.dispatch_id IS NULL AND NEW.kind IN ('regular.batch_started','regular.batch_resumed',
        'super.batch_started','optimization.batch_started','batch.started','batch.resumed') THEN
@@ -3402,7 +3713,11 @@ BEGIN
                             'optimization.batch_started','batch.started','batch.resumed') THEN
             RAISE EXCEPTION 'Unknown dispatch type' USING ERRCODE='23514';
         END IF;
-        PERFORM require_active_execution(NEW.account_id,NEW.research_id,NEW.launch_id,'batch',NEW.batch_id);
+        PERFORM require_active_execution(NEW.account_id,NEW.research_id,NEW.launch_id,'dispatch',NEW.batch_id);
+        IF NEW.kind NOT IN ('regular.batch_resumed','batch.resumed') AND EXISTS (SELECT FROM task_execution l
+            WHERE l.account_id=NEW.account_id AND l.launch_id=NEW.launch_id AND l.command_kind IN ('batch','prestudy')) THEN
+            RAISE EXCEPTION 'Targeted recovery cannot start a new dispatch' USING ERRCODE='23514';
+        END IF;
         SELECT evidence_json(NEW.account_id,NEW.proof_id) INTO doc FROM research_evidence e
             JOIN task_execution l ON l.account_id=e.account_id AND l.launch_id=NEW.launch_id
             JOIN research_task t ON t.account_id=l.account_id AND t.task_id=l.task_id
@@ -3410,7 +3725,8 @@ BEGIN
               AND e.owner_kind='dispatch' AND e.owner_id=NEW.dispatch_id AND e.parent_id=l.authorization_id
               AND t.operation_id=NEW.operation_id AND EXISTS (SELECT FROM research_batch w
                  WHERE w.account_id=NEW.account_id AND w.research_id=NEW.research_id AND w.batch_id=NEW.batch_id
-                     AND w.status IN ('reserved','running'));
+                     AND (w.status IN ('reserved','running') OR
+                          (w.status='pending' AND NEW.kind IN ('regular.batch_resumed','batch.resumed'))));
         IF doc IS DISTINCT FROM jsonb_build_object('execution_id',NEW.execution_id,'research_id',NEW.research_id,
                   'batch_id',NEW.batch_id,'operation_id',NEW.operation_id,'kind',NEW.kind) THEN
             RAISE EXCEPTION 'Missing evidence for this dispatch' USING ERRCODE='23514';
@@ -3437,9 +3753,57 @@ END $$;
 CREATE TRIGGER event_guard BEFORE INSERT ON research_event FOR EACH ROW EXECUTE FUNCTION guard_event();
 
 -- parent_id 表达工作项归属，depends_on 表达完成前置条件。父项先创建，身份固定。
+-- R05 派生清单与本次计划的原分类结果一一对应。终态不能再追加展开授权。
+CREATE FUNCTION guard_profile_expansion() RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog,ar,pg_temp AS $$
+DECLARE parent research_item%ROWTYPE; manifest uuid;
+BEGIN
+    SELECT i.* INTO parent FROM research_item i WHERE i.account_id=NEW.account_id AND NEW.owner_kind='item'
+        AND i.item_id::text=NEW.owner_id AND i.kind='profile' AND i.stage='field_taxonomy'
+        AND i.status IN ('PUBLISHED','REUSED') AND i.output_id=NEW.parent_id
+        AND i.proposal_sha=NEW.source_sha AND i.plan_sha=NEW.canonical_sha;
+    IF NOT FOUND THEN RAISE EXCEPTION 'Missing sealed taxonomy result' USING ERRCODE='23514'; END IF;
+    PERFORM require_active_execution(NEW.account_id,parent.research_id,NULL,'model');
+    SELECT p.manifest_id INTO manifest FROM research_run r JOIN research_plan p USING(account_id,project_id,plan_id)
+        WHERE r.account_id=NEW.account_id AND r.project_id=NEW.project_id AND r.research_id=parent.research_id
+          AND r.mode='profile' AND p.profile_task_id=r.task_id AND p.plan_sha=parent.plan_sha;
+    IF NOT FOUND OR (evidence_json(NEW.account_id,manifest)->'expansions' @>
+            jsonb_build_array(jsonb_build_object('depends_on',parent.position_key,'target_id',parent.target_id))) IS NOT TRUE THEN
+        RAISE EXCEPTION 'Expansion outside frozen plan' USING ERRCODE='23514';
+    END IF;
+    RETURN NEW;
+END $$;
+CREATE TRIGGER profile_expansion_guard BEFORE INSERT ON research_evidence
+    FOR EACH ROW WHEN (NEW.kind='profile_expansion') EXECUTE FUNCTION guard_profile_expansion();
+
+-- R10 取证编号只标识本次留档。同账号、同契约、同范围、同原件及完全相同的有序成员可复用。
+-- 对语义结论还核原工作输入与模型契约。分类复用的本次输入是复用指令，不是发现分类时的提示。
+CREATE FUNCTION reusable_profile_input(p_profile data_profile,p_item research_item,p_spec jsonb)
+RETURNS boolean LANGUAGE sql STABLE SET search_path=pg_catalog,ar,pg_temp AS $$
+    SELECT EXISTS (
+        SELECT FROM research_evidence a JOIN research_evidence b USING(account_id)
+        WHERE a.account_id=p_item.account_id AND a.account_id=p_profile.account_id AND a.evidence_id=p_profile.source_id
+          AND b.evidence_id=p_item.input_id AND a.kind IN ('fields','datasets') AND a.source_sha=b.source_sha
+          AND a.bytes_sha=b.bytes_sha AND a.contract=b.contract AND a.kind=b.kind
+          AND (a.instrument_type,a.region,a.delay,a.universe)=(b.instrument_type,b.region,b.delay,b.universe)
+          AND (a.dataset_id,a.selection_mode,a.query_sha,a.canonical_sha,a.definition_sha,a.source_count,a.member_count)
+              IS NOT DISTINCT FROM
+              (b.dataset_id,b.selection_mode,b.query_sha,b.canonical_sha,b.definition_sha,b.source_count,b.member_count)
+          AND (p_item.stage IN ('dataset_taxonomy','field_taxonomy') OR
+               (p_profile.input_sha=p_item.input_sha
+                AND jsonb_typeof(p_profile.content->'model_contract_sha256')='string'
+                AND p_profile.content->>'model_contract_sha256' ~ '^[0-9a-f]{64}$'
+                AND p_profile.content->'model_contract_sha256'=p_spec->'model_contract_sha256'))
+          AND (a.evidence_id=b.evidence_id OR NOT EXISTS (
+              SELECT FROM evidence_member m WHERE m.account_id=a.account_id AND m.evidence_id=a.evidence_id
+                AND NOT EXISTS (SELECT FROM evidence_member n WHERE n.account_id=m.account_id AND n.evidence_id=b.evidence_id
+                    AND (n.member_pos,n.source_ordinal,n.member_key,n.definition_sha)=
+                        (m.member_pos,m.source_ordinal,m.member_key,m.definition_sha)))))
+$$;
+
 CREATE FUNCTION guard_profile_item(i research_item) RETURNS void
 LANGUAGE plpgsql SET search_path=pg_catalog,ar,pg_temp AS $$
-DECLARE p research_plan%ROWTYPE; entries jsonb; required_item jsonb;
+DECLARE p research_plan%ROWTYPE; entries jsonb; required_item jsonb; spec jsonb;
+        required_deps jsonb; actual_deps jsonb; ready boolean; blocked boolean;
 BEGIN
     SELECT q.* INTO p FROM research_run r JOIN research_plan q USING(account_id,project_id,plan_id)
       JOIN plan_target g USING(account_id,project_id,plan_id)
@@ -3461,28 +3825,51 @@ BEGIN
             WHERE parent.account_id=i.account_id AND parent.research_id=i.research_id AND parent.item_id=i.parent_id
               AND parent.kind='profile' AND parent.stage='field_taxonomy' AND parent.status IN ('PUBLISHED','REUSED')
               AND parent.input_id=i.input_id AND parent.target_id=i.target_id AND parent.plan_sha=i.plan_sha
-              AND entries->'expansions' @> jsonb_build_array(jsonb_build_object('depends_on',parent.position_key,
-                  'target_id',i.target_id))
         ) THEN RAISE EXCEPTION 'Unauthorized profile expansion' USING ERRCODE='23514'; END IF;
         entries:=evidence_json(i.account_id,i.expansion_id);
     END IF;
-    IF jsonb_typeof(entries->'items') IS DISTINCT FROM 'array' OR
-       (SELECT count(*) FROM jsonb_array_elements(entries->'items') j WHERE j @> required_item)<>1 THEN
+    IF jsonb_typeof(entries->'items') IS DISTINCT FROM 'array' THEN
+        RAISE EXCEPTION 'Missing profile items' USING ERRCODE='23514';
+    END IF;
+    SELECT (jsonb_agg(j)->0) INTO spec FROM jsonb_array_elements(entries->'items') j
+        WHERE j->>'position_key'=i.position_key HAVING count(*)=1;
+    IF (spec @> required_item) IS NOT TRUE THEN
         RAISE EXCEPTION 'Unknown profile item, action or packet' USING ERRCODE='23514';
     END IF;
     IF i.action IN ('REUSE','REBIND','RECLASSIFY') AND NOT EXISTS (
         SELECT FROM profile_publication v JOIN data_profile d USING(account_id,key_sha,profile_id)
         WHERE v.account_id=i.account_id AND v.key_sha=i.profile_key_sha AND v.decision='PUBLISHED'
-          AND d.profile_sha=i.expected_sha AND (i.action<>'REUSE' OR d.source_id=i.input_id)
+          AND d.profile_sha=i.expected_sha AND (i.action<>'REUSE' OR reusable_profile_input(d,i,spec))
     ) THEN RAISE EXCEPTION 'Missing prior profile version' USING ERRCODE='23514'; END IF;
     IF i.status='DECISION_RECORDED' AND NOT EXISTS (
         SELECT FROM model_call c WHERE c.account_id=i.account_id AND c.research_id=i.research_id
           AND c.item_id=i.item_id AND c.status='OK' AND c.response_id IS NOT NULL AND c.audit_id IS NOT NULL
     ) THEN RAISE EXCEPTION 'Profile decision requires its original successful call' USING ERRCODE='23514'; END IF;
-    IF i.status='INPUT_FROZEN' AND EXISTS (
-        SELECT 1 FROM item_dependency d JOIN research_item q ON q.account_id=d.account_id AND q.item_id=d.depends_on
-        WHERE d.account_id=i.account_id AND d.item_id=i.item_id AND q.status NOT IN ('PUBLISHED','REUSED')
-    ) THEN RAISE EXCEPTION 'Missing profile prerequisite' USING ERRCODE='23514'; END IF;
+    -- R09 用业务位置核对冻结清单和已写边。依赖未就绪时只能按原因记录阻塞，不能冻结输入。
+    required_deps:=coalesce(spec->'depends_on','[]'::jsonb);
+    IF jsonb_typeof(required_deps) IS DISTINCT FROM 'array' OR
+       (i.expansion_id IS NOT NULL AND NOT EXISTS (
+          SELECT FROM research_item parent WHERE parent.account_id=i.account_id AND parent.item_id=i.parent_id
+            AND required_deps ? parent.position_key)) THEN
+        RAISE EXCEPTION 'Malformed profile dependencies' USING ERRCODE='23514';
+    END IF;
+    IF i.status IN ('INPUT_FROZEN','BLOCKED','BUDGET_PENDING') THEN
+        SELECT coalesce(jsonb_agg(q.position_key),'[]'::jsonb),
+               coalesce(bool_and(q.kind='profile' AND q.status IN ('PUBLISHED','REUSED')),true),
+               coalesce(bool_or(q.kind='profile' AND q.status IN ('UNKNOWN','BLOCKED','FAILED','UNAVAILABLE','CONFLICT','BUDGET_PENDING')),false)
+        INTO actual_deps,ready,blocked
+        FROM item_dependency d JOIN research_item q ON q.account_id=d.account_id AND q.item_id=d.depends_on
+        WHERE d.account_id=i.account_id AND d.item_id=i.item_id;
+        IF jsonb_array_length(required_deps)<>jsonb_array_length(actual_deps)
+           OR NOT (required_deps @> actual_deps AND required_deps <@ actual_deps)
+           OR (CASE WHEN i.status='BLOCKED' THEN NOT blocked ELSE NOT ready END) THEN
+            RAISE EXCEPTION 'Missing or mismatched profile prerequisite' USING ERRCODE='23514';
+        END IF;
+    END IF;
+    IF i.status='FAILED' AND EXISTS (
+        SELECT FROM model_call c WHERE c.account_id=i.account_id AND c.research_id=i.research_id
+          AND c.item_id=i.item_id AND c.status IN ('IN_FLIGHT','UNKNOWN')
+    ) THEN RAISE EXCEPTION 'Unresolved model call on profile work item' USING ERRCODE='23514'; END IF;
     IF i.output_id IS NULL THEN RETURN; END IF;
     -- UNCHANGED 沿用成功版本。UNKNOWN 需已发布的未知结论，冲突指向实际拒绝的本次提案。
     IF NOT EXISTS (
@@ -3490,7 +3877,8 @@ BEGIN
         JOIN research_evidence e ON e.account_id=v.account_id AND e.evidence_id=i.output_id
         CROSS JOIN LATERAL (SELECT evidence_json(i.account_id,i.output_id) AS receipt) x
         WHERE v.account_id=i.account_id AND v.key_sha=i.profile_key_sha AND v.publication_no=i.publication_no
-          AND d.profile_sha=i.proposal_sha AND d.source_id=i.input_id
+          AND d.profile_sha=i.proposal_sha
+          AND CASE WHEN i.action='REUSE' THEN reusable_profile_input(d,i,spec) ELSE d.source_id=i.input_id END
           AND CASE i.stage WHEN 'dataset_taxonomy' THEN d.kind IN ('category_taxonomy','scope_dataset_taxonomy')
               WHEN 'field_taxonomy' THEN d.kind='dataset_taxonomy'
               WHEN 'family_semantics' THEN d.kind='field_family_semantics' ELSE d.kind=i.stage END
@@ -3591,6 +3979,17 @@ CREATE FUNCTION guard_scope() RETURNS trigger LANGUAGE plpgsql SET search_path=p
 DECLARE mutable_cols text[];
 BEGIN
     PERFORM require_read_committed();
+    IF TG_TABLE_NAME='research_case' THEN
+        IF TG_OP='UPDATE' AND OLD.status='completed' AND NEW IS DISTINCT FROM OLD THEN
+            RAISE EXCEPTION 'Completed Case cannot reopen' USING ERRCODE='23514';
+        END IF;
+        IF NEW.status='completed' THEN
+            PERFORM FROM platform_account WHERE account_id=NEW.account_id FOR UPDATE;
+            IF TG_OP='INSERT' OR research_work_outstanding(NEW.account_id,NEW.research_id,NEW.case_id) THEN
+                RAISE EXCEPTION 'Case work outstanding' USING ERRCODE='23514';
+            END IF;
+        END IF;
+    END IF;
     IF TG_OP='UPDATE' THEN
         IF TG_TABLE_NAME='dataset_subtask' THEN
             IF OLD.status='completed' AND NEW IS DISTINCT FROM OLD THEN
@@ -3607,17 +4006,21 @@ BEGIN
     ELSIF TG_TABLE_NAME='research_case' THEN
         IF NOT EXISTS (
             SELECT FROM visible_run r WHERE r.account_id=NEW.account_id AND r.research_id=NEW.research_id
-              AND r.workflow='regular' AND (r.mode='campaign')=(NEW.subtask_id IS NOT NULL)
+              AND r.workflow='regular' AND r.status<>'completed' AND (r.mode='campaign')=(NEW.subtask_id IS NOT NULL)
               AND (NEW.subtask_id IS NOT NULL OR r.request_region=NEW.region)
         ) THEN RAISE EXCEPTION 'Case outside Regular research scope' USING ERRCODE='23514'; END IF;
     ELSE
         PERFORM 1 FROM research_run WHERE account_id=NEW.account_id AND research_id=NEW.research_id
-            AND mode='campaign' AND deleted_at IS NULL FOR UPDATE;
+            AND mode='campaign' AND deleted_at IS NULL AND status<>'completed' FOR UPDATE;
         IF NOT FOUND OR EXISTS (SELECT 1 FROM research_batch WHERE account_id=NEW.account_id AND research_id=NEW.research_id) THEN
             RAISE EXCEPTION 'Cannot add scope after reservation' USING ERRCODE='23514';
         END IF;
     END IF;
     IF TG_TABLE_NAME='research_combination' THEN
+        IF TG_OP='INSERT' AND EXISTS (SELECT FROM dataset_subtask d WHERE d.account_id=NEW.account_id
+            AND d.subtask_id=NEW.subtask_id AND d.status='completed') THEN
+            RAISE EXCEPTION 'Cannot expand a completed Dataset' USING ERRCODE='23514';
+        END IF;
         IF TG_OP='INSERT' AND NOT EXISTS (
             SELECT FROM visible_run r WHERE r.account_id=NEW.account_id AND r.research_id=NEW.research_id
               AND r.mode='campaign' AND r.request_region=NEW.region
@@ -3644,7 +4047,7 @@ BEGIN
 END $$;
 CREATE TRIGGER scope_guard BEFORE INSERT OR UPDATE ON dataset_subtask FOR EACH ROW EXECUTE FUNCTION guard_scope();
 CREATE TRIGGER scope_guard BEFORE INSERT OR UPDATE ON research_combination FOR EACH ROW EXECUTE FUNCTION guard_scope();
-CREATE TRIGGER scope_guard BEFORE UPDATE ON research_case FOR EACH ROW EXECUTE FUNCTION guard_scope();
+CREATE TRIGGER scope_guard BEFORE INSERT OR UPDATE ON research_case FOR EACH ROW EXECUTE FUNCTION guard_scope();
 
 -- 调度顺序在研究行锁内计算。held 只占位置，reserved、running、pending 占预留，失败同样结算。
 -- 已完成的 Dataset 不能再次追加位置。
@@ -3715,6 +4118,46 @@ BEGIN
     END IF;
 END $$;
 
+-- R03 已通过账号、任务及主会话核验后，还须找到本代对该具体批次的实际派发。
+CREATE FUNCTION require_batch_dispatch(p_account uuid,p_research text,p_batch text,p_launch text DEFAULT NULL)
+RETURNS void LANGUAGE plpgsql SET search_path=pg_catalog,ar,pg_temp AS $$
+BEGIN
+    IF NOT EXISTS (SELECT FROM research_event e JOIN task_execution l USING(account_id,task_id,launch_id,execution_id)
+        WHERE e.account_id=p_account AND e.research_id=p_research AND e.batch_id=p_batch
+          AND e.stream_kind='execution' AND e.dispatch_id IS NOT NULL AND l.closed_at IS NULL
+          AND (p_launch IS NULL OR l.launch_id=p_launch)) THEN
+        RAISE EXCEPTION 'Missing current batch dispatch' USING ERRCODE='23514';
+    END IF;
+END $$;
+
+-- R04 在线控制权属于整研究的有效启动。仅核对、仅归因及单意图令牌均不授予改写整个批次的权限。
+-- 退出或停止后的独立监督器只能按原批次修订及指定结论收尾，不能恢复生成或释放未决占用。
+CREATE FUNCTION require_batch_settlement(r research_run,prior research_batch,b research_batch) RETURNS void
+LANGUAGE plpgsql SET search_path=pg_catalog,ar,pg_temp AS $$
+DECLARE proof uuid;
+BEGIN
+    IF EXISTS (SELECT FROM task_execution l JOIN research_task t USING(account_id,task_id)
+        JOIN platform_account a USING(account_id)
+        WHERE l.account_id=r.account_id AND l.task_id=r.task_id AND l.closed_at IS NULL
+          AND (l.command_kind NOT IN ('start','resume','continue') OR
+              (l.session_stop_at IS NULL AND t.stop_requested_at IS NULL AND NOT a.stop_requested AND r.stop_code IS NULL
+               AND t.status IN ('running','recovering') AND r.status IN ('running','recovering')))) THEN
+        PERFORM require_active_execution(r.account_id,r.research_id,NULL,'batch',b.batch_id);
+        RETURN;
+    END IF;
+    SELECT e.evidence_id INTO proof FROM research_evidence e WHERE e.account_id=r.account_id AND e.project_id=r.project_id
+        AND e.kind='batch_settlement' AND e.contract='batch_settlement_v1' AND e.owner_kind='batch' AND e.owner_id=b.batch_id
+        AND e.parent_id=r.request_id AND e.usage_key='settle:'||prior.revision
+        AND e.observed_at BETWEEN prior.created_at AND b.settled_at;
+    IF proof IS NULL OR b.settled_at IS NULL OR (b.case_id,b.pool_id,b.context_id,b.generation_cursor)
+            IS DISTINCT FROM (prior.case_id,prior.pool_id,prior.context_id,prior.generation_cursor)
+       OR evidence_json(r.account_id,proof) IS DISTINCT FROM jsonb_build_object(
+            'research_id',r.research_id,'batch_id',b.batch_id,'revision',prior.revision,
+            'status',b.status,'reason_code',b.reason_code,'generation_cursor',prior.generation_cursor) THEN
+        RAISE EXCEPTION 'Independent batch settlement proof required' USING ERRCODE='23514';
+    END IF;
+END $$;
+
 CREATE FUNCTION guard_batch() RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog,ar,pg_temp AS $$
 DECLARE r research_run%ROWTYPE;
         mutable_cols text[]:=ARRAY['case_id','pool_id','context_id','status','generation_cursor','revision','updated_at',
@@ -3731,6 +4174,23 @@ BEGIN
         PERFORM require_active_execution(NEW.account_id,NEW.research_id,NULL,'batch',NEW.batch_id);
     END IF;
     SELECT * INTO STRICT r FROM research_run WHERE account_id=NEW.account_id AND research_id=NEW.research_id FOR UPDATE;
+    IF TG_OP='UPDATE' AND OLD.settled_at IS NULL THEN
+        IF NEW.settled_at IS NOT NULL THEN
+            PERFORM require_batch_settlement(r,OLD,NEW);
+        ELSIF NEW.status NOT IN ('running','reserved') OR NEW.status=OLD.status THEN
+            PERFORM require_active_execution(NEW.account_id,NEW.research_id,NULL,'batch',NEW.batch_id);
+        END IF;
+        IF (NEW.status='held' OR NEW.settled_at IS NOT NULL) AND probe_claim_open(NEW.account_id,NEW.batch_id) THEN
+            RAISE EXCEPTION 'Diagnostic claim still open' USING ERRCODE='23514';
+        END IF;
+        IF NEW.generation_cursor IS DISTINCT FROM OLD.generation_cursor OR
+                (NEW.generation_outcome IS DISTINCT FROM OLD.generation_outcome AND NEW.settled_at IS NULL) THEN
+            IF OLD.status<>'running' OR r.mode NOT IN ('campaign','case','batch') THEN
+                RAISE EXCEPTION 'Generation requires an active Regular batch' USING ERRCODE='23514';
+            END IF;
+            PERFORM require_batch_dispatch(NEW.account_id,NEW.research_id,NEW.batch_id);
+        END IF;
+    END IF;
     IF TG_OP='INSERT' THEN
         IF NEW.status NOT IN ('held','reserved','running') OR NEW.revision<>1
            OR NEW.generation_id IS NOT NULL OR NEW.generation_cursor<>0
@@ -3812,6 +4272,15 @@ BEGIN
                 AND NOT EXISTS (SELECT 1 FROM submission_attempt a WHERE a.account_id=i.account_id
                       AND a.intent_id=i.intent_id AND a.status='TERMINAL_FAILURE'))
         ) THEN RAISE EXCEPTION 'Pending model or simulation still reserves this batch' USING ERRCODE='23514'; END IF;
+        -- R05 原生流程不跑 Regular 生成器，正常完成仍须有自己的实测读回。失败、停止单列。
+        IF NEW.status='completed' AND r.workflow IN ('super','optimization') AND
+            (NOT EXISTS (SELECT FROM simulation_intent i WHERE i.account_id=r.account_id AND i.batch_id=NEW.batch_id
+                       AND i.kind=r.workflow AND i.status='READ_BACK')
+             OR EXISTS (SELECT FROM simulation_intent i JOIN optimization_branch ob USING(account_id,research_id,batch_id,branch_id)
+                WHERE i.account_id=r.account_id AND i.batch_id=NEW.batch_id AND i.kind='optimization'
+                  AND i.status='READ_BACK' AND ob.aftercheck_id IS NULL)) THEN
+            RAISE EXCEPTION 'Native batch requires readback and source recheck' USING ERRCODE='23514';
+        END IF;
         -- V08 常规生成与回测排空是两个独立条件。原生工作流和预研不使用表达式生成器。
         IF NEW.generation_id IS NOT NULL AND (NEW.status<>'completed' OR r.mode NOT IN ('case','batch','campaign')) THEN
             RAISE EXCEPTION 'Unexpected generation completion evidence' USING ERRCODE='23514';
@@ -3827,10 +4296,24 @@ BEGIN
             OR NEW.generation_outcome IS NULL OR NEW.generation_outcome NOT IN ('admitted_families','no_selected_hypothesis')
             OR (NEW.generation_outcome='admitted_families')<>EXISTS (
                 SELECT FROM simulation_intent i WHERE i.account_id=r.account_id AND i.batch_id=NEW.batch_id
-                  AND i.kind='regular')) THEN
+                  AND i.kind='regular')
+            OR (NEW.generation_outcome='admitted_families' AND NOT EXISTS (
+                SELECT FROM simulation_intent i WHERE i.account_id=r.account_id AND i.batch_id=NEW.batch_id
+                  AND i.kind='regular' AND i.status='READ_BACK'))) THEN
             RAISE EXCEPTION 'Regular generation has no consistent final outcome' USING ERRCODE='23514';
         END IF;
 
+    END IF;
+    -- R08 整批归因状态是结批时的快照。补记通过原读回的分片采纳事件，不改批次。
+    IF NEW.status='completed' AND EXISTS (
+        SELECT FROM simulation_intent i WHERE i.account_id=NEW.account_id AND i.batch_id=NEW.batch_id
+          AND i.kind='regular' AND i.status='READ_BACK') THEN
+        IF NEW.attribution_status IS NULL OR NEW.attribution_status NOT IN ('pending','unresolved','complete')
+           OR (NEW.attribution_status='complete')=batch_attribution_outstanding(NEW.account_id,NEW.batch_id) THEN
+            RAISE EXCEPTION 'Batch attribution snapshot mismatch' USING ERRCODE='23514';
+        END IF;
+    ELSIF NEW.attribution_status IS NOT NULL THEN
+        RAISE EXCEPTION 'Unexpected batch attribution snapshot' USING ERRCODE='23514';
     END IF;
     IF NEW.status='running' AND NEW.started_at IS NULL THEN NEW.started_at:=clock_timestamp(); END IF;
     IF TG_OP='INSERT' AND NEW.status<>'running' AND NEW.started_at IS NOT NULL THEN
@@ -3841,6 +4324,10 @@ BEGIN
     ) THEN RAISE EXCEPTION 'Prestudy does not own this pool' USING ERRCODE='23514'; END IF;
     IF TG_OP='UPDATE' AND NEW.status='held' AND OLD.status='held' THEN
         RAISE EXCEPTION 'Position is already held' USING ERRCODE='23514';
+    END IF;
+    IF NEW.case_id IS NOT NULL AND EXISTS (SELECT FROM research_case k WHERE k.account_id=NEW.account_id
+            AND k.case_id=NEW.case_id AND k.status='completed') THEN
+        RAISE EXCEPTION 'Completed Case cannot accept work' USING ERRCODE='23514';
     END IF;
     IF NEW.status IN ('running','reserved') AND EXISTS (
         SELECT 1 FROM research_batch b WHERE b.account_id=r.account_id AND b.subtask_id=NEW.subtask_id
@@ -3928,7 +4415,8 @@ CREATE TRIGGER plan_guard BEFORE INSERT OR UPDATE ON research_plan FOR EACH ROW 
 CREATE TRIGGER target_guard BEFORE INSERT OR UPDATE ON plan_target FOR EACH ROW EXECUTE FUNCTION guard_plan_admission();
 
 -- 只在清单齐备后核总数、子额度和同范围。目标可在同一事务中逐个落地。
-CREATE FUNCTION check_plan_count() RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog,ar,pg_temp AS $$
+-- 延迟校验可能在专用写函数返回后才执行。只读核验由部署所有者执行，不向调用者开放底表。
+CREATE FUNCTION check_plan_count() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,ar,pg_temp AS $$
 DECLARE plan research_plan%ROWTYPE; auth_ref uuid;
 BEGIN
     SELECT * INTO STRICT plan FROM research_plan WHERE account_id=NEW.account_id AND plan_id=NEW.plan_id FOR UPDATE;
@@ -4014,7 +4502,8 @@ DECLARE r research_run%ROWTYPE; purpose text; review_subtask text;
 BEGIN
     PERFORM require_read_committed();
     IF TG_OP='INSERT' THEN
-        purpose:=CASE WHEN NEW.call_task='attribute_results' THEN 'attribution' ELSE 'model' END;
+        purpose:=CASE WHEN NEW.call_task='attribute_results' THEN 'attribution'
+                      WHEN NEW.call_task IN ('review_candidate','diagnose_failures') THEN 'postprocess' ELSE 'model' END;
         PERFORM require_active_execution(NEW.account_id,NEW.research_id,NEW.launch_id,purpose,NEW.batch_id);
     END IF;
     SELECT * INTO STRICT r FROM research_run WHERE account_id=NEW.account_id AND research_id=NEW.research_id FOR UPDATE;
@@ -4040,6 +4529,11 @@ BEGIN
             RAISE EXCEPTION 'Immutable call identity or closed outcome' USING ERRCODE='23514';
         END IF;
         RETURN NEW;
+    END IF;
+    -- R03 独立 Case 的 Dataset 由原范围推导。显式传入同一个 Dataset 也不能切换为 Campaign 并行。
+    IF NEW.dataset_id IS NULL AND NEW.batch_id IS NOT NULL AND r.mode IN ('case','batch') THEN
+        SELECT k.dataset_id INTO NEW.dataset_id FROM research_batch b JOIN case_scope k USING(account_id,research_id,case_id)
+            WHERE b.account_id=NEW.account_id AND b.research_id=NEW.research_id AND b.batch_id=NEW.batch_id;
     END IF;
     IF NEW.status<>'IN_FLIGHT' OR num_nonnulls(NEW.response_id,NEW.audit_id,NEW.token_in,NEW.token_out)<>0
        OR NEW.reservation_no<>1+coalesce((SELECT max(reservation_no) FROM model_call
@@ -4099,24 +4593,55 @@ BEGIN
             WHEN NEW.call_task='attribute_results' THEN b.status IN ('running','pending','completed')
               AND b.attribution_status IS DISTINCT FROM 'complete'
               AND NOT EXISTS (SELECT FROM research_event applied WHERE applied.account_id=b.account_id
-                  AND applied.stream_kind='attribution' AND applied.stream_id=NEW.readback_id::text)
+                  AND applied.stream_kind='attribution' AND applied.stream_id=NEW.readback_id::text
+                  AND (applied.operation_id=NEW.position_key OR applied.kind='attribution.complete'))
               AND EXISTS (SELECT FROM task_execution l WHERE l.account_id=b.account_id AND l.launch_id=NEW.launch_id
                  AND (l.command_kind<>'attribution' OR (b.status='completed' AND b.attribution_status IN ('pending','unresolved'))))
               AND EXISTS (
-                SELECT FROM simulation_intent i WHERE i.account_id=b.account_id AND i.research_id=b.research_id
-                AND i.batch_id=b.batch_id AND i.kind='regular' AND i.status='READ_BACK' AND i.readback_id=NEW.readback_id)
+                SELECT FROM simulation_intent i JOIN research_evidence e ON e.account_id=i.account_id AND e.evidence_id=NEW.context_id
+                CROSS JOIN LATERAL attribution_parts(i.account_id,i.readback_id) p
+                WHERE i.account_id=b.account_id AND i.research_id=b.research_id AND i.batch_id=b.batch_id
+                  AND i.readback_id=NEW.readback_id AND p.position_key=NEW.position_key
+                  AND e.kind='attribution_context' AND e.contract='attribution_part_v1'
+                  AND e.owner_kind='model_call' AND e.owner_id=NEW.call_id AND e.parent_id=i.readback_id
+                  AND e.source_sha=NEW.invocation_sha AND evidence_json(e.account_id,NEW.context_id)->'part'=p.manifest)
+              AND NEW.attempt_no=1+coalesce((SELECT max(old_call.attempt_no) FROM model_call old_call
+                    WHERE old_call.account_id=b.account_id AND old_call.research_id=b.research_id
+                      AND old_call.position_key=NEW.position_key),0)
+              AND coalesce((
+                SELECT CASE WHEN saved.status='OK' THEN attribution_summary(saved.account_id,saved.response_id) IS NULL
+                            ELSE saved.status='ERROR' END
+                FROM model_call saved WHERE saved.account_id=b.account_id AND saved.research_id=b.research_id
+                    AND saved.position_key=NEW.position_key
+                ORDER BY saved.attempt_no DESC LIMIT 1),true)
             WHEN NEW.call_task='decide_next' THEN r.mode='case' AND b.status='completed'
+            WHEN NEW.call_task IN ('review_candidate','diagnose_failures') THEN b.status IN ('running','pending')
+              AND EXISTS (SELECT FROM simulation_intent i WHERE i.account_id=b.account_id AND i.research_id=b.research_id
+                  AND i.batch_id=b.batch_id AND i.kind='regular' AND i.status='READ_BACK')
             ELSE b.status='running' AND NEW.call_task IN ('select_scope','select_dataset','plan_probes',
               'construct_batch','analyze_dataset_semantics','analyze_field_semantics','build_field_relationship_graph',
-              'plan_dataset_structures','construct_field_expressions','review_signal_expressions','review_candidate',
-              'diagnose_failures') END
+              'plan_dataset_structures','construct_field_expressions','review_signal_expressions') END
     ) THEN RAISE EXCEPTION 'Model work outside active batch or Dataset' USING ERRCODE='23514'; END IF;
+    IF NEW.batch_id IS NOT NULL AND NEW.call_task NOT IN ('attribute_results','decide_next') THEN
+        PERFORM require_batch_dispatch(NEW.account_id,NEW.research_id,NEW.batch_id,NEW.launch_id);
+    END IF;
+    -- 仅同一 Campaign 代次中由同一批次持有的字段调用可在同一 Dataset 重叠。
+    -- 进程按持有的精确活跃集合签发 live_call_ids，不能使用旧代日志或同一 Dataset 代替。
     IF EXISTS (SELECT FROM model_call c WHERE c.account_id=NEW.account_id AND c.research_id=NEW.research_id
         AND (c.status='UNKNOWN' OR (c.role_name=NEW.role_name AND
                 (c.backend,c.backend_sha)<>(NEW.backend,NEW.backend_sha)) OR
-            (c.status='IN_FLIGHT' AND (NEW.dataset_id IS NULL OR c.dataset_id IS NULL OR
+            (c.status='IN_FLIGHT' AND (r.mode<>'campaign' OR c.launch_id<>NEW.launch_id
+                OR NEW.dataset_id IS NULL OR c.dataset_id IS NULL OR
                 (NEW.dataset_id=c.dataset_id AND NOT (NEW.call_task='analyze_field_semantics'
-                    AND c.call_task=NEW.call_task AND c.batch_id=NEW.batch_id AND NEW.batch_id IS NOT NULL)))))) THEN
+                    AND c.call_task=NEW.call_task AND NEW.batch_id IS NOT NULL AND c.batch_id IS NOT DISTINCT FROM NEW.batch_id)))))) THEN
+        RAISE EXCEPTION 'Unresolved model call or backend mismatch' USING ERRCODE='23514';
+    END IF;
+    IF NEW.call_task='analyze_field_semantics' AND r.mode='campaign' AND
+       coalesce(NEW.session_info->'live_call_ids','[]'::jsonb) IS DISTINCT FROM
+          (SELECT coalesce(jsonb_agg(c.call_id ORDER BY c.call_id COLLATE "C"),'[]'::jsonb) FROM model_call c
+           WHERE c.account_id=NEW.account_id AND c.research_id=NEW.research_id AND c.launch_id=NEW.launch_id
+             AND c.status='IN_FLIGHT' AND c.call_task=NEW.call_task AND c.batch_id=NEW.batch_id
+             AND c.dataset_id=NEW.dataset_id) THEN
         RAISE EXCEPTION 'Unresolved model call or backend mismatch' USING ERRCODE='23514';
     END IF;
     RETURN NEW;
@@ -4305,7 +4830,8 @@ END $$;
 CREATE TRIGGER frozen_member BEFORE INSERT OR UPDATE ON research_expression
     FOR EACH ROW EXECUTE FUNCTION protect_expression();
 
-CREATE FUNCTION check_expression() RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog,ar,pg_temp AS $$
+-- 延迟校验可能在专用写函数返回后才执行。只读核验由部署所有者执行，不向调用者开放底表。
+CREATE FUNCTION check_expression() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,ar,pg_temp AS $$
 BEGIN
     IF TG_TABLE_NAME='expression_field' THEN
         IF NOT EXISTS (SELECT 1 FROM research_expression r JOIN research_evidence e ON e.account_id=r.account_id
@@ -4391,7 +4917,14 @@ BEGIN
               AND e.batch_id=p_batch AND e.launch_id=p_launch AND e.dispatch_id IS NOT NULL))
     )) THEN RAISE EXCEPTION 'No current dispatch or single-intent recovery' USING ERRCODE='23514'; END IF;
     IF NOT EXISTS (SELECT FROM research_batch b WHERE b.account_id=p_account AND b.research_id=p_research
-        AND b.batch_id=p_batch AND b.status='running' AND b.settled_at IS NULL
+        AND b.batch_id=p_batch AND b.settled_at IS NULL
+        -- R04 仅允许单意图恢复处理经重新授权的同一原组，不重开其余工作。
+        AND (b.status='running' OR (b.status='pending' AND p_operation='submit' AND EXISTS (
+            SELECT FROM task_execution l JOIN simulation_intent i ON i.account_id=l.account_id
+                AND i.research_id=l.research_id AND i.intent_id::text=l.target_ref
+            WHERE l.account_id=p_account AND l.launch_id=p_launch AND l.command_kind='intent'
+              AND i.intent_id=p_intent AND i.batch_id=b.batch_id AND i.charged_at IS NOT NULL
+              AND i.status IN ('POSTING','OUTCOME_UNKNOWN'))))
         AND (p_intent IS NULL OR b.native_run_id IS NULL OR b.platform_batch_id IS NOT NULL) FOR SHARE) THEN
         RAISE EXCEPTION 'Active original batch required' USING ERRCODE='23514';
     END IF;
@@ -4445,7 +4978,10 @@ DECLARE r research_run%ROWTYPE;
 BEGIN
     PERFORM require_read_committed();
     IF TG_OP='INSERT' THEN
-
+        -- R14 只读定位任务。包括直接发布在内，先锁账号和任务，再锁代次、研究与批次。
+        SELECT * INTO STRICT r FROM research_run WHERE account_id=NEW.account_id AND research_id=NEW.research_id;
+        PERFORM lock_task_write(r.account_id,r.task_id);
+        PERFORM FROM task_execution WHERE account_id=r.account_id AND task_id=r.task_id AND closed_at IS NULL FOR SHARE;
         SELECT * INTO STRICT r FROM research_run WHERE account_id=NEW.account_id AND research_id=NEW.research_id FOR SHARE;
         SELECT * INTO STRICT b FROM research_batch WHERE account_id=NEW.account_id AND research_id=NEW.research_id AND batch_id=NEW.batch_id FOR SHARE;
         IF NEW.status<>'PUBLISHED' OR NEW.revision<>1 OR b.status<>'running' OR r.status NOT IN ('running','recovering')
@@ -4472,7 +5008,7 @@ BEGIN
     END IF;
     IF (to_jsonb(NEW)-mutable_columns) IS DISTINCT FROM (to_jsonb(OLD)-mutable_columns)
        OR (NEW.dispatch_id IS DISTINCT FROM OLD.dispatch_id AND NOT (
-               (OLD.status='PUBLISHED' AND NEW.status='PREPARED')
+               (OLD.status='PUBLISHED' AND NEW.status IN ('PREPARED','BUDGET_SKIPPED'))
                OR (OLD.charged_at IS NULL AND NEW.charged_at IS NOT NULL)))
        OR NEW.revision<>OLD.revision+1
        OR (OLD.intent_id IS NOT NULL AND (NEW.intent_id,NEW.request_id,NEW.request_sha)
@@ -4491,7 +5027,23 @@ BEGIN
           OR (OLD.status='OUTCOME_UNKNOWN' AND NEW.status='RESPONSE_RECEIVED')) THEN
         RAISE EXCEPTION 'Illegal unit transition' USING ERRCODE='23514';
     END IF;
-    IF NEW.status='PREPARED' AND OLD.intent_id IS NULL THEN
+    -- R07 探针在计划阶段跳过只记计划明细。已发布的组必须复算任务剩余额度或给出独立阻断凭据。
+    IF NEW.status='BUDGET_SKIPPED' THEN
+        PERFORM require_dispatch(NEW,'charge');
+        IF NEW.reason IS DISTINCT FROM 'expression_limit' OR NOT budget_exceeded(OLD) THEN
+            RAISE EXCEPTION 'Published group still has budget or lacks budget reason' USING ERRCODE='23514';
+        END IF;
+    ELSIF NEW.status='BLOCKED' THEN
+        IF nullif(btrim(NEW.reason),'') IS NULL OR NOT EXISTS (
+            SELECT FROM research_evidence e WHERE e.account_id=OLD.account_id AND e.evidence_id=NEW.close_id
+              AND e.kind='queue_blocked' AND e.owner_kind='unit' AND e.owner_id=OLD.unit_id::text
+              AND e.contract='queue_blocked_v1' AND e.parent_id=OLD.inputs_id AND e.source_sha=OLD.group_sha
+              AND e.observed_at BETWEEN OLD.published_at AND clock_timestamp()
+              AND evidence_json(e.account_id,e.evidence_id)=jsonb_build_object(
+                  'dispatch_id',OLD.dispatch_id,'batch_id',OLD.batch_id,'reason',NEW.reason)) THEN
+            RAISE EXCEPTION 'Published group requires a bound blocking reason' USING ERRCODE='23514';
+        END IF;
+    ELSIF NEW.status='PREPARED' AND OLD.intent_id IS NULL THEN
         PERFORM require_dispatch(NEW,'publish');
         IF NOT EXISTS (
         SELECT FROM research_evidence e WHERE e.account_id=NEW.account_id AND e.evidence_id=NEW.request_id
@@ -4562,7 +5114,8 @@ BEGIN
     RETURN charged;
 END $$;
 
-CREATE FUNCTION check_unit_boundary() RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog,ar,pg_temp AS $$
+-- 延迟校验可能在专用写函数返回后才执行。只读核验由部署所有者执行，不向调用者开放底表。
+CREATE FUNCTION check_unit_boundary() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,ar,pg_temp AS $$
 BEGIN
     IF NEW.member_count<>(SELECT count(*) FROM research_expression WHERE account_id=NEW.account_id AND unit_id=NEW.unit_id)
        OR (NEW.status='READ_BACK' AND NEW.member_count<>(SELECT count(*) FROM alpha_result
@@ -4644,26 +5197,114 @@ LANGUAGE sql STABLE SET search_path=pg_catalog,ar,pg_temp AS $$
       AND r.source_sha=p.bytes_sha AND r.canonical_sha=p.canonical_sha
 $$;
 
--- 无标记时只接受最后门禁证明。已写标记时必须是原尝试的连接超时，确认、地址或其他证明均不通过。
+-- R02 原始发送标记包含请求、回执、尝试、账户、任务和完整的提交键集合。尝试号沿用 Runtime 的 UUID.hex。
+CREATE FUNCTION marker_identity(t submission_attempt) RETURNS jsonb
+LANGUAGE sql STABLE SET search_path=pg_catalog,ar,pg_temp AS $$
+    SELECT post_binding(t.account_id,t.platform_request_id)||jsonb_build_object(
+        'submission_attempt_id',replace(t.attempt_id::text,'-',''),'task_id',t.task_id,'account_namespace',p.account_namespace,
+        'submission_keys',(SELECT jsonb_agg(m.key_sha ORDER BY m.key_sha COLLATE "C") FROM research_expression m
+                           WHERE m.account_id=t.account_id AND m.unit_id=t.unit_id))
+    FROM platform_account p WHERE p.account_id=t.account_id
+$$;
+
+CREATE FUNCTION valid_send_marker(t submission_attempt,m research_evidence) RETURNS boolean
+LANGUAGE plpgsql STABLE SET search_path=pg_catalog,ar,pg_temp AS $$
+DECLARE doc jsonb:=evidence_json(m.account_id,m.evidence_id);
+BEGIN
+    RETURN m.contract='post_marker_v1'
+       AND doc-ARRAY['admission_ready_at','post_started_at']=marker_identity(t)
+       AND doc->>'admission_ready_at' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T.*(Z|[+-][0-9]{2}:[0-9]{2})$'
+       AND doc->>'post_started_at' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T.*(Z|[+-][0-9]{2}:[0-9]{2})$'
+       AND (doc->>'admission_ready_at')::timestamptz BETWEEN t.started_at AND m.observed_at
+       AND (doc->>'post_started_at')::timestamptz BETWEEN (doc->>'admission_ready_at')::timestamptz AND m.observed_at;
+EXCEPTION WHEN data_exception THEN RETURN false;
+END $$;
+
+-- 只有未写标记的最后门禁与原发送者捕获的明确连接超时能证明未发。读取超时、标记副本均不能结算。
 CREATE FUNCTION verified_unsent(t submission_attempt,p_request digest_hex,p_proof uuid,p_end timestamptz)
 RETURNS boolean LANGUAGE plpgsql STABLE SET search_path=pg_catalog,ar,pg_temp AS $$
-DECLARE proof research_evidence%ROWTYPE;
+DECLARE proof research_evidence%ROWTYPE; m research_evidence%ROWTYPE; doc jsonb;
 BEGIN
     IF t.ack_at IS NOT NULL OR t.location_path IS NOT NULL OR p_end IS NULL THEN RETURN false; END IF;
     SELECT * INTO proof FROM research_evidence e WHERE e.account_id=t.account_id AND e.evidence_id=p_proof
         AND e.kind='proven_unsent' AND e.owner_kind='submission_attempt' AND e.owner_id=t.attempt_id::text
-        AND e.source_sha=p_request AND e.observed_at BETWEEN t.started_at AND p_end;
+        AND e.source_sha=p_request AND e.usage_key='unsent:'||t.launch_id
+        AND e.observed_at BETWEEN t.started_at AND p_end;
     IF NOT FOUND THEN RETURN false; END IF;
+    doc:=evidence_json(t.account_id,p_proof);
+    IF (doc->>'observed_at' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T.*(Z|[+-][0-9]{2}:[0-9]{2})$') IS NOT TRUE
+       OR (doc->>'observed_at')::timestamptz IS DISTINCT FROM proof.observed_at THEN RETURN false; END IF;
     IF t.marker_id IS NULL THEN
         RETURN t.status IN ('SUBMITTING','PROVEN_UNSENT') AND proof.contract='submission_gate_v1'
-           AND proof.parent_id IS NOT DISTINCT FROM t.platform_request_id;
+           AND proof.parent_id IS NOT DISTINCT FROM t.platform_request_id
+           AND doc-'observed_at'=post_binding(t.account_id,t.platform_request_id)||jsonb_build_object(
+             'proof','submission_gate_v1','submission_attempt_id',replace(t.attempt_id::text,'-',''),'outcome','NOT_SUBMITTED');
     END IF;
-    IF proof.contract<>'connect_timeout_v1' OR proof.parent_id IS DISTINCT FROM t.marker_id OR NOT EXISTS (
-        SELECT FROM research_evidence m WHERE m.account_id=t.account_id AND m.evidence_id=t.marker_id
-          AND m.parent_id=t.platform_request_id AND m.owner_kind='submission_attempt' AND m.owner_id=t.attempt_id::text
-          AND m.kind='post_started' AND m.observed_at<=proof.observed_at) THEN RETURN false; END IF;
-    RETURN evidence_json(t.account_id,p_proof)=post_binding(t.account_id,t.platform_request_id);
+    IF proof.contract<>'connect_timeout_v1' OR proof.parent_id IS DISTINCT FROM t.marker_id THEN RETURN false; END IF;
+    SELECT * INTO m FROM research_evidence e WHERE e.account_id=t.account_id AND e.evidence_id=t.marker_id
+          AND e.parent_id=t.platform_request_id AND e.owner_kind='submission_attempt' AND e.owner_id=t.attempt_id::text
+          AND e.kind='post_started' AND e.usage_key='post:'||t.launch_id AND e.observed_at<=proof.observed_at
+          AND e.bytes_sha=proof.canonical_sha AND e.bytes_sha<>proof.bytes_sha;
+    IF NOT FOUND OR valid_send_marker(t,m) IS NOT TRUE THEN RETURN false; END IF;
+    RETURN doc-'observed_at'=jsonb_build_object('proof','connect_timeout_v1','operation','POST_SIMULATIONS',
+          'kind','ConnectTimeout','outcome','NOT_SUBMITTED','marker',evidence_json(t.account_id,t.marker_id));
+EXCEPTION WHEN data_exception THEN RETURN false;
 END $$;
+
+-- 仅向 Runtime 未发证明签发身份授权。原字节单独归档；重复请求核对同一尝试和完全相同的原件。
+CREATE FUNCTION record_unsent_evidence(p_account uuid,p_intent uuid,p_request digest_hex,p_attempt uuid,
+                                       p_launch text,p_id uuid,p_raw bytea)
+RETURNS uuid LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,ar,pg_temp AS $$
+DECLARE u simulation_intent%ROWTYPE; t submission_attempt%ROWTYPE; parent research_evidence%ROWTYPE;
+        h digest_hex:=encode(sha256(p_raw),'hex'); doc jsonb; observed timestamptz;
+BEGIN
+    u:=lock_simulation(p_account,NULL,p_intent,p_request);
+    SELECT * INTO t FROM submission_attempt WHERE account_id=p_account AND intent_id=p_intent
+        AND attempt_id=p_attempt AND launch_id=p_launch FOR UPDATE;
+    IF NOT FOUND OR p_id IS NULL OR p_raw IS NULL THEN
+        RAISE EXCEPTION 'Original submission attempt required' USING ERRCODE='23514';
+    END IF;
+    IF EXISTS(SELECT FROM research_evidence WHERE account_id=p_account AND evidence_id=p_id
+               AND kind='proven_unsent' AND owner_kind='submission_attempt' AND owner_id=p_attempt::text
+               AND bytes_sha=h AND usage_key='unsent:'||p_launch AND source_sha=u.request_sha) THEN RETURN p_id; END IF;
+    IF t.settled_at IS NOT NULL OR t.ack_at IS NOT NULL THEN
+        RAISE EXCEPTION 'Unsubmitted proof requires an unacknowledged attempt' USING ERRCODE='23514';
+    END IF;
+    SELECT * INTO STRICT parent FROM research_evidence WHERE account_id=p_account
+        AND evidence_id=coalesce(t.marker_id,t.platform_request_id);
+    doc:=convert_from(p_raw,'UTF8')::jsonb;
+    observed:=(doc->>'observed_at')::timestamptz;
+    IF observed IS NULL THEN RAISE EXCEPTION 'Missing transport observation' USING ERRCODE='23514'; END IF;
+    INSERT INTO evidence_blob(account_id,retention_key,bytes_sha,body,byte_count)
+        VALUES(p_account,'submission',h,p_raw,octet_length(p_raw)) ON CONFLICT DO NOTHING;
+    INSERT INTO research_evidence(account_id,evidence_id,project_id,owner_kind,owner_id,usage_key,kind,
+              contract,retention_key,bytes_sha,parent_id,source_sha,canonical_sha,observed_at,provenance)
+        VALUES(p_account,p_id,parent.project_id,'submission_attempt',p_attempt::text,'unsent:'||p_launch,
+              'proven_unsent',CASE WHEN t.marker_id IS NULL THEN 'submission_gate_v1' ELSE 'connect_timeout_v1' END,
+              'submission',h,parent.evidence_id,u.request_sha,parent.bytes_sha,observed,'{}');
+    IF verified_unsent(t,u.request_sha,p_id,clock_timestamp()) IS NOT TRUE THEN
+        RAISE EXCEPTION 'Invalid unsubmitted proof' USING ERRCODE='23514';
+    END IF;
+    RETURN p_id;
+EXCEPTION WHEN data_exception THEN
+    RAISE EXCEPTION 'Invalid transport observation' USING ERRCODE='23514';
+END $$;
+
+-- R02、R12 业务身份不能绕过负责签发的专用函数。仅部署所有者与专用 SECURITY DEFINER 具有相应写入身份。
+CREATE FUNCTION require_receipt_writer() RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog,ar,pg_temp AS $$
+BEGIN
+    IF current_user IS DISTINCT FROM (SELECT pg_get_userbyid(proowner) FROM pg_proc
+                                     WHERE oid=TG_ARGV[0]::regprocedure) THEN
+        RAISE EXCEPTION 'Dedicated receipt writer required' USING ERRCODE='42501';
+    END IF;
+    RETURN NEW;
+END $$;
+CREATE TRIGGER a_unsent_writer BEFORE INSERT ON research_evidence FOR EACH ROW
+    WHEN (NEW.kind='proven_unsent')
+    EXECUTE FUNCTION require_receipt_writer('ar.record_unsent_evidence(uuid,uuid,ar.digest_hex,uuid,text,uuid,bytea)');
+CREATE TRIGGER a_purge_writer BEFORE INSERT ON research_event FOR EACH ROW
+    WHEN (NEW.stream_kind='artifact_purge' OR NEW.kind='task.artifact_purged')
+    EXECUTE FUNCTION require_receipt_writer('ar.purge_task_artifact(uuid,text,uuid,uuid)');
 
 -- V13 与重试争用同一把意图锁。每次尝试均已证实未发才可授权终止，保留原扣记、尝试及历史。
 CREATE FUNCTION require_unsent_closure(u simulation_intent,p_authorization uuid)
@@ -4762,14 +5403,18 @@ BEGIN
             ORDER BY attempt_no DESC LIMIT 1;
         IF FOUND THEN
             -- 原意图保留未知状态。新的发送许可只适用于已证明未发的那一次，不能覆盖其他尝试。
-            IF prior.status<>'PROVEN_UNSENT' OR u.status NOT IN ('POSTING','OUTCOME_UNKNOWN')
+            IF prior.status<>'PROVEN_UNSENT'
+                OR verified_unsent(prior,u.request_sha,prior.settlement_id,prior.settled_at) IS NOT TRUE OR u.status NOT IN ('POSTING','OUTCOME_UNKNOWN')
                 OR NEW.attempt_no<>prior.attempt_no+1 OR NEW.platform_request_id<>prior.platform_request_id THEN
                 RAISE EXCEPTION 'Unsafe retry' USING ERRCODE='23514';
             END IF;
             expected_kind:='recovery_authorization';
             expected_parent:=prior.settlement_id;
         ELSE
-            IF u.status NOT IN ('PREPARED','STOPPED_BEFORE_SUBMISSION') OR NEW.attempt_no<>1 THEN
+            -- R01 即使上游签发错误的恢复命令，首次尝试仍须来自获准生产的代次。
+            IF u.status NOT IN ('PREPARED','STOPPED_BEFORE_SUBMISSION') OR NEW.attempt_no<>1
+               OR EXISTS (SELECT FROM task_execution l WHERE l.account_id=NEW.account_id AND l.launch_id=NEW.launch_id
+                           AND l.command_kind IN ('batch','prestudy','intent','attribution','reconcile')) THEN
                 RAISE EXCEPTION 'Initial admission requires a prepared request' USING ERRCODE='23514';
             END IF;
             expected_kind:='submission_admission';
@@ -4783,7 +5428,8 @@ BEGIN
           OR NOT EXISTS (
             SELECT FROM research_evidence e WHERE e.account_id=u.account_id AND e.evidence_id=NEW.admission_id
               AND e.owner_kind='submission_attempt' AND e.owner_id=NEW.attempt_id::text AND e.kind=expected_kind
-              AND e.usage_key=NEW.launch_id AND e.parent_id=expected_parent AND e.source_sha=u.request_sha) THEN
+              AND e.usage_key=NEW.launch_id AND e.parent_id=expected_parent AND e.source_sha=u.request_sha
+              AND (prior.attempt_id IS NULL OR e.observed_at BETWEEN prior.settled_at AND NEW.started_at)) THEN
             RAISE EXCEPTION 'Submission or recovery not authorized for this request' USING ERRCODE='23514';
         END IF;
     ELSIF OLD.settled_at IS NOT NULL OR
@@ -4806,7 +5452,7 @@ BEGIN
               AND e.usage_key='post:'||NEW.launch_id AND e.parent_id=NEW.platform_request_id
               AND e.source_sha=u.request_sha AND e.canonical_sha=submission_manifest(u.account_id,u.unit_id)
               AND e.observed_at BETWEEN NEW.started_at AND clock_timestamp()
-              AND evidence_json(NEW.account_id,NEW.marker_id)=post_binding(NEW.account_id,NEW.platform_request_id)) THEN
+              AND valid_send_marker(NEW,e)) THEN
             RAISE EXCEPTION 'Missing POST marker or original receipts' USING ERRCODE='23514';
         END IF;
     ELSIF NEW.settled_at IS NOT NULL THEN
@@ -4910,6 +5556,10 @@ RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,ar,pg_
 BEGIN
     PERFORM lock_simulation(p_account,NULL,p_intent,p_request);
     IF p_status='SUBMITTED' AND p_location IS NOT NULL AND p_ack_at IS NOT NULL AND p_receipt IS NOT NULL THEN
+        IF EXISTS(SELECT FROM submission_attempt a WHERE a.account_id=p_account AND a.intent_id=p_intent
+                 AND a.attempt_id=p_attempt AND a.location_path=p_location AND a.ack_at=p_ack_at AND a.receipt=p_receipt) THEN
+            RETURN;
+        END IF;
         UPDATE submission_attempt SET status=p_status,location_path=p_location,ack_at=p_ack_at,receipt=p_receipt
             WHERE account_id=p_account AND intent_id=p_intent AND attempt_id=p_attempt AND settled_at IS NULL;
     ELSIF p_status='UNKNOWN' AND p_location IS NULL AND p_ack_at IS NULL AND p_receipt='{}'::jsonb THEN
@@ -4931,7 +5581,34 @@ BEGIN
     IF NOT FOUND THEN RAISE EXCEPTION 'Attempt already settled or missing' USING ERRCODE='23514'; END IF;
 END $$;
 
--- 只允许从同一诊断读回复用有计数且未过期的条件。身份仍由原 probe_identity 计算。
+-- R11 专用失败凭据只关闭本次认领。已有回测组时同时要求原组由受控路径确认终止。
+CREATE FUNCTION verified_probe_failure(p probe_observation) RETURNS boolean
+LANGUAGE plpgsql STABLE SET search_path=pg_catalog,ar,pg_temp AS $$
+DECLARE phase text; original uuid;
+BEGIN
+    IF p.unit_id IS NULL THEN
+        phase:='before_group'; original:=p.plan_id;
+        IF EXISTS (SELECT FROM simulation_intent u JOIN research_expression m USING(account_id,batch_id,unit_id)
+                WHERE u.account_id=p.account_id AND u.batch_id=p.batch_id AND u.kind='diagnostic'
+                  AND u.settings_sha=p.settings_sha AND m.expression=p.expression) THEN RETURN false; END IF;
+    ELSE
+        SELECT CASE WHEN s.settlement_id IS NOT NULL THEN 'terminal' ELSE 'unsubmitted' END,
+               coalesce(s.settlement_id,u.close_id,p.plan_id)
+        INTO phase,original FROM simulation_intent u LEFT JOIN submission_attempt s
+          ON s.account_id=u.account_id AND s.unit_id=u.unit_id AND s.status='TERMINAL_FAILURE'
+        WHERE u.account_id=p.account_id AND u.batch_id=p.batch_id AND u.unit_id=p.unit_id AND u.kind='diagnostic'
+          AND (s.settlement_id IS NOT NULL OR u.status IN ('CANCELLED_UNSENT','BUDGET_EXHAUSTED'));
+        IF NOT FOUND THEN RETURN false; END IF;
+    END IF;
+    RETURN EXISTS (
+        SELECT FROM research_evidence e WHERE e.account_id=p.account_id AND e.evidence_id=p.proof_id
+          AND e.kind='probe_failure' AND e.contract='probe_failure_v1' AND e.owner_kind='probe'
+          AND e.owner_id=p.observation_id::text AND e.parent_id=original AND e.source_sha=p.condition_sha
+          AND e.canonical_sha=p.probe_definition_sha AND e.observed_at BETWEEN p.claimed_at AND p.closed_at
+          AND evidence_json(p.account_id,p.proof_id) @> jsonb_build_object('stage',phase,'observation_id',p.observation_id,
+              'batch_id',p.batch_id,'case_id',p.case_id,'plan_id',p.plan_id,'unit_id',p.unit_id,'member_no',p.member_no,
+              'condition_sha',p.condition_sha,'reason',p.reason));
+END $$;
 -- V20 沿用工作流本次调用的复用期限，含上下界。按实际时长计算，跨夏令时不加减一小时。
 CREATE FUNCTION probe_fresh_at(p_observed timestamptz,p_at timestamptz,p_ttl_days integer)
 RETURNS boolean LANGUAGE sql IMMUTABLE STRICT SET search_path=pg_catalog AS $$
@@ -4940,9 +5617,25 @@ RETURNS boolean LANGUAGE sql IMMUTABLE STRICT SET search_path=pg_catalog AS $$
 $$;
 
 CREATE FUNCTION guard_probe() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, ar, pg_temp AS $$
-DECLARE plan_doc jsonb; expiry timestamptz; checked_at timestamptz:=clock_timestamp();
+DECLARE plan_doc jsonb; expiry timestamptz; checked_at timestamptz;
+        run_ref text; cached uuid;
 BEGIN
-    IF TG_OP='UPDATE' AND (OLD.closed_at IS NOT NULL OR OLD.reused_id IS NOT NULL OR OLD.ttl_days IS DISTINCT FROM NEW.ttl_days
+    -- R11 新计划、认领、绑组与复用均受活动代次和批次约束，晚到证据只能补原认领。
+    PERFORM require_read_committed();
+    PERFORM FROM platform_account WHERE account_id=NEW.account_id FOR UPDATE;
+    SELECT research_id INTO run_ref FROM research_batch WHERE account_id=NEW.account_id AND batch_id=NEW.batch_id;
+    IF NOT FOUND THEN RAISE EXCEPTION 'Missing diagnostic batch' USING ERRCODE='23514'; END IF;
+    IF NEW.closed_at IS NULL THEN
+        PERFORM require_active_execution(NEW.account_id,run_ref,NULL,'probe',NEW.batch_id);
+    ELSIF TG_OP='INSERT' OR OLD.status<>'IN_FLIGHT' OR
+          (OLD.unit_id,OLD.member_no) IS DISTINCT FROM (NEW.unit_id,NEW.member_no) THEN
+        RAISE EXCEPTION 'Diagnostic settlement requires its original claim' USING ERRCODE='23514';
+    END IF;
+    PERFORM FROM research_batch WHERE account_id=NEW.account_id AND batch_id=NEW.batch_id
+       AND (status='running' OR (status='pending' AND NEW.closed_at IS NOT NULL)) FOR SHARE;
+    IF NOT FOUND THEN RAISE EXCEPTION 'Diagnostic batch is not open' USING ERRCODE='23514'; END IF;
+    checked_at:=clock_timestamp();
+    IF TG_OP='UPDATE' AND (OLD.status NOT IN ('PLANNED','IN_FLIGHT') OR OLD.ttl_days IS DISTINCT FROM NEW.ttl_days
         OR (NEW.account_id,NEW.observation_id,NEW.batch_id,NEW.case_id,NEW.field_id,NEW.condition_sha,NEW.dimension,NEW.parameters,NEW.plan_id,
           NEW.pool_id,NEW.definition_sha,NEW.probe_definition_sha,NEW.adapter,NEW.parameter_number,
         NEW.parameter_code,NEW.expression,NEW.settings_sha,NEW.operator_sha,
@@ -4996,11 +5689,15 @@ BEGIN
           AND f.definition_sha=NEW.definition_sha) THEN
         RAISE EXCEPTION 'Diagnostic expression, field or settings mismatch' USING ERRCODE='23514';
     END IF;
-    IF NEW.status='REUSED' AND NOT EXISTS (
-        SELECT 1 FROM probe_observation p
+    -- 复用最近一次匹配观察，含已测未知。与独占认领共用账号锁和同一消费时限。
+    IF NEW.status='FAILED' AND NOT verified_probe_failure(NEW) THEN
+        RAISE EXCEPTION 'Missing probe failure for this claim and stage' USING ERRCODE='23514';
+    END IF;
+    IF NEW.status='REUSED' OR (NEW.status='IN_FLIGHT' AND (TG_OP='INSERT' OR OLD.claimed_at IS NULL)) THEN
+        SELECT p.observation_id INTO cached FROM probe_observation p
         JOIN research_evidence old_pool ON old_pool.account_id=p.account_id AND old_pool.evidence_id=p.pool_id
         JOIN research_evidence new_pool ON new_pool.account_id=NEW.account_id AND new_pool.evidence_id=NEW.pool_id
-        WHERE p.account_id=NEW.account_id AND p.observation_id=NEW.reused_id
+        WHERE p.account_id=NEW.account_id
           AND (old_pool.dataset_id,old_pool.instrument_type,old_pool.region,old_pool.delay,old_pool.universe)=
               (new_pool.dataset_id,new_pool.instrument_type,new_pool.region,new_pool.delay,new_pool.universe)
           AND p.field_id=NEW.field_id AND p.condition_sha=NEW.condition_sha AND p.dimension=NEW.dimension AND p.parameters=NEW.parameters
@@ -5008,17 +5705,20 @@ BEGIN
               p.method,p.window_key,p.unit_name,p.sample_key)
               IS NOT DISTINCT FROM (NEW.probe_definition_sha,NEW.adapter,NEW.parameter_number,NEW.parameter_code,NEW.expression,NEW.settings_sha,NEW.operator_sha,
                                     NEW.method,NEW.window_key,NEW.unit_name,NEW.sample_key)
-          AND p.status IN ('OBSERVED','VERIFIED','PARTIAL') AND p.closed_at IS NOT NULL
-          AND p.closed_at<=NEW.reused_at AND probe_fresh_at(p.observed_at,NEW.reused_at,NEW.ttl_days)
-          AND EXISTS (SELECT 1 FROM alpha_result r WHERE r.account_id=p.account_id AND r.result_id=p.result_id
-                      AND r.long_count>=0 AND r.short_count>=0)) THEN
-        RAISE EXCEPTION 'Missing diagnostic source' USING ERRCODE='23514';
+          AND p.status IN ('OBSERVED','VERIFIED','PARTIAL','UNKNOWN') AND p.closed_at<=checked_at
+          AND probe_fresh_at(p.observed_at,checked_at,NEW.ttl_days)
+        ORDER BY p.closed_at DESC,p.observation_id DESC LIMIT 1;
+        IF NEW.status='REUSED' AND (cached IS NULL OR cached IS DISTINCT FROM NEW.reused_id) THEN
+            RAISE EXCEPTION 'Missing diagnostic source' USING ERRCODE='23514';
+        ELSIF NEW.status='IN_FLIGHT' AND cached IS NOT NULL THEN
+            RAISE EXCEPTION 'Reuse the verified diagnostic instead of claiming again' USING ERRCODE='23514';
+        END IF;
     END IF;
     IF NEW.result_id IS NOT NULL AND NOT EXISTS (
         SELECT 1 FROM alpha_result r JOIN simulation_intent i USING (account_id,unit_id)
         WHERE r.account_id=NEW.account_id AND r.result_id=NEW.result_id AND i.kind='diagnostic'
           AND i.status='READ_BACK' AND r.readback_id=NEW.proof_id AND i.readback_id=NEW.proof_id
-          AND (NEW.status NOT IN ('OBSERVED','VERIFIED','PARTIAL') OR (r.long_count>=0 AND r.short_count>=0))) THEN
+          AND (NEW.status='UNKNOWN')=((r.long_count>=0 AND r.short_count>=0) IS NOT TRUE)) THEN
         RAISE EXCEPTION 'Verified diagnostic result required' USING ERRCODE='23514';
     END IF;
     RETURN NEW;
@@ -5084,7 +5784,8 @@ BEGIN
 END $$;
 CREATE TRIGGER immutable_readback BEFORE INSERT OR UPDATE ON alpha_result FOR EACH ROW EXECUTE FUNCTION protect_result();
 
-CREATE FUNCTION require_readback_commit() RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog,ar,pg_temp AS $$
+-- 延迟校验可能在专用写函数返回后才执行。只读核验由部署所有者执行，不向调用者开放底表。
+CREATE FUNCTION require_readback_commit() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,ar,pg_temp AS $$
 BEGIN
     IF NOT EXISTS (SELECT FROM simulation_intent WHERE account_id=NEW.account_id AND unit_id=NEW.unit_id
             AND status='READ_BACK' AND readback_id=NEW.readback_id) THEN
@@ -5427,6 +6128,18 @@ LEFT JOIN LATERAL (
     ORDER BY x.observed_at DESC,x.observation_id LIMIT 1
 ) probe ON true;
 
+-- R15 逐批区分实际派发与参与。归因补记保留自己的会话，不能增加实际派发次数。
+CREATE FUNCTION batch_session_ids(p_account uuid,p_batch text)
+RETURNS TABLE(execution_ids text[],participating_execution_ids text[],attribution_execution_ids text[])
+LANGUAGE sql STABLE SET search_path=pg_catalog,ar,pg_temp AS $$
+    SELECT array_agg(DISTINCT e.execution_id ORDER BY e.execution_id) FILTER (WHERE e.dispatch_id IS NOT NULL),
+           array_agg(DISTINCT e.execution_id ORDER BY e.execution_id),
+           array_agg(DISTINCT e.execution_id ORDER BY e.execution_id) FILTER (WHERE e.stream_kind='attribution')
+    FROM research_event e JOIN research_batch b USING(account_id,research_id,batch_id)
+    JOIN visible_run r USING(account_id,research_id)
+    WHERE e.account_id=p_account AND e.batch_id=p_batch AND e.execution_id IS NOT NULL
+$$;
+
 CREATE VIEW task_summary AS
 SELECT t.account_id,t.project_id,t.task_id,t.task_name,t.kind,t.workflow,t.status,t.revision,
        t.created_at,t.updated_at,l.launch_id,l.generation,l.status AS launch_status,
@@ -5586,7 +6299,7 @@ CREATE TRIGGER blob_delete BEFORE DELETE ON evidence_blob FOR EACH ROW EXECUTE F
 
 CREATE FUNCTION purge_task_artifact(p_account uuid,p_task text,p_evidence uuid,p_approval uuid)
 RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,ar,pg_temp AS $$
-DECLARE t research_task%ROWTYPE; h digest_hex;
+DECLARE t research_task%ROWTYPE; h digest_hex; ref record;
 BEGIN
     PERFORM require_read_committed();
     PERFORM FROM platform_account WHERE account_id=p_account FOR UPDATE;
@@ -5594,13 +6307,42 @@ BEGIN
     SELECT source_sha INTO h FROM research_evidence WHERE account_id=p_account AND project_id=t.project_id
         AND evidence_id=p_approval AND owner_kind='task' AND owner_id=p_task AND usage_key=p_evidence::text
         AND kind='artifact_release' AND canonical_sha=t.deleted_revision AND retention_key<>'task:'||p_task;
-    IF h IS NULL OR t.cleanup_status IS DISTINCT FROM 'pending' THEN
+    -- R12 已提交的清理回执可原样重放，不能借旧批准清理同摘要下后续新到的附件。
+    IF h IS NOT NULL AND EXISTS (
+        SELECT FROM research_event ev WHERE ev.account_id=p_account AND ev.stream_kind='artifact_purge'
+          AND ev.stream_id=p_evidence::text AND ev.task_id=p_task AND ev.kind='task.artifact_purged'
+          AND ev.proof_id=p_approval AND ev.event_sha=h
+    ) AND NOT EXISTS (SELECT FROM research_evidence WHERE account_id=p_account AND evidence_id=p_evidence)
+        THEN RETURN; END IF;
+    IF h IS NULL OR t.cleanup_status IS DISTINCT FROM 'pending' OR task_has_unsettled_external(p_account,p_task) THEN
         RAISE EXCEPTION 'Stale cleanup or missing release proof' USING ERRCODE='23514';
     END IF;
     PERFORM FROM evidence_blob WHERE account_id=p_account AND retention_key='task:'||p_task AND bytes_sha=h FOR UPDATE;
-    DELETE FROM research_evidence WHERE account_id=p_account AND project_id=t.project_id AND evidence_id=p_evidence
-        AND owner_kind='task' AND owner_id=p_task AND retention_key='task:'||p_task AND bytes_sha=h AND kind='task_artifact';
-    IF NOT FOUND THEN RAISE EXCEPTION 'Missing or protected task artifact' USING ERRCODE='23514'; END IF;
+    IF NOT FOUND OR NOT EXISTS (
+        SELECT FROM research_evidence WHERE account_id=p_account AND project_id=t.project_id AND evidence_id=p_evidence
+          AND owner_kind='task' AND owner_id=p_task AND retention_key='task:'||p_task AND bytes_sha=h AND kind='task_artifact'
+    ) THEN RAISE EXCEPTION 'Missing or protected task artifact' USING ERRCODE='23514'; END IF;
+    -- 与新增专属附件使用同一账号和任务锁。先核齐同一正文下的每一项批准，再整组解除并删除。
+    FOR ref IN
+        SELECT e.evidence_id,e.kind,e.project_id,e.owner_kind,e.owner_id,a.evidence_id AS approval_id
+        FROM research_evidence e LEFT JOIN research_evidence a
+          ON a.account_id=e.account_id AND a.project_id=t.project_id AND a.owner_kind='task' AND a.owner_id=p_task
+         AND a.kind='artifact_release' AND a.usage_key=e.evidence_id::text AND a.source_sha=h
+         AND a.canonical_sha=t.deleted_revision AND a.retention_key<>e.retention_key
+        WHERE e.account_id=p_account AND e.retention_key='task:'||p_task AND e.bytes_sha=h
+        ORDER BY e.evidence_id FOR UPDATE OF e
+    LOOP
+        IF ref.kind<>'task_artifact' OR ref.project_id<>t.project_id OR ref.owner_kind<>'task' OR ref.owner_id<>p_task
+           OR ref.approval_id IS NULL OR evidence_json(p_account,ref.approval_id)->>'id' IS DISTINCT FROM ref.evidence_id::text THEN
+            RAISE EXCEPTION 'Shared attachment or incomplete release approvals' USING ERRCODE='23514';
+        END IF;
+        INSERT INTO research_event(account_id,event_id,stream_kind,stream_id,seq,kind,task_id,operation_id,
+            proof_id,occurred_at,event_sha,details)
+        VALUES(p_account,'purge:'||ref.evidence_id,'artifact_purge',ref.evidence_id::text,1,'task.artifact_purged',
+            p_task,ref.approval_id::text,ref.approval_id,clock_timestamp(),h,'{}');
+    END LOOP;
+    DELETE FROM research_evidence WHERE account_id=p_account AND project_id=t.project_id AND owner_kind='task'
+        AND owner_id=p_task AND retention_key='task:'||p_task AND bytes_sha=h AND kind='task_artifact';
     DELETE FROM evidence_blob WHERE account_id=p_account AND retention_key='task:'||p_task AND bytes_sha=h;
 END $$;
 

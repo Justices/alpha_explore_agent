@@ -84,6 +84,17 @@ BEGIN
     RETURN id;
 END $$;
 
+-- R04 已退出的批次由独立监督器按指定修订签发收尾证据。
+CREATE FUNCTION pg_temp.supervise_batch(acct uuid,proj uuid,batch_ref text,target_state text,reason text)
+RETURNS uuid LANGUAGE sql AS $$
+    SELECT pg_temp.fixture_evidence(acct,proj,'batch_settlement','batch',batch_ref,r.request_id,
+        jsonb_build_object('research_id',r.research_id,'batch_id',batch_ref,'revision',b.revision,
+            'status',target_state,'reason_code',reason,'generation_cursor',b.generation_cursor),
+        NULL,NULL,'settle:'||b.revision,'batch_settlement_v1')
+    FROM research_batch b JOIN research_run r USING(account_id,research_id)
+    WHERE b.account_id=acct AND b.batch_id=batch_ref
+$$;
+
 -- V08 生成器在常规批次正常完成时封存游标，失败和停止保留原因。
 CREATE FUNCTION pg_temp.fixture_generation(acct uuid,proj uuid,batch_ref text,decision text)
 RETURNS uuid LANGUAGE plpgsql AS $$
@@ -270,6 +281,38 @@ BEGIN
                 ASSERT (SELECT notes->>'extra'=chr(1)||'0' FROM manual_case WHERE project_id=project_ref);
             END IF;
         END LOOP;
+        -- R13 时间分隔符、时区、强 ETag 和下载原件。服务校验及浏览器导入上限均为 5 MiB。
+        ASSERT manual_history_time('20261221T090001Z') AND manual_history_time('2026-W52-1T09:00:01,123+08:00');
+        ASSERT NOT manual_history_time('2026-1221') AND NOT manual_history_time('2026-W521')
+           AND NOT manual_history_time('2026-12-21T09:0001') AND NOT manual_history_time('2026-12-21T09+01:0101');
+        sample:=replace(base_doc,'21T09','21\u000009');
+        bytes_in:=convert_to(sample,'UTF8');
+        current_tag:=replace_manual_records(project_ref,current_tag,bytes_in);
+        ASSERT current_tag='beb43854cb22b9ffa68b2fee8414a18d71fbf1bad025fdd56fb0853751eb9a8e';
+        ASSERT (SELECT manual_bytes=bytes_in FROM read_manual_records(project_ref));
+        FOREACH sample IN ARRAY ARRAY[replace(base_doc,'+08:00','+25:00'),replace(base_doc,'+08:00','-24:00')] LOOP
+            BEGIN
+                PERFORM replace_manual_records(project_ref,current_tag,convert_to(sample,'UTF8'));
+                RAISE EXCEPTION 'Invalid UTC offset';
+            EXCEPTION WHEN check_violation THEN NULL; END;
+        END LOOP;
+        BEGIN
+            sample:=replace(base_doc,'"history"','"extra":{"description":"'||repeat('x',5*1024*1024-515)||
+                    '","id":9007199254740993},"history"');
+            bytes_in:=convert_to(sample,'UTF8');
+            expected_tag:=replace_manual_records(project_ref,current_tag,bytes_in);
+            ASSERT expected_tag='e429c5f44e380b5e7adb6c77a5a0f4d59f83cf01e4fc60f420b21ada31a7b17e';
+            SELECT manual_bytes INTO STRICT bytes_in FROM read_manual_records(project_ref);
+            ASSERT octet_length(bytes_in)=5242738 AND convert_from(bytes_in,'UTF8')=sample;
+            ASSERT replace_manual_records(project_ref,expected_tag,bytes_in)=expected_tag;
+            ASSERT (SELECT notes#>>'{extra,id}'='9007199254740993' FROM manual_case WHERE project_id=project_ref);
+            BEGIN
+                PERFORM replace_manual_records(project_ref,expected_tag,bytes_in||convert_to(repeat(' ',145),'UTF8'));
+                RAISE EXCEPTION 'Oversized manual input';
+            EXCEPTION WHEN check_violation THEN NULL; END;
+            ASSERT (SELECT manual_bytes=bytes_in AND manual_etag=expected_tag FROM read_manual_records(project_ref));
+            RAISE SQLSTATE 'ZX713';
+        EXCEPTION WHEN SQLSTATE 'ZX713' THEN NULL; END;
         ASSERT manual_projection(convert_to('["\u0000","\\u0000","\u00010"]','UTF8'))=
             jsonb_build_array(chr(1)||'0','\u0000',chr(1)||'10');
         BEGIN
@@ -400,7 +443,7 @@ BEGIN
     SET CONSTRAINTS ALL DEFERRED;
     INSERT INTO data_profile(account_id,profile_id,key_sha,profile_sha,kind,scope_sha,dataset_id,entity_id,
         definition_sha,input_sha,contract,source_id,body_id,status,content,created_at,region,delay,universe)
-        VALUES(a,pa,x,y,'field_semantics',y,'D1','F',first_sha,y,'test',f,f,'PROPOSED','{}',now(),'ZZZ',1,'TEST'),
+        VALUES(a,pa,x,y,'field_semantics',y,'D1','F',first_sha,y,'test',f,f,'PROPOSED',jsonb_build_object('model_contract_sha256',y),now(),'ZZZ',1,'TEST'),
               (a,pb,x,x,'field_semantics',y,'D1','F',first_sha,y,'test',f,f,'UNKNOWN','{}',now(),'ZZZ',1,'TEST');
     ASSERT EXISTS(SELECT 1 FROM current_field_profile WHERE field_id='F' AND profile_state='MISSING');
     ASSERT publish_profile(a,pa,NULL)='PUBLISHED';
@@ -676,11 +719,31 @@ $$;
 CREATE FUNCTION pg_temp.sim_proof(p_account uuid,p_project uuid,p_owner uuid,p_kind text,p_parent uuid,
     p_request text,p_manifest text DEFAULT NULL,p_contract text DEFAULT 'fixture_v1',p_launch text DEFAULT 'launch') RETURNS uuid
 LANGUAGE plpgsql AS $$
-DECLARE binding jsonb; proof uuid; platform_sha digest_hex;
+DECLARE binding jsonb; proof uuid; platform_sha digest_hex; sent submission_attempt%ROWTYPE;
 BEGIN
-    IF p_kind='post_started' OR p_contract='connect_timeout_v1' THEN
-        SELECT post_binding(p_account,s.platform_request_id),s.launch_id INTO STRICT binding,p_launch
-            FROM submission_attempt s WHERE s.account_id=p_account AND s.attempt_id=p_owner;
+    IF p_kind='post_started' THEN
+        SELECT * INTO STRICT sent FROM submission_attempt s WHERE s.account_id=p_account AND s.attempt_id=p_owner;
+        p_launch:=sent.launch_id;
+        p_contract:='post_marker_v1';
+        -- R02 取自 Runtime 的 UUID.hex、排序键与带时区时间。独立生成标记，避免用被测函数组装期望值。
+        SELECT post_binding(p_account,p_parent)||jsonb_build_object(
+            'submission_attempt_id',replace(p_owner::text,'-',''),'task_id',sent.task_id,'account_namespace',pa.account_namespace,
+            'submission_keys',(SELECT jsonb_agg(key_sha ORDER BY key_sha COLLATE "C") FROM research_expression
+                               WHERE account_id=p_account AND unit_id=sent.unit_id),
+            'admission_ready_at',sent.started_at,'post_started_at',clock_timestamp()) INTO STRICT binding
+        FROM platform_account pa WHERE pa.account_id=p_account;
+    ELSIF p_kind='proven_unsent' AND p_contract IN ('connect_timeout_v1','submission_gate_v1') THEN
+        SELECT * INTO STRICT sent FROM submission_attempt s WHERE s.account_id=p_account AND s.attempt_id=p_owner;
+        binding:=CASE WHEN p_contract='connect_timeout_v1' THEN
+            jsonb_build_object('proof',p_contract,'marker',evidence_json(p_account,p_parent),'observed_at',clock_timestamp(),
+                'operation','POST_SIMULATIONS','kind','ConnectTimeout','outcome','NOT_SUBMITTED')
+            ELSE post_binding(p_account,p_parent)||jsonb_build_object('proof',p_contract,'submission_attempt_id',replace(p_owner::text,'-',''),
+                'observed_at',clock_timestamp(),'outcome','NOT_SUBMITTED') END;
+        IF p_parent=coalesce(sent.marker_id,sent.platform_request_id) AND sent.ack_at IS NULL
+           AND (sent.marker_id IS NOT NULL)=(p_contract='connect_timeout_v1') THEN
+            RETURN record_unsent_evidence(p_account,sent.intent_id,p_request::digest_hex,p_owner,sent.launch_id,
+                  gen_random_uuid(),convert_to(binding::text,'UTF8'));
+        END IF;
     ELSIF p_kind IN ('simulation_complete','terminal_failure') THEN
         binding:=pg_temp.terminal_doc(p_account,p_owner,p_kind='terminal_failure');
         p_contract:='simulation_terminal_v1';
@@ -714,6 +777,69 @@ LANGUAGE sql AS $$
         i.request_sha,submission_manifest(i.account_id,i.unit_id))
     FROM simulation_intent i WHERE i.account_id=p_account AND i.unit_id=p_unit
 $$;
+
+-- R08 仅用于隔离库。模型按原读回分片预约，回执与业务采纳分两步写。
+CREATE FUNCTION pg_temp.run_part(acct uuid,proj uuid,launch text,rd uuid,part integer,call_ref text,
+                                action text DEFAULT 'complete')
+RETURNS void LANGUAGE plpgsql AS $$
+DECLARE
+    manifest jsonb; pos text; invocation digest_hex; context_ref uuid; response uuid; audit_ref uuid;
+    tries bigint; next_no bigint;
+BEGIN
+    SELECT p.manifest,p.position_key INTO STRICT manifest,pos FROM attribution_parts(acct,rd) p WHERE p.part_no=part;
+    IF action='wrong-input' THEN manifest:=jsonb_set(manifest,'{members,0,alpha_id}','"unrelated"'); END IF;
+    invocation:=encode(sha256(convert_to(manifest::text,'UTF8')),'hex');
+    context_ref:=pg_temp.fixture_evidence(acct,proj,'attribution_context','model_call',call_ref,rd,
+        jsonb_build_object('part',manifest),invocation,NULL,NULL,'attribution_part_v1');
+    SELECT 1+coalesce(max(attempt_no) FILTER (WHERE position_key=pos),0),1+coalesce(max(reservation_no),0)
+      INTO tries,next_no FROM model_call WHERE account_id=acct AND research_id='r';
+    INSERT INTO model_call(account_id,launch_id,call_id,research_id,batch_id,dataset_id,role_name,position_key,
+        attempt_no,invocation_sha,route_sha,backend_sha,context_id,status,session_info,reserved_at,call_task,backend,
+        reservation_no,readback_id)
+    VALUES(acct,launch,call_ref,'r','b','D1','lead',pos,tries,invocation,repeat('a',64),repeat('b',64),context_ref,
+        'IN_FLIGHT','{}',clock_timestamp(),'attribute_results','local',next_no,rd);
+    IF action='failed' THEN
+        UPDATE model_call SET status='ERROR',settled_at=clock_timestamp(),error_code='INVALID_RESPONSE'
+          WHERE account_id=acct AND call_id=call_ref;
+        RETURN;
+    END IF;
+    response:=pg_temp.fixture_evidence(acct,proj,'model_response','model_call',call_ref,context_ref,
+        jsonb_build_object('status','ok','result',jsonb_build_object('summary',
+            CASE WHEN action='invalid-summary' THEN ' ' ELSE 'verified' END)),NULL,invocation);
+    audit_ref:=pg_temp.fixture_evidence(acct,proj,'model_audit','model_call',call_ref,response,'{}',NULL,invocation);
+    UPDATE model_call SET status='OK',response_id=response,audit_id=audit_ref,settled_at=clock_timestamp()
+      WHERE account_id=acct AND call_id=call_ref;
+END $$;
+
+CREATE FUNCTION pg_temp.accept_part(acct uuid,proj uuid,call_ref text,verdict text,mutation text DEFAULT NULL)
+RETURNS void LANGUAGE plpgsql AS $$
+DECLARE
+    c model_call%ROWTYPE; body jsonb; accepted uuid; prior research_event%ROWTYPE;
+BEGIN
+    SELECT * INTO STRICT c FROM model_call WHERE account_id=acct AND call_id=call_ref;
+    SELECT * INTO prior FROM research_event WHERE account_id=acct AND stream_kind='attribution'
+      AND stream_id=c.readback_id::text ORDER BY seq DESC LIMIT 1;
+    body:=jsonb_build_object('part',evidence_json(acct,c.context_id)->'part','response_id',c.response_id,
+              'audit_id',c.audit_id,'summary','verified');
+    CASE mutation
+      WHEN 'partial' THEN body:=body#-'{part,members,0}';
+      WHEN 'wrong-order' THEN body:=jsonb_set(body,'{part,members,0,member_no}','2');
+      WHEN 'wrong-audit' THEN body:=jsonb_set(body,'{audit_id}',to_jsonb(c.response_id));
+      WHEN 'empty-summary' THEN body:=jsonb_set(body,'{summary}','" "');
+      WHEN 'changed-summary' THEN body:=jsonb_set(body,'{summary}','"unrelated"');
+      ELSE NULL;
+    END CASE;
+    accepted:=pg_temp.fixture_evidence(acct,proj,'attribution_result','model_call',c.call_id,c.readback_id,body,
+        c.invocation_sha,NULL,NULL,'attribution_part_v1');
+    INSERT INTO research_event(account_id,event_id,stream_kind,stream_id,seq,kind,task_id,launch_id,
+           execution_id,research_id,batch_id,call_id,operation_id,proof_id,occurred_at,event_sha,previous_sha,details)
+    SELECT acct,'accepted-'||c.call_id,'attribution',c.readback_id::text,1+coalesce(prior.seq,0),verdict,
+        l.task_id,c.launch_id,l.execution_id,c.research_id,c.batch_id,c.call_id,c.position_key,
+        accepted,clock_timestamp(),e.bytes_sha,prior.event_sha,'{}'
+        FROM task_execution l JOIN research_evidence e ON e.account_id=l.account_id AND e.evidence_id=accepted
+        WHERE l.account_id=acct AND l.launch_id=c.launch_id;
+    ASSERT FOUND;
+END $$;
 
 DO $research$
 DECLARE
@@ -827,7 +953,9 @@ BEGIN
     DECLARE
         snap uuid:=gen_random_uuid();
         item1 uuid:=gen_random_uuid(); item2 uuid:=gen_random_uuid();
-        manifest_ref uuid; catalog_ref uuid;
+        manifest_ref uuid; catalog_ref uuid; same_input uuid; cache_profile uuid:=gen_random_uuid();
+        g_key digest_hex:=encode(sha256('cache-G'::bytea),'hex');
+        tax_position digest_hex:=encode(sha256('cached-taxonomy'::bytea),'hex');
         other_ws uuid:=gen_random_uuid();
     BEGIN
         INSERT INTO research_evidence(account_id,evidence_id,project_id,owner_kind,owner_id,usage_key,kind,contract,
@@ -942,6 +1070,23 @@ BEGIN
             INSERT INTO research_batch(account_id,batch_id,research_id,subtask_id,round_no,attempt_no,combination_id,status,revision,created_at,updated_at)
             VALUES(a,'initial','other-run','only-dataset',1,1,'only-combination','reserved',1,now(),now());
             UPDATE research_batch SET status='failed',reason_code='NO_INPUTS',settled_at=clock_timestamp(),revision=2 WHERE batch_id='initial';
+            -- R06 停止与退出均不可把已经生效的持续研究降为有限排程。
+            BEGIN
+                UPDATE research_task SET stop_requested_at=now() WHERE task_id='other-task';
+                ASSERT campaign_is_continuous(a,'other-run') AND NOT effective_continuation(a,'other-run');
+                ASSERT NOT dataset_positions_complete(a,'other-run','only-dataset');
+                BEGIN
+                    UPDATE dataset_subtask SET status='completed',revision=revision+1 WHERE subtask_id='only-dataset';
+                    RAISE EXCEPTION 'Stopped continuous campaign sealed as finite';
+                EXCEPTION WHEN check_violation THEN
+                    IF SQLERRM<>'Dataset positions outstanding' THEN RAISE; END IF;
+                END;
+                UPDATE task_execution SET status='exited',exited_at=now(),closed_at=now(),
+                    exit_receipt_id=pg_temp.fixture_evidence(a,proj,'launch_exit','launch','continuing',raw_id,'{}'::jsonb)
+                    WHERE launch_id='continuing';
+                ASSERT campaign_is_continuous(a,'other-run') AND task_has_unsettled(a,'other-task');
+                RAISE SQLSTATE 'PZ001';
+            EXCEPTION WHEN SQLSTATE 'PZ001' THEN NULL; END;
             BEGIN
                 INSERT INTO research_batch(account_id,batch_id,research_id,subtask_id,round_no,attempt_no,combination_id,status,revision,created_at,updated_at)
                 VALUES(a,'no-proof','other-run','only-dataset',2,2,'only-combination','reserved',1,now(),now());
@@ -956,16 +1101,41 @@ BEGIN
             RAISE SQLSTATE 'PZ001';
         EXCEPTION WHEN SQLSTATE 'PZ001' THEN NULL; END;
         -- V04、07 每次演练单独冻结清单，不以一份输入授权多个互斥动作。
-        FOR scenario IN 2..4 LOOP
+        FOR scenario IN 1..4 LOOP
         BEGIN
         SELECT evidence_id INTO STRICT catalog_ref FROM research_evidence WHERE usage_key='denominator';
+        -- R10 相同来源、原件和有序字段在新计划中另行取证。保留原发布的来源。
+        same_input:=raw_id;
+        IF scenario=1 THEN
+            same_input:=gen_random_uuid();
+            SET CONSTRAINTS ALL DEFERRED;
+            INSERT INTO research_evidence SELECT (jsonb_populate_record(NULL::research_evidence,
+                to_jsonb(e)||jsonb_build_object('evidence_id',same_input,'owner_id','preview','usage_key','same-input'))).*
+                FROM research_evidence e WHERE e.evidence_id=raw_id;
+            INSERT INTO evidence_member SELECT (jsonb_populate_record(NULL::evidence_member,
+                to_jsonb(m)||jsonb_build_object('evidence_id',same_input))).* FROM evidence_member m WHERE m.evidence_id=raw_id;
+            SET CONSTRAINTS ALL IMMEDIATE;
+            INSERT INTO data_profile(account_id,profile_id,key_sha,profile_sha,kind,scope_sha,dataset_id,entity_id,
+                definition_sha,input_sha,contract,source_id,body_id,status,content,created_at,region,delay,universe)
+            SELECT a,cache_profile,g_key,x,'field_semantics',y,'D1','G',m.definition_sha,x,'test',catalog_ref,catalog_ref,
+                'PROPOSED',jsonb_build_object('model_contract_sha256',y),now(),'ZZZ',1,'TEST' FROM evidence_member m WHERE m.evidence_id=catalog_ref AND m.member_key='G';
+            ASSERT publish_profile(a,cache_profile,NULL)='PUBLISHED';
+        END IF;
         manifest_ref:=pg_temp.fixture_evidence(a,proj,'profile_manifest','plan','preview',raw_id,
             jsonb_build_object('items',jsonb_build_array(
-                jsonb_build_object('position_key',x,'target_id','F','input_id',raw_id,'stage','field_semantics',
-                    'packet_no',1,'action',CASE WHEN scenario=4 THEN 'REUSE' ELSE 'UNKNOWN' END,'input_sha',y,
-                    'item_sha',y,'profile_key_sha',x,'expected_sha',CASE WHEN scenario<>2 THEN y END),
+                jsonb_build_object('position_key',x,'target_id','F','input_id',same_input,'stage','field_semantics',
+                    'packet_no',1,'action',CASE WHEN scenario IN (1,4) THEN 'REUSE' ELSE 'UNKNOWN' END,'input_sha',y,
+                    'item_sha',y,'profile_key_sha',x,'model_contract_sha256',y,'expected_sha',CASE WHEN scenario<>2 THEN y END),
                 jsonb_build_object('position_key',y,'target_id','G','input_id',catalog_ref,'stage','field_semantics',
-                    'packet_no',1,'action','BUILD','input_sha',x,'item_sha',x,'profile_key_sha',y,'expected_sha',NULL))),x);
+                    'packet_no',1,'action',CASE WHEN scenario=1 THEN 'REUSE' ELSE 'BUILD' END,'input_sha',x,'item_sha',x,
+                    'profile_key_sha',CASE WHEN scenario=1 THEN g_key ELSE y END,'model_contract_sha256',y,'expected_sha',CASE WHEN scenario=1 THEN x END,
+                    'depends_on',CASE WHEN scenario=1 THEN jsonb_build_array(x) ELSE '[]'::jsonb END))
+                || CASE WHEN scenario=1 THEN jsonb_build_array(jsonb_build_object(
+                    'position_key',tax_position,'target_id','G','input_id',catalog_ref,'stage','field_taxonomy',
+                    'packet_no',1,'action','REUSE','input_sha',x,'item_sha',x,'profile_key_sha',y,'expected_sha',x))
+                    ELSE '[]'::jsonb END,
+                'expansions',CASE WHEN scenario=1 THEN jsonb_build_array(jsonb_build_object(
+                    'depends_on',tax_position,'target_id','G')) ELSE '[]'::jsonb END),x);
         INSERT INTO research_task(account_id,task_id,project_id,workspace_id,layout,operation_id,request_sha,configuration_sha,
             request_id,configuration_id,kind,workflow,mode,input_id,status,contract_version,slots,expression_limit,revision,created_at,updated_at)
         VALUES(a,'preview',proj,ws,'shared','preview',x,y,
@@ -981,7 +1151,7 @@ BEGIN
             VALUES(a,proj,'preview','preview','profile',raw_id,manifest_ref,x,2,'PARTIAL',y,1,1000),
                   (a,proj,'empty','empty','profile',raw_id,raw_id,x,0,'UNRESOLVED',y,1,1000);
         INSERT INTO plan_target(account_id,project_id,plan_id,position,target_id,input_id,dataset_id)
-            VALUES(a,proj,'preview',0,'F',raw_id,'D1'),(a,proj,'preview',1,'G',catalog_ref,'D1');
+            VALUES(a,proj,'preview',0,'F',same_input,'D1'),(a,proj,'preview',1,'G',catalog_ref,'D1');
         SET CONSTRAINTS ALL IMMEDIATE;
         ASSERT (SELECT admission_status='PREVIEW' AND preview_status='PARTIAL' FROM plan_progress WHERE plan_id='preview');
         BEGIN
@@ -1053,6 +1223,64 @@ BEGIN
             VALUES(a,'pre-case','matched-pre','pre','pre',raw_id,'running',1,'D1','EQUITY','ZZZ',1,'TEST');
             INSERT INTO research_batch(account_id,research_id,batch_id,case_id,attempt_no,pool_id,status,revision,created_at,updated_at)
             VALUES(a,'matched-pre','pre-batch','pre-case',1,raw_id,'running',1,now(),now());
+            -- R11 预研可无请求收尾，结批后禁止新增认领。失败凭据绑定本认领和所处阶段。
+            DECLARE probe_ref uuid:=gen_random_uuid(); probe_item uuid:=gen_random_uuid(); failure uuid;
+                plan_bytes bytea:=convert_to(jsonb_build_object(
+                    'field_id','F','dimension','nonzero_ratio','parameters','{}'::jsonb,'adapter','native',
+                    'parameter','nonzero','expression','fixture-4-1','settings_sha',x,'operator_sha',y,
+                    'method',NULL,'window_key',NULL,'unit_name',NULL,'sample_key',NULL)::text,'UTF8');
+                plan_sha digest_hex:=encode(sha256(plan_bytes),'hex');
+            BEGIN
+                INSERT INTO evidence_blob(account_id,retention_key,bytes_sha,body,byte_count)
+                    VALUES(a,'fixture',plan_sha,plan_bytes,octet_length(plan_bytes));
+                INSERT INTO research_evidence(account_id,evidence_id,project_id,owner_kind,owner_id,usage_key,kind,
+                    contract,retention_key,bytes_sha,parent_id,canonical_sha,definition_sha,observed_at,provenance)
+                    VALUES(a,probe_ref,proj,'batch','pre-batch','probe-F','probe_plan','probe_plan_v1',
+                        'fixture',plan_sha,raw_id,x,y,now(),'{}');
+                BEGIN
+                    UPDATE research_batch SET status='completed',settled_at=clock_timestamp(),revision=revision+1 WHERE batch_id='pre-batch';
+                    ASSERT NOT probe_claim_open(a,'pre-batch');
+                    BEGIN
+                        INSERT INTO probe_observation(account_id,observation_id,batch_id,case_id,field_id,condition_sha,dimension,parameters,
+                            plan_id,status,claimed_at,pool_id,definition_sha,probe_definition_sha,adapter,parameter_code,expression,settings_sha,operator_sha)
+                        VALUES(a,probe_item,'pre-batch','pre-case','F',x,'nonzero_ratio','{}',probe_ref,'IN_FLIGHT',now(),raw_id,
+                            (SELECT definition_sha FROM evidence_member WHERE evidence_id=raw_id AND member_key='F'),y,
+                            'native','nonzero','fixture-4-1',x,y);
+                        RAISE EXCEPTION 'New claim after completion';
+                    EXCEPTION WHEN check_violation THEN NULL; END;
+                    RAISE SQLSTATE 'PZ001';
+                EXCEPTION WHEN SQLSTATE 'PZ001' THEN NULL; END;
+                INSERT INTO probe_observation(account_id,observation_id,batch_id,case_id,field_id,condition_sha,dimension,parameters,
+                    plan_id,status,claimed_at,pool_id,definition_sha,probe_definition_sha,adapter,parameter_code,expression,settings_sha,operator_sha)
+                VALUES(a,probe_item,'pre-batch','pre-case','F',x,'nonzero_ratio','{}',probe_ref,'IN_FLIGHT',now(),raw_id,
+                    (SELECT definition_sha FROM evidence_member WHERE evidence_id=raw_id AND member_key='F'),y,
+                    'native','nonzero','fixture-4-1',x,y);
+                ASSERT probe_claim_open(a,'pre-batch') AND task_has_unsettled_external(a,'child');
+                BEGIN
+                    UPDATE research_batch SET status='completed',settled_at=clock_timestamp(),revision=revision+1 WHERE batch_id='pre-batch';
+                    RAISE EXCEPTION 'Prestudy completed during claim';
+                EXCEPTION WHEN check_violation THEN NULL; END;
+                BEGIN
+                    UPDATE probe_observation SET status='FAILED',reason='NO_GROUP',proof_id=raw_id,closed_at=clock_timestamp()
+                        WHERE observation_id=probe_item;
+                    RAISE EXCEPTION 'Fields substituted for probe failure';
+                EXCEPTION WHEN check_violation THEN NULL; END;
+                failure:=pg_temp.fixture_evidence(a,proj,'probe_failure','probe',probe_item::text,probe_ref,
+                    jsonb_build_object('stage','before_group','observation_id',probe_item,'batch_id','pre-batch',
+                        'case_id','pre-case','plan_id',probe_ref,'unit_id',NULL,'member_no',NULL,'condition_sha',x,'reason','NO_GROUP'),
+                    x,y,NULL,'probe_failure_v1');
+                BEGIN
+                    UPDATE probe_observation SET status='FAILED',reason='UNRELATED',proof_id=failure,closed_at=clock_timestamp()
+                        WHERE observation_id=probe_item;
+                    RAISE EXCEPTION 'Failure reason did not match proof';
+                EXCEPTION WHEN check_violation THEN NULL; END;
+                UPDATE probe_observation SET status='FAILED',reason='NO_GROUP',proof_id=failure,closed_at=clock_timestamp()
+                    WHERE observation_id=probe_item;
+                ASSERT NOT probe_claim_open(a,'pre-batch');
+                UPDATE research_batch SET status='failed',reason_code='NO_GROUP',settled_at=clock_timestamp(),revision=revision+1
+                    WHERE batch_id='pre-batch';
+                RAISE SQLSTATE 'PZ001';
+            EXCEPTION WHEN SQLSTATE 'PZ001' THEN NULL; END;
             -- V03 合法预研位置只允许诊断回测。
             BEGIN
                 INSERT INTO model_call(account_id,launch_id,call_id,research_id,batch_id,dataset_id,role_name,position_key,
@@ -1095,6 +1323,110 @@ BEGIN
         PERFORM pg_temp.start_fixture_session(a,proj,'again','profile-run',NULL,raw_id,x);
         PERFORM require_active_execution(a,'profile-run','again','model');
         ASSERT (SELECT zero_slot_tasks FROM account_capacity WHERE account_id=a)=1;
+        -- R05 两项都尚未落地，不得仅凭已有工作项全结就完成任务。
+        ASSERT profile_work_outstanding(a,'profile-run');
+        BEGIN
+            UPDATE research_task SET status='completed' WHERE task_id='preview';
+            RAISE EXCEPTION 'Unmaterialized profile plan completed';
+        EXCEPTION WHEN check_violation THEN NULL; END;
+        IF scenario=1 THEN
+            -- R09 G 依赖 F。漏边、尚未完成的上游都不能授权 G。全缓存命中不需要调用模型。
+            DECLARE active_item research_item; saved data_profile; receipt uuid;
+            BEGIN
+                INSERT INTO research_item(account_id,item_id,research_id,kind,position_key,status,revision,details,updated_at,
+                    stage,target_id,packet_no,action,input_id,input_sha,plan_sha,item_sha,profile_key_sha,expected_sha)
+                    VALUES(a,item2,'profile-run','profile',y,'PENDING',1,'{}',now(),'field_semantics','G',1,'REUSE',catalog_ref,x,x,x,g_key,x);
+                BEGIN
+                    UPDATE research_item SET status='INPUT_FROZEN',revision=2 WHERE item_id=item2;
+                    RAISE EXCEPTION 'Missing prerequisite edge accepted';
+                EXCEPTION WHEN check_violation THEN NULL; END;
+                INSERT INTO research_item(account_id,item_id,research_id,kind,position_key,status,revision,details,updated_at,
+                    stage,target_id,packet_no,action,input_id,input_sha,plan_sha,item_sha,profile_key_sha,expected_sha)
+                    VALUES(a,item1,'profile-run','profile',x,'PENDING',1,'{}',now(),'field_semantics','F',1,'REUSE',same_input,y,x,y,x,y);
+                BEGIN
+                    INSERT INTO item_dependency VALUES(a,'profile-run',item1,item2);
+                    UPDATE research_item SET status='INPUT_FROZEN',revision=2 WHERE item_id=item1;
+                    RAISE EXCEPTION 'Unexpected prerequisite edge accepted';
+                EXCEPTION WHEN check_violation THEN NULL; END;
+                INSERT INTO item_dependency VALUES(a,'profile-run',item2,item1);
+                BEGIN
+                    UPDATE research_item SET status='INPUT_FROZEN',revision=2 WHERE item_id=item2;
+                    RAISE EXCEPTION 'Unfinished prerequisite accepted';
+                EXCEPTION WHEN check_violation THEN NULL; END;
+                SELECT * INTO STRICT active_item FROM research_item WHERE item_id=item1;
+                SELECT * INTO STRICT saved FROM data_profile WHERE account_id=a AND key_sha=x AND profile_sha=y;
+                ASSERT saved.source_id=raw_id AND saved.source_id<>active_item.input_id;
+                ASSERT reusable_profile_input(saved,active_item,jsonb_build_object('model_contract_sha256',y));
+                ASSERT NOT reusable_profile_input(saved,active_item,'{}');
+                ASSERT NOT reusable_profile_input(saved,active_item,jsonb_build_object('model_contract_sha256',x));
+                active_item.input_id:=catalog_ref;
+                ASSERT NOT reusable_profile_input(saved,active_item,jsonb_build_object('model_contract_sha256',y));
+                active_item.input_id:=same_input; active_item.input_sha:=x;
+                ASSERT NOT reusable_profile_input(saved,active_item,jsonb_build_object('model_contract_sha256',y));
+                active_item.input_sha:=y; saved.content:='{}';
+                ASSERT NOT reusable_profile_input(saved,active_item,'{}');
+                ASSERT NOT reusable_profile_input(saved,active_item,jsonb_build_object('model_contract_sha256',y));
+                -- R10 准入和 UNCHANGED 结果均核原件与输入，回执指向本次取证。
+                UPDATE research_item SET status='INPUT_FROZEN',revision=2 WHERE item_id=item1;
+                UPDATE research_item SET status='PROPOSAL_READY',proposal_sha=y,revision=3 WHERE item_id=item1;
+                receipt:=pg_temp.fixture_evidence(a,proj,'profile_receipt','item',item1::text,same_input,
+                    jsonb_build_object('status','UNCHANGED','sha256',y,'publication_no',4,'key_sha',x),y);
+                UPDATE research_item SET status='REUSED',revision=4,output_id=receipt,publication_no=4 WHERE item_id=item1;
+                ASSERT profile_work_outstanding(a,'profile-run');
+                UPDATE research_item SET status='INPUT_FROZEN',revision=2 WHERE item_id=item2;
+                UPDATE research_item SET status='PROPOSAL_READY',proposal_sha=x,revision=3 WHERE item_id=item2;
+                receipt:=pg_temp.fixture_evidence(a,proj,'profile_receipt','item',item2::text,catalog_ref,
+                    jsonb_build_object('status','UNCHANGED','sha256',x,'publication_no',1,'key_sha',g_key),x);
+                UPDATE research_item SET status='REUSED',revision=4,output_id=receipt,publication_no=1 WHERE item_id=item2;
+                -- R05 基础分类已复用仍须完成计划声明的派生工作。清单与工作项分步落地。
+                DECLARE parent uuid:=gen_random_uuid(); child uuid:=gen_random_uuid(); family uuid:=gen_random_uuid();
+                    family_key digest_hex:=encode(sha256('family-one'::bytea),'hex');
+                    expansion_ref uuid; taxonomy_receipt uuid;
+                BEGIN
+                    INSERT INTO research_item(account_id,item_id,research_id,kind,position_key,status,revision,details,updated_at,
+                        stage,target_id,packet_no,action,input_id,input_sha,plan_sha,item_sha,profile_key_sha,expected_sha)
+                    VALUES(a,parent,'profile-run','profile',tax_position,'PENDING',1,'{}',now(),
+                        'field_taxonomy','G',1,'REUSE',catalog_ref,x,x,x,y,x);
+                    UPDATE research_item SET status='INPUT_FROZEN',revision=2 WHERE item_id=parent;
+                    UPDATE research_item SET status='PROPOSAL_READY',proposal_sha=x,revision=3 WHERE item_id=parent;
+                    taxonomy_receipt:=pg_temp.fixture_evidence(a,proj,'profile_receipt','item',parent::text,catalog_ref,
+                        jsonb_build_object('status','UNCHANGED','sha256',x,'publication_no',1,'key_sha',y),x);
+                    UPDATE research_item SET status='REUSED',revision=4,output_id=taxonomy_receipt,publication_no=1 WHERE item_id=parent;
+                    ASSERT profile_work_outstanding(a,'profile-run');
+                    INSERT INTO data_profile(account_id,profile_id,key_sha,profile_sha,kind,scope_sha,dataset_id,entity_id,
+                        input_sha,contract,source_id,body_id,status,content,created_at,region,delay,universe)
+                    VALUES(a,family,family_key,x,'field_family_semantics',y,'D1','one',x,'test',catalog_ref,catalog_ref,
+                        'PROPOSED',jsonb_build_object('model_contract_sha256',y),now(),'ZZZ',1,'TEST');
+                    ASSERT publish_profile(a,family,NULL)='PUBLISHED';
+                    expansion_ref:=pg_temp.fixture_evidence(a,proj,'profile_expansion','item',parent::text,taxonomy_receipt,
+                        jsonb_build_object('items',jsonb_build_array(jsonb_build_object(
+                            'position_key',family_key,'target_id','G','input_id',catalog_ref,'stage','family_semantics',
+                            'packet_no',2,'action','REUSE','input_sha',x,'item_sha',x,'profile_key_sha',family_key,
+                            'expected_sha',x,'model_contract_sha256',y,'depends_on',jsonb_build_array(tax_position)))),x,x);
+                    ASSERT profile_work_outstanding(a,'profile-run');
+                    INSERT INTO research_item(account_id,item_id,research_id,kind,position_key,status,revision,details,updated_at,
+                        stage,target_id,packet_no,action,input_id,input_sha,plan_sha,item_sha,profile_key_sha,expected_sha,parent_id,expansion_id)
+                    VALUES(a,child,'profile-run','profile',family_key,'PENDING',1,'{}',now(),
+                        'family_semantics','G',2,'REUSE',catalog_ref,x,x,x,family_key,x,parent,expansion_ref);
+                    INSERT INTO item_dependency VALUES(a,'profile-run',child,parent);
+                    UPDATE research_item SET status='INPUT_FROZEN',revision=2 WHERE item_id=child;
+                    UPDATE research_item SET status='PROPOSAL_READY',proposal_sha=x,revision=3 WHERE item_id=child;
+                    receipt:=pg_temp.fixture_evidence(a,proj,'profile_receipt','item',child::text,catalog_ref,
+                        jsonb_build_object('status','UNCHANGED','sha256',x,'publication_no',1,'key_sha',family_key),x);
+                    UPDATE research_item SET status='REUSED',revision=4,output_id=receipt,publication_no=1 WHERE item_id=child;
+                    ASSERT NOT profile_work_outstanding(a,'profile-run');
+                    UPDATE research_run SET status='completed',revision=revision+1 WHERE research_id='profile-run';
+                    BEGIN
+                        PERFORM pg_temp.fixture_evidence(a,proj,'profile_expansion','item',parent::text,taxonomy_receipt,
+                            jsonb_build_object('items','[]'::jsonb),x,x);
+                        RAISE EXCEPTION 'Expansion authorized after completion';
+                    EXCEPTION WHEN check_violation THEN NULL; END;
+                END;
+                ASSERT NOT EXISTS (SELECT FROM model_call WHERE research_id='profile-run');
+                ASSERT profile_items_missing(a,'profile-run',evidence_json(a,manifest_ref)->'items',gen_random_uuid());
+            END;
+            RAISE SQLSTATE 'ZX001';
+        END IF;
         -- V04 画像模型只接收冻结的 BUILD 位置。隔离后仅结算已发调用。
         DECLARE job uuid:=gen_random_uuid(); context_ref uuid; response_ref uuid; audit_ref uuid;
         BEGIN
@@ -1129,6 +1461,14 @@ BEGIN
                 invocation_sha,route_sha,backend_sha,context_id,status,session_info,reserved_at,call_task,backend,reservation_no)
             VALUES(a,'again','profile-model','profile-run',job,'D1','lead',y,1,x,x,y,context_ref,'IN_FLIGHT','{}',now(),'discover_field_semantics_v2','local',1);
             ASSERT (SELECT count(*)=1 FROM model_call WHERE research_id='profile-run');
+            -- R09 结果未明不能先把工作项写成失败，隔离后仍可按原调用补记决策。
+            BEGIN
+                UPDATE research_item SET status='FAILED',reason_code='INVALID_OR_UNAVAILABLE_DECISION',revision=3 WHERE item_id=job;
+                RAISE EXCEPTION 'In-flight work failed before reconciliation';
+            EXCEPTION WHEN check_violation THEN
+                IF SQLERRM<>'Unresolved model call on profile work item' THEN RAISE; END IF;
+            END;
+            ASSERT (SELECT status='INPUT_FROZEN' FROM research_item WHERE item_id=job);
             BEGIN
                 INSERT INTO model_call(account_id,launch_id,call_id,research_id,item_id,dataset_id,role_name,position_key,attempt_no,
                     invocation_sha,route_sha,backend_sha,context_id,status,session_info,reserved_at,call_task,backend,reservation_no)
@@ -1295,6 +1635,14 @@ BEGIN
         INSERT INTO optimization_branch(account_id,research_id,batch_id,branch_id,candidate_sha,proposal_id,status,revision,precheck_id)
             VALUES(a,'os','opt-super','branch-super',x,raw_id,'planned',1,confirm_id);
 
+        -- R05 只有原生批次或候选分支，尚未产生读回时不可直接正常完成。
+        ASSERT task_has_unsettled(a,'t-s') AND task_has_unsettled(a,'t-o');
+        BEGIN
+            UPDATE research_batch SET status='completed',settled_at=clock_timestamp(),revision=revision+1 WHERE batch_id='sup';
+            RAISE EXCEPTION 'Empty Super batch looked measured';
+        EXCEPTION WHEN check_violation THEN
+            IF SQLERRM<>'Native batch requires readback and source recheck' THEN RAISE; END IF;
+        END;
         -- P1-08 第二轮尝试换源、重开第 1 轮、跳号或超额均须被拒。
         BEGIN
             UPDATE research_batch SET status='failed',reason_code='no_candidate',settled_at=clock_timestamp(),revision=2 WHERE batch_id='opt';
@@ -1375,6 +1723,9 @@ BEGIN
     END $dispatch$;
     PERFORM pg_temp.dispatch_fixture(a,proj,'launch','r','b','e3',3,y,x);
     ASSERT (SELECT count(*) FROM research_event WHERE batch_id='b' AND execution_id='session-r')=1;
+    -- R15 第一代实际派发，尚无归因参与者。
+    ASSERT (SELECT execution_ids=ARRAY['session-r'] AND participating_execution_ids=execution_ids
+            AND attribution_execution_ids IS NULL FROM batch_session_ids(a,'b'));
     -- V21 查询未知项不建关系。咨询和实际消费都核对版本、来源与作用域。
     DECLARE proposed uuid; unknown_ref uuid; native_ref uuid:=gen_random_uuid(); feedback uuid:=gen_random_uuid();
     BEGIN
@@ -1470,11 +1821,94 @@ BEGIN
                  1,now(),now(),'ZZZ',CASE WHEN scenario=2 THEN 4 END);
             PERFORM pg_temp.start_fixture_session(a,proj,'cli-launch','cli','session-cli',raw_id,x);
 
+            -- R05 空排程须有明确核验结论。缺失位置不能仅靠状态文字变成已完成。
+            ASSERT task_has_unsettled(a,'cli-task');
+            BEGIN
+                PERFORM pg_temp.fixture_evidence(a,proj,'empty_scope','research','cli',raw_id,
+                    '{"research_id":"cli","reason":"NO_ELIGIBLE_DATASET","datasets":[]}',NULL,NULL,'no-dataset','empty_scope_v1');
+                ASSERT NOT task_has_unsettled(a,'cli-task');
+                UPDATE research_run SET status='completed',revision=2 WHERE research_id='cli';
+                BEGIN
+                    UPDATE research_run SET status='running',revision=3 WHERE research_id='cli';
+                    RAISE EXCEPTION 'Closed research reopened';
+                EXCEPTION WHEN check_violation THEN
+                    IF SQLERRM<>'Cannot reopen research or clear a live stop' THEN RAISE; END IF;
+                END;
+                RAISE SQLSTATE 'PZ001';
+            EXCEPTION WHEN SQLSTATE 'PZ001' THEN NULL; END;
+            BEGIN
+                INSERT INTO dataset_subtask VALUES(a,'empty','cli','D0',1,'running',NULL,raw_id,'NO_VALID_COMBINATION',1);
+                UPDATE dataset_subtask SET status='completed',revision=2 WHERE subtask_id='empty';
+                RAISE EXCEPTION 'Arbitrary inputs accepted for empty scope';
+            EXCEPTION WHEN check_violation THEN
+                IF SQLERRM<>'Dataset positions outstanding' THEN RAISE; END IF;
+            END;
+            BEGIN
+                INSERT INTO dataset_subtask VALUES(a,'empty','cli','D0',1,'running',NULL,
+                    pg_temp.fixture_evidence(a,proj,'empty_scope','subtask','empty',raw_id,
+                        '{"research_id":"cli","dataset_id":"D0","reason":"NO_VALID_COMBINATION","combinations":[]}',
+                        NULL,NULL,'no-combination','empty_scope_v1'),'NO_VALID_COMBINATION',1);
+                UPDATE dataset_subtask SET status='completed',revision=2 WHERE subtask_id='empty';
+                ASSERT NOT task_has_unsettled(a,'cli-task');
+                RAISE SQLSTATE 'PZ001';
+            EXCEPTION WHEN SQLSTATE 'PZ001' THEN NULL; END;
             INSERT INTO dataset_subtask VALUES(a,'qa','cli','D1',1,'running',CASE WHEN scenario=1 THEN 4 ELSE 6 END,raw_id,NULL,1);
             INSERT INTO research_combination(account_id,research_id,subtask_id,dataset_id,combination_id,item_index,
                 instrument_type,region,delay,universe,category_id,support_id,pool_id)
                 VALUES(a,'cli','qa','D1','one',0,'EQUITY','ZZZ',1,'TEST','other',raw_id,raw_id),
                       (a,'cli','qa','D1','two',1,'EQUITY','ZZZ',1,'T2','other',raw_id,NULL);
+            -- R05 已冻结的排程尚未实例化，任务、研究、主会话都不能正常完成。
+            ASSERT task_has_unsettled(a,'cli-task');
+            BEGIN
+                UPDATE research_run SET status='completed',revision=2 WHERE research_id='cli';
+                RAISE EXCEPTION 'Unvisited campaign completed';
+            EXCEPTION WHEN check_violation THEN
+                IF SQLERRM<>'Research work outstanding' THEN RAISE; END IF;
+            END;
+            BEGIN
+                UPDATE research_task SET status='completed' WHERE task_id='cli-task';
+                RAISE EXCEPTION 'Missing scheduled work disappeared';
+            EXCEPTION WHEN check_violation THEN
+                IF SQLERRM<>'Cannot reactivate this task or erase a stop' THEN RAISE; END IF;
+            END;
+            BEGIN
+                UPDATE task_execution SET session_status='draining',session_previous_revision=session_revision,
+                    session_revision=y WHERE launch_id='cli-launch';
+                UPDATE task_execution SET session_status='completed',session_previous_revision=y,session_revision=x,
+                    session_outcome_id=pg_temp.fixture_evidence(a,proj,'session_outcome','execution','session-cli',
+                        authorization_id,'{"status":"completed","unresolved_refs":[]}'::jsonb)
+                    WHERE launch_id='cli-launch';
+                RAISE EXCEPTION 'Session discarded unvisited positions';
+            EXCEPTION WHEN check_violation THEN
+                IF SQLERRM<>'Session outcome is missing or unresolved' THEN RAISE; END IF;
+            END;
+            -- R06 三个 Dataset 的组合数与上限不同。全局第 4 位位于最后一轮中间。
+            IF scenario=2 THEN
+                BEGIN
+                    INSERT INTO dataset_subtask VALUES(a,'qb','cli','D2',2,'running',3,raw_id,NULL,1),
+                        (a,'qc','cli','D3',3,'running',5,raw_id,NULL,1);
+                    INSERT INTO research_combination(account_id,research_id,subtask_id,dataset_id,combination_id,item_index,
+                        instrument_type,region,delay,universe,category_id,support_id,pool_id)
+                    VALUES(a,'cli','qb','D2','three',2,'EQUITY','ZZZ',1,'TEST','other',raw_id,NULL),
+                          (a,'cli','qc','D3','four',3,'EQUITY','ZZZ',1,'TEST','other',raw_id,NULL);
+                    ASSERT dataset_expected_visits(a,'cli','qa')=2 AND dataset_expected_visits(a,'cli','qb')=1
+                        AND dataset_expected_visits(a,'cli','qc')=1;
+                    FOR j IN 1..4 LOOP
+                        INSERT INTO research_batch(account_id,batch_id,research_id,subtask_id,round_no,attempt_no,
+                            combination_id,status,revision,created_at,updated_at)
+                        VALUES(a,'cut'||j,'cli',(ARRAY['qa','qb','qc','qa'])[j],CASE WHEN j=4 THEN 2 ELSE 1 END,j,
+                            (ARRAY['one','three','four','two'])[j],'reserved',1,now(),now());
+                        UPDATE research_batch SET status='failed',reason_code='NO_INPUTS',settled_at=clock_timestamp(),
+                            revision=2 WHERE batch_id='cut'||j;
+                    END LOOP;
+                    ASSERT task_has_unsettled(a,'cli-task');
+                    UPDATE dataset_subtask SET status='completed',revision=2 WHERE research_id='cli';
+                    ASSERT NOT task_has_unsettled(a,'cli-task');
+                    ASSERT jsonb_array_length(dataset_review_manifest(a,'cli','qa')->'positions')=2;
+                    ASSERT jsonb_array_length(dataset_review_manifest(a,'cli','qb')->'positions')=1;
+                    RAISE SQLSTATE 'PZ001';
+                EXCEPTION WHEN SQLSTATE 'PZ001' THEN NULL; END;
+            END IF;
             BEGIN
                 INSERT INTO research_batch(account_id,batch_id,research_id,subtask_id,round_no,attempt_no,combination_id,status,revision,created_at,updated_at)
                 VALUES(a,'skip','cli','qa',1,1,'two','held',1,now(),now());
@@ -1505,10 +1939,39 @@ BEGIN
                 UPDATE research_batch SET status='held',settled_at=NULL,revision=revision+1 WHERE batch_id='q1';
                 RAISE EXCEPTION 'Charged position released';
             EXCEPTION WHEN check_violation THEN NULL; END;
+            -- R06 单 Dataset 上限为 6、全局仅 4 时，四批已结即为完整排程。
+            ASSERT dataset_expected_visits(a,'cli','qa')=4;
+            UPDATE dataset_subtask SET status='completed',revision=revision+1 WHERE subtask_id='qa';
+            ASSERT jsonb_array_length(dataset_review_manifest(a,'cli','qa')->'positions')=4;
+            ASSERT NOT task_has_unsettled(a,'cli-task');
+            UPDATE research_run SET status='completed',revision=2 WHERE research_id='cli';
+            UPDATE research_task SET status='completed' WHERE task_id='cli-task';
+            ASSERT FOUND;
             RAISE SQLSTATE 'PZ001';
         EXCEPTION WHEN SQLSTATE 'PZ001' THEN NULL; END;
     END LOOP;
+    -- R03 研究自己发出的停止也不得在原代清掉。
+    BEGIN
+        UPDATE research_run SET stop_code='USER_STOP',revision=revision+1 WHERE research_id='r';
+        BEGIN
+            UPDATE research_run SET stop_code=NULL,revision=revision+1 WHERE research_id='r';
+            RAISE EXCEPTION 'Live research stop erased';
+        EXCEPTION WHEN check_violation THEN
+            IF SQLERRM<>'Cannot reopen research or clear a live stop' THEN RAISE; END IF;
+        END;
+        RAISE SQLSTATE 'PZ001';
+    EXCEPTION WHEN SQLSTATE 'PZ001' THEN NULL; END;
     -- V08 无组不能把仍在生成的位置当成完成，亦不可省略批号绕过批内授权。
+    -- R01 候选复核只适用于本批次已经核实的读回。
+    BEGIN
+        INSERT INTO model_call(account_id,launch_id,call_id,research_id,batch_id,dataset_id,role_name,position_key,
+            attempt_no,invocation_sha,route_sha,backend_sha,context_id,status,session_info,reserved_at,call_task,backend,reservation_no)
+        VALUES(a,'launch','no-result','r','b','D1','lead','before-results',1,x,x,y,raw_id,'IN_FLIGHT','{}',now(),
+            'review_candidate','local',1);
+        RAISE EXCEPTION 'Candidate review before readback';
+    EXCEPTION WHEN check_violation THEN
+        IF SQLERRM<>'Model work outside active batch or Dataset' THEN RAISE; END IF;
+    END;
     BEGIN
         UPDATE research_task SET stop_requested_at=now() WHERE task_id='t';
         UPDATE research_batch SET generation_cursor=1987,revision=revision+1 WHERE batch_id='b';
@@ -1591,11 +2054,43 @@ BEGIN
                 UPDATE research_task SET status='completed' WHERE task_id='single';
                 RAISE EXCEPTION 'Pending zero-group position treated as complete';
             EXCEPTION WHEN check_violation THEN NULL; END;
+            -- R05 任务保留未决时，研究和 Case 自身也不能单独标完。
+            BEGIN
+                UPDATE research_case SET status='completed',revision=2 WHERE case_id='single-case';
+                RAISE EXCEPTION 'Pending Case completed';
+            EXCEPTION WHEN check_violation THEN
+                IF SQLERRM<>'Case work outstanding' THEN RAISE; END IF;
+            END;
+            BEGIN
+                UPDATE research_run SET status='completed',revision=2 WHERE research_id='single';
+                RAISE EXCEPTION 'Pending research completed';
+            EXCEPTION WHEN check_violation THEN
+                IF SQLERRM<>'Research work outstanding' THEN RAISE; END IF;
+            END;
             RAISE SQLSTATE 'PZ001';
         EXCEPTION WHEN SQLSTATE 'PZ001' THEN NULL; END;
     END $open_case$;
     BEGIN
         PERFORM pg_temp.open_single_case(a,proj,raw_id,x,y);
+        -- R03 单独 Case 保留批前选域，批内按真实派发串行执行，Dataset 可由原 Case 推导。
+        BEGIN
+            PERFORM pg_temp.dispatch_fixture(a,proj,'solo','single','once','single-dispatch',1,NULL,x);
+            INSERT INTO model_call(account_id,launch_id,call_id,research_id,batch_id,role_name,position_key,
+                attempt_no,invocation_sha,route_sha,backend_sha,context_id,status,session_info,reserved_at,call_task,backend,reservation_no)
+            VALUES(a,'solo','serial-one','single','once','lead','single-1',1,x,x,y,raw_id,'IN_FLIGHT','{}',now(),
+                  'analyze_field_semantics','local',1);
+            ASSERT EXISTS (SELECT FROM model_call WHERE call_id='serial-one' AND dataset_id='D1');
+            BEGIN
+                INSERT INTO model_call(account_id,launch_id,call_id,research_id,batch_id,dataset_id,role_name,position_key,
+                    attempt_no,invocation_sha,route_sha,backend_sha,context_id,status,session_info,reserved_at,call_task,backend,reservation_no)
+                VALUES(a,'solo','serial-two','single','once','D1','lead','single-2',1,y,x,y,raw_id,'IN_FLIGHT',
+                    '{"live_call_ids":["serial-one"]}',now(),'analyze_field_semantics','local',2);
+                RAISE EXCEPTION 'Standalone Case used campaign overlap';
+            EXCEPTION WHEN check_violation THEN
+                IF SQLERRM<>'Unresolved model call or backend mismatch' THEN RAISE; END IF;
+            END;
+            RAISE SQLSTATE 'PZ001';
+        EXCEPTION WHEN SQLSTATE 'PZ001' THEN NULL; END;
         UPDATE research_batch SET status='failed',reason_code='NO_SIGNAL',settled_at=clock_timestamp(),revision=2 WHERE batch_id='once';
         ASSERT (SELECT status='failed' AND started_at IS NOT NULL FROM research_batch WHERE batch_id='once');
         -- V06 终态游标、原因及结论冻结。
@@ -1604,6 +2099,14 @@ BEGIN
             RAISE EXCEPTION 'Settled position changed';
         EXCEPTION WHEN check_violation THEN NULL; END;
         ASSERT NOT task_has_unsettled(a,'single');
+        -- R05 已有显式失败结论且最后一处位置结清，允许各层收尾。
+        BEGIN
+            UPDATE research_case SET status='completed',revision=2 WHERE case_id='single-case';
+            UPDATE research_run SET status='completed',revision=2 WHERE research_id='single';
+            UPDATE research_task SET status='completed' WHERE task_id='single';
+            ASSERT FOUND;
+            RAISE SQLSTATE 'PZ001';
+        EXCEPTION WHEN SQLSTATE 'PZ001' THEN NULL; END;
         BEGIN
             INSERT INTO research_batch(account_id,research_id,batch_id,case_id,attempt_no,pool_id,status,revision,created_at,updated_at)
             VALUES(a,'single','twice','single-case',2,raw_id,'running',1,now(),now());
@@ -1708,7 +2211,22 @@ BEGIN
             FOR j IN 3..4 LOOP
                 INSERT INTO model_call(account_id,launch_id,call_id,research_id,batch_id,dataset_id,role_name,position_key,attempt_no,
                     invocation_sha,route_sha,backend_sha,context_id,status,session_info,reserved_at,call_task,backend,reservation_no)
-                VALUES(a,'launch','field'||j,'r','b','D1','lead','P'||j,1,x,x,y,raw_id,'IN_FLIGHT','{}',now(),'analyze_field_semantics','local',j);
+                VALUES(a,'launch','field'||j,'r','b','D1','lead','P'||j,1,x,x,y,raw_id,'IN_FLIGHT',
+                    CASE WHEN j=3 THEN '{}'::jsonb ELSE '{"live_call_ids":["field3"]}'::jsonb END,
+                    now(),'analyze_field_semantics','local',j);
+                IF j=3 THEN
+                    -- R03 同代也不能凭同一 Dataset 和批次号猜测进程还持有旧调用。
+                    BEGIN
+                        INSERT INTO model_call(account_id,launch_id,call_id,research_id,batch_id,dataset_id,role_name,
+                            position_key,attempt_no,invocation_sha,route_sha,backend_sha,context_id,status,session_info,
+                            reserved_at,call_task,backend,reservation_no)
+                        VALUES(a,'launch','field-invalid','r','b','D1','lead','missing-live',1,x,x,y,raw_id,
+                            'IN_FLIGHT','{}',now(),'analyze_field_semantics','local',4);
+                        RAISE EXCEPTION 'Unconfirmed parallel call';
+                    EXCEPTION WHEN check_violation THEN
+                        IF SQLERRM<>'Unresolved model call or backend mismatch' THEN RAISE; END IF;
+                    END;
+                END IF;
             END LOOP;
             UPDATE model_call SET status='UNKNOWN',unknown_reason='operator acknowledged' WHERE call_id='field3';
             BEGIN
@@ -1755,6 +2273,7 @@ BEGIN
             EXCEPTION WHEN check_violation THEN NULL; END;
             UPDATE optimization_branch SET precheck_id=(SELECT evidence_id FROM research_evidence WHERE usage_key='verify-opt') WHERE branch_id='branch';
         END IF;
+    -- R14 发布组先锁账号和任务，再锁启动和批次。预锁与直接插入的两连接对照见离线验收记录。
     INSERT INTO simulation_intent(account_id,dispatch_id,unit_id,research_id,batch_id,kind,group_key,member_count,group_sha,
         branch_id,inputs_id,published_at,status,revision,updated_at,instrument_type,region,delay,universe,decay,
         neutralization,truncation,pasteurization,unit_handling,nan_handling,language,visualization,max_trade,settings_sha,
@@ -1797,12 +2316,52 @@ BEGIN
     END LOOP;
         IF n=1 THEN
             -- V09 旧代次失效。即使相同操作已在新代次恢复，也须显式关联新派发。
+            -- R03 即使新代已合法派发、旧调用号也在提交清单里，旧代未结仍须先补原回执。
+            BEGIN
+                INSERT INTO model_call(account_id,launch_id,call_id,research_id,batch_id,dataset_id,role_name,position_key,
+                    attempt_no,invocation_sha,route_sha,backend_sha,context_id,status,session_info,reserved_at,call_task,backend,reservation_no)
+                SELECT a,'launch','prior-field','r','b','D1','lead','prior-pos',1,x,x,y,raw_id,'IN_FLIGHT','{}',now(),
+                    'analyze_field_semantics','local',1+coalesce(max(reservation_no),0) FROM model_call WHERE research_id='r';
+                UPDATE task_execution SET status='exited',closed_at=now(),exited_at=now(),
+                    exit_receipt_id=(SELECT evidence_id FROM research_evidence WHERE usage_key='exit-launch') WHERE launch_id='launch';
+                INSERT INTO task_execution(account_id,launch_id,task_id,generation,status,manifest_id,created_at,runtime_id,runtime_epoch,reserved_slots,started_at)
+                    VALUES(a,'other-gen','t',2,'running',raw_id,now(),'runtime',1,2,now());
+                PERFORM pg_temp.start_fixture_session(a,proj,'other-gen','r','other-session',raw_id,x,'resume');
+                PERFORM pg_temp.dispatch_fixture(a,proj,'other-gen','r','b','other-dispatch',4,x,y,'regular.batch_resumed');
+                BEGIN
+                    INSERT INTO model_call(account_id,launch_id,call_id,research_id,batch_id,dataset_id,role_name,position_key,
+                        attempt_no,invocation_sha,route_sha,backend_sha,context_id,status,session_info,reserved_at,call_task,backend,reservation_no)
+                    SELECT a,'other-gen','later-field','r','b','D1','lead','next-pos',1,y,x,y,raw_id,'IN_FLIGHT',
+                        '{"live_call_ids":["prior-field"]}',now(),'analyze_field_semantics','local',1+coalesce(max(reservation_no),0)
+                        FROM model_call WHERE research_id='r';
+                    RAISE EXCEPTION 'Two generations overlapped';
+                EXCEPTION WHEN check_violation THEN
+                    IF SQLERRM<>'Unresolved model call or backend mismatch' THEN RAISE; END IF;
+                END;
+                RAISE SQLSTATE 'PZ001';
+            EXCEPTION WHEN SQLSTATE 'PZ001' THEN NULL; END;
             BEGIN
                 UPDATE task_execution SET status='exited',closed_at=now(),exited_at=now(),
                     exit_receipt_id=(SELECT evidence_id FROM research_evidence WHERE usage_key='exit-launch') WHERE launch_id='launch';
                 INSERT INTO task_execution(account_id,launch_id,task_id,generation,status,manifest_id,created_at,runtime_id,runtime_epoch,reserved_slots,started_at)
                     VALUES(a,'resume-t','t',2,'running',raw_id,now(),'runtime',1,2,now());
                 PERFORM pg_temp.start_fixture_session(a,proj,'resume-t','r','resumed-session',raw_id,x,'resume');
+                -- R03 原派发不得复用，推进游标和发起构造分别核权。
+                BEGIN
+                    UPDATE research_batch SET generation_cursor=generation_cursor+1,revision=revision+1 WHERE batch_id='b';
+                    RAISE EXCEPTION 'Cursor advanced without dispatch';
+                EXCEPTION WHEN check_violation THEN
+                    IF SQLERRM<>'Missing current batch dispatch' THEN RAISE; END IF;
+                END;
+                BEGIN
+                    INSERT INTO model_call(account_id,launch_id,call_id,research_id,batch_id,dataset_id,role_name,position_key,
+                        attempt_no,invocation_sha,route_sha,backend_sha,context_id,status,session_info,reserved_at,call_task,backend,reservation_no)
+                    SELECT a,'resume-t','no-dispatch','r','b','D1','lead','next-field',1,x,x,y,raw_id,'IN_FLIGHT','{}',now(),
+                        'construct_field_expressions','local',1+coalesce(max(reservation_no),0) FROM model_call WHERE research_id='r';
+                    RAISE EXCEPTION 'Construction without current dispatch';
+                EXCEPTION WHEN check_violation THEN
+                    IF SQLERRM<>'Missing current batch dispatch' THEN RAISE; END IF;
+                END;
                 request_ref:=pg_temp.sim_proof(a,proj,intent,'simulation_request',raw_id,x,x);
                 BEGIN
                     PERFORM prepare_unit(a,unit,intent,request_ref,x,'e3');
@@ -1811,6 +2370,8 @@ BEGIN
                     IF SQLERRM<>'Active admitted launch required' THEN RAISE; END IF;
                 END;
                 PERFORM pg_temp.dispatch_fixture(a,proj,'resume-t','r','b','resume-dispatch',4,x,y,'regular.batch_resumed');
+                UPDATE research_batch SET generation_cursor=generation_cursor+1,revision=revision+1 WHERE batch_id='b';
+                ASSERT FOUND;
                 PERFORM prepare_unit(a,unit,intent,request_ref,x,'resume-dispatch');
                 BEGIN
                     PERFORM reserve_unit(a,intent,x,'e3');
@@ -1836,6 +2397,29 @@ BEGIN
                     generation_id=pg_temp.fixture_generation(a,proj,'b','admitted_families'),settled_at=clock_timestamp(),revision=revision+1 WHERE batch_id='b';
                 RAISE EXCEPTION 'Published work bypassed queue closure';
             EXCEPTION WHEN check_violation THEN NULL; END;
+        END IF;
+        IF n=1 THEN
+            -- R07 额度充足。即使填上理由也不能清空生产队列，或将全阻断解释为生产读回。
+            ASSERT NOT (SELECT budget_exceeded(i) FROM simulation_intent i WHERE unit_id=unit);
+            BEGIN
+                UPDATE simulation_intent SET status='BUDGET_SKIPPED',reason='expression_limit',revision=revision+1 WHERE unit_id=unit;
+                RAISE EXCEPTION 'Skipped while budget available';
+            EXCEPTION WHEN check_violation THEN
+                IF SQLERRM<>'Published group still has budget or lacks budget reason' THEN RAISE; END IF;
+            END;
+            BEGIN
+                UPDATE simulation_intent SET status='BLOCKED',reason='operator_stop',revision=revision+1,
+                  close_id=pg_temp.fixture_evidence(a,proj,'queue_blocked','unit',unit::text,raw_id,
+                    jsonb_build_object('dispatch_id',dispatch_ref,'batch_id',batch_ref,'reason','operator_stop'),
+                    x,NULL,'blocked','queue_blocked_v1') WHERE unit_id=unit;
+                ASSERT FOUND;
+                UPDATE research_batch SET status='completed',generation_outcome='admitted_families',
+                    generation_id=pg_temp.fixture_generation(a,proj,'b','admitted_families'),
+                    settled_at=clock_timestamp(),revision=revision+1 WHERE batch_id='b';
+                RAISE EXCEPTION 'Production without a readback';
+            EXCEPTION WHEN check_violation THEN
+                IF SQLERRM<>'Regular generation has no consistent final outcome' THEN RAISE; END IF;
+            END;
         END IF;
         IF n=5 THEN
             -- 兄弟组已用尽共享额度。在子事务中验证预登记后的最终终止和结批。
@@ -1863,7 +2447,9 @@ BEGIN
                 EXCEPTION WHEN check_violation THEN NULL; END;
                 RAISE SQLSTATE 'PZ002';
             EXCEPTION WHEN SQLSTATE 'PZ002' THEN NULL; END;
-            UPDATE simulation_intent SET status='BUDGET_SKIPPED',reason='limit',revision=2 WHERE unit_id=unit;
+            -- R07 实际耗尽，旧队列保留跳过依据，不产生意图或扣记。
+            ASSERT (SELECT budget_exceeded(i) FROM simulation_intent i WHERE unit_id=unit);
+            UPDATE simulation_intent SET status='BUDGET_SKIPPED',reason='expression_limit',revision=2 WHERE unit_id=unit;
             ASSERT EXISTS(SELECT 1 FROM simulation_intent WHERE unit_id=unit AND intent_id IS NULL AND charged_at IS NULL);
             CONTINUE;
         END IF;
@@ -1878,6 +2464,37 @@ BEGIN
             PERFORM close_unsubmitted(a,intent,x,'BUDGET_EXHAUSTED');
             RAISE EXCEPTION 'Budget exhaustion without proof';
         EXCEPTION WHEN check_violation THEN NULL; END;
+        -- R01 只有 PREPARED 时，按批恢复不能把 Regular 或 Super 的首发冒充重试。
+        IF n IN (1,2) THEN
+            DECLARE owned_task text:=CASE WHEN n=1 THEN 't' ELSE 't-s' END;
+                    current_launch text:=CASE WHEN n=1 THEN 'launch' ELSE 'launch-s' END;
+            BEGIN
+                SET CONSTRAINTS ALL IMMEDIATE;
+                ASSERT NOT EXISTS (SELECT FROM submission_attempt WHERE intent_id=intent);
+                UPDATE task_execution l SET status='exited',closed_at=now(),exited_at=now(),
+                    exit_receipt_id=(SELECT evidence_id FROM research_evidence e WHERE e.account_id=l.account_id
+                        AND e.owner_id=l.launch_id AND e.kind='launch_exit') WHERE l.launch_id=current_launch;
+                UPDATE research_task SET status='exited' WHERE task_id=owned_task;
+                UPDATE research_task SET status='queued' WHERE task_id=owned_task;
+                INSERT INTO task_execution(account_id,launch_id,task_id,generation,status,manifest_id,created_at,
+                    runtime_id,runtime_epoch,reserved_slots,started_at)
+                VALUES(a,'invalid-recovery',owned_task,2,'running',raw_id,now(),'runtime',1,CASE WHEN n=1 THEN 2 ELSE 1 END,now());
+                UPDATE research_task SET status='recovering' WHERE task_id=owned_task;
+                BEGIN
+                    PERFORM pg_temp.start_fixture_session(a,proj,'invalid-recovery',run_ref,'wrong-command',raw_id,x,'batch',batch_ref);
+                    RAISE EXCEPTION 'First POST enabled by batch recovery';
+                EXCEPTION WHEN check_violation THEN
+                    IF SQLERRM<>'Unauthorized execution binding or recovery target' THEN RAISE; END IF;
+                END;
+                BEGIN
+                    PERFORM pg_temp.start_fixture_session(a,proj,'invalid-recovery',run_ref,'repeat-start',raw_id,x);
+                    RAISE EXCEPTION 'Already effective start replayed';
+                EXCEPTION WHEN check_violation THEN
+                    IF SQLERRM<>'Unauthorized execution binding or recovery target' THEN RAISE; END IF;
+                END;
+                RAISE SQLSTATE 'PZ001';
+            EXCEPTION WHEN SQLSTATE 'PZ001' THEN NULL; END;
+        END IF;
         -- V10 PREPARED 不能成为单意图恢复目标。正常首发仍走原流程。
         IF n=2 THEN
             BEGIN
@@ -2100,6 +2717,7 @@ BEGIN
             EXCEPTION WHEN SQLSTATE 'ZD001' THEN NULL; END;
         END IF;
         proof_ref:=pg_temp.sim_proof(a,proj,att,'post_started',platform_ref,x,manifest);
+        ASSERT evidence_json(a,proof_ref)->>'submission_attempt_id'=replace(att::text,'-','');
         PERFORM mark_post_started(a,intent,x,att,proof_ref);
         BEGIN
             PERFORM mark_post_started(a,intent,x,att,proof_ref);
@@ -2114,7 +2732,51 @@ BEGIN
                 PERFORM collect_receipt(a,intent,x,att,'SUBMITTED','/simulations/ack',now()-interval '1 hour');
                 RAISE EXCEPTION 'Acknowledgement predates marker';
             EXCEPTION WHEN check_violation THEN NULL; END;
+            -- R04 未发证明和第二代独立授权只覆盖原意图，整批仍停在 pending。
+            DECLARE unsent uuid; retry uuid:=gen_random_uuid(); auth uuid;
+            BEGIN
+                PERFORM collect_receipt(a,intent,x,att,'UNKNOWN');
+                unsent:=pg_temp.sim_proof(a,proj,att,'proven_unsent',
+                    (SELECT marker_id FROM submission_attempt WHERE attempt_id=att),x,NULL,'connect_timeout_v1');
+                PERFORM settle_attempt(a,intent,x,att,'PROVEN_UNSENT',unsent);
+                UPDATE research_batch SET status='pending',reason_code='recovery_required',revision=revision+1 WHERE batch_id=batch_ref;
+                ASSERT FOUND;
+                UPDATE task_execution l SET status='exited',closed_at=now(),exited_at=now(),
+                    exit_receipt_id=(SELECT evidence_id FROM research_evidence e WHERE e.account_id=l.account_id
+                        AND e.owner_id=l.launch_id AND e.kind='launch_exit') WHERE l.launch_id='launch-s';
+                UPDATE research_task SET status='exited' WHERE task_id='t-s';
+                UPDATE research_task SET status='queued' WHERE task_id='t-s';
+                INSERT INTO task_execution(account_id,launch_id,task_id,generation,status,manifest_id,created_at,runtime_id,runtime_epoch,reserved_slots,started_at)
+                    VALUES(a,'r6-restore','t-s',2,'running',raw_id,now(),'runtime',1,1,now());
+                UPDATE research_task SET status='recovering' WHERE task_id='t-s';
+                PERFORM pg_temp.start_fixture_session(a,proj,'r6-restore','s','r6-restore-session',raw_id,x,'intent',intent::text);
+                PERFORM require_active_execution(a,'s','r6-restore','submit',batch_ref,intent);
+                BEGIN
+                    UPDATE research_batch SET status='running',reason_code=NULL,revision=revision+1 WHERE batch_id=batch_ref;
+                    RAISE EXCEPTION 'Single-intent recovery reopened the batch';
+                EXCEPTION WHEN check_violation THEN NULL; END;
+                auth:=pg_temp.sim_proof(a,proj,retry,'recovery_authorization',unsent,x,NULL,'fixture_v1','r6-restore');
+                PERFORM admit_attempt(a,intent,x,retry,'r6-restore',platform_ref,auth,att);
+                PERFORM mark_post_started(a,intent,x,retry,pg_temp.sim_proof(a,proj,retry,'post_started',platform_ref,x,manifest));
+                SET CONSTRAINTS ALL IMMEDIATE;
+                ASSERT (SELECT status FROM research_batch WHERE batch_id=batch_ref)='pending';
+                ASSERT (SELECT count(*) FROM submission_attempt WHERE intent_id=intent)=2;
+                ASSERT (SELECT charged_at FROM simulation_intent WHERE intent_id=intent)=charged;
+                ASSERT EXISTS(SELECT FROM submission_attempt WHERE attempt_id=retry AND attempt_no=2 AND marker_id IS NOT NULL);
+                RAISE SQLSTATE 'ZR603';
+            EXCEPTION WHEN SQLSTATE 'ZR603' THEN NULL;
+            END;
+            -- R02 不同尝试不能认领已经结算的父地址，错误反馈不释放占用。
+            BEGIN
+                PERFORM collect_receipt(a,intent,x,att,'SUBMITTED','/simulations/parent-1',clock_timestamp());
+                RAISE EXCEPTION 'A parent Location was reused';
+            EXCEPTION WHEN unique_violation THEN
+                ASSERT EXISTS (SELECT FROM submission_attempt WHERE attempt_id=att AND ack_at IS NULL AND settled_at IS NULL);
+                ASSERT (SELECT count(*) FROM submission_attempt WHERE account_id=a AND location_path='/simulations/parent-1')=1;
+            END;
             PERFORM collect_receipt(a,intent,x,att,'SUBMITTED','/simulations/ack',clock_timestamp(),'{"ack":true}');
+            PERFORM collect_receipt(a,intent,x,att,'SUBMITTED','/simulations/ack',
+                (SELECT ack_at FROM submission_attempt WHERE attempt_id=att),'{"ack":true}');
             BEGIN
                 PERFORM collect_receipt(a,intent,x,att,'SUBMITTED','/simulations/ack',
                     (SELECT ack_at FROM submission_attempt WHERE attempt_id=att),'{}');
@@ -2327,8 +2989,45 @@ BEGIN
             EXCEPTION WHEN check_violation THEN
                 IF SQLERRM<>'Invalid unsubmitted proof' THEN RAISE; END IF;
             END;
-            proof_ref:=pg_temp.sim_proof(a,proj,att,'proven_unsent',
-                (SELECT marker_id FROM submission_attempt WHERE attempt_id=att),x,NULL,'connect_timeout_v1');
+            -- R02 不能把原标记正文直接当超时，不能用读取超时、错误尝试、换过的回执或过期观察。
+            DECLARE m research_evidence; doc jsonb; changed jsonb; proof_key uuid; raw bytea;
+            BEGIN
+                SELECT e.* INTO STRICT m FROM research_evidence e JOIN submission_attempt h
+                    ON h.account_id=e.account_id AND h.marker_id=e.evidence_id WHERE h.attempt_id=att;
+                BEGIN
+                    INSERT INTO research_evidence(account_id,evidence_id,project_id,owner_kind,owner_id,usage_key,kind,
+                        contract,retention_key,bytes_sha,parent_id,source_sha,canonical_sha,observed_at,provenance)
+                    VALUES(a,gen_random_uuid(),proj,'submission_attempt',att::text,'unsent:launch','proven_unsent',
+                          'connect_timeout_v1',m.retention_key,m.bytes_sha,m.evidence_id,x,m.bytes_sha,clock_timestamp(),'{}')
+                    RETURNING evidence_id INTO proof_key;
+                    PERFORM settle_attempt(a,intent,x,att,'PROVEN_UNSENT',proof_key);
+                    RAISE EXCEPTION 'POST marker reused as a transport observation';
+                EXCEPTION WHEN check_violation THEN
+                    IF SQLERRM<>'Invalid unsubmitted proof' THEN RAISE; END IF;
+                END;
+                doc:=jsonb_build_object('proof','connect_timeout_v1','marker',evidence_json(a,m.evidence_id),
+                    'observed_at',clock_timestamp(),'operation','POST_SIMULATIONS','kind','ConnectTimeout','outcome','NOT_SUBMITTED');
+                FOREACH changed IN ARRAY ARRAY[
+                    jsonb_set(doc,'{kind}','"ReadTimeout"'),
+                    jsonb_set(doc,'{marker,submission_attempt_id}',to_jsonb(gen_random_uuid())),
+                    jsonb_set(doc,'{marker,receipt_sha256}',to_jsonb(y)),
+                    jsonb_set(doc,'{observed_at}',to_jsonb(m.observed_at-interval '1 hour'))]
+                LOOP
+                    BEGIN
+                        PERFORM record_unsent_evidence(a,intent,x,att,'launch',gen_random_uuid(),convert_to(changed::text,'UTF8'));
+                        RAISE EXCEPTION 'Unverified transport observation';
+                    EXCEPTION WHEN check_violation THEN
+                        IF SQLERRM<>'Invalid unsubmitted proof' THEN RAISE; END IF;
+                    END;
+                END LOOP;
+                ASSERT (SELECT count(*) FROM research_expression WHERE unit_id=unit AND key_held)=cnt;
+                ASSERT (SELECT count(*) FROM submission_attempt WHERE intent_id=intent AND settled_at IS NULL)=1;
+                raw:=convert_to(doc::text,'UTF8');
+                proof_ref:=record_unsent_evidence(a,intent,x,att,'launch',gen_random_uuid(),raw);
+                ASSERT record_unsent_evidence(a,intent,x,att,'launch',proof_ref,raw)=proof_ref;
+                ASSERT (SELECT canonical_sha=m.bytes_sha AND bytes_sha<>m.bytes_sha
+                        FROM research_evidence WHERE evidence_id=proof_ref);
+            END;
             PERFORM settle_attempt(a,intent,x,att,'PROVEN_UNSENT',proof_ref);
             ASSERT NOT EXISTS (SELECT FROM pending_capacity WHERE account_id=a);
             ASSERT NOT EXISTS (SELECT FROM research_expression WHERE unit_id=unit AND key_held);
@@ -2385,13 +3084,13 @@ BEGIN
             BEGIN
                 SELECT evidence_json(a,s.marker_id) INTO STRICT original FROM submission_attempt s
                     WHERE s.account_id=a AND s.attempt_id=att;
-                ASSERT original=post_binding(a,platform_ref);
+                ASSERT original @> post_binding(a,platform_ref);
                 SELECT jsonb_set(original,'{receipt_sha256}',to_jsonb(e.bytes_sha)) INTO STRICT changed
                     FROM research_evidence e WHERE e.account_id=a AND e.evidence_id=admission_ref;
                 ASSERT changed<>original;
                 BEGIN
                     marker:=pg_temp.fixture_evidence(a,proj,'post_started','submission_attempt',retry_ref::text,
-                        platform_ref,changed,x,manifest,'post:launch','fixture_v1');
+                        platform_ref,changed,x,manifest,'post:launch','post_marker_v1');
                     PERFORM mark_post_started(a,intent,x,retry_ref,marker);
                     RAISE EXCEPTION 'Retry authorization replaced original receipt';
                 EXCEPTION WHEN check_violation THEN
@@ -2400,7 +3099,7 @@ BEGIN
             END;
             att:=retry_ref;
             PERFORM mark_post_started(a,intent,x,att,pg_temp.sim_proof(a,proj,att,'post_started',platform_ref,x,manifest));
-            ASSERT evidence_json(a,(SELECT marker_id FROM submission_attempt WHERE attempt_id=att))=post_binding(a,platform_ref);
+            ASSERT evidence_json(a,(SELECT marker_id FROM submission_attempt WHERE attempt_id=att)) @> post_binding(a,platform_ref);
             ASSERT (SELECT count(DISTINCT admission_id) FROM submission_attempt s WHERE s.intent_id=intent)=2;
             PERFORM collect_receipt(a,intent,x,att,'SUBMITTED','/simulations/retry-3',clock_timestamp());
             ASSERT (SELECT pending_groups FROM pending_capacity WHERE account_id=a)=1;
@@ -2442,6 +3141,89 @@ BEGIN
             EXCEPTION WHEN check_violation THEN NULL; END;
         END IF;
         read_ref:=pg_temp.sim_readback(a,proj,unit,settlement_ref,CASE WHEN n=2 THEN 'SUPER' ELSE 'REGULAR' END);
+        -- R11 有读回而没有多空计数，保留 UNKNOWN。相同条件命中有效缓存，不再占用新认领。
+        IF n=4 THEN
+            DECLARE test_rd uuid; test_res uuid:=gen_random_uuid();
+            BEGIN
+                SET CONSTRAINTS ALL DEFERRED;
+                SELECT pg_temp.fixture_evidence(a,proj,'readback','intent',intent::text,settlement_ref,
+                    evidence_json(a,read_ref)#-'{members,0,metrics,long_count}'#-'{members,0,metrics,short_count}',
+                    i.request_sha,submission_manifest(i.account_id,i.unit_id))
+                INTO STRICT test_rd FROM simulation_intent i WHERE i.account_id=a AND i.unit_id=unit;
+                INSERT INTO alpha_result(account_id,result_id,project_id,research_id,unit_id,attempt_id,member_no,
+                    alpha_id,readback_id,verified_at,long_count,short_count,sharpe)
+                    VALUES(a,test_res,proj,run_ref,unit,att,1,'SAME',test_rd,now(),NULL,NULL,1.2);
+                UPDATE simulation_intent SET status='READ_BACK',revision=revision+1,readback_id=test_rd WHERE unit_id=unit;
+                SET CONSTRAINTS ALL IMMEDIATE;
+                DECLARE
+                    plan_ref uuid:=gen_random_uuid();
+                    field_sha digest_hex;
+                    plan_bytes bytea:=convert_to(jsonb_build_object(
+                        'field_id','F','dimension','nonzero_ratio','parameters','{}'::jsonb,'adapter','native',
+                        'parameter','nonzero','expression','fixture-4-1','settings_sha',x,'operator_sha',y,
+                        'method',NULL,'window_key',NULL,'unit_name',NULL,'sample_key',NULL)::text,'UTF8');
+                    plan_sha digest_hex:=encode(sha256(plan_bytes),'hex');
+                BEGIN
+                    SELECT definition_sha INTO STRICT field_sha FROM evidence_member WHERE evidence_id=raw_id AND member_key='F';
+                    INSERT INTO evidence_blob(account_id,retention_key,bytes_sha,body,byte_count)
+                    VALUES(a,'fixture',plan_sha,plan_bytes,octet_length(plan_bytes));
+                    INSERT INTO research_evidence(account_id,evidence_id,project_id,owner_kind,owner_id,usage_key,kind,
+                        contract,retention_key,bytes_sha,parent_id,canonical_sha,definition_sha,observed_at,provenance)
+                    VALUES(a,plan_ref,proj,'batch','b','probe-F','probe_plan','probe_plan_v1','fixture',plan_sha,raw_id,x,y,now(),'{}');
+                    INSERT INTO probe_observation(account_id,observation_id,batch_id,case_id,field_id,condition_sha,
+                        dimension,parameters,plan_id,status,claimed_at,unit_id,member_no,pool_id,definition_sha,
+                        probe_definition_sha,adapter,parameter_code,expression,settings_sha,operator_sha)
+                    VALUES(a,obs,'b','c','F',x,'nonzero_ratio','{}',plan_ref,'IN_FLIGHT',now()-interval '72 hours',unit,1,
+                        raw_id,field_sha,y,'native','nonzero','fixture-4-1',x,y);
+                END;
+                DECLARE consumer_days integer:=7; new_plan uuid; raw_plan bytea; raw_sha digest_hex;
+                BEGIN
+                    BEGIN
+                        UPDATE probe_observation SET status='PARTIAL',result_id=test_res,closed_at=now(),
+                            observed_at=now(),proof_id=test_rd WHERE observation_id=obs;
+                        RAISE EXCEPTION 'Missing diagnostic counts treated as known';
+                    EXCEPTION WHEN check_violation THEN NULL; END;
+                    UPDATE probe_observation SET status='UNKNOWN',result_id=test_res,closed_at=now(),
+                        observed_at=now(),proof_id=test_rd WHERE observation_id=obs;
+                    ASSERT NOT probe_claim_open(a,'b');
+                    PERFORM pg_temp.open_single_case(a,proj,raw_id,x,y);
+                    new_plan:=gen_random_uuid();
+                    SELECT convert_to((evidence_json(a,p.plan_id)||jsonb_build_object('ttl_days',consumer_days))::text,'UTF8')
+                        INTO STRICT raw_plan FROM probe_observation p WHERE p.observation_id=obs;
+                    raw_sha:=encode(sha256(raw_plan),'hex');
+                    INSERT INTO evidence_blob(account_id,retention_key,bytes_sha,body,byte_count)
+                        VALUES(a,'fixture',raw_sha,raw_plan,octet_length(raw_plan));
+                    INSERT INTO research_evidence(account_id,evidence_id,project_id,owner_kind,owner_id,usage_key,kind,
+                        contract,retention_key,bytes_sha,parent_id,canonical_sha,definition_sha,observed_at,provenance)
+                    VALUES(a,new_plan,proj,'batch','once','reuse-'||consumer_days,'probe_plan','probe_plan_v1',
+                        'fixture',raw_sha,raw_id,x,y,now(),'{}');
+                    BEGIN
+                        INSERT INTO probe_observation(account_id,observation_id,batch_id,case_id,field_id,condition_sha,
+                            dimension,parameters,plan_id,status,claimed_at,pool_id,definition_sha,probe_definition_sha,
+                            adapter,parameter_code,expression,settings_sha,operator_sha,ttl_days)
+                        SELECT a,gen_random_uuid(),'once','single-case',p.field_id,p.condition_sha,p.dimension,p.parameters,
+                            new_plan,'IN_FLIGHT',now(),p.pool_id,p.definition_sha,p.probe_definition_sha,p.adapter,p.parameter_code,
+                            p.expression,p.settings_sha,p.operator_sha,consumer_days FROM probe_observation p WHERE p.observation_id=obs;
+                        RAISE EXCEPTION 'New diagnostic claimed despite a valid unknown observation';
+                    EXCEPTION WHEN check_violation THEN
+                        IF SQLERRM<>'Reuse the verified diagnostic instead of claiming again' THEN RAISE; END IF;
+                    END;
+                    INSERT INTO probe_observation(account_id,observation_id,batch_id,case_id,field_id,condition_sha,
+                        dimension,parameters,plan_id,status,reused_id,pool_id,definition_sha,probe_definition_sha,
+                        adapter,parameter_code,expression,settings_sha,operator_sha,ttl_days)
+                    SELECT a,gen_random_uuid(),'once','single-case',p.field_id,p.condition_sha,p.dimension,p.parameters,
+                        new_plan,'REUSED',obs,p.pool_id,p.definition_sha,p.probe_definition_sha,p.adapter,p.parameter_code,
+                        p.expression,p.settings_sha,p.operator_sha,consumer_days FROM probe_observation p WHERE p.observation_id=obs;
+                    ASSERT EXISTS (SELECT FROM probe_observation r JOIN probe_observation p
+                        ON p.account_id=r.account_id AND p.observation_id=r.reused_id
+                        JOIN alpha_result ar ON ar.account_id=p.account_id AND ar.result_id=p.result_id
+                        WHERE r.batch_id='once' AND r.status='REUSED' AND r.result_id IS NULL AND p.status='UNKNOWN'
+                            AND ar.long_count IS NULL AND ar.short_count IS NULL);
+                    ASSERT NOT probe_claim_open(a,'once');
+                END;
+                RAISE SQLSTATE 'PZ001';
+            EXCEPTION WHEN SQLSTATE 'PZ001' THEN NULL; END;
+        END IF;
         BEGIN
             UPDATE simulation_intent SET status='READ_BACK',revision=revision+1,readback_id=read_ref WHERE unit_id=unit;
             RAISE EXCEPTION 'Incomplete readback accepted';
@@ -2479,14 +3261,107 @@ BEGIN
         END LOOP;
         UPDATE simulation_intent SET status='READ_BACK',revision=revision+1,readback_id=read_ref WHERE unit_id=unit;
         SET CONSTRAINTS ALL IMMEDIATE;
+        IF n=2 THEN
+            -- R05 独立 Super 有实际读回后允许在迭代硬限之前收尾。
+            BEGIN
+                UPDATE research_batch SET status='completed',settled_at=clock_timestamp(),revision=revision+1 WHERE batch_id='sup';
+                ASSERT NOT task_has_unsettled(a,'t-s');
+                UPDATE research_run SET status='completed',revision=revision+1 WHERE research_id='s';
+                ASSERT FOUND;
+                RAISE SQLSTATE 'PZ001';
+            EXCEPTION WHEN SQLSTATE 'PZ001' THEN NULL; END;
+        END IF;
         IF n=3 THEN
+            -- R08 同批两份实际生产读回。首组全部采纳仍有另一组待处理，跨组同一 Alpha 不得进入复盘。
+            DECLARE
+                u8 uuid:=gen_random_uuid(); i8 uuid:=gen_random_uuid(); a8 uuid:=gen_random_uuid(); e8 uuid:=gen_random_uuid();
+                request8 uuid; platform8 uuid; admission8 uuid; settled8 uuid; rd8 uuid; digest8 digest_hex; parts8 integer;
+            BEGIN
+                SET CONSTRAINTS ALL DEFERRED;
+                INSERT INTO simulation_intent(account_id,dispatch_id,unit_id,research_id,batch_id,kind,group_key,member_count,group_sha,
+                    inputs_id,published_at,status,revision,updated_at,instrument_type,region,delay,universe,decay,
+                    neutralization,truncation,pasteurization,unit_handling,nan_handling,language,visualization,max_trade,settings_sha)
+                SELECT account_id,dispatch_id,u8,research_id,batch_id,kind,'r08-sibling',1,y,inputs_id,now(),'PUBLISHED',1,now(),
+                    instrument_type,region,delay,universe,decay,neutralization,truncation,pasteurization,unit_handling,
+                    nan_handling,language,visualization,max_trade,settings_sha FROM simulation_intent WHERE unit_id=unit;
+                INSERT INTO research_expression(account_id,expression_id,research_id,batch_id,unit_id,member_count,member_no,
+                    expression,payload_sha,validation_status,declaration,field_count,key_sha,history_fingerprint,local_fingerprint)
+                VALUES(a,e8,'r','b',u8,1,1,'sibling8',y,'VALID','{}',1,repeat('e',64),'00000000000000ea','ffffffffffffffea');
+                INSERT INTO expression_field
+                SELECT a,e8,'b',raw_id,'F',definition_sha,1,1,'signal' FROM evidence_member WHERE evidence_id=raw_id AND member_key='F';
+                SET CONSTRAINTS ALL IMMEDIATE;
+                request8:=pg_temp.sim_proof(a,proj,i8,'simulation_request',raw_id,x,x);
+                PERFORM prepare_unit(a,u8,i8,request8,x,dispatch_ref);
+                PERFORM reserve_unit(a,i8,x,dispatch_ref);
+                digest8:=submission_manifest(a,u8);
+                platform8:=pg_temp.sim_proof(a,proj,i8,'platform_request',request8,x,digest8);
+                admission8:=pg_temp.sim_proof(a,proj,a8,'submission_admission',platform8,x,NULL,'fixture_v1','launch');
+                PERFORM admit_attempt(a,i8,x,a8,'launch',platform8,admission8);
+                PERFORM mark_post_started(a,i8,x,a8,pg_temp.sim_proof(a,proj,a8,'post_started',platform8,x,digest8));
+                PERFORM collect_receipt(a,i8,x,a8,'SUBMITTED','/simulations/r08-sibling',clock_timestamp());
+                settled8:=pg_temp.sim_proof(a,proj,a8,'simulation_complete',platform8,x,digest8);
+                PERFORM settle_attempt(a,i8,x,a8,'COMPLETE',settled8);
+                rd8:=pg_temp.sim_readback(a,proj,u8,settled8,'REGULAR','SAME');
+                SET CONSTRAINTS ALL DEFERRED;
+                INSERT INTO alpha_result(account_id,result_id,project_id,research_id,unit_id,attempt_id,member_no,
+                    alpha_id,readback_id,verified_at,long_count,short_count,sharpe)
+                VALUES(a,gen_random_uuid(),proj,'r',u8,a8,1,'SAME',rd8,now(),0,1,1.2);
+                UPDATE simulation_intent SET status='READ_BACK',revision=revision+1,readback_id=rd8 WHERE unit_id=u8;
+                SET CONSTRAINTS ALL IMMEDIATE;
+                SELECT count(*) INTO parts8 FROM attribution_parts(a,read_ref);
+                FOR j IN 1..parts8 LOOP
+                    PERFORM pg_temp.run_part(a,proj,'launch',read_ref,j,'first-'||j);
+                    PERFORM pg_temp.accept_part(a,proj,'first-'||j,
+                        CASE WHEN j=parts8 THEN 'attribution.complete' ELSE 'attribution.part' END);
+                END LOOP;
+                ASSERT batch_attribution_outstanding(a,'b');
+                PERFORM pg_temp.run_part(a,proj,'launch',rd8,1,'sibling8');
+                PERFORM pg_temp.accept_part(a,proj,'sibling8','attribution.complete');
+                ASSERT NOT batch_attribution_outstanding(a,'b');
+                UPDATE research_batch SET status='completed',generation_outcome='admitted_families',
+                    generation_id=pg_temp.fixture_generation(a,proj,'b','admitted_families'),attribution_status='complete',
+                    settled_at=clock_timestamp(),revision=revision+1 WHERE batch_id='b';
+                FOR j IN 2..4 LOOP
+                    INSERT INTO research_batch(account_id,batch_id,research_id,subtask_id,round_no,attempt_no,combination_id,status,revision,created_at,updated_at)
+                      VALUES(a,'dup-'||j,'r','sub',j,j,CASE WHEN j%2=0 THEN 'second' ELSE 'first' END,'reserved',1,now(),now());
+                    UPDATE research_batch SET status='failed',reason_code='no_candidates',revision=2,settled_at=clock_timestamp()
+                      WHERE batch_id='dup-'||j;
+                END LOOP;
+                UPDATE dataset_subtask SET status='completed',revision=revision+1 WHERE subtask_id='sub';
+                BEGIN
+                    PERFORM dataset_review_manifest(a,'r','sub');
+                    RAISE EXCEPTION 'Duplicate Alpha across readbacks was admitted';
+                EXCEPTION WHEN check_violation THEN
+                    IF SQLERRM<>'Repeated Alpha in Dataset receipts' THEN RAISE; END IF;
+                END;
+                RAISE SQLSTATE 'PR008';
+            EXCEPTION WHEN SQLSTATE 'PR008' THEN NULL; END;
             -- DB-02 只允许同一父 Dataset 已结算批次的选定成果进入子研究，共用父任务的授权。
             DECLARE chosen uuid; src uuid:=gen_random_uuid(); selected text; i integer;
             BEGIN
+                -- R08 全部生产组实际采纳前不能把整批标成归因完成。先结清排程，随后在同一批次补记。
+                ASSERT batch_attribution_outstanding(a,'b');
+                BEGIN
+                    UPDATE research_batch SET status='completed',generation_outcome='admitted_families',
+                        generation_id=pg_temp.fixture_generation(a,proj,'b','admitted_families'),attribution_status='complete',
+                        settled_at=clock_timestamp(),revision=revision+1 WHERE batch_id='b';
+                    RAISE EXCEPTION 'Declared complete without any accepted readback';
+                EXCEPTION WHEN check_violation THEN
+                    IF SQLERRM<>'Batch attribution snapshot mismatch' THEN RAISE; END IF;
+                END;
                 UPDATE research_batch SET status='completed',generation_outcome='admitted_families',
-                    generation_id=pg_temp.fixture_generation(a,proj,'b','admitted_families'),settled_at=clock_timestamp(),revision=revision+1 WHERE batch_id='b';
+                    generation_id=pg_temp.fixture_generation(a,proj,'b','admitted_families'),attribution_status='pending',
+                    settled_at=clock_timestamp(),revision=revision+1 WHERE batch_id='b';
                 SELECT alpha_id INTO STRICT selected FROM alpha_result WHERE result_id=res;
                 -- V18 父 Dataset 仅完成第一批，伪装已完结也不许内嵌。
+                -- R05 已记一批仍不能将整份 Dataset 的余下三次访问抹去。
+                ASSERT task_has_unsettled(a,'t') AND NOT dataset_positions_complete(a,'r','sub');
+                BEGIN
+                    UPDATE research_task SET status='completed' WHERE task_id='t';
+                    RAISE EXCEPTION 'One of four visits completed the task';
+                EXCEPTION WHEN check_violation THEN
+                    IF SQLERRM<>'Cannot reactivate this task or erase a stop' THEN RAISE; END IF;
+                END;
                 BEGIN
                     PERFORM dataset_review_manifest(a,'r','sub');
                     RAISE EXCEPTION 'Running Dataset treated as complete';
@@ -2506,6 +3381,44 @@ BEGIN
                      WHERE batch_id='finish-'||i;
                 END LOOP;
                 UPDATE dataset_subtask SET status='completed',revision=revision+1 WHERE subtask_id='sub';
+                -- R08 已结清排程仍须按组核归因；不能提前复盘或内嵌。补齐后允许复盘，后面的 V18 按原来源建子研究。
+                BEGIN
+                    INSERT INTO model_call(account_id,launch_id,call_id,research_id,dataset_id,role_name,position_key,
+                        attempt_no,invocation_sha,route_sha,backend_sha,context_id,status,session_info,reserved_at,call_task,backend,reservation_no)
+                    SELECT a,'launch','early-review','r','D1','lead','review-pending',1,x,x,y,raw_id,'IN_FLIGHT','{}',now(),
+                        'review_dataset_results','local',1+coalesce(max(reservation_no),0) FROM model_call WHERE research_id='r';
+                    RAISE EXCEPTION 'Final review admitted while attribution incomplete';
+                EXCEPTION WHEN check_violation THEN
+                    IF SQLERRM<>'Dataset attribution pending' THEN RAISE; END IF;
+                END;
+                BEGIN
+                    chosen:=pg_temp.fixture_evidence(a,proj,'dataset_review','subtask','sub',read_ref,
+                        '{"dataset_id":"D1","positions":[]}',x,NULL,res::text,'dataset_review_v1');
+                    INSERT INTO research_run(account_id,research_id,business_research_id,project_id,workspace_id,task_id,
+                        workflow,mode,request_id,policy_id,contract_version,status,revision,created_at,updated_at,request_region,
+                        objective,max_iterations,source_alpha_id,source_type,parent_research_id,parent_subtask_id,source_result_id,plan_evidence_id)
+                    VALUES(a,'pending-child','optimization:pending-child',proj,ws,'t','optimization','optimization',raw_id,raw_id,
+                        3,'running',1,now(),now(),'ZZZ','child',2,selected,'REGULAR','r','sub',res,chosen);
+                    RAISE EXCEPTION 'Child optimization admitted while attribution incomplete';
+                EXCEPTION WHEN check_violation THEN
+                    IF SQLERRM<>'Dataset attribution pending' THEN RAISE; END IF;
+                END;
+                ASSERT (SELECT count(*) FROM attribution_parts(a,read_ref))=(cnt+3)/4;
+                FOR i IN REVERSE ((cnt+3)/4)..1 LOOP
+                    PERFORM pg_temp.run_part(a,proj,'launch',read_ref,i,'review-part-'||i);
+                    PERFORM pg_temp.accept_part(a,proj,'review-part-'||i,
+                             CASE WHEN i=1 THEN 'attribution.complete' ELSE 'attribution.part' END);
+                    ASSERT batch_attribution_outstanding(a,'b')=(i<>1);
+                END LOOP;
+                ASSERT jsonb_array_length(dataset_review_manifest(a,'r','sub')->'attribution')=(cnt+3)/4;
+                BEGIN
+                    INSERT INTO model_call(account_id,launch_id,call_id,research_id,dataset_id,role_name,position_key,
+                        attempt_no,invocation_sha,route_sha,backend_sha,context_id,status,session_info,reserved_at,call_task,backend,reservation_no)
+                    SELECT a,'launch','valid-review','r','D1','lead','review-ready',1,x,x,y,raw_id,'IN_FLIGHT','{}',now(),
+                        'review_dataset_results','local',1+coalesce(max(reservation_no),0) FROM model_call WHERE research_id='r';
+                    ASSERT FOUND;
+                    RAISE SQLSTATE 'PR008';
+                EXCEPTION WHEN SQLSTATE 'PR008' THEN NULL; END;
                 chosen:=pg_temp.fixture_evidence(a,proj,'dataset_review','subtask','sub',read_ref,
                     dataset_review_manifest(a,'r','sub'),x,NULL,res::text,'dataset_review_v1');
                 FOR i IN 1..3 LOOP
@@ -2712,6 +3625,11 @@ BEGIN
                     raw_id,field_sha,y,'native','nonzero','fixture-4-1',x,y);
             END;
             BEGIN
+                -- R11 已读回的诊断不能被无关原件解除认领。
+                UPDATE probe_observation SET status='FAILED',reason='NO_GROUP',proof_id=raw_id,closed_at=now() WHERE observation_id=obs;
+                RAISE EXCEPTION 'Verified diagnostic closed with unrelated evidence';
+            EXCEPTION WHEN check_violation THEN NULL; END;
+            BEGIN
                 UPDATE probe_observation SET claimed_at=NULL WHERE observation_id=obs;
                 RAISE EXCEPTION 'Claim reset';
             EXCEPTION WHEN check_violation THEN NULL; END;
@@ -2822,7 +3740,15 @@ BEGIN
     INSERT INTO research_expression(account_id,expression_id,research_id,batch_id,unit_id,member_count,member_no,
         payload_sha,validation_status,declaration,field_count,key_sha)
         VALUES(a,gen_random_uuid(),'os','opt-super',unit,1,1,x,'VALID','{}',0,y);
-    UPDATE simulation_intent SET status='BUDGET_SKIPPED',reason='limit',revision=2 WHERE unit_id=unit;
+    -- R07 未超额原生队列需要独立的受阻凭据。
+    BEGIN
+        UPDATE simulation_intent SET status='BLOCKED',reason='operator_stop',revision=2 WHERE unit_id=unit;
+        RAISE EXCEPTION 'Missing blocking evidence accepted';
+    EXCEPTION WHEN check_violation THEN NULL; END;
+    UPDATE simulation_intent SET status='BLOCKED',reason='operator_stop',revision=2,
+        close_id=pg_temp.fixture_evidence(a,proj,'queue_blocked','unit',unit::text,raw_id,
+            jsonb_build_object('dispatch_id','dispatch-os','batch_id','opt-super','reason','operator_stop'),
+            x,NULL,'blocked','queue_blocked_v1') WHERE unit_id=unit;
     SET CONSTRAINTS ALL IMMEDIATE;
     ASSERT EXISTS(SELECT FROM simulation_intent WHERE unit_id=unit AND effective_type='SUPER' AND intent_id IS NULL);
     ASSERT (SELECT sum(member_count) FROM simulation_intent JOIN research_run USING(account_id,research_id)
@@ -2895,10 +3821,26 @@ BEGIN
     END;
     -- 代次只能逐次新增。当前任务同一批次恢复时仍沿用 op，派发号和执行号更新。
     SELECT intent_id INTO STRICT one_intent FROM simulation_intent WHERE account_id=a AND research_id='r'
-        AND batch_id='b' AND status='READ_BACK' ORDER BY intent_id LIMIT 1;
+        AND batch_id='b' AND kind='regular' AND status='READ_BACK' ORDER BY intent_id LIMIT 1;
     FOREACH next_state IN ARRAY ARRAY['attribution','batch','intent','continue'] LOOP
         BEGIN
             IF next_state='attribution' THEN
+                -- R04 原启动已退出。收尾必须另有符合本批结论的监督器原件。
+                BEGIN
+                    UPDATE research_batch SET status='failed',reason_code='UNKNOWN',settled_at=clock_timestamp(),
+                        revision=revision+1 WHERE batch_id='b';
+                    RAISE EXCEPTION 'No supervisor proof';
+                EXCEPTION WHEN check_violation THEN
+                    IF SQLERRM<>'Independent batch settlement proof required' THEN RAISE; END IF;
+                END;
+                PERFORM pg_temp.supervise_batch(a,proj,'b','completed',(SELECT reason_code FROM research_batch WHERE batch_id='b'));
+                BEGIN
+                    UPDATE research_batch SET status='failed',reason_code='different',settled_at=clock_timestamp(),
+                        revision=revision+1 WHERE batch_id='b';
+                    RAISE EXCEPTION 'Supervisor conclusion overwritten';
+                EXCEPTION WHEN check_violation THEN
+                    IF SQLERRM<>'Independent batch settlement proof required' THEN RAISE; END IF;
+                END;
                 -- V22 已完成生产和读回，仅保留原批次的未决归因。
                 UPDATE research_batch SET status='completed',generation_outcome='admitted_families',
                     generation_id=pg_temp.fixture_generation(a,proj,'b','admitted_families'),attribution_status='pending',
@@ -2938,34 +3880,77 @@ BEGIN
                         'attribute_results','local',1+coalesce(max(reservation_no),0),raw_id FROM model_call WHERE research_id='r';
                     RAISE EXCEPTION 'Attribution accepted unrelated receipt';
                 EXCEPTION WHEN check_violation THEN NULL; END;
-                INSERT INTO model_call(account_id,launch_id,call_id,research_id,batch_id,dataset_id,role_name,position_key,
-                    attempt_no,invocation_sha,route_sha,backend_sha,context_id,status,session_info,reserved_at,call_task,backend,reservation_no,readback_id)
-                SELECT a,'next','real-receipt','r','b','D1','lead','fix',1,x,x,y,raw_id,'IN_FLIGHT','{}',now(),
-                    'attribute_results','local',1+coalesce(max(reservation_no),0),
-                    (SELECT readback_id FROM simulation_intent WHERE batch_id='b' AND kind='regular' AND status='READ_BACK' LIMIT 1)
-                    FROM model_call WHERE research_id='r';
-                ASSERT FOUND;
-                -- V22 归因结果采纳后，原读回不能再次建立预约，原批的结算信息不变。
-                DECLARE response uuid; audit_ref uuid; accepted uuid; original uuid;
+                -- V22 / R08 对 1–4 个成员验一片，对 5–8 个成员验两片。失败仅补缺片，已采纳位置不能重做。
+                DECLARE original uuid; fragments integer; mutation text;
                 BEGIN
-                    SELECT readback_id INTO STRICT original FROM model_call WHERE call_id='real-receipt';
-                    response:=pg_temp.fixture_evidence(a,proj,'model_response','model_call','real-receipt',raw_id,'{}',NULL,x);
-                    audit_ref:=pg_temp.fixture_evidence(a,proj,'model_audit','model_call','real-receipt',response,'{}',NULL,y);
-                    UPDATE model_call SET status='OK',response_id=response,audit_id=audit_ref,settled_at=clock_timestamp()
-                       WHERE call_id='real-receipt';
-                    accepted:=pg_temp.fixture_evidence(a,proj,'attribution_result','model_call','real-receipt',original,
-                       jsonb_build_object('audit_id',audit_ref,'response_id',response,'status','complete'),x);
-                    INSERT INTO research_event(account_id,event_id,stream_kind,stream_id,seq,kind,task_id,launch_id,
-                           execution_id,research_id,batch_id,call_id,proof_id,occurred_at,event_sha,details)
-                       SELECT a,'recorded','attribution',original::text,1,'attribution.complete','t','next','next-session',
-                           'r','b','real-receipt',accepted,clock_timestamp(),bytes_sha,'{}'
-                       FROM research_evidence WHERE evidence_id=accepted;
+                    SELECT readback_id INTO STRICT original FROM simulation_intent
+                      WHERE account_id=a AND batch_id='b' AND kind='regular' AND status='READ_BACK' AND group_key='unit-3';
+                    SELECT count(*) INTO fragments FROM attribution_parts(a,original);
+                    ASSERT fragments IN (1,2);
+                    BEGIN
+                        PERFORM pg_temp.run_part(a,proj,'next',original,1,'wrong-part','wrong-input');
+                        RAISE EXCEPTION 'Attribution used different members';
+                    EXCEPTION WHEN check_violation THEN
+                        IF SQLERRM<>'Model work outside active batch or Dataset' THEN RAISE; END IF;
+                    END;
+                    -- 模型已回执但摘要无效，保留第一次用量，禁止另造摘要后采纳。仅该片可按下次序号补做。
+                    PERFORM pg_temp.run_part(a,proj,'next',original,1,'blank-summary','invalid-summary');
+                    BEGIN
+                        PERFORM pg_temp.accept_part(a,proj,'blank-summary',
+                            CASE WHEN fragments=1 THEN 'attribution.complete' ELSE 'attribution.part' END);
+                        RAISE EXCEPTION 'Invalid model summary accepted';
+                    EXCEPTION WHEN check_violation THEN
+                        IF SQLERRM<>'Attribution must match original members, response and audit' THEN RAISE; END IF;
+                    END;
+                    PERFORM pg_temp.run_part(a,proj,'next',original,1,'real-receipt');
+                    ASSERT (SELECT attempt_no FROM model_call WHERE call_id='real-receipt')=2;
+                    BEGIN
+                        PERFORM pg_temp.run_part(a,proj,'next',original,1,'extra-ok');
+                        RAISE EXCEPTION 'Verified prior response replayed through another model call';
+                    EXCEPTION WHEN check_violation THEN
+                        IF SQLERRM<>'Model work outside active batch or Dataset' THEN RAISE; END IF;
+                    END;
+                    ASSERT batch_attribution_outstanding(a,'b');
+                    FOREACH mutation IN ARRAY ARRAY['partial','wrong-order','wrong-audit','empty-summary','changed-summary'] LOOP
+                        BEGIN
+                            PERFORM pg_temp.accept_part(a,proj,'real-receipt',
+                                CASE WHEN fragments=1 THEN 'attribution.complete' ELSE 'attribution.part' END,mutation);
+                            RAISE EXCEPTION 'Bad attribution proof accepted';
+                        EXCEPTION WHEN check_violation THEN
+                            IF SQLERRM<>'Attribution must match original members, response and audit' THEN RAISE; END IF;
+                        END;
+                    END LOOP;
+                    IF fragments=2 THEN
+                        BEGIN
+                            PERFORM pg_temp.accept_part(a,proj,'real-receipt','attribution.complete');
+                            RAISE EXCEPTION 'One accepted part sealed multi-part readback';
+                        EXCEPTION WHEN check_violation THEN
+                            IF SQLERRM<>'Attribution must cover exactly the required parts' THEN RAISE; END IF;
+                        END;
+                        PERFORM pg_temp.accept_part(a,proj,'real-receipt','attribution.part');
+                        PERFORM pg_temp.run_part(a,proj,'next',original,2,'failed-part-2','failed');
+                        ASSERT batch_attribution_outstanding(a,'b');
+                        BEGIN
+                            PERFORM pg_temp.run_part(a,proj,'next',original,1,'applied-part-1');
+                            RAISE EXCEPTION 'Accepted part repeated after sibling failure';
+                        EXCEPTION WHEN check_violation THEN
+                            IF SQLERRM<>'Model work outside active batch or Dataset' THEN RAISE; END IF;
+                        END;
+                        PERFORM pg_temp.run_part(a,proj,'next',original,2,'retry-part-2');
+                        PERFORM pg_temp.accept_part(a,proj,'retry-part-2','attribution.complete');
+                    ELSE
+                        PERFORM pg_temp.accept_part(a,proj,'real-receipt','attribution.complete');
+                    END IF;
+                    ASSERT (SELECT count(*) FROM research_event WHERE account_id=a AND stream_kind='attribution'
+                            AND stream_id=original::text)=fragments;
+                    ASSERT NOT batch_attribution_outstanding(a,'b');
+                    -- R15 补片参与归因，不会成为该批次的实际派发。
+                    ASSERT (SELECT execution_ids=ARRAY['session-r']
+                          AND participating_execution_ids=ARRAY['next-session','session-r']
+                          AND attribution_execution_ids=ARRAY['next-session'] FROM batch_session_ids(a,'b'));
                     ASSERT EXISTS(SELECT FROM research_batch WHERE batch_id='b' AND attribution_status='pending');
                     BEGIN
-                        INSERT INTO model_call(account_id,launch_id,call_id,research_id,batch_id,dataset_id,role_name,position_key,
-                            attempt_no,invocation_sha,route_sha,backend_sha,context_id,status,session_info,reserved_at,call_task,backend,reservation_no,readback_id)
-                        SELECT a,'next','already-applied','r','b','D1','lead','duplicate-repair',1,x,x,y,raw_id,'IN_FLIGHT','{}',now(),
-                            'attribute_results','local',1+coalesce(max(reservation_no),0),original FROM model_call WHERE research_id='r';
+                        PERFORM pg_temp.run_part(a,proj,'next',original,1,'already-applied');
                         RAISE EXCEPTION 'Attribution duplicated after acceptance';
                     EXCEPTION WHEN check_violation THEN
                         IF SQLERRM<>'Model work outside active batch or Dataset' THEN RAISE; END IF;
@@ -2976,13 +3961,64 @@ BEGIN
                     RAISE EXCEPTION 'Attribution-only launch authorized a submission';
                 EXCEPTION WHEN check_violation THEN NULL; END;
             ELSIF next_state='batch' THEN
-                PERFORM require_active_execution(a,'r','next','model','b');
+                -- R01 旧批次可以重派核对，但不可取得候选生成、发布和新增计费权。
+                PERFORM require_active_execution(a,'r','next','reconcile','b',one_intent);
+                DECLARE diagnostic_intent uuid;
                 BEGIN
-                    PERFORM require_active_execution(a,'r','next','model','wrong-batch');
+                    SELECT intent_id INTO STRICT diagnostic_intent FROM simulation_intent WHERE account_id=a
+                        AND research_id='r' AND batch_id='b' AND kind='diagnostic' AND status='READ_BACK' LIMIT 1;
+                    PERFORM require_active_execution(a,'r','next','reconcile','b',diagnostic_intent);
+                    RAISE EXCEPTION 'Production recovery crossed into a diagnostic intent';
+                EXCEPTION WHEN check_violation THEN
+                    IF SQLERRM<>'Operation outside recovery authorization' THEN RAISE; END IF;
+                END;
+                BEGIN
+                    PERFORM pg_temp.dispatch_fixture(a,proj,'next','r','b','fresh-dispatch',4,x,y,'regular.batch_started');
+                    RAISE EXCEPTION 'Targeted recovery accepted fresh dispatch';
+                EXCEPTION WHEN check_violation THEN
+                    IF SQLERRM<>'Targeted recovery cannot start a new dispatch' THEN RAISE; END IF;
+                END;
+                PERFORM pg_temp.dispatch_fixture(a,proj,'next','r','b','resume-only',4,x,y,'regular.batch_resumed');
+                BEGIN
+                    PERFORM require_active_execution(a,'r','next','publish','b',one_intent);
+                    RAISE EXCEPTION 'Batch recovery gained publishing rights';
+                EXCEPTION WHEN check_violation THEN
+                    IF SQLERRM<>'Operation outside recovery authorization' THEN RAISE; END IF;
+                END;
+                BEGIN
+                    PERFORM require_active_execution(a,'r','next','charge','b',one_intent);
+                    RAISE EXCEPTION 'Batch recovery gained budget rights';
+                EXCEPTION WHEN check_violation THEN
+                    IF SQLERRM<>'Operation outside recovery authorization' THEN RAISE; END IF;
+                END;
+                BEGIN
+                    INSERT INTO model_call(account_id,launch_id,call_id,research_id,batch_id,dataset_id,role_name,position_key,
+                        attempt_no,invocation_sha,route_sha,backend_sha,context_id,status,session_info,reserved_at,call_task,backend,reservation_no)
+                    SELECT a,'next','repair-review','r','b','D1','lead','repair-check',1,x,x,y,raw_id,'IN_FLIGHT','{}',now(),
+                        'review_candidate','local',1+coalesce(max(reservation_no),0) FROM model_call WHERE research_id='r';
+                    ASSERT FOUND;
+                    RAISE SQLSTATE 'PZ001';
+                EXCEPTION WHEN SQLSTATE 'PZ001' THEN NULL; END;
+                BEGIN
+                    PERFORM require_active_execution(a,'r','next','model','b');
+                    RAISE EXCEPTION 'Batch recovery authorized fresh generation';
+                EXCEPTION WHEN check_violation THEN
+                    IF SQLERRM<>'Operation outside recovery authorization' THEN RAISE; END IF;
+                END;
+                BEGIN
+                    PERFORM require_active_execution(a,'r','next','reconcile','wrong-batch');
                     RAISE EXCEPTION 'Single-batch authorization accepted another batch';
                 EXCEPTION WHEN check_violation THEN NULL; END;
             ELSIF next_state='intent' THEN
                 PERFORM require_active_execution(a,'r','next','reconcile','b',one_intent);
+                -- R04 单意图可以核对，不能将整批的四组一并置为失败。
+                BEGIN
+                    UPDATE research_batch SET status='failed',reason_code='UNSCOPED',settled_at=clock_timestamp(),
+                        revision=revision+1 WHERE batch_id='b';
+                    RAISE EXCEPTION 'Intent recovery finalized the whole batch';
+                EXCEPTION WHEN check_violation THEN
+                    IF SQLERRM<>'Operation outside recovery authorization' THEN RAISE; END IF;
+                END;
                 BEGIN
                     PERFORM require_active_execution(a,'r','next','submit','b',gen_random_uuid());
                     RAISE EXCEPTION 'Single-intent authorization widened';
@@ -3034,6 +4070,8 @@ BEGIN
     ASSERT EXISTS (SELECT FROM alpha_review WHERE account_id=a);
     -- V23 查询隐藏 Case，受理控制仍能区分已删除与未受理。
     ASSERT NOT EXISTS(SELECT FROM case_scope WHERE case_id='c');
+    ASSERT (SELECT execution_ids IS NULL AND participating_execution_ids IS NULL AND attribution_execution_ids IS NULL
+            FROM batch_session_ids(a,'b'));
     ASSERT EXISTS(SELECT FROM admitted_target WHERE task_id='t' AND task_deleted);
     DECLARE
         victim uuid:=gen_random_uuid(); proof uuid; h digest_hex; content bytea:=convert_to('private attachment','UTF8');
@@ -3074,6 +4112,55 @@ BEGIN
             PERFORM purge_task_artifact(a,'t',victim,proof);
             RAISE EXCEPTION 'Shared bytes were removed';
         EXCEPTION WHEN foreign_key_violation OR check_violation THEN NULL; END;
+        -- R12 两份同任务附件复用一份正文。批准不全、事务中断均保留两份。重放不重复清理。
+        DECLARE copy_id uuid:=gen_random_uuid(); second_approval uuid;
+        BEGIN
+            INSERT INTO research_evidence(account_id,evidence_id,project_id,owner_kind,owner_id,usage_key,kind,contract,
+                retention_key,bytes_sha,observed_at,provenance)
+                VALUES(a,copy_id,proj,'task','t','second-copy','task_artifact','fixture','task:t',h,now(),'{}');
+            BEGIN
+                PERFORM purge_task_artifact(a,'t',victim,proof);
+                RAISE EXCEPTION 'Partially approved group removed';
+            EXCEPTION WHEN check_violation THEN NULL; END;
+            ASSERT (SELECT count(*)=2 FROM research_evidence WHERE retention_key='task:t' AND bytes_sha=h);
+            -- 同号和摘要均正确，批准原件指向另一个引用仍拒绝。
+            BEGIN
+                second_approval:=pg_temp.fixture_evidence(a,proj,'artifact_release','task','t',NULL,jsonb_build_object('id',victim),
+                    h,(SELECT deleted_revision FROM research_task WHERE task_id='t'),copy_id::text);
+                PERFORM purge_task_artifact(a,'t',victim,proof);
+                RAISE EXCEPTION 'Mismatched artifact release document';
+            EXCEPTION WHEN check_violation THEN NULL; END;
+            ASSERT NOT EXISTS (SELECT FROM research_event WHERE stream_kind='artifact_purge' AND task_id='t');
+            second_approval:=pg_temp.fixture_evidence(a,proj,'artifact_release','task','t',NULL,jsonb_build_object('id',copy_id),
+                h,(SELECT deleted_revision FROM research_task WHERE task_id='t'),copy_id::text);
+            BEGIN
+                PERFORM purge_task_artifact(a,'t',copy_id,second_approval);
+                ASSERT NOT EXISTS(SELECT FROM evidence_blob WHERE retention_key='task:t' AND bytes_sha=h);
+                RAISE SQLSTATE 'PZ001';
+            EXCEPTION WHEN SQLSTATE 'PZ001' THEN NULL; END;
+            ASSERT (SELECT count(*)=2 FROM research_evidence WHERE retention_key='task:t' AND bytes_sha=h);
+            ASSERT NOT EXISTS (SELECT FROM research_event WHERE stream_kind='artifact_purge' AND task_id='t');
+            PERFORM purge_task_artifact(a,'t',victim,proof);
+            PERFORM purge_task_artifact(a,'t',copy_id,second_approval);
+            PERFORM purge_task_artifact(a,'t',victim,proof);
+            BEGIN
+                PERFORM purge_task_artifact(a,'t',copy_id,proof);
+                RAISE EXCEPTION 'Another approval replayed for a removed artifact';
+            EXCEPTION WHEN check_violation THEN NULL; END;
+            BEGIN
+                INSERT INTO evidence_blob(account_id,retention_key,bytes_sha,body,byte_count)
+                    VALUES(a,'task:t',h,content,octet_length(content));
+                INSERT INTO research_evidence(account_id,evidence_id,project_id,owner_kind,owner_id,usage_key,kind,contract,
+                    retention_key,bytes_sha,observed_at,provenance)
+                    VALUES(a,copy_id,proj,'task','t','recreated','task_artifact','fixture','task:t',h,now(),'{}');
+                RAISE EXCEPTION 'Reused an already purged evidence identity';
+            EXCEPTION WHEN check_violation THEN NULL; END;
+            ASSERT NOT EXISTS(SELECT FROM research_evidence WHERE evidence_id IN (victim,copy_id));
+            ASSERT NOT EXISTS(SELECT FROM evidence_blob WHERE retention_key='task:t' AND bytes_sha=h);
+            ASSERT (SELECT count(*)=2 FROM research_event WHERE stream_kind='artifact_purge' AND task_id='t'
+                        AND proof_id IN (proof,second_approval));
+            RAISE SQLSTATE 'PZ001';
+        EXCEPTION WHEN SQLSTATE 'PZ001' THEN NULL; END;
         PERFORM purge_task_artifact(a,'t',victim,proof);
         ASSERT NOT EXISTS(SELECT FROM evidence_blob WHERE account_id=a AND retention_key='task:t' AND bytes_sha=h);
         ASSERT EXISTS(SELECT FROM research_evidence WHERE evidence_id=raw_id);
