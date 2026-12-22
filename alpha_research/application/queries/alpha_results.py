@@ -107,3 +107,59 @@ def alpha_page(rows, *, page=1, page_size=20, direction="asc", filters=None, ids
 
     selected = sorted((row for row in rows if matches(row)), key=lambda row: row["id"], reverse=direction == "desc")
     return {**page_rows(selected, page=page, page_size=page_size), "options": _filter_options(rows)}
+
+
+def _metrics(evidence):
+    if evidence is None:
+        return {}
+    correlations = evidence.get("correlations") or {}
+    metrics = evidence.get("metrics") or {}
+    if not isinstance(correlations, dict) or not isinstance(metrics, dict):
+        return {}
+    pairwise = correlations.get("pairwise")
+    pair = [abs(value) for value in pairwise.values() if _numeric(value)] if isinstance(pairwise, dict) else []
+    return {**metrics, "prod": correlations.get("prod"), "self": correlations.get("self"),
+            "pairwise": max(pair, default=None)}
+
+def _identity(row, *, pool=False):
+    values = (row.get("alpha_id"), row.get("candidate_id"),
+              row.get("latest_policy_sha256" if pool else "policy_sha256"),
+              row.get("latest_evidence_sha256" if pool else "evidence_sha256"))
+    if (not all(isinstance(value, str) and value for value in values)
+            or not all(DIGEST.fullmatch(value) for value in values[2:])):
+        return None
+    return values
+
+def _evidence_index(rows):
+    index = defaultdict(list)
+    for row in rows:
+        if row.get("evidence_origin") == "OFFLINE_DOMAIN_MOCK":
+            continue
+        identity = _identity(row)
+        if identity:
+            index[identity].append(row)
+    return index
+
+def _unique(index, identity):
+    matches = index.get(identity, [])
+    return matches[0] if len(matches) == 1 else None
+
+def agent_items(pool, candidates, preferred):
+    if pool.get("status") != "available":
+        return []
+    evidence, selection = _evidence_index(candidates), _evidence_index(preferred)
+    rows = []
+    for entry in pool.get("entries", []):
+        if not all(isinstance(entry.get(key), str) and entry[key] for key in ("alpha_id", "candidate_id")):
+            continue
+        identity = _identity(entry, pool=True)
+        candidate = _unique(evidence, identity)
+        pref = _unique(selection, identity)
+        source = next((row for row in entry.get("sources", [])
+                       if row.get("candidate_id") == entry["candidate_id"]), {})
+        rows.append({"id": entry["alpha_id"], "name": entry["alpha_id"], "alphaId": entry["alpha_id"],
+                     "candidateId": entry["candidate_id"], "region": (candidate or {}).get("region") or source.get("region"),
+                     "workflow": (candidate or {}).get("workflow") or source.get("workflow"),
+                     "status": entry.get("candidate_status"), "metrics": _metrics(candidate),
+                     "entry": entry, "candidate_evidence": candidate, "preferred_evidence": pref})
+    return rows

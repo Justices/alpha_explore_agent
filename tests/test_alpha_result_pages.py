@@ -1,6 +1,12 @@
 import unittest
 
-from alpha_research.application.queries.alpha_results import agent_items, alpha_page, merge_pool_entries, manual_items
+from alpha_research.application.queries.alpha_results import (
+    agent_items,
+    alpha_page,
+    manual_items,
+    merge_pool_entries,
+)
+from tests.postgresql_instance import checkpoint_evidence
 
 
 class AlphaResultPageTests(unittest.TestCase):
@@ -14,6 +20,8 @@ class AlphaResultPageTests(unittest.TestCase):
                           "region": "USA", "workflow": "regular", "metrics": {"sharpe": i}}
                          for i, row in enumerate(self.entries)]
         self.pool = {"status": "available", "entries": self.entries}
+        saved=checkpoint_evidence(pool=self.pool,evidence=self.evidence)
+        self.pool,self.evidence=saved["pool"],saved["evidence"]
 
     def test_filter_and_page_full_inventory_not_first_window(self):
         rows = agent_items(self.pool, self.evidence, [])

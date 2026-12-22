@@ -1,4 +1,5 @@
 """Role-separated catalog reads, publication and research inputs on the disposable cluster."""
+
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from functools import partial
@@ -7,26 +8,33 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from alpha_research.application.catalog_composition import (
-    open_catalog_inputs, open_catalog_maintenance, open_catalog_queries,
+    open_catalog_inputs,
+    open_catalog_maintenance,
+    open_catalog_queries,
 )
 from alpha_research.application.catalog_operations import freeze_catalog_inputs
 from alpha_research.application.database_catalog import DatabaseCatalog
 from alpha_research.domain.catalog_storage import CatalogStorageError, CatalogUse
 from alpha_research.domain.platform_failures import PlatformError
 from tests.database_case import DatabaseCase
-from tests.test_postgresql_catalog import FIELDS, DATASETS, SETTINGS, OPERATORS, OWNER
+from tests.test_postgresql_catalog import FIELDS, DATASETS, OPERATORS, OWNER
 
 
 class CatalogCase(DatabaseCase):
     def setUp(self):
         super().setUp()
-        self.env.update(ALPHA_RESEARCH_DB_READ_DSN=self.dsn + " user=catalog_reader",
-                        ALPHA_RESEARCH_DB_EVIDENCE_DSN=self.dsn + " user=catalog_evidence")
+        self.env.update(
+            ALPHA_RESEARCH_DB_READ_DSN=self.dsn + " user=catalog_reader",
+            ALPHA_RESEARCH_DB_EVIDENCE_DSN=self.dsn + " user=catalog_evidence",
+        )
         self.service = self.new_catalog()
 
     def new_catalog(self):
-        return DatabaseCatalog(partial(open_catalog_queries, environment=self.env),
-                               partial(open_catalog_maintenance, environment=self.env), self.runtime)
+        return DatabaseCatalog(
+            partial(open_catalog_queries, environment=self.env),
+            partial(open_catalog_maintenance, environment=self.env),
+            self.runtime,
+        )
 
     def page(self, key, **options):
         with open_catalog_queries(environment=self.env) as reader:
@@ -42,7 +50,7 @@ class CatalogCase(DatabaseCase):
         version, _ = self.prepare(key)
         use = CatalogUse(version, key.kind, members)
         with open_catalog_inputs(environment=self.env) as txn:
-            saved, = freeze_catalog_inputs(txn, owner, (use,))
+            (saved,) = freeze_catalog_inputs(txn, owner, (use,))
         return use, saved
 
     def frozen(self, use, saved, owner=OWNER):
@@ -51,14 +59,20 @@ class CatalogCase(DatabaseCase):
 
     def invalidate(self, key):
         if key == OPERATORS:
-            self.admin.execute("UPDATE ar.platform_account SET operators_at=now()-interval '40 days' WHERE account_id=%s",
-                               (self.account,))
+            self.admin.execute(
+                "UPDATE ar.platform_account SET operators_at=now()-interval '40 days' WHERE account_id=%s",
+                (self.account,),
+            )
         elif key == DATASETS:
-            self.admin.execute("UPDATE ar.platform_scope SET datasets_at=now()-interval '40 days' WHERE account_id=%s AND datasets_at IS NOT NULL",
-                               (self.account,))
+            self.admin.execute(
+                "UPDATE ar.platform_scope SET datasets_at=now()-interval '40 days' WHERE account_id=%s AND datasets_at IS NOT NULL",
+                (self.account,),
+            )
         elif key == FIELDS:
-            self.admin.execute("UPDATE ar.platform_dataset SET fields_at=now()-interval '40 days' WHERE dataset_key=%s",
-                               (self.page(FIELDS)['version'].catalog_id,))
+            self.admin.execute(
+                "UPDATE ar.platform_dataset SET fields_at=now()-interval '40 days' WHERE dataset_key=%s",
+                (self.page(FIELDS)["version"].catalog_id,),
+            )
         else:
             raise AssertionError(key)
         self.assertFalse(self.page(key)["catalog_snapshot_fresh"])
@@ -95,13 +109,16 @@ class CatalogCase(DatabaseCase):
         def read(i):
             wait.wait(10)
             return self.prepare(key)
+
         with ThreadPoolExecutor(max_workers=2) as pool:
             left, right = pool.map(read, range(2))
         self.assertEqual(left, right)
         self.assertEqual(self.paths().count(path), 1)
 
     def fail_fetch(self, key):
-        with patch.object(self.client, "request", side_effect=PlatformError("platform request returned HTTP 400")) as send:
+        with patch.object(
+            self.client, "request", side_effect=PlatformError("platform request returned HTTP 400")
+        ) as send:
             with self.assertRaises(PlatformError) as error:
                 self.refresh(key)
             self.assertEqual(send.call_count, 1)

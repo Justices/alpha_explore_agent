@@ -14,7 +14,10 @@ from alpha_research.application.catalog_composition import open_catalog_maintena
 from alpha_research.application.database_tasks import register_research
 from alpha_research.application.research_requests import ResolvedResearch, regular_campaign_id
 from alpha_research.application.task_composition import (
-    open_database_batches, open_database_calls, open_database_supervisor, open_database_tasks,
+    open_database_batches,
+    open_database_calls,
+    open_database_supervisor,
+    open_database_tasks,
     open_database_simulations,
 )
 from alpha_research.domain.catalog_storage import CatalogKey
@@ -26,9 +29,14 @@ from tests.test_postgresql_catalog import SyntheticClient
 
 
 POLICY = {"max_calls": 10, "max_reported_tokens": 1000, "failover": "manual"}
-CONFIG = {"model": {"provider": "role_router", "default_role": "research_lead",
-                    "roles": {"research_lead": {"backend": "offline"}},
-                    "backends": {"offline": {"provider": "mock"}}}}
+CONFIG = {
+    "model": {
+        "provider": "role_router",
+        "default_role": "research_lead",
+        "roles": {"research_lead": {"backend": "offline"}},
+        "backends": {"offline": {"provider": "mock"}},
+    }
+}
 
 
 def resolved(request):
@@ -39,8 +47,14 @@ def resolved(request):
 
 
 def options():
-    return dict(operation_id=uuid4().hex, workspace_id=uuid4(), slots=2, task_name="测试",
-                configuration={"config": {"scope": {"region": "USA"}}}, governance=POLICY)
+    return dict(
+        operation_id=uuid4().hex,
+        workspace_id=uuid4(),
+        slots=2,
+        task_name="测试",
+        configuration={"config": {"scope": {"region": "USA"}}},
+        governance=POLICY,
+    )
 
 
 class DatabaseCase(unittest.TestCase):
@@ -54,11 +68,14 @@ class DatabaseCase(unittest.TestCase):
         self.runtime = self.enterContext(closing(fixture_runtime(self.client)))
         self.namespace = self.runtime.account_namespace()
         self.project, self.account = uuid4(), uuid4()
-        self.admin.execute("INSERT INTO ar.project(project_id,project_key) VALUES(%s,%s)",
-                           (self.project, self.project.hex))
-        self.admin.execute("""INSERT INTO ar.platform_account(account_id,origin,account_namespace,source_type,
+        self.admin.execute(
+            "INSERT INTO ar.project(project_id,project_key) VALUES(%s,%s)", (self.project, self.project.hex)
+        )
+        self.admin.execute(
+            """INSERT INTO ar.platform_account(account_id,origin,account_namespace,source_type,
                               runtime_id,reconciled) VALUES(%s,%s,%s,'LIVE','test-runtime',true)""",
-                           (self.account, self.client.base_url, self.namespace))
+            (self.account, self.client.base_url, self.namespace),
+        )
         self.env = {
             "ALPHA_RESEARCH_DB_PROJECT": self.project.hex,
             "ALPHA_RESEARCH_DB_ACCOUNT_NAMESPACE": self.namespace,
@@ -90,13 +107,23 @@ class DatabaseCase(unittest.TestCase):
         return running, ExecutionGrant.from_session(running, self.lease)
 
     def receipt(self, task, **kw):
-        return {"task_id": task["task_id"], "launch_id": task["launch_id"],
-                "process_id": 101, "runtime_id": "test-runtime", "runtime_epoch": 1,
-                "kind": "launch_exit", "exit_code": 0, "reason": "supervisor witnessed exit", **kw}
+        return {
+            "task_id": task["task_id"],
+            "launch_id": task["launch_id"],
+            "process_id": 101,
+            "runtime_id": "test-runtime",
+            "runtime_epoch": 1,
+            "kind": "launch_exit",
+            "exit_code": 0,
+            "reason": "supervisor witnessed exit",
+            **kw,
+        }
 
     def finish(self, task, status):
         draining = self.writer.drain(task, self.lease)
-        ended = self.writer.finish(draining, self.lease, status=status, reason="verified", unresolved_refs=[])
+        ended = self.writer.finish(
+            draining, self.lease, status=status, reason="verified", unresolved_refs=[]
+        )
         self.assertEqual(ended["launch_status"], "running")
         return self.writer.close(ended, self.lease, receipt=self.receipt(ended))
 
@@ -114,16 +141,28 @@ class DatabaseCase(unittest.TestCase):
         self.refresh(CatalogKey("settings"))
         for universe in universes:
             self.client.data["/data-sets"] = [
-                {"id": name, "name": name, "region": "USA", "delay": 1,
-                 "universe": universe, "category": {"id": "analyst"}} for name in datasets
+                {
+                    "id": name,
+                    "name": name,
+                    "region": "USA",
+                    "delay": 1,
+                    "universe": universe,
+                    "category": {"id": "analyst"},
+                }
+                for name in datasets
             ]
             self.refresh(CatalogKey("datasets", "USA", 1, universe))
         if "demo" in datasets:
             return self.refresh(CatalogKey("fields", "USA", 1, "TOP", "demo"))
 
     def dispatch(self, grant, batch, version, **override):
-        args = dict(dispatch_id="dispatch1", case_key="case", platform_run_id="run",
-                    field_version=version, fields=("a", "z"))
+        args = dict(
+            dispatch_id="dispatch1",
+            case_key="case",
+            platform_run_id="run",
+            field_version=version,
+            fields=("a", "z"),
+        )
         return self.schedule.dispatch(grant, batch, **{**args, **override})
 
     def model_session(self, *, config=None, policy=None):
@@ -135,8 +174,9 @@ class DatabaseCase(unittest.TestCase):
         batch = self.dispatch(grant, position, fields)
         model = self.enterContext(open_database_calls(configuration=config, environment=self.env))
         identity = DecisionIdentity.for_research(task["business_research_id"], dataset_id="demo")
-        request = DecisionRequest.create("analyze_field_semantics", {"dataset_id": "demo", "round_index": 0},
-                                         identity=identity)
+        request = DecisionRequest.create(
+            "analyze_field_semantics", {"dataset_id": "demo", "round_index": 0}, identity=identity
+        )
         return model, request, task, grant, batch
 
     def setup_groups(self):
@@ -144,17 +184,38 @@ class DatabaseCase(unittest.TestCase):
         self.client.data["/data-fields"][0]["description"] = "Synthetic field"
         self.client.data["/operators"] = [{"name": "rank", "scope": ["REGULAR"], "definition": "rank(x)"}]
         self.refresh(CatalogKey("operators"))
-        self.groups = self.enterContext(open_database_simulations(runtime=self.runtime, environment=self.env))
-        self.settings = dict(instrument_type="EQUITY", region="USA", universe="TOP", delay=1, decay=1,
-                             neutralization="MARKET", truncation=0.08, pasteurization="ON", unit_handling="VERIFY",
-                             nan_handling="OFF", language="FASTEXPR", visualization=False, max_trade="OFF")
+        self.groups = self.enterContext(
+            open_database_simulations(runtime=self.runtime, environment=self.env)
+        )
+        self.settings = dict(
+            instrument_type="EQUITY",
+            region="USA",
+            universe="TOP",
+            delay=1,
+            decay=1,
+            neutralization="MARKET",
+            truncation=0.08,
+            pasteurization="ON",
+            unit_handling="VERIFY",
+            nan_handling="OFF",
+            language="FASTEXPR",
+            visualization=False,
+            max_trade="OFF",
+        )
         self.posts, self.reads, self.alphas = [], {}, {}
 
     def network(self, method, path, **kwargs):
         if method == "POST":
             self.assertEqual(path, "/simulations")
             self.posts.append(kwargs["json"])
-            return SimpleNamespace(status_code=201, headers={"Location": "/simulations/one"})
+            return SimpleNamespace(
+                status_code=201,
+                headers={
+                    "Location": "/simulations/one"
+                    if len(self.posts) == 1
+                    else f"/simulations/group{len(self.posts)}"
+                },
+            )
         if method == "PATCH":
             self.assertEqual(set(kwargs["json"]), {"tags"})
             self.alphas[path].update(kwargs["json"])
@@ -164,9 +225,22 @@ class DatabaseCase(unittest.TestCase):
         return SimpleNamespace(status_code=200, json=lambda: body)
 
     def variant(self, expression="rank(z)"):
-        return {"expression": expression, "name": expression, "research": dict.fromkeys(
-            ("idea", "data_rationale", "operator_rationale", "field_relationship", "settings_rationale",
-             "expected_behavior", "failure_criterion"), "synthetic")}
+        return {
+            "expression": expression,
+            "name": expression,
+            "research": dict.fromkeys(
+                (
+                    "idea",
+                    "data_rationale",
+                    "operator_rationale",
+                    "field_relationship",
+                    "settings_rationale",
+                    "expected_behavior",
+                    "failure_criterion",
+                ),
+                "synthetic",
+            ),
+        }
 
     def charged(self, *, count=1):
         self.setup_groups()
@@ -174,7 +248,9 @@ class DatabaseCase(unittest.TestCase):
         self.client.request = self.network
         self.batch = batch
         variants = [self.variant(), self.variant("z")][:count]
-        packet = self.groups.publish(grant, batch, group_key="one", settings=self.settings, variants=variants)
+        packet = self.groups.publish(
+            grant, batch, group_key="one", settings=self.settings, variants=variants
+        )
         self.assertEqual(packet["status"], "PUBLISHED")
         prepared = self.groups.prepare(grant, batch, packet)
         self.assertEqual(prepared["status"], "PREPARED")
@@ -183,7 +259,7 @@ class DatabaseCase(unittest.TestCase):
         return grant, charged
 
     def task_progress(self, task):
-        row, = self.reader.report("tasks", task_id=task["task_id"])["rows"]
+        (row,) = self.reader.report("tasks", task_id=task["task_id"])["rows"]
         return row["attrs"]
 
     def readback_fixture(self):
@@ -209,30 +285,49 @@ class DatabaseCase(unittest.TestCase):
 
         self.setup_groups()
         self.client.neutral.append("NONE")
-        self.client.data["/operators"].extend([
-            {"name": "if_else", "scope": ["REGULAR"], "definition": "if_else(condition, x, y)"},
-            {"name": "is_nan", "scope": ["REGULAR"], "definition": "is_nan(x)"}])
+        self.client.data["/operators"].extend(
+            [
+                {"name": "if_else", "scope": ["REGULAR"], "definition": "if_else(condition, x, y)"},
+                {"name": "is_nan", "scope": ["REGULAR"], "definition": "is_nan(x)"},
+            ]
+        )
         self.refresh(CatalogKey("operators"))
         self.client.data["/data-fields"][0].update(coverage=0.9, dateCoverage=0.95)
         schema = self.client._schema()
-        schema.update(selectionHandling={"choices": [{"value": "POSITIVE"}]},
-                      componentActivation={"choices": [{"value": "IS"}]}, selectionLimit={"minValue": 1, "type": "integer"})
+        schema.update(
+            selectionHandling={"choices": [{"value": "POSITIVE"}]},
+            componentActivation={"choices": [{"value": "IS"}]},
+            selectionLimit={"minValue": 1, "type": "integer"},
+        )
         schema["truncation"] = {"type": "float", "minValue": 0, "maxValue": 1}
-        for key, value in (("unitHandling", "VERIFY"), ("nanHandling", "OFF"),
-                           ("pasteurization", "ON"), ("maxTrade", "OFF")):
+        for key, value in (
+            ("unitHandling", "VERIFY"),
+            ("nanHandling", "OFF"),
+            ("pasteurization", "ON"),
+            ("maxTrade", "OFF"),
+        ):
             schema[key] = {"choices": [{"value": value}]}
         self.client._schema = lambda: schema
         self.seed()
-        self.env.update(ALPHA_RESEARCH_DB_READ_DSN=self.dsn + " user=catalog_reader",
-                        ALPHA_RESEARCH_DB_REVIEW_DSN=self.dsn + " user=task_review",
-                        ALPHA_RESEARCH_DB_PROFILE_DSN=self.dsn + " user=task_profile")
+        self.env.update(
+            ALPHA_RESEARCH_DB_READ_DSN=self.dsn + " user=catalog_reader",
+            ALPHA_RESEARCH_DB_REVIEW_DSN=self.dsn + " user=task_review",
+            ALPHA_RESEARCH_DB_PROFILE_DSN=self.dsn + " user=task_profile",
+        )
         config = {**default_config(), **CONFIG}
         config["scope"].update({k: v for k, v in self.settings.items() if k in config["scope"]})
         self.client.request = self.network
         self.reads["/simulations/one"] = {"status": "COMPLETE", "alpha": "AA"}
         from alpha_research.simulation.settings import to_platform_settings
-        self.alphas["/alphas/AA"] = {"id": "AA", "type": "REGULAR", "regular": "rank(z)",
-                                    "settings": to_platform_settings(self.settings), "tags": [], "is": {"checks": []}}
+
+        self.alphas["/alphas/AA"] = {
+            "id": "AA",
+            "type": "REGULAR",
+            "regular": "rank(z)",
+            "settings": to_platform_settings(self.settings),
+            "tags": [],
+            "is": {"checks": []},
+        }
         runtime = DatabaseAccount(client=self.client, environment=self.env)
         runtime.account_namespace = lambda: self.namespace
         return runtime, config
@@ -240,15 +335,37 @@ class DatabaseCase(unittest.TestCase):
     @staticmethod
     def provider(invocation):
         if invocation.task == "construct_batch":
-            proposal = dict.fromkeys(("hypothesis", "expected_sign", "data_rationale", "operator_rationale",
-                                      "field_relationship", "settings_rationale", "failure_criterion"), "synthetic")
+            proposal = dict.fromkeys(
+                (
+                    "hypothesis",
+                    "expected_sign",
+                    "data_rationale",
+                    "operator_rationale",
+                    "field_relationship",
+                    "settings_rationale",
+                    "failure_criterion",
+                ),
+                "synthetic",
+            )
             proposal["variants"] = [{"expression": "rank(z)", "reason": "test"}]
         elif invocation.task == "review_signal_expressions":
             row = invocation.context["variants"][0]
-            components = [dict(item, assessment="informative", contribution="test") for item in row["components"]]
-            proposal = {"reviews": [{"expression": row["expression"], "components": components, "reason": "test",
-                                     "hypothesis_consistent": True, "material_risk_unresolved": False,
-                                     "risks": [], "verdict": "PASS"}]}
+            components = [
+                dict(item, assessment="informative", contribution="test") for item in row["components"]
+            ]
+            proposal = {
+                "reviews": [
+                    {
+                        "expression": row["expression"],
+                        "components": components,
+                        "reason": "test",
+                        "hypothesis_consistent": True,
+                        "material_risk_unresolved": False,
+                        "risks": [],
+                        "verdict": "PASS",
+                    }
+                ]
+            }
         elif invocation.task == "attribute_results":
             proposal = {"summary": "synthetic"}
         else:
@@ -261,25 +378,59 @@ class DatabaseCase(unittest.TestCase):
         from alpha_research.integrations.brain.runtime.history import SimulationHistory
 
         runtime, config = self.production_fixture()
-        source = {"id": "SRC", "type": "REGULAR", "regular": {"code": "z"},
-                  "settings": to_platform_settings(self.settings)}
+        source = {
+            "id": "SRC",
+            "type": "REGULAR",
+            "regular": {"code": "z"},
+            "settings": to_platform_settings(self.settings),
+        }
         self.alphas["/alphas/SRC"] = source
-        settings = dict(self.settings, selectionHandling="POSITIVE", componentActivation="IS", selectionLimit=3)
+        settings = dict(
+            self.settings, selectionHandling="POSITIVE", componentActivation="IS", selectionLimit=3
+        )
         runtime.submitted = lambda: [dict(source, status="ACTIVE")]
         if super_alpha:
-            self.alphas["/alphas/AA"] = dict(id="AA", tags=[], **SimulationHistory.payloads(
-                {"settings": settings, "type": "SUPER", "variants": [{"selection": "turnover", "combo": "1"}]})[0])
+            self.alphas["/alphas/AA"] = dict(
+                id="AA",
+                tags=[],
+                **SimulationHistory.payloads(
+                    {
+                        "settings": settings,
+                        "type": "SUPER",
+                        "variants": [{"selection": "turnover", "combo": "1"}],
+                    }
+                )[0],
+            )
 
         def complete(invocation):
             if invocation.task == "review_native_signal":
                 rows = []
                 for v in invocation.context["parts"]:
-                    components = [dict(item, assessment="informative", contribution="test") for item in v["components"]]
-                    rows.append(dict(v, components=components, verdict="PASS", reason="synthetic", risks=[],
-                                     hypothesis_consistent=True, material_risk_unresolved=False))
-                return ProviderResponse.create(dict(reviews=rows, overall_verdict="PASS",
-                                               overall_hypothesis_consistent=True, overall_reason="synthetic",
-                                               overall_material_risk_unresolved=False, overall_risks=[]))
+                    components = [
+                        dict(item, assessment="informative", contribution="test")
+                        for item in v["components"]
+                    ]
+                    rows.append(
+                        dict(
+                            v,
+                            components=components,
+                            verdict="PASS",
+                            reason="synthetic",
+                            risks=[],
+                            hypothesis_consistent=True,
+                            material_risk_unresolved=False,
+                        )
+                    )
+                return ProviderResponse.create(
+                    dict(
+                        reviews=rows,
+                        overall_verdict="PASS",
+                        overall_hypothesis_consistent=True,
+                        overall_reason="synthetic",
+                        overall_material_risk_unresolved=False,
+                        overall_risks=[],
+                    )
+                )
             proposal = dict(hypothesis="test", rationale="synthetic", failure_criterion="test")
             if super_alpha:
                 proposal.update(selection="turnover", combo="1", settings=settings)
@@ -287,13 +438,48 @@ class DatabaseCase(unittest.TestCase):
                 proposal.update(expression="rank(z)", research=self.variant()["research"])
             return ProviderResponse.create(proposal)
 
-        with database_application(environment=self.env, runtime=runtime,
-                                  model_factory=lambda model: SimpleNamespace(complete=complete)) as app:
-            queued = (self.register(resolved(SuperRequest("super", "USA")), configuration=config)
-                      if super_alpha else self.register(resolved(OptimizationRequest("opt", "SRC")),
-                                                        configuration=config, source_details=source))
+        with database_application(
+            environment=self.env,
+            runtime=runtime,
+            model_factory=lambda model: SimpleNamespace(complete=complete),
+        ) as app:
+            queued = (
+                self.register(resolved(SuperRequest("super", "USA")), configuration=config)
+                if super_alpha
+                else self.register(
+                    resolved(OptimizationRequest("opt", "SRC")), configuration=config, source_details=source
+                )
+            )
             app.supervisor.dispatch()
             receipt = app.supervisor.wait(queued["task_id"])
             self.assertEqual(receipt["status"], "completed", receipt)
             self.assertEqual(len(self.posts), 1)
             self.assertTrue(self.reader.report("reviews")["rows"])
+
+    def native_super_group(self):
+        self.setup_groups()
+        schema = self.client._schema()
+        schema.update(
+            selectionHandling={"choices": [{"value": "POSITIVE"}]},
+            componentActivation={"choices": [{"value": "IS"}]},
+            selectionLimit={"minValue": 1, "type": "integer"},
+        )
+        self.client._schema = lambda: schema
+        self.seed()
+        task, grant = self.start(self.register(resolved(SuperRequest("combo", "USA", max_iterations=1))))
+        batch = self.schedule.start_native(
+            grant, batch_id="s", run_id="super", inputs={"objective": "combo"}, dispatch_id="d"
+        )
+        batch = self.schedule.native_action(grant, batch, action="bind", platform_batch_id="wire")
+        self.client.request = self.network
+        settings = dict(
+            self.settings, selectionHandling="POSITIVE", componentActivation="IS", selectionLimit=3
+        )
+        variant = {
+            "name": "signal",
+            "selection": "turnover",
+            "combo": "1",
+            "research": {"reason": "synthetic"},
+        }
+        packet = self.groups.publish(grant, batch, group_key="one", settings=settings, variants=[variant])
+        return task, grant, batch, packet

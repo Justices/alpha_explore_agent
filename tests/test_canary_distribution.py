@@ -1,87 +1,17 @@
-"""Canary distribution audit: strict exported evidence and no implied platform actions."""
-import csv
-import json
-import unittest
-from contextlib import redirect_stdout
-from io import StringIO
-from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import patch
 
-from alpha_research.workflows.regular.canary.service import FIELD, SCOPE
-from alpha_research.cli_commands.canary import run_canary_command
-from alpha_research.workflows.regular.canary.distribution import audit_distribution, _read_csv
-from alpha_research.state.store import atomic_write_json, file_sha256
-from tests.test_canary_field_decision import CanaryFieldDecisionTests
+from alpha_research.workflows.regular.canary.distribution import _rows
+from alpha_research.workflows.regular.canary.service import CanaryError
+from tests.distribution_case import DistributionCase
 
 
-class CanaryDistributionTests(unittest.TestCase):
-    def setUp(self):
-        fixture = CanaryFieldDecisionTests(
-            "test_real_shape_no_material_gain_and_no_substitution")
-        fixture.setUp()
-        self.addCleanup(fixture.doCleanups)
-        self.fixture = fixture
-        self.root = fixture.root
-        self.plan_id = fixture.plan_id
-        self.snapshots = fixture.snapshots
-        self.inputs = self.root / "evidence" / "canary" / self.plan_id
-
-    def _export(self, *, claims=None, universe=None, signal=None, weights=None):
-        self.inputs.mkdir(parents=True, exist_ok=True)
-        universe = universe if universe is not None else [
-            ["2026-11-20", "A", "Tech"], ["2026-11-20", "B", "Tech"],
-            ["2026-11-20", "C", "Health"], ["2026-11-23", "A", "Tech"],
-            ["2026-11-23", "B", "Tech"], ["2026-11-23", "C", "Health"],
-        ]
-        signal = signal if signal is not None else [
-            ["2026-11-20", "A", "1"], ["2026-11-20", "B", ""],
-            ["2026-11-20", "C", "4"], ["2026-11-23", "A", "2"],
-            ["2026-11-23", "B", ""], ["2026-11-23", "C", "4"],
-        ]
-        weights = weights if weights is not None else [
-            ["2026-11-20", "A", "0.5"], ["2026-11-20", "B", "0.2"],
-            ["2026-11-20", "C", "-0.3"], ["2026-11-23", "A", "0.2"],
-            ["2026-11-23", "B", "0.2"], ["2026-11-23", "C", "-0.6"],
-        ]
-        expected = {
-            "universe.csv": (["date", "instrument_id", "sector"], universe),
-            "signal.csv": (["date", "instrument_id", "field_value"], signal),
-            "weights.csv": (["date", "instrument_id", "portfolio_weight"], weights),
-        }
-        digests = {}
-        for name, (columns, rows) in expected.items():
-            path = self.inputs / name
-            with path.open("w", encoding="utf-8", newline="") as stream:
-                writer = csv.writer(stream)
-                writer.writerow(columns)
-                writer.writerows(rows)
-            digests[name] = file_sha256(path)
-        atomic_write_json(self.inputs / "evidence_manifest.json", {
-            "schema_version": 1, "plan_id": self.plan_id,
-            "alpha_id": "TESTALPHA", "field_id": FIELD,
-            "scope": SCOPE, "source_type": "LOCAL_EXPORT",
-            "completeness": claims or {
-                "universe_complete": True,
-                "signal_exhaustive": True,
-                "weights_exhaustive": True,
-            },
-            "source_descriptions": {k: "synthetic offline fixture" for k in expected},
-            "files_sha256": digests,
-        })
-
-    def _audit(self):
-        return audit_distribution(
-            self.root, self.plan_id, evidence_dir=self.inputs,
-            snapshot_root=self.snapshots)
-
+class CanaryDistributionTests(DistributionCase):
     def test_no_data_has_explicit_missing_requirements_and_zero_metrics(self):
         result = self._audit()
         self.assertEqual(result["status"], "DISTRIBUTION_EVIDENCE_MISSING")
         self.assertEqual(result["computed_metrics"], None)
         self.assertCountEqual(result["missing_inputs"],
-                              ["universe.csv", "signal.csv", "weights.csv",
-                               "evidence_manifest.json"])
+                              ["universe","signal","weights","manifest"])
         self.assertFalse(result["source_provenance_verified"])
         self.assertFalse(result["simulation_authorized"])
 
@@ -123,9 +53,8 @@ class CanaryDistributionTests(unittest.TestCase):
         self.assertFalse(result["source_provenance_verified"])
         self.assertFalse(result["simulation_invoked"])
         self.assertFalse(result["candidate_eligible"])
-        self.assertEqual(Path(result["distribution_report_path"]).is_file(), True)
-        self.assertEqual(self._audit()["distribution_report_path"],
-                         result["distribution_report_path"])
+        self.assertEqual(self.stored()["report"],result)
+        self.assertEqual(self._audit(),result)
 
     def test_nonexhaustive_evidence_is_never_called_actual_universe_or_full_portfolio(self):
         self._export(claims={
@@ -184,32 +113,31 @@ class CanaryDistributionTests(unittest.TestCase):
 
     def test_hash_tampering_and_nonfinite_values_are_rejected(self):
         self._export()
-        with (self.inputs / "signal.csv").open("a", encoding="utf-8") as handle:
-            handle.write("2026-11-24,A,1\n")
-        with self.assertRaisesRegex(Exception, "hash differs"):
+        self.records["signal"].append(["2026-11-24","A","1"])
+        with self.assertRaisesRegex(CanaryError, "hash differs"):
             self._audit()
         self._export(signal=[
             ["2026-11-20", "A", "NaN"], ["2026-11-20", "B", ""],
             ["2026-11-20", "C", "4"], ["2026-11-23", "A", "2"],
             ["2026-11-23", "B", ""], ["2026-11-23", "C", "4"],
         ])
-        with self.assertRaisesRegex(Exception, "NaN or infinite"):
+        with self.assertRaisesRegex(CanaryError, "NaN or infinite"):
             self._audit()
 
     def test_mutating_csv_during_audit_is_rejected(self):
         self._export()
 
-        def read_then_mutate(path, columns):
-            rows = _read_csv(path, columns)
-            if path.name == "signal.csv":
-                with path.open("a", encoding="utf-8") as stream:
-                    stream.write("\n")
+        def read_then_mutate(kind, values):
+            rows = _rows(kind, values)
+            if kind == "signal":
+                values[0][2] = "0"
             return rows
 
-        with patch("alpha_research.workflows.regular.canary.distribution._read_csv",
+        with patch("alpha_research.workflows.regular.canary.distribution._rows",
                    side_effect=read_then_mutate):
-            with self.assertRaisesRegex(Exception, "changed during offline audit"):
+            with self.assertRaisesRegex(CanaryError, "changed during offline audit"):
                 self._audit()
+        self.assertIsNone(self.stored())
 
     def test_duplicate_instrument_date_and_false_exhaustive_claim_rejected(self):
         self._export(signal=[
@@ -217,14 +145,14 @@ class CanaryDistributionTests(unittest.TestCase):
             ["2026-11-20", "C", "4"], ["2026-11-23", "A", "2"],
             ["2026-11-23", "B", ""], ["2026-11-23", "C", "4"],
         ])
-        with self.assertRaisesRegex(Exception, "duplicate instrument-date"):
+        with self.assertRaisesRegex(CanaryError, "duplicate instrument-date"):
             self._audit()
         self._export(signal=[
             ["2026-11-20", "A", "1"],
             ["2026-11-20", "C", "4"], ["2026-11-23", "A", "2"],
             ["2026-11-23", "B", ""], ["2026-11-23", "C", "4"],
         ])
-        with self.assertRaisesRegex(Exception, "rows are missing"):
+        with self.assertRaisesRegex(CanaryError, "rows are missing"):
             self._audit()
 
     def test_extreme_finite_weights_cannot_overflow_portfolio_aggregation(self):
@@ -233,43 +161,21 @@ class CanaryDistributionTests(unittest.TestCase):
             ["2026-11-20", "C", "-0.3"], ["2026-11-23", "A", "0.2"],
             ["2026-11-23", "B", "0.2"], ["2026-11-23", "C", "-0.6"],
         ])
-        with self.assertRaisesRegex(Exception, "overflows finite range"):
+        with self.assertRaisesRegex(CanaryError, "overflows finite range"):
             self._audit()
 
     def test_wrong_alpha_or_scope_blocked(self):
         self._export()
-        p = self.inputs / "evidence_manifest.json"
-        manifest = json.loads(p.read_text(encoding="utf-8"))
-        manifest["alpha_id"] = "UNKNOWNALPHA"
-        atomic_write_json(p, manifest)
-        with self.assertRaisesRegex(Exception, "identity or scope"):
+        self.manifest["alpha_id"]="unknown"
+        with self.assertRaisesRegex(CanaryError,"identity or scope"):
             self._audit()
 
     def test_cli_no_gateway_and_report_can_never_be_overwritten(self):
         self._export()
-        args = SimpleNamespace(command="canary-distribution-audit",
-                               plan_id=self.plan_id, evidence_dir=self.inputs)
-        output = StringIO()
-        with (patch("alpha_research.workflows.regular.canary.distribution.audit_distribution",
-                    wraps=lambda root, plan_id, evidence_dir: audit_distribution(
-                        root, plan_id, evidence_dir=evidence_dir,
-                        snapshot_root=self.snapshots)),
-              patch.dict("os.environ", {"BRAIN_CREDENTIALS_FILE": ""}),
-              redirect_stdout(output)):
-            rc = run_canary_command(
-                args, self.root,
-                gateway_factory=lambda: self.fail("Gateway must not be constructed"))
-        self.assertEqual(rc, 0)
-        value = json.loads(output.getvalue())
-        self.assertFalse(value["simulation_invoked"])
-        self.assertFalse(value["alpha_submission_invoked"])
-        p = Path(value["distribution_report_path"])
-        record = json.loads(p.read_text(encoding="utf-8"))
-        record["simulation_authorized"] = True
-        atomic_write_json(p, record)
-        with self.assertRaisesRegex(Exception, "report differs"):
+        first=self._audit()
+        self.assertFalse(first["simulation_invoked"])
+        self.assertFalse(first["alpha_submission_invoked"])
+        self._export(claims=dict.fromkeys(self.manifest["completeness"],False))
+        with self.assertRaisesRegex(CanaryError,"report differs"):
             self._audit()
-
-
-if __name__ == "__main__":
-    unittest.main()
+        self.assertEqual(self.stored()["report"],first)

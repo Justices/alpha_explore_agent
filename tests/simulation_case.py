@@ -1,10 +1,10 @@
 """Controlled BRAIN transport outcomes against the actual simulation state machine."""
+
 from dataclasses import replace
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
-from uuid import uuid4
 
 import requests
 
@@ -31,14 +31,29 @@ class SimulationCase(DatabaseCase):
             variants = [self.variant(x) for x in (expressions or ("rank(z)",))]
             if diagnostic:
                 for variant in variants:
-                    probe = dict(dimension="nominal_coverage", parameter="raw", adapter="matrix",
-                                 expression=variant["expression"])
-                    claim = self.groups.claim_probe(self.grant, self.batch, field_id="z", probe=probe,
-                                                    settings=settings or self.settings)
+                    probe = dict(
+                        dimension="nominal_coverage",
+                        parameter="raw",
+                        adapter="matrix",
+                        expression=variant["expression"],
+                    )
+                    claim = self.groups.claim_probe(
+                        self.grant,
+                        self.batch,
+                        field_id="z",
+                        probe=probe,
+                        settings=settings or self.settings,
+                    )
                     self.assertEqual(claim["status"], "IN_FLIGHT")
                     variant["observation_id"] = claim["observation_id"]
-        return self.groups.publish(self.grant, self.batch, group_key=key, settings=settings or self.settings,
-                                   variants=variants, diagnostic=diagnostic)
+        return self.groups.publish(
+            self.grant,
+            self.batch,
+            group_key=key,
+            settings=settings or self.settings,
+            variants=variants,
+            diagnostic=diagnostic,
+        )
 
     def stage(self, *expressions, key="one"):
         packet = self.publish(*expressions, key=key)
@@ -65,7 +80,9 @@ class SimulationCase(DatabaseCase):
         return self.task_progress(self.task)["expression_queue"]
 
     def reopen(self):
-        self.groups = self.enterContext(open_database_simulations(runtime=self.runtime, environment=self.env))
+        self.groups = self.enterContext(
+            open_database_simulations(runtime=self.runtime, environment=self.env)
+        )
 
     def refuse(self, packet, **changes):
         before = len(self.posts)
@@ -75,8 +92,10 @@ class SimulationCase(DatabaseCase):
 
     def loss(self, *, status=None, location=None, error=None):
         self.charge()
-        client = Mock(side_effect=error or (requests.ReadTimeout() if status is None else None),
-                      return_value=SimpleNamespace(status_code=status, headers={"Location": location}))
+        client = Mock(
+            side_effect=error or (requests.ReadTimeout() if status is None else None),
+            return_value=SimpleNamespace(status_code=status, headers={"Location": location}),
+        )
         self.client.request = client
         packet = self.groups.submit(self.grant, self.packet)
         self.assertEqual(packet["attempt_status"], "UNKNOWN")
@@ -145,21 +164,25 @@ class SimulationCase(DatabaseCase):
 
     def race(self, operation):
         barrier = Barrier(2)
+
         def run(i):
             barrier.wait(10)
             try:
                 return operation(i)
             except TaskStorageError as exc:
                 return exc.code
+
         with ThreadPoolExecutor(2) as pool:
             return list(pool.map(run, range(2)))
 
     def stop_at_marker(self):
         self.charge()
         mark = SimulationStore.mark
+
         def stop(store, *args):
             self.writer.stop(self.task, reason="before marker")
             return mark(store, *args)
+
         with patch.object(SimulationStore, "mark", stop):
             receipt = self.groups.submit(self.grant, self.packet)
         self.assertEqual(receipt["attempt_status"], "PROVEN_UNSENT")

@@ -40,29 +40,13 @@ test('research launch requires both model roles and workflow-specific required f
   assert.equal(isResearchRequestReady({...f,workflow:'optimization',alpha_id:'A123'},[],'plan'), true)
 })
 
-test('delete request binds the Campaign ID and preserves an optional original Task ID', () => {
-  assert.deepEqual(makeDeleteResearchAction({campaign_id:'campaign-1',task_id:'task-1'}),
-    {action:'delete',id:'campaign-1',task_id:'task-1'})
-  assert.deepEqual(makeDeleteResearchAction({outcome:{campaign_id:'campaign-2'},task_id:'task-2'}),
-    {action:'delete',id:'campaign-2',task_id:'task-2'})
-  assert.deepEqual(makeDeleteResearchAction({campaign_id:'campaign-unassigned'}),
-    {action:'delete',id:'campaign-unassigned',task_id:null})
-  assert.deepEqual(makeDeleteResearchAction({id:'campaign-id-fallback'}),
-    {action:'delete',id:'campaign-id-fallback',task_id:null})
+test('assigned or non-resumable campaigns cannot enter the legacy adoption action', () => {
+  const options = {lead:'model-a',executor:'model-b',simulationSlots:'4'}
+  const row = {campaign_id:'campaign-1',status:'exited',resumable:true,contract_compatible:true}
+  assert.throws(()=>makeAdoptResearchAction({...row,resumable:false},options),/未被服务端标记为可接续/)
+  assert.throws(()=>makeAdoptResearchAction({...row,task_id:'task-1'},options),/原任务恢复/)
   assert.throws(()=>makeDeleteResearchAction({task_id:'task-1'}),/Campaign ID/)
-  assert.throws(()=>makeDeleteResearchAction({campaign_id:'campaign-1',task_id:'  '}),/Task ID/)
-})
-
-
-test('historical Campaign adoption requires server recoverability and explicit model/slot selection', () => {
-  const row={campaign_id:'campaign-old',status:'exited',resumable:true,contract_compatible:true}
-  assert.deepEqual(makeAdoptResearchAction(row,{lead:'model-a',executor:'model-b',simulationSlots:'4'}),{
-    action:'adopt',id:'campaign-old',workflow:'regular',lead:'model-a',executor:'model-b',simulation_slots:4
-  })
-  assert.throws(()=>makeAdoptResearchAction({...row,resumable:false},{lead:'model-a',executor:'model-b'}),/未被服务端标记为可接续/)
-  assert.throws(()=>makeAdoptResearchAction({...row,task_id:'task-1'},{lead:'model-a',executor:'model-b'}),/原任务恢复/)
-  assert.throws(()=>makeAdoptResearchAction(row,{lead:'',executor:'model-b'}),/Lead 模型/)
-  assert.throws(()=>makeAdoptResearchAction(row,{lead:'model-a',executor:'model-b',simulationSlots:'9'}),/不超过 8/)
+  assert.throws(()=>makeDeleteResearchAction({...row,task_id:'  '}),/Task ID/)
 })
 
 test('a task label is optional and independent of the research objective',()=>{

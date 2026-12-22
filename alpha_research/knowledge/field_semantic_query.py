@@ -25,7 +25,9 @@ class FieldSemanticQuery:
                     if result["status"] == "AVAILABLE":
                         body = result["record"]["body"]
                         value["semantic_sha256"] = result["sha256"]
-                        if body.get("contract") == CONTRACT:
+                        if partition["evidence"].get("sha256") != partition["snapshot_sha256"]:
+                            value["semantic_status"] = "STALE"
+                        elif body.get("contract") == CONTRACT:
                             current = current_object(result, key, partition["evidence"], native)
                             value.update(semantic_status=current["status"], semantic_claims=current["claims"],
                                          semantic_reason=current.get("reason"), semantic_evidence=current)

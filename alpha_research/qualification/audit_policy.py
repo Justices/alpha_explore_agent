@@ -209,3 +209,20 @@ def reconcile_audit_evidence(alpha_id, result, local_gate, readback, prereg, con
 
     return {"failures": sorted(set(failures)), "pending": sorted(set(pending)),
             "local_gate": latest, "correlations": {**combined, "pairwise": pairs}}
+
+
+def reconcile_audit_rows(alpha_id, rows, gate, readback, prereg, config, expression):
+    """Combine one canonical audit with local policy. An ambiguous result is never a pass."""
+    from alpha_research.domain.policy import ResearchPolicySnapshot
+    from alpha_research.qualification.policy import CandidatePolicy
+
+    matching = [r for r in rows if isinstance(r,dict) and r.get("alpha_id")==alpha_id]
+    audit = matching[0] if len(matching)==1 else {}
+    verdict = reconcile_audit_evidence(alpha_id,audit,gate,readback,prereg,config,expression)
+    combined = dict(gate,canonical_audit={**audit,"gate_config":config["gate"]})
+    for key in ("failures","pending"):
+        combined[key]=sorted(set(gate.get(key,[])+verdict.get(key,[])))
+    if combined["pending"] and combined.get("status")=="CANDIDATE":
+        combined["status"]="PENDING_FULL_AUDIT"
+    policy=CandidatePolicy(ResearchPolicySnapshot.capture(config))
+    return policy.finalize(audit.get("raw_details") or readback["details"],combined)

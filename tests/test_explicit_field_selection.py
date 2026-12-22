@@ -1,12 +1,15 @@
 """Exact diagnostic field selection uses definitions, never ordinal fallback."""
-import unittest
 import json
-from alpha_research.domain.requests import RegularRequest, request_record
+import unittest
+
 from alpha_research.domain.field_selection import field_refs
+from alpha_research.domain.requests import RegularRequest, request_record
 from alpha_research.state.fingerprint import fingerprint_json
-from alpha_research.workflows.regular.batch_context import BatchSpec
-from alpha_research.workflows.regular.explicit_field_selection import select_explicit_fields
 from alpha_research.workflows.regular.errors import ResearchError
+from alpha_research.workflows.regular.explicit_field_selection import (
+    select_explicit_fields,
+)
+from tests.postgresql_instance import checkpoint_evidence
 
 
 class ExplicitFieldSelectionTests(unittest.TestCase):
@@ -36,10 +39,10 @@ class ExplicitFieldSelectionTests(unittest.TestCase):
             field_refs([self.refs[0], self.refs[0]])
         old = RegularRequest(**params, prestudy_offset=0, prestudy_count=2)
         self.assertNotIn("prestudy_fields", request_record(old))
-        spec = BatchSpec("prestudy", dataset_id="d1", field_research=True, fixed_scope=self.scope,
-                         diagnostic_limit=24, prestudy_fields=self.refs)
-        self.assertTrue(spec.diagnostic_only)
-        self.assertEqual(spec.prestudy_fields, request.prestudy_fields)
+        frozen=checkpoint_evidence(request=request_record(request))["request"]
+        self.assertEqual(frozen["mode"],"field_prestudy")
+        self.assertEqual(frozen["max_simulations"],24)
+        self.assertEqual(field_refs(frozen["prestudy_fields"]),request.prestudy_fields)
 
     def test_explicit_request_identity_survives_json_readback(self):
         request = RegularRequest(

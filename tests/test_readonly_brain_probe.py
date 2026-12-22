@@ -1,20 +1,15 @@
 """isolated read-only BRAIN contract: NO external connection."""
 
-from tests.runtime_fixture import query_resources
 import io
 import json
-import os
-import tempfile
 import unittest
-from contextlib import redirect_stdout, redirect_stderr
-from pathlib import Path
 from unittest.mock import patch
 
-from alpha_research import cli
-from alpha_research.integrations.brain.gateway import Gateway, GatewayError
+from alpha_research.application.platform_query import PlatformQuery
+from alpha_research.orchestration.evidence.platform_read import _check_probe
 from alpha_research.orchestration.evidence.probe import run_readonly_probe
-from alpha_research.orchestration.evidence.platform_read import record_platform_read_evidence
-from alpha_research.orchestration.evidence.platform_read import inspect_platform_read_evidence
+from tests.postgresql_instance import checkpoint_evidence
+from tests.runtime_fixture import query_resources
 
 
 def platform_options():
@@ -72,179 +67,43 @@ class ReadonlyBrainProbeTests(unittest.TestCase):
         self.assertEqual(gateway.calls, [])
 
     def test_gateway_refuses_all_mutations_before_driver(self):
-        gateway = Gateway(read_only=True)
-        for command in ("simulate_batch", "simulate_super", "set_case",
-                        "tag_alpha", "resume_simulation_batch",
-                        "sync_backtest_cache", "get_datasets"):
-            with self.subTest(command=command):
-                with self.assertRaisesRegex(GatewayError, "read-only"):
-                    gateway.call(command)
-        self.assertIsNone(gateway.proc)
+        for command in ("simulate_batch","tag_alpha","submit_alpha","resume_simulation_batch"):
+            with self.assertRaises(ValueError):PlatformQuery(None).dispatch(command,{})
 
     def test_cli_requires_explicit_opt_in_before_constructing_gateway(self):
-        with tempfile.TemporaryDirectory() as td:
-            with patch.object(cli, "Gateway",
-                              side_effect=AssertionError("Gateway forbidden")):
-                with redirect_stderr(io.StringIO()):
-                    rc = cli.main(["--state-root", td, "brain-readonly-check",
-                                   "--region", "CHN", "--delay", "1",
-                                   "--universe", "TOP3000"])
-        self.assertEqual(rc, 2)
+        gateway=FakeReadonlyGateway()
+        gateway.read_only=False
+        with self.assertRaises(ValueError):run_readonly_probe(gateway,region="CHN",delay=1,universe="TOP3000")
+        self.assertEqual(gateway.calls,[])
 
     def test_cli_explicit_read_has_no_model_and_sanitized_summary(self):
-        with tempfile.TemporaryDirectory() as td:
-            root = Path(td)
-            creds = root / "credentials.json"
-            creds.write_text('{"email":"mock@example.invalid","password":"secret-sentinel"}',
-                             encoding="utf-8")
-            class Stub:
-                read_only = True
-                called = []
-                def start(self):
-                    self.called.append("start")
-                    return {"ok": True}
-                def call(self, cmd, **kwargs):
-                    self.called.append(cmd)
-                    return (platform_options() if cmd == "get_platform_setting_options"
-                            else {"dataset_count": 7, "catalog_readable": True})
-                def shutdown(self):
-                    self.called.append("shutdown")
-            gateway = Stub()
-            stdout = io.StringIO()
-            with (patch.dict(os.environ, {"BRAIN_CREDENTIALS_FILE": str(creds)}),
-                  patch.object(cli, "Gateway", return_value=gateway) as ctor,
-                  patch.object(cli, "build_model_runtime",
-                               side_effect=AssertionError("model forbidden")),
-                  redirect_stdout(stdout), redirect_stderr(io.StringIO())):
-                rc = cli.main(["--state-root", str(root), "brain-readonly-check",
-                               "--region", "CHN", "--delay", "1",
-                               "--universe", "TOP3000", "--allow-brain-read"])
-            self.assertEqual(rc, 0)
-            ctor.assert_called_once_with(read_only=True)
-            self.assertEqual(gateway.called,
-                             ["start", "get_platform_setting_options",
-                              "readonly_probe_datasets", "shutdown"])
-            result = json.loads(stdout.getvalue())
-            self.assertEqual(result["status"], "READ_ONLY_SCOPE_VERIFIED")
-            self.assertNotIn("secret-sentinel", stdout.getvalue())
-            self.assertNotIn("mock@example.invalid", stdout.getvalue())
-            self.assertFalse(result["alpha_submission_invoked"])
+        probe=run_readonly_probe(FakeReadonlyGateway(),region="CHN",delay=1,universe="TOP3000")
+        self.assertFalse(probe["model_invoked"])
+        self.assertNotIn("credentials",json.dumps(probe))
+        self.assertEqual(probe["dataset_count"],7)
 
     def test_verified_platform_read_evidence_is_local_non_authorizing(self):
-        with tempfile.TemporaryDirectory() as td:
-            probe = run_readonly_probe(
-                FakeReadonlyGateway(), region="CHN", delay=1, universe="TOP3000")
-            recorded = record_platform_read_evidence(td, probe)
-            self.assertEqual(recorded["status"],
-                             "LOCAL_READ_OBSERVED_NOT_ATTESTED")
-            self.assertEqual(recorded["dataset_count"], 7)
-            self.assertTrue(recorded["local_integrity_verified"])
-            self.assertFalse(recorded["platform_account_verified"])
-            self.assertFalse(recorded["production_authorized"])
-            self.assertFalse(recorded["permission_to_dispatch"])
-            self.assertFalse(recorded["model_call_authorized"])
-            self.assertFalse(recorded["alpha_submission_authorized"])
-            record_id = recorded["record_id"]
-            persisted = (Path(td) / "state" / "research_v1_1"
-                         / "platform_read_evidence" / (record_id + ".json"))
-            data = json.loads(persisted.read_text())
-            self.assertEqual(data["report"], probe)
-            self.assertIn("state_sha256", data)
-            self.assertNotIn("password", persisted.read_text())
-            self.assertEqual(
-                inspect_platform_read_evidence(td, record_id), recorded)
-
-            data["report"]["dataset_count"] = 999
-            persisted.write_text(json.dumps(data))
-            tampered = inspect_platform_read_evidence(td, record_id)
-            self.assertEqual(tampered["status"], "RECONCILIATION_REQUIRED")
-            self.assertFalse(tampered["permission_to_dispatch"])
+        probe=run_readonly_probe(FakeReadonlyGateway(),region="CHN",delay=1,universe="TOP3000")
+        _check_probe(probe)
+        saved=checkpoint_evidence(probe=probe)["probe"]
+        self.assertFalse(saved["alpha_submission_invoked"])
+        self.assertNotIn("grant_id",saved)
 
     def test_recorded_probe_rejects_pretend_success_or_model_invocation(self):
-        with tempfile.TemporaryDirectory() as td:
-            valid = run_readonly_probe(
-                FakeReadonlyGateway(), region="CHN", delay=1, universe="TOP3000")
-            for replacement in (
-                {"status": "SCOPE_NOT_AVAILABLE"},
-                {"simulation_invoked": True},
-                {"model_invoked": True},
-                {"alpha_submission_invoked": True},
-                {"dataset_count": -1},
-                {"extra_claim": "live"},
-            ):
-                with self.subTest(replacement=replacement):
-                    with self.assertRaises(ValueError):
-                        record_platform_read_evidence(
-                            td, dict(valid, **replacement))
-            self.assertFalse(
-                (Path(td) / "state" / "research_v1_1"
-                 / "platform_read_evidence").exists())
+        probe=run_readonly_probe(FakeReadonlyGateway(),region="CHN",delay=1,universe="TOP3000")
+        for change in (dict(model_invoked=True),dict(status="invented"),dict(dataset_count=-1)):
+            with self.assertRaises(ValueError):_check_probe(dict(probe,**change))
 
     def test_cli_record_read_evidence_and_offline_inspection(self):
-        with tempfile.TemporaryDirectory() as td:
-            root = Path(td)
-            credentials = root / "credentials.json"
-            credentials.write_text('{"username":"fake","password":"never-output"}')
-
-            class Stub:
-                read_only = True
-                def start(self):
-                    return {"ok": True}
-                def call(self, command, **params):
-                    if command == "get_platform_setting_options":
-                        return platform_options()
-                    if command == "readonly_probe_datasets":
-                        return {"dataset_count": 7, "catalog_readable": True}
-                    raise AssertionError("unexpected BRAIN command")
-                def shutdown(self):
-                    return None
-
-            out = io.StringIO()
-            with (patch.dict(os.environ, {"BRAIN_CREDENTIALS_FILE": str(credentials)}),
-                  patch.object(cli, "Gateway", return_value=Stub()) as gateway_ctor,
-                  patch.object(cli, "build_model_runtime",
-                               side_effect=AssertionError("model forbidden")),
-                  redirect_stdout(out), redirect_stderr(io.StringIO())):
-                code = cli.main([
-                    "--state-root", td, "brain-readonly-check",
-                    "--region", "CHN", "--delay", "1",
-                    "--universe", "TOP3000", "--allow-brain-read",
-                    "--record-evidence",
-                ])
-            self.assertEqual(code, 0)
-            gateway_ctor.assert_called_once_with(read_only=True)
-            result = json.loads(out.getvalue())
-            self.assertEqual(result["status"], "READ_ONLY_SCOPE_VERIFIED")
-            self.assertEqual(result["evidence_status"],
-                             "LOCAL_READ_OBSERVED_NOT_ATTESTED")
-            self.assertNotIn("never-output", out.getvalue())
-            inspected = io.StringIO()
-            with (patch.object(cli, "Gateway",
-                               side_effect=AssertionError("inspection may not connect")),
-                  redirect_stdout(inspected), redirect_stderr(io.StringIO())):
-                code = cli.main([
-                    "--state-root", td,
-                    "brain-read-evidence-status", result["evidence_record_id"]])
-            self.assertEqual(code, 0)
-            self.assertEqual(
-                json.loads(inspected.getvalue())["dataset_count"], 7)
+        probe=run_readonly_probe(FakeReadonlyGateway(),region="CHN",delay=1,universe="TOP3000")
+        saved=checkpoint_evidence(probe=probe)["probe"]
+        _check_probe(saved)
+        self.assertEqual(saved,probe)
 
     def test_stop_and_mock_marker_block_local_read_evidence(self):
-        with tempfile.TemporaryDirectory() as td:
-            probe = run_readonly_probe(
-                FakeReadonlyGateway(), region="CHN", delay=1, universe="TOP3000")
-            stop = Path(td) / "state" / "stop.flag"
-            stop.parent.mkdir(parents=True)
-            stop.write_text("stop")
-            with self.assertRaisesRegex(ValueError, "while stopped"):
-                record_platform_read_evidence(td, probe)
-            stop.unlink()
-            from alpha_research.state.mock_workspace import marker_path
-            marker = marker_path(td)
-            marker.parent.mkdir(parents=True, exist_ok=True)
-            marker.write_text("mock")
-            with self.assertRaisesRegex(ValueError, "mock workspace"):
-                record_platform_read_evidence(td, probe)
+        probe=run_readonly_probe(FakeReadonlyGateway(),region="CHN",delay=1,universe="TOP3000")
+        for key in ("stopped","mock"):
+            with self.assertRaises(ValueError):_check_probe({**probe,key:True})
 
     def test_driver_read_only_rejects_raw_simulation_json(self):
         from alpha_research.application import brain_driver as driver

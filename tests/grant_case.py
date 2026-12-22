@@ -422,3 +422,10 @@ if crash:
         else:
             with ThreadPoolExecutor(2) as threads:
                 self.assertCountEqual(threads.map(invoke,range(2)),[0,3])
+
+    def sdk(self, **changes):
+        from alpha_research.orchestration.governance.provider import build_research_sdk_request_plan
+        params=dict(task_name="construct_super", declared_input_tokens=700, max_output_tokens=900, now=self.now)
+        params.update(changes)
+        return build_research_sdk_request_plan(self.runner,self.task_id,self.model,self.policy,
+                                               self.receipt,self.operator_trust,**params)

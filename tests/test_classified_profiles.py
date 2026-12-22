@@ -1,15 +1,14 @@
 """Pure and repository-level contracts for the first data profile layer."""
-import unittest
-from tests.portable_temp import TemporaryDirectory
 from types import SimpleNamespace
 
 from alpha_research.knowledge.classified_profiles import classified_profiles
 from alpha_research.knowledge.intelligence_contracts import KnowledgeKey, proposal
-from alpha_research.knowledge.intelligence_repository import IntelligenceRepository
 from alpha_research.knowledge.taxonomy import Taxonomy
 from alpha_research.knowledge.taxonomy_publication import publish_classification
 from alpha_research.knowledge.taxonomy_query import TaxonomyQuery
 from alpha_research.knowledge.taxonomy_refresh import TaxonomyRefresh
+from tests.catalog_case import FIELDS
+from tests.profile_case import ProfileCase
 
 
 def evidence(kind="field_catalog", dataset="analyst10", sha="a"):
@@ -25,8 +24,9 @@ def rule(identity, axis, label, value):
             "matcher": "token", "value": value, "source_ref": "fixture", "source_sha256": "c" * 64}
 
 
-class ClassifiedProfilesTests(unittest.TestCase):
+class ClassifiedProfilesTests(ProfileCase):
     def setUp(self):
+        super().setUp()
         self.ev = evidence()
         self.key = KnowledgeKey.from_evidence(self.ev, "dataset_taxonomy", "default")
         self.rows = [{"id": "eps_revision", "type": "MATRIX"}, {"id": "eps_mean", "type": "VECTOR"},
@@ -118,38 +118,45 @@ class ClassifiedProfilesTests(unittest.TestCase):
         self.assertNotEqual(first["version"], updated["dataset_members"][0]["version"])
 
     def test_publication_query_refresh_and_legacy_projection(self):
-        with TemporaryDirectory() as root:
-            repository = IntelligenceRepository(root)
-            legacy = {"specification": self.tax.specification(), "classification": self.tax.classify(self.rows),
-                      "member_inputs": self.tax.member_inputs(self.rows), "discovery": self.discovery}
-            old = repository.publish(self.key, proposal(self.key, self.ev, legacy, "fixture"), expected=None)
-            partition = {"evidence": self.ev, "snapshot_sha256": self.ev["sha256"], "rows": self.rows}
-            query = TaxonomyQuery(repository)
-            self.assertEqual(query.read(partition, "dataset_taxonomy")["classified_profiles"], self.build())
-            legacy_projection = self.build()
-            legacy_projection.pop("field_members")
-            legacy["classified_profiles"] = legacy_projection
-            legacy_receipt = repository.publish(self.key, proposal(self.key, self.ev, legacy, "fixture"),
-                                                expected=old["sha256"])
-            self.assertEqual(legacy_receipt["status"], "PUBLISHED")
-            self.assertEqual(query.read(partition, "dataset_taxonomy")["classified_profiles"], self.build())
-            published = publish_classification(repository, self.key, self.ev, self.tax, self.rows,
-                                               "fixture", legacy_receipt["sha256"], discovery=self.discovery)
-            self.assertEqual(published["status"], "PUBLISHED")
-            self.assertEqual(query.read(partition, "dataset_taxonomy")["classified_profiles"], self.build())
-            ev = evidence(sha="d")
-            rows = self.rows + [{"id": "eps_future"}]
-            current = {"evidence": ev, "snapshot_sha256": ev["sha256"], "rows": rows}
-            self.assertEqual(query.read(current, "dataset_taxonomy")["taxonomy_status"], "STALE")
-            updated = TaxonomyRefresh(repository, repository).refresh(
-                current, "dataset_taxonomy", expected=published["sha256"], producer="refresh")
-            self.assertEqual(updated["status"], "PUBLISHED")
-            result = query.read(current, "dataset_taxonomy")["classified_profiles"]
-            self.assertEqual(result["dataset_profile"]["family_member_count"], 4)
-            self.assertEqual(result["semantic_status"], "STALE")
-            self.assertEqual(result["field_families"][0]["semantic_claims"], [])
-            self.assertEqual(TaxonomyRefresh(repository, repository).refresh(
-                current, "dataset_taxonomy", expected=published["sha256"], producer="refresh")["status"], "CONFLICT")
+        self.fields[:]=[{"type":"MATRIX",**r,"dataset":{"id":"demo"}} for r in self.rows]
+        self.seed()
+        repository=self.directory()
+        source=self.partition()
+        self.rows,self.ev=source["rows"],source["evidence"]
+        self.key=KnowledgeKey.from_evidence(self.ev,"dataset_taxonomy","default")
+        self.discovery["catalog_sha256"]=self.ev["sha256"]
+        legacy = {"specification": self.tax.specification(), "classification": self.tax.classify(self.rows),
+                  "member_inputs": self.tax.member_inputs(self.rows), "discovery": self.discovery}
+        old = repository.publish(self.key, proposal(self.key, self.ev, legacy, "fixture"), expected=None)
+        partition = {"evidence": self.ev, "snapshot_sha256": self.ev["sha256"], "rows": self.rows}
+        query = TaxonomyQuery(repository)
+        self.assertEqual(query.read(partition, "dataset_taxonomy")["classified_profiles"], self.build())
+        legacy_projection = self.build()
+        legacy_projection.pop("field_members")
+        legacy["classified_profiles"] = legacy_projection
+        legacy_receipt = repository.publish(self.key, proposal(self.key, self.ev, legacy, "fixture"),
+                                            expected=old["sha256"])
+        self.assertEqual(legacy_receipt["status"], "PUBLISHED")
+        self.assertEqual(query.read(partition, "dataset_taxonomy")["classified_profiles"], self.build())
+        published = publish_classification(repository, self.key, self.ev, self.tax, self.rows,
+                                           "fixture", legacy_receipt["sha256"], discovery=self.discovery)
+        self.assertEqual(published["status"], "PUBLISHED")
+        self.assertEqual(query.read(partition, "dataset_taxonomy")["classified_profiles"], self.build())
+        self.fields.append(dict(id="eps_future",type="MATRIX",dataset={"id":"demo"}))
+        self.refresh(FIELDS)
+        new=self.partition()
+        ev,rows=new["evidence"],new["rows"]
+        current = {"evidence": ev, "snapshot_sha256": ev["sha256"], "rows": rows}
+        self.assertEqual(query.read(current, "dataset_taxonomy")["taxonomy_status"], "STALE")
+        updated = TaxonomyRefresh(repository, repository).refresh(
+            current, "dataset_taxonomy", expected=published["sha256"], producer="refresh")
+        self.assertEqual(updated["status"], "PUBLISHED")
+        result = query.read(current, "dataset_taxonomy")["classified_profiles"]
+        self.assertEqual(result["dataset_profile"]["family_member_count"], 4)
+        self.assertEqual(result["semantic_status"], "STALE")
+        self.assertEqual(result["field_families"][0]["semantic_claims"], [])
+        self.assertEqual(TaxonomyRefresh(repository, repository).refresh(
+            current, "dataset_taxonomy", expected=published["sha256"], producer="refresh")["status"], "CONFLICT")
 
     def test_reject_malformed_summary(self):
         classification = self.tax.classify(self.rows)

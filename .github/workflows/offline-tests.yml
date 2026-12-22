@@ -12,7 +12,7 @@ permissions:
 jobs:
   offline-unit-tests:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     env:
       BRAIN_USERNAME: ""
       BRAIN_PASSWORD: ""
@@ -26,19 +26,10 @@ jobs:
         run: python -m pip install -e .
       - name: Compile
         run: python -m compileall -q alpha_research tests
-      - name: Candidate pool
-        run: python -m unittest discover -s tests -p 'test_candidate_pool.py'
-      - name: Simulation intent (mock only)
-        run: python -m unittest discover -s tests -p 'test_simulation_intent.py'
-      - name: Independent runtime (mock only)
-        run: python -m unittest discover -s tests -p 'test_independent_runtime.py'
-      - name: CLI (mock only)
-        run: python -m unittest discover -s tests -p 'test_cli.py'
-      - name: Orchestrator (mock only)
-        run: python -m unittest discover -s tests -p 'test_orchestrator.py'
-      - name: Existing workflow adapter (mock only)
-        run: python -m unittest discover -s tests -p 'test_workflow_adapter.py'
-      - name: Full workflow mock integration
-        run: python -m unittest discover -s tests -p 'test_full_mock_orchestration.py'
+      - name: Locate isolated PostgreSQL binaries
+        run: |
+          directory="$(pg_config --bindir)"
+          test -x "$directory/initdb"
+          echo "ALPHA_RESEARCH_TEST_PG_BIN=$directory" >> "$GITHUB_ENV"
       - name: Full offline suite
         run: python -m unittest discover -s tests

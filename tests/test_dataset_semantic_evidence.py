@@ -1,20 +1,19 @@
 """Offline verification of exact Dataset/field description provenance."""
 import copy
-import hashlib
 import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock
 
 from alpha_research.expressions.relationships import RELATIONSHIP_TEXT
-from alpha_research.state.store import atomic_write_json, read_json
-from alpha_research.workflows.regular.errors import BatchRecoveryRequired, ResearchError
+from alpha_research.workflows.regular.errors import ResearchError
 from alpha_research.workflows.regular.semantic_evidence import (
-    require_source_descriptions, select_semantic_evidence, validate_semantic_profile,
+    require_source_descriptions,
+    select_semantic_evidence,
+    validate_semantic_profile,
 )
-from alpha_research.workflows.regular.structure_research import prepare_plan, load_plan, prepare_variants
-
+from alpha_research.workflows.regular.structure_research import prepare_variants
+from tests.postgresql_instance import checkpoint_evidence
 
 DESCRIPTION = "Analyst estimates and revisions for expected earnings."
 FIELDS = [
@@ -99,39 +98,17 @@ class DatasetSemanticEvidenceTests(unittest.TestCase):
         self.assertEqual(select_semantic_evidence(plan, [])["fields"], [])
 
     def test_capture_and_recovery_use_the_original_source_descriptions(self):
-        with tempfile.TemporaryDirectory() as root:
-            context = self.context(root)
-            decisions = Mock()
-            decisions.decide.return_value = SimpleNamespace(
-                decision=plan_fixture(), call_id="offline-call",
-                identity=SimpleNamespace(session_id="offline-session"))
-            plan = plan_fixture()
-            path = Path(root) / "dataset_structure_plan.json"
-            atomic_write_json(path, {"schema_version": 2, "dataset_id": context.dataset_id,
-                "research_id": context.research_id, "scope": context.scope,
-                "fields": context.fields, "operator_catalog": context.operator_catalog,
-                "dataset_description": DESCRIPTION, "semantic_contract": "dataset_semantics_v1",
-                "plan": plan})
-            ref = {"ref": path.name, "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
-            self.assertEqual(load_plan(context, ref), plan)
-            context.dataset_selection["description"] = "Different dataset description"
-            with self.assertRaises(BatchRecoveryRequired):
-                load_plan(context, ref)
+        record=checkpoint_evidence(plan=plan_fixture(), fields=FIELDS, description=DESCRIPTION)
+        validate_semantic_profile(record["plan"],record["description"],record["fields"])
+        record["fields"][0]["description"]="changed"
+        with self.assertRaises(ResearchError):validate_semantic_profile(record["plan"],record["description"],record["fields"])
 
     def test_legacy_frozen_v3_plan_remains_readable_without_rewriting_it(self):
-        with tempfile.TemporaryDirectory() as root:
-            context = self.context(root)
-            plan = plan_fixture()
-            plan.pop("semantic_profile")
-            plan["relationships"][0].pop("field_usage")
-            path = Path(root) / "dataset_structure_plan.json"
-            atomic_write_json(path, {"schema_version": 1, "dataset_id": context.dataset_id,
-                "research_id": context.research_id, "scope": context.scope,
-                "fields": context.fields, "operator_catalog": context.operator_catalog,
-                "plan": plan})
-            ref = {"ref": path.name, "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
-            self.assertEqual(load_plan(context, ref), plan)
-            self.assertIsNone(select_semantic_evidence(plan, ["a", "b"]))
+        plan=plan_fixture()
+        plan.pop("semantic_profile")
+        saved=checkpoint_evidence(plan=plan)["plan"]
+        self.assertIsNone(select_semantic_evidence(saved,["a","b"]))
+        self.assertEqual(saved,plan)
 
     def test_expression_receives_only_its_own_source_bindings(self):
         with tempfile.TemporaryDirectory() as root:
@@ -145,5 +122,3 @@ class DatasetSemanticEvidenceTests(unittest.TestCase):
             self.assertEqual(evidence["field_usage"], plan["relationships"][0]["field_usage"])
 
 
-if __name__ == "__main__":
-    unittest.main()

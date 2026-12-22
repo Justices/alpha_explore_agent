@@ -1,3 +1,4 @@
+from alpha_research.workflows.regular.field_diagnostics import project_field_diagnostics
 from alpha_research.state.fingerprint import fingerprint_json
 
 from alpha_research.workflows.regular.errors import (
@@ -105,3 +106,13 @@ def validate_record(record, inputs, *, complete=False):
     if not finished and len(rows) % PACKET_SIZE:
         raise ResearchError("semantic checkpoint ends inside a field packet")
     return profile
+
+def semantic_inputs(context):
+    from alpha_research.workflows.regular.semantic_field_plan import POLICY
+    independent = getattr(context, "semantic_request_policy", None) == POLICY
+    if independent and not _text(getattr(context, "memory_account_namespace", None)):
+        raise ResearchError("independent semantic policy requires account identity")
+    return {**semantic_definition_inputs(context), **project_field_diagnostics(context),
+            **({"field_metadata_policy": context.field_metadata_policy} if optional_field_metadata(context) else {}),
+            **({"semantic_request_policy": POLICY, "semantic_account_namespace": context.memory_account_namespace}
+               if independent else {})}

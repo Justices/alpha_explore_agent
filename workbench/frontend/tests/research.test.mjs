@@ -61,25 +61,6 @@ test('research summary rejects a mismatched server page size',async()=>{
   finally{globalThis.fetch=original}
 })
 
-test('Campaign detail API returns only the requested paged view',async()=>{
-  const original=globalThis.fetch
-  let requested=''
-  const body={campaign_id:'campaign-1',view:'subtasks',items:[{dataset_id:'dataset-2'}],
-    page:2,page_size:20,total:21,total_pages:2}
-  globalThis.fetch=async url=>{
-    requested=String(url)
-    return {ok:true,status:200,headers:{get:()=> 'application/json'},json:async()=>body}
-  }
-  try{
-    const result=await readCampaignDetail('campaign-1','task-1',{view:'subtasks',page:2,pageSize:20})
-    const query=new URLSearchParams(requested.split('?')[1])
-    assert.equal(query.get('view'),'subtasks')
-    assert.equal(query.get('page'),'2')
-    assert.equal(query.get('page_size'),'20')
-    assert.equal(result.items[0].dataset_id,'dataset-2')
-  }finally{globalThis.fetch=original}
-})
-
 test('Campaign detail API requests a bounded view and validates response identity',async()=>{
   const original=globalThis.fetch
   let requested=''
@@ -93,6 +74,7 @@ test('Campaign detail API requests a bounded view and validates response identit
     const result=await readCampaignDetail('campaign-1','task-1',{view:'subtasks',page:2,pageSize:2})
     const query=new URLSearchParams(requested.split('?')[1])
     assert.equal(query.get('id'),'campaign-1')
+    assert.equal(query.get('task_id'),'task-1')
     assert.equal(query.get('view'),'subtasks')
     assert.equal(query.get('page'),'2')
     assert.equal(query.get('page_size'),'2')

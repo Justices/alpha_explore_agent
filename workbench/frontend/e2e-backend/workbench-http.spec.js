@@ -99,6 +99,23 @@ test('real Python Workbench HTTP serves Vue and enforces ETag CAS across browser
   expect(pageErrors).toEqual([])
 })
 
+test('a Campaign ID alone cannot authorize a task change', async ({ page, baseURL }) => {
+  const { items } = await (await page.request.get('/api/tasks')).json()
+  const task = items.find(row => row.task_name === 'disposable_fixture')
+  expect(task.campaign_id).toBeTruthy()
+  for (const [action, status] of [['delete', 400], ['adopt', 401]]) {
+    const result = await page.request.post('/api/research', {
+      headers: { Origin: baseURL },
+      data: { action, id: task.campaign_id },
+    })
+    expect(result.status()).toBe(status)
+    const current = await (await page.request.get('/api/tasks/' + task.task_id + '/detail')).json()
+    expect(current.task_id).toBe(task.task_id)
+    expect(current.action_revision).toBe(task.action_revision)
+    expect(current.status).toBe(task.status)
+  }
+})
+
 test('the Python task list can remove an acknowledged temporary Campaign without credentials',async({page})=>{
   const tasks=await (await page.request.get('/api/tasks')).json()
   const campaign=tasks.items.find(row=>row.task_name==='disposable_fixture')

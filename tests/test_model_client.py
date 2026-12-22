@@ -1,6 +1,5 @@
 """Regression contracts for model client."""
 
-
 import json
 import sys
 from subprocess import CompletedProcess
@@ -42,18 +41,12 @@ class OfflineOpenAISDK:
                 prompt_tokens=(self.usage or (31, 9))[0],
                 completion_tokens=(self.usage or (31, 9))[1],
             ),
-            choices=[
-                SimpleNamespace(
-                    finish_reason="stop", message=SimpleNamespace(content=self.content)
-                )
-            ],
+            choices=[SimpleNamespace(finish_reason="stop", message=SimpleNamespace(content=self.content))],
         )
 
 
 def offline_sdk(content, calls, *, usage=None, error=None):
-    return lambda **opts: OfflineOpenAISDK(
-        content, calls, opts, usage=usage, error=error
-    )
+    return lambda **opts: OfflineOpenAISDK(content, calls, opts, usage=usage, error=error)
 
 
 class TestConfiguredModelClient(ModelCase):
@@ -73,9 +66,7 @@ class TestConfiguredModelClient(ModelCase):
         ):
             with self.assertRaisesRegex(ModelError, "invalid JSON decision") as failure:
                 (
-                    _provider_response := client.complete(
-                        ProviderRequest.create("attribute_results", {})
-                    )
+                    _provider_response := client.complete(ProviderRequest.create("attribute_results", {}))
                 ).decision
         prompt = json.loads(run.call_args.kwargs["input"])
         self.assertIn("exactly one JSON object", prompt["instruction"])
@@ -91,7 +82,7 @@ class TestConfiguredModelClient(ModelCase):
         self.route(codex=True)
         first = self.replay()
         second = self.reserve("semantic/2")
-        self.model.settle(second, response=ProviderResponse.create({"field":"next"}))
+        self.model.settle(second, response=ProviderResponse.create({"field": "next"}))
         self.assertIsNone(self.model.read(second)["response"]["thread_id"])
         self.assertEqual(self.model.read(first)["response"]["thread_id"], "thread-1")
 
@@ -104,6 +95,7 @@ class TestConfiguredModelClient(ModelCase):
         from copy import deepcopy
 
         from alpha_research.agents.configuration import RoleRoutingConfig
+
         config = deepcopy(self.config["model"])
         config["backends"]["offline"] = {"provider": "claude_cli"}
         binding = RoleRoutingConfig.parse(config).resolve(self.request.task)
@@ -144,9 +136,7 @@ class TestConfiguredModelClient(ModelCase):
             with (
                 self.subTest(provider=provider),
                 patch("shutil.which", return_value=sys.executable),
-                patch(
-                    "subprocess.run", return_value=CompletedProcess([], 0, output, "")
-                ) as run,
+                patch("subprocess.run", return_value=CompletedProcess([], 0, output, "")) as run,
             ):
                 client = build_model_provider(
                     {"provider": provider},
@@ -154,9 +144,7 @@ class TestConfiguredModelClient(ModelCase):
                 )
                 self.assertEqual(
                     (
-                        _provider_response := client.complete(
-                            ProviderRequest.create("construct_batch", {})
-                        )
+                        _provider_response := client.complete(ProviderRequest.create("construct_batch", {}))
                     ).decision,
                     {"ok": True},
                 )
@@ -215,11 +203,7 @@ class TestConfiguredModelClient(ModelCase):
             environ={"TEST_MODEL_KEY": "secret"},
         )
         self.assertEqual(
-            (
-                _provider_response := client.complete(
-                    ProviderRequest.create("select_scope", {})
-                )
-            ).decision,
+            (_provider_response := client.complete(ProviderRequest.create("select_scope", {}))).decision,
             {"universe": "TOPDIV3000"},
         )
         self.assertNotIn("response_format", requests[0][1])
@@ -236,16 +220,14 @@ class TestConfiguredModelClient(ModelCase):
             environ={},
         )
         with self.assertRaises(ModelError):
-            (
-                _provider_response := client.complete(
-                    ProviderRequest.create("select_dataset", {})
-                )
-            ).decision
+            (_provider_response := client.complete(ProviderRequest.create("select_dataset", {}))).decision
 
     def test_openai_sdk_invalid_text_preserved_in_durable_error_evidence(self):
         self.route()
         ticket = self.reserve()
-        receipt = ProviderReceipt.capture(response_text="invalid", request_metadata={"reason":"invalid_json"})
+        receipt = ProviderReceipt.capture(
+            response_text="invalid", request_metadata={"reason": "invalid_json"}
+        )
         self.model.settle(ticket, error_code="INVALID_JSON", error_receipt=receipt)
         saved = self.model.read(ticket)
         self.assertEqual(saved["response"]["receipt"]["request_metadata"]["reason"], "invalid_json")
@@ -273,11 +255,7 @@ class TestConfiguredModelClient(ModelCase):
             sdk_factory=offline_sdk("{}", calls),
             environ={"TEST_MODEL_KEY": "secret"},
         )
-        (
-            _provider_response := client.complete(
-                ProviderRequest.create("construct_batch", {})
-            )
-        ).decision
+        (_provider_response := client.complete(ProviderRequest.create("construct_batch", {}))).decision
         prompt = json.dumps(calls[0][1]["messages"])
         self.assertIn("expected_sign", prompt)
         self.assertIn("failure_criterion", prompt)
@@ -286,11 +264,12 @@ class TestConfiguredModelClient(ModelCase):
     def test_batch_audit_is_incremental_and_rebinding_does_not_recopy(self):
         self.route()
         self.replay()
-        self.assertEqual(self.sql("SELECT count(*) FROM ar.research_evidence WHERE account_id=%s AND kind='model_audit'"), 1)
-
-    def test_corrupted_model_manifest_blocks_reexecution(self):
-        self.route()
-        self.forged("session_id", "bad-manifest")
+        self.assertEqual(
+            self.sql(
+                "SELECT count(*) FROM ar.research_evidence WHERE account_id=%s AND kind='model_audit'"
+            ),
+            1,
+        )
 
     def test_missing_previous_model_response_blocks_automatic_retry(self):
         self.route()
@@ -311,11 +290,7 @@ class TestConfiguredModelClient(ModelCase):
             environ={"RESEARCH_KEY": "fixture"},
         )
         with self.assertRaisesRegex(ModelError, r"HTTP 401") as caught:
-            (
-                _provider_response := client.complete(
-                    ProviderRequest.create("select_scope", {})
-                )
-            ).decision
+            (_provider_response := client.complete(ProviderRequest.create("select_scope", {}))).decision
         self.assertNotIn("private provider response", str(caught.exception))
         self.assertEqual(len(calls), 1)
 

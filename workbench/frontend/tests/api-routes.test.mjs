@@ -21,12 +21,5 @@ for(const name of apiFiles){
 test('every explicit frontend API endpoint has a backend HTTP route owner',()=>{
   assert.ok(paths.size>0,'no frontend API paths were discovered')
   const missing=[...paths.keys()].filter(path=>!handler.includes(`"${path}"`)&&!handler.includes(`'${path}'`))
-  assert.deepEqual(missing,[])
-})
-
-test('frontend API endpoint inventory is unique by path and retains source ownership',()=>{
-  for(const [path,owners] of paths){
-    assert.ok(path.startsWith('/api/'),path)
-    assert.ok(owners.length>0,path)
-  }
+  assert.deepEqual(missing.map(path=>({path,owners:paths.get(path)})),[])
 })

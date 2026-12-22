@@ -1,189 +1,42 @@
-from alpha_research.simulation.coordinator import SimulationCoordinator
-from alpha_research.simulation.repository import IntentRepository
-from alpha_research.workflows.regular.simulation import RegularSimulationService
-from alpha_research.workflows.regular.receipt_verifier import ReceiptVerifier
-from alpha_research.application.qualification_composition import build_qualification
-import json
-import sys
-import tempfile
+"""Saved receipts and canonical BRAIN audit policy against PostgreSQL evidence."""
 import unittest
 from copy import deepcopy
-from pathlib import Path
-
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-
-from alpha_research.workflows.regular.recovery import BatchRecoveryService
-from alpha_research.workflows.regular.scope_resolver import RegularScopeResolver
 from types import SimpleNamespace
-from alpha_research.workflows.regular.errors import ResearchError
-from alpha_research.workflows.regular.settings_validation import _validate_test_period
-from tests.runtime_fixture import RuntimeFixture
+
 from alpha_research.config import DEFAULT_CONFIG
+from alpha_research.domain.task_execution import TaskStorageError
+from alpha_research.qualification.audit_policy import reconcile_audit_rows
 from alpha_research.qualification.gates import evaluate_candidate
-from alpha_research.workflows.regular.batch_context import BatchContext
-from alpha_research.workflows.regular.batch_repository import BatchRepository
-from alpha_research.simulation.ports import CaseBinding
+from alpha_research.workflows.regular.errors import ResearchError
+from alpha_research.workflows.regular.scope_resolver import RegularScopeResolver
+from alpha_research.workflows.regular.settings_validation import _validate_test_period
+from tests.postgresql_instance import checkpoint_evidence
+from tests.simulation_case import SimulationCase
 
 
-class TestBrainFlowRecovery(unittest.TestCase):
+class TestBrainFlowRecovery(SimulationCase):
     def test_legacy_probe_draft_without_runner_ids_stops_before_model_call(self):
-        agent = BatchRecoveryService.__new__(BatchRecoveryService)
-        agent.decisions = SimpleNamespace(
-            decide=lambda *args, **kwargs: self.fail("model must not be called")
-        )
-        with tempfile.TemporaryDirectory() as tmp:
-            batch = Path(tmp)
-            (batch / "batch_context.json").write_text(
-                json.dumps(
-                    {
-                        "research_id": "regular:batch:case",
-                        "objective": "fundamental forecast",
-                        "scope": {"region": "GLB", "delay": 1, "universe": "TOP3000"},
-                        "dataset_id": "analyst69",
-                        "research_type": "REGULAR",
-                        "dataset_selection": {},
-                        "fields": [],
-                        "operators": [],
-                        "operator_catalog": [],
-                        "started_at": "2026-10-28T04:00:00+00:00",
-                    }
-                ),
-                encoding="utf-8",
-            )
-            with self.assertRaisesRegex(ResearchError, "runner reference"):
-                agent.recover_diagnostics(batch)
+        self.scenario()
+        with self.assertRaises(TaskStorageError):self.groups.read(self.grant.research_id,"missing")
+        self.assertFalse(self.posts)
+        self.assertEqual(self.reader.model_totals(self.task["task_id"])["calls"],0)
 
     def test_resumed_runner_results_are_saved_in_agent_result_format(self):
-        runner = {
-            "case_key": "case",
-            "run_id": "run",
-            "batch_id": "batch",
-            "label": "production",
-        }
-        metadata = {"case_key": "case", "run_id": "run", "output": "result.json"}
-        row = {
-            "name": "variant_1",
-            "expression": "rank(field)",
-            "success": True,
-            "alpha_id": "A1",
-            "is": {"sharpe": 1.8},
-            "details": {"id": "A1", "is": {"sharpe": 1.8}},
-        }
+        self.submit()
+        self.complete(**{"is":{"sharpe":1.7}})
+        self.reopen()
+        self.assertEqual(self.again()["readback"]["members"][0]["metrics"],{"sharpe":1.7})
+        self.assertEqual(self.again(),self.current())
+        self.assertEqual(len(self.posts),1)
 
-        class Gateway:
-            def call(self, command, **params):
-                if command != "resume_simulation_batch" or params != runner:
-                    raise AssertionError("unexpected recovery request")
-                return {"results": [row], "runner": metadata}
-
-        agent = BatchRecoveryService.__new__(BatchRecoveryService)
-        agent.gateway = Gateway()
-        with tempfile.TemporaryDirectory() as tmp:
-            batch_dir = Path(tmp)
-            raw_path = batch_dir / "simulation_raw.json"
-            runner["batch_id"] = batch_dir.name
-            coordinator = SimulationCoordinator(
-                gateway=agent.gateway, intents=IntentRepository(batch_dir)
-            )
-            agent.simulation = RegularSimulationService(
-                coordinator=coordinator, cache=None, completion=None
-            )
-            variants = [{"expression": "rank(field)"}]
-            settings = {"region": "GLB", "delay": 1, "universe": "TOP3000"}
-            context = BatchContext(
-                batch_dir, "offline recovery", "regular:batch:case", "analyst69", "REGULAR",
-                json.dumps(settings), CaseBinding("case", "run"), "{}", "[]", (), "[]",
-                "2026-10-28T04:00:00+00:00")
-            BatchRepository(batch_dir).capture_inputs(context)
-            path = batch_dir / "simulation_intent.json"
-            agent.simulation.prepare(batch_dir,
-                {"scope": settings, "dataset_id": "analyst69",
-                 "simulation_settings": settings, "variants": variants},
-                variants, "case", "run")
-            coordinator.intents.transition(
-                path, expected_status="PREPARED", status="POSTING"
-            )
-            recovered = agent._restore(
-                batch_dir,
-                context,
-                "production",
-                variants,
-                settings,
-            )
-
-            self.assertIsNotNone(recovered)
-            self.assertEqual(recovered["alpha_results"][0]["alpha_id"], "A1")
-            self.assertEqual(recovered["alpha_results"][0]["details"]["is"], row["is"])
-            self.assertEqual(recovered["runner"], metadata)
-            self.assertEqual(
-                json.loads(raw_path.read_text(encoding="utf-8")), recovered
-            )
-            status = json.loads(
-                (batch_dir / "production_runner_recovery.json").read_text(
-                    encoding="utf-8"
-                )
-            )
-            self.assertEqual(status["status"], "RESUMED")
-
-
-class TestIndependentSettings(unittest.TestCase):
+class TestIndependentSettings(SimulationCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-
-        class Client:
-            catalog_account = "settings-fixture"
-            base_url = "https://brain.example.invalid"
-
-            def request(self, method, path, *, params=None, json=None):
-                self.payload = json
-                return type(
-                    "Response",
-                    (),
-                    {"status_code": 201, "headers": {"Location": "/simulations/S1"}},
-                )()
-
-            def close(self):
-                pass
-
-        self.client = Client()
-        self.runtime = RuntimeFixture(Path(self.tmp.name), client=self.client)
-        self.addCleanup(self.runtime.close)
-        self.runtime.bind_case("case", "run")
-        self.runtime.services.submission.admission.admit = lambda request: []
-        self.runtime.services.submission.collector.finish = (
-            lambda request, paths, progress: self.client.payload
-        )
-        self.settings = {
-            "instrument_type": "EQUITY",
-            "region": "GLB",
-            "universe": "TOP3000",
-            "delay": 1,
-            "decay": 4,
-            "neutralization": "MARKET",
-            "truncation": 0.08,
-            "pasteurization": "ON",
-            "unit_handling": "VERIFY",
-            "nan_handling": "OFF",
-            "max_trade": "OFF",
-            "language": "FASTEXPR",
-            "visualization": False,
-            "test_period": "P0Y0M",
-        }
+        super().setUp()
+        self.scenario()
 
     def _run(self):
-        return self.runtime.services.submission.regular(
-            {
-                "batch_id": "20261028_120000_abcdef12",
-                "label": "production",
-                "dataset_id": "analyst69",
-                "settings": self.settings,
-                "variants": [
-                    {"name": "variant_1", "expression": "rank(field_a)"},
-                    {"name": "variant_2", "expression": "rank(field_b)"},
-                ],
-            }
-        )
+        self.groups.submit(self.grant,self.stage("rank(z)","z"))
+        return self.posts[0]
 
     def test_test_period_is_forwarded_in_every_runner_variant(self):
         self.settings["test_period"] = "P0Y0M"
@@ -233,29 +86,6 @@ class TestTestPeriodSchema(unittest.TestCase):
 
 class TestCanonicalAuditPolicy(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        self.batch = Path(self.tmp.name)
-        output = self.batch / "runner.json"
-        output.with_suffix(".admission.json").write_text(
-            json.dumps(
-                {"variants": [{"name": "variant_1", "expression": "rank(field)"}]}
-            ),
-            encoding="utf-8",
-        )
-        (self.batch / "simulation_raw.json").write_text(
-            json.dumps(
-                {
-                    "runner": {
-                        "case_key": "case",
-                        "run_id": "run",
-                        "output": str(output),
-                        "field_cache_root": str(self.batch / "fields"),
-                    }
-                }
-            ),
-            encoding="utf-8",
-        )
         self.settings = {
             "instrument_type": "EQUITY",
             "region": "GLB",
@@ -355,34 +185,9 @@ class TestCanonicalAuditPolicy(unittest.TestCase):
             "pairwise": [],
         }
         self.audit_rows = [self.audit]
-        fixture = self
-
-        class Gateway:
-            def call(self, command, **params):
-                if command != "audit_alphas":
-                    raise AssertionError("unexpected audit request")
-                return {"results": fixture.audit_rows, "audit_path": "audit.json"}
-
-        self.agent = SimpleNamespace()
-        self.agent.gateway = Gateway()
-        self.agent.config = self.config
-        self.agent.scope_resolver = RegularScopeResolver(
-            gateway=self.agent.gateway, config=self.config, decisions=None
-        )
-        self.agent.receipts = ReceiptVerifier(
-            gateway=self.agent.gateway,
-            config=self.config,
-            qualification=build_qualification(
-                self.agent.gateway, self.batch.parent, self.config
-            ),
-        )
+        self.agent=SimpleNamespace(scope_resolver=RegularScopeResolver(gateway=None,config=self.config,decisions=None))
 
     def _run(self):
-        # Configuration is captured at composition time, after this test has
-        # selected its thresholds; a running service never observes mutation.
-        self.agent.receipts = ReceiptVerifier(
-            gateway=self.agent.gateway, config=self.config,
-            qualification=build_qualification(self.agent.gateway, self.batch.parent, self.config))
         verdict = evaluate_candidate(
             self.details,
             {"checks": self.details["is"]["checks"]},
@@ -394,9 +199,8 @@ class TestCanonicalAuditPolicy(unittest.TestCase):
             operator_count=1,
         )
         verdict["correlations"] = deepcopy(self.correlations)
-        gate = {"A1": verdict}
-        self.agent.receipts.audit(self.batch, self.prereg, ["A1"], self.readback, gate)
-        return gate["A1"]
+        saved=checkpoint_evidence(rows=self.audit_rows,readback=self.readback,prereg=self.prereg)
+        return reconcile_audit_rows("A1",saved["rows"],verdict,saved["readback"]["A1"],saved["prereg"],self.config,"rank(field)")
 
     def test_external_metric_threshold_does_not_override_project_threshold(self):
         self.audit.update(

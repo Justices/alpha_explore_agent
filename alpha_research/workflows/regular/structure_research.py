@@ -1,3 +1,9 @@
+import copy
+from alpha_research.workflows.regular.contracts import has_complete_runner_research
+import json
+from alpha_research.workflows.regular.signal_research import prepare_signal_variants
+from alpha_research.expressions.structure import structure_fingerprint
+from alpha_research.expressions.validator import validate
 from alpha_research.expressions.relationships import RELATIONSHIP_TEXT, SIGNAL_TEXT
 
 from alpha_research.domain.signal_variants import STANDALONE_POLICY
@@ -40,3 +46,52 @@ def validate_plan(plan, fields, *, version=2, ppa=False):
         ids.add(name)
         anchors.add(anchor)
     return plan
+
+def prepare_variants(proposed, field_id, plan, context, catalog, operators, seen, *, baseline_only=False):
+    """An incomplete comparison family is rejected before any member is published."""
+    if context.field_research_version == 3:
+        if baseline_only:
+            raise ResearchError("signal research cannot publish a failed-family fallback")
+        return prepare_signal_variants(proposed, field_id, plan, context, catalog, operators, seen)
+    relationship = next((r for r in plan["relationships"] if r["anchor_field"] == field_id), None)
+    if baseline_only and len(proposed) != 1:
+        raise ResearchError("baseline fallback must contain one reference expression")
+    if relationship and not baseline_only and len(proposed) != 3:
+        raise ResearchError("planned relationship requires baseline, mechanism and control, in that order")
+    accepted, local_seen, shapes = [], set(seen), set()
+    for index, item in enumerate(proposed):
+        if not isinstance(item, dict) or not has_complete_runner_research(item.get("research")):
+            raise ResearchError("structure variant requires complete pre-backtest research")
+        item = copy.deepcopy(item)
+        expression = item.get("expression")
+        if (not isinstance(expression, str) or not expression.strip() or expression in local_seen
+                or not isinstance(item.get("reason"), str) or not item["reason"].strip()):
+            raise ResearchError("structure expression is missing or repeated")
+        stage = ("baseline", "mechanism", "control")[index] if relationship else "baseline"
+        expected = set(relationship["field_ids"]) if stage != "baseline" else {field_id}
+        item["research"].pop("relationship_evidence", None)
+        if stage != "baseline":
+            item["research"]["relationship_evidence"] = {
+                **{k: relationship[k] for k in RELATIONSHIP_TEXT},
+                "expression": expression, "dataset_id": context.dataset_id,
+                "field_ids": sorted(expected),
+            }
+        verdict = validate(expression, context.dataset_id, catalog, operators,
+            operator_definitions=context.operator_catalog, ppa=context.research_type == "PPA",
+            relationship_evidence=item["research"].get("relationship_evidence"))
+        if verdict["verdict"] != "PASS" or set(verdict["fields"]) != expected:
+            raise ResearchError("structure fields or operators rejected: " + json.dumps(verdict["errors"]))
+        fingerprint = structure_fingerprint(expression, expected)
+        if relationship and fingerprint in shapes:
+            raise ResearchError("comparison must change structure, not only windows or constants")
+        shapes.add(fingerprint)
+        local_seen.add(expression)
+        item["comparison"] = {
+            "relationship_id": relationship["id"] if relationship else None,
+            "stage": stage, "parent_expression": accepted[-1]["expression"] if stage != "baseline" else None,
+            "added_component": item["reason"], "structure_fingerprint": fingerprint,
+        }
+        if baseline_only and relationship:
+            item["comparison"]["unresolved_stages"] = ["mechanism", "control"]
+        accepted.append(item)
+    return accepted

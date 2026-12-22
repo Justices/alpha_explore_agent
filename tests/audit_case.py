@@ -1,0 +1,107 @@
+"""Review a recorded simulation and inspect the bound current evaluation through SQL."""
+from contextlib import closing
+from uuid import uuid4
+
+from alpha_research.application.task_composition import open_database_reviews, open_knowledge_journal
+from alpha_research.config import default_config
+from alpha_research.integrations.brain.runtime.qualification_jobs import QualificationReadJobs
+from alpha_research.qualification.contracts import QualificationEvidence
+from tests.simulation_case import SimulationCase
+
+
+class AuditCase(SimulationCase):
+    def observed(self, *, checks="PASS", sharpe=2.1, finish=False):
+        self.submit()
+        metrics={"sharpe":sharpe,"fitness":1.4,"sharpe_2y":2.0,"turnover":.25,"margin":.001,
+                 "checks":[{"name":"LOW_SHARPE","result":checks}] if checks else []}
+        self.complete(**{"is":metrics})
+        self.again()
+        self.record=self.groups.verify_tags(self.grant.research_id,"one")
+        self.detail=self.record["readback"]["details"][0]
+        self.result_id=self.record["results"][0]["result_id"]
+        self.env["ALPHA_RESEARCH_DB_REVIEW_DSN"]=self.dsn+" user=task_review"
+        self.review=self.open_review()
+        if finish:
+            self.attributed()
+            self.finish(self.task,"completed")
+        return self.record
+
+    def open_review(self,**gate):
+        config=default_config()
+        config["gate"].update(gate)
+        return self.enterContext(open_database_reviews(configuration=config,environment=self.env))
+
+    def evidence(self,**changes):
+        local=self.local()
+        return QualificationEvidence.collect(**{**dict(workflow="regular",alpha_id="AA",
+            candidate_ref="candidate",source_ref="source",details=self.detail,
+            correlations={"prod":.2,"self":.3},pairwise={},expected_pairwise_ids=[],
+            evidence_refs={"local_self_correlation":local}),**changes})
+
+    @staticmethod
+    def local(value=.25, **changes):
+        return dict({"limit":.7,"value":value,"comparison_count":2,"window_years":4,"status":"pass","complete":True},**changes)
+
+    def assess(self, *, review_id=None, **changes):
+        return self.review.assess(self.record,1,self.evidence(**changes),review_id=review_id or uuid4())
+
+    def check(self, row, **changes):
+        return {**{k:row[k] for k in ("review_id","evidence_sha")},"verified":True,**changes}
+
+    def feedback(self):
+        self.drive_native(True)
+        self.review=self.open_review()
+        self.result_id=self.review.feedback()["items"][0]["result_id"]
+        self.draft=self.review.advisory_proposal(self.result_id)
+        self.digest=self.draft["proposal_sha256"]
+        return self.draft
+
+    def accept_feedback(self):
+        return self.review.accept_advisory(self.result_id,expected_sha=self.digest,review_note="Reviewed synthetic observations")
+
+    def journal(self):
+        self.env["ALPHA_RESEARCH_DB_REVIEW_DSN"]=self.dsn+" user=task_review"
+        return self.enterContext(open_knowledge_journal(environment=self.env))
+
+    def lane(self,enabled=True):
+        self.jobs=self.enterContext(closing(QualificationReadJobs(enabled=enabled)))
+        self.params={"case_key":"case","run_id":"run","alpha_id":"AA"}
+        return self.jobs
+
+    def offer(self, dispatch, command="get_alpha_yearly_stats"):
+        self.job=self.jobs.start({"operation":command,"params":self.params},dispatch)
+        return self.job
+
+    def collect(self):
+        for _ in range(80):
+            row=self.jobs.collect({"job_id":self.job["job_id"],"wait_seconds":.05})
+            if row["status"]=="COMPLETE":
+                return row["result"]
+        self.fail("read did not finish")
+
+    def remedy(self, *, complete=True, evidence=None):
+        from alpha_research.knowledge.remedies import RemedyRepository
+
+        if complete:
+            self.observed(finish=True)
+            self.assess()
+            evidence=[dict(batch_id=self.record["batch_id"],alpha_id="AA",measured_change="turnover 0.42 to 0.25")]
+        self.rules=RemedyRepository(self.journal())
+        self.facts={"field_catalog":{"field_a":{"updateFrequency":"Daily"}}}
+        return self.rules.add_remedy(dict(remedy_id="R-TEST",applies_to=["S_TURNOVER_HI"],preconditions=self.facts,
+            action="smooth the field",rationale="reduce sparse jumps",expected_effect="lower turnover",evidence=evidence))
+
+    def verify_remedy(self):
+        return self.rules.review_remedy("R-TEST","verified",reviewer="researcher",reason="evidence reviewed")
+
+    def attributed(self):
+        from alpha_research.agents.decisions import DecisionRequest
+        from alpha_research.agents.model_contracts import ProviderResponse
+        self.closed_batch=self.schedule.complete(self.grant,self.batch,cursor=1,
+            report={"generation_complete":True,"generation_outcome":"admitted_families"})
+        for part in self.record["parts"]:
+            request=DecisionRequest.create("attribute_results",{"part":part["manifest"]},identity=self.decision.identity)
+            ticket=self.model.reserve(self.grant,self.closed_batch,request,position=part["position_key"])
+            self.model.settle(ticket,response=ProviderResponse.create({"summary":"recorded"}))
+            self.assertTrue(self.model.adopt_attribution(ticket)["adopted"])
+        return self.schedule.complete_scope(self.grant,self.closed_batch)

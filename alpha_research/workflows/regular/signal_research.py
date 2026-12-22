@@ -1,3 +1,18 @@
+from alpha_research.domain.signal_variants import MAX_REVIEW_VARIANTS
+from alpha_research.expressions.relationships import RELATIONSHIP_TEXT
+from alpha_research.workflows.regular.signal_review import REVIEW_CONTRACT
+from alpha_research.workflows.regular.errors import ResearchError
+from alpha_research.expressions.relationships import SIGNAL_CONTRACT
+from alpha_research.expressions.relationships import SIGNAL_TEXT
+from alpha_research.domain.signal_variants import STANDALONE_POLICY
+import copy
+from alpha_research.workflows.regular.contracts import has_complete_runner_research
+import json
+from alpha_research.workflows.regular.relationship_graph import select_graph_evidence
+from alpha_research.workflows.regular.semantic_evidence import select_semantic_evidence
+from alpha_research.expressions.structure import signal_structure_fingerprint
+from alpha_research.expressions.structure import structure_fingerprint
+from alpha_research.expressions.validator import validate
 from alpha_research.workflows.regular.errors import BatchRecoveryRequired
 
 def skipped_field(field):
@@ -47,3 +62,71 @@ def validate_signal_progress(context, saved, plan):
         raise BatchRecoveryRequired("signal generation cursor has incomplete hypothesis evidence")
     if progress.get("standalone_policy") != plan.get("standalone_policy"):
         raise BatchRecoveryRequired("standalone policy differs from the frozen structure plan")
+
+def prepare_signal_variants(proposed, field_id, plan, context, catalog, operators, seen):
+    """Admit an entire signal family or none of it."""
+    hypothesis = next((row for row in plan["relationships"] if row["anchor_field"] == field_id), None)
+    if hypothesis is None:
+        raise ResearchError("field has no selected signal hypothesis")
+    standalone = hypothesis["design"] == "standalone"
+    multiple_allowed = (plan.get("standalone_policy") == STANDALONE_POLICY
+                        and plan.get("signal_review_contract") == REVIEW_CONTRACT)
+    count = len(proposed) if isinstance(proposed, list) else 0
+    if (standalone and not 1 <= count <= (MAX_REVIEW_VARIANTS if multiple_allowed else 1)
+            or not standalone and count != 3):
+        raise ResearchError("signal hypothesis requires its complete planned variant family")
+    stages = ("signal",) * count if standalone else ("baseline", "mechanism", "control")
+    siblings = standalone and count > 1
+    accepted, local_seen, shapes = [], set(seen), set()
+    for stage, item in zip(stages, proposed):
+        if not isinstance(item, dict) or not has_complete_runner_research(item.get("research")):
+            raise ResearchError("signal variant requires complete pre-backtest research")
+        item = copy.deepcopy(item)
+        if plan.get("signal_review_contract") == REVIEW_CONTRACT:
+            # A constructor cannot pre-approve its own output. Recovery
+            # independently restores and validates the sealed review.
+            item["research"].pop("signal_review", None)
+        expression, reason = item.get("expression"), item.get("reason")
+        if (not isinstance(expression, str) or not expression.strip() or expression in local_seen
+                or not isinstance(reason, str) or not reason.strip()):
+            raise ResearchError("signal expression is missing or repeated")
+        expected = {field_id} if stage == "baseline" else set(hypothesis["field_ids"])
+        evidence = {
+            **{key: hypothesis[key] for key in (*RELATIONSHIP_TEXT, *SIGNAL_TEXT, "expected_sign")},
+            "contract": SIGNAL_CONTRACT, "hypothesis_id": hypothesis["id"],
+            "stage": stage, "component_rationale": reason,
+            "expression": expression, "dataset_id": context.dataset_id,
+            "field_ids": sorted(expected),
+        }
+        semantic_evidence = select_semantic_evidence(plan, expected)
+        if semantic_evidence is not None:
+            evidence["semantic_evidence"] = semantic_evidence
+            evidence["field_usage"] = {field: hypothesis["field_usage"][field]
+                                       for field in sorted(expected)}
+        graph_evidence = select_graph_evidence(plan, [hypothesis], expected)
+        if graph_evidence is not None:
+            evidence["relationship_graph_evidence"] = graph_evidence
+        if "mechanism_key" in hypothesis:
+            evidence["mechanism_key"] = hypothesis["mechanism_key"]
+            evidence["evaluation_rule"] = hypothesis["evaluation_rule"]
+        item["research"]["relationship_evidence"] = evidence
+        verdict = validate(expression, context.dataset_id, catalog, operators,
+                           operator_definitions=context.operator_catalog,
+                           ppa=context.research_type == "PPA", relationship_evidence=evidence)
+        if verdict["verdict"] != "PASS" or set(verdict["fields"]) != expected:
+            raise ResearchError("signal fields or operators rejected: " + json.dumps(verdict["errors"]))
+        shape = (signal_structure_fingerprint(expression, expected, context.operator_catalog)
+                 if siblings else structure_fingerprint(expression, expected))
+        if shape in shapes:
+            raise ResearchError("signal comparison must change structure beyond parameters, signs or equivalent operations")
+        shapes.add(shape)
+        local_seen.add(expression)
+        item["comparison"] = {
+            "relationship_id": hypothesis["id"], "stage": stage,
+            "parent_expression": accepted[-1]["expression"] if accepted and not standalone else None,
+            **({"signal_index": len(accepted) + 1, "signal_count": count} if siblings else {}),
+            "added_component": reason, "structure_fingerprint": shape,
+        }
+        item["field_id"] = field_id
+        accepted.append(item)
+    return accepted

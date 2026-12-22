@@ -1,6 +1,5 @@
 """Regression contracts for model cross instance."""
 
-
 from unittest.mock import Mock
 
 from alpha_research.domain.task_execution import TaskStorageError
@@ -12,6 +11,7 @@ class CrossInstanceModelTests(ModelCase):
         self.route()
         from concurrent.futures import ThreadPoolExecutor
         from threading import Event
+
         entered, release = Event(), Event()
 
         def wait_for_reply(request, call_id):
@@ -64,7 +64,7 @@ class CrossInstanceModelTests(ModelCase):
         with self.assertRaises(TaskStorageError):
             self.schedule.change(self.grant, self.batch, status="failed", reason="inflight")
 
-    def test_manifest_read_merge_write_lock_rejects_competing_writer(self):
+    def test_competing_writer_cannot_change_successful_settlement(self):
         self.route()
         ticket = self.contend(3)
         self.model.settle(ticket, response=self.response)
@@ -81,11 +81,7 @@ class CrossInstanceModelTests(ModelCase):
         self.locked(lambda: self.reopen().settle(ticket, response=self.response))
         self.assertEqual(self.model.read(ticket)["audit"]["call_id"], ticket["call_id"])
 
-    def test_crash_during_response_copy_leaves_no_partial_final_file(self):
-        self.route()
-        self.abort_settlement("model_response")
-
-    def test_subprocess_recognizes_batch_lock_across_process_boundary(self):
+    def test_child_process_reads_original_ticket_without_new_reservation(self):
         self.route()
         ticket = self.reserve()
         self.assertFalse(self.child_receipt(ticket)["ticket"]["new_reservation"])

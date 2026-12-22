@@ -18,7 +18,7 @@
 | ID | 领域/功能 | 职责及对象 | 主要所有者/应用入口 | 现有 API / CLI | 现有界面 → 目标归属 | 策略 |
 |---|---|---|---|---|---|---|
 | F01 | 平台基础/身份认证 | 本机凭证、账号身份、认证会话，不泄露秘密 | AR integrations/brain/runtime/account,identity；WB application/workspace | credentials | 研究启动、全局状态 → 系统管理/平台连接 | 迁移 |
-| F02 | 平台基础/平台范围 | Region/Delay/Universe 合法组合、设置 | AR integrations/brain/platform_catalog；WB platform/catalog | catalog/settings；brain-readonly-check | 目录、研究启动 → 数据画像/研究范围；共享选择器 | 复用 |
+| F02 | `test_postgresql_catalog.test_scope_refresh_page_order_and_field_metadata` |
 | F03 | 平台基础/目录 | Category、Dataset、Field、Operator 原生事实、版本和缓存 | AR integrations/brain/runtime/catalog*, catalog_discovery；WB platform/catalog | catalog/datasets,fields,pull | 数据目录 → 数据画像；算子缓存内部 | 合并 |
 | F04 | 平台基础/传输 | HTTP Session、重试、读取、账号隔离 | AR integrations/brain/client,gateway,runtime/transport | 内部 | 无 → 内部 | 保留 |
 | F05 | 数据认知/字段画像 | 字段定义、类型、语义、六维实测及来源 | AR data_intelligence.py、knowledge/field_profiles,field_semantic_query；QueryService | data-profiles, catalog/fields | 数据目录 → 数据画像/字段画像（本地事实、语义及族引用目标） | 迁移 |
@@ -29,37 +29,37 @@
 | F10 | 研究认知/知识资产 | 研究方法、信号模式、经济机制记忆、检索 | AR knowledge/mechanisms,research_pattern_discovery,retrieval,research_asset_hints；application/research_knowledge | research-intelligence/assets；knowledge list/show/search | 研究认知 → 研究知识/方法与信号；机制独立展示需投影核实 | 收敛 |
 | F11 | 研究认知/版本与冲突 | 不可变知识版本、发布冲突、来源验证 | AR knowledge/intelligence_repository,history；WB intelligence | intelligence/history | 研究认知 → 知识对象详情 | 下沉 |
 | F12 | 研究认知/认知任务 | 独立研究认知与模型授权 | AR application/research_cognition,cognition_execution | intelligence/tasks；cognition-research（应用接受命令） | 研究认知 → 研究知识对象操作；任务列表追踪 | 保留 |
-| F13 | 研究执行/范围预检 | 验证硬约束、范围计划，不发 Simulation | AR application/planning；WB Commands.start | plan；plan-regular,plan-super,plan-optimization | 研究任务 → Alpha研究/新建研究 | 保留 |
+| F13 | `test_workbench.test_planning_does_not_resolve_roles_or_start_execution` |
 | F14 | 研究执行/Regular | Campaign、Dataset 子任务、覆盖、预算、研究批次 | AR workflows/regular/campaign,workflow；ResearchApplication.start | launch；run-campaign,run,run-once | 研究启动、Campaign → Alpha研究 | 收敛 |
 | F15 | 研究执行/PPA | Regular 可选 Profile，专属限制及独立资格 | AR workflows/regular、qualification/ppa | 同 Regular | 研究任务 → Regular 表单及结果标识 | 保留 |
-| F16 | 研究执行/Super | BRAIN 原生 Selection/Combo、原生资格 | AR workflows/super_alpha | launch；run-super | 研究任务 → Alpha研究 | 收敛 |
-| F17 | 研究执行/Optimization | 源 Alpha、原始指标、独立候选分支 | AR workflows/optimization | launch；run-optimization | 研究任务 → Alpha研究 | 收敛 |
+| F16 | `test_postgresql_tasks.test_drive_super` |
+| F17 | `test_postgresql_tasks.test_drive_optimization` |
 | F18 | 研究执行/信号生产 | 字段池、语义、经济机制、假设、表达式、合法性校验、队列 | AR workflows/regular/field_pipeline,signal_research,semantic_analysis；expressions | 内部；任务投影 | 研究任务遥测 → 任务详情/进度 | 下沉 |
 | F19 | 回测执行/预算与派发 | Intent、预约、组装、POST、账号共享容量 | AR simulation/budget,intent,coordinator；integrations/brain/runtime/submission,capacity | tasks,slots；内部 | 公共槽位 → 系统管理及任务详情摘要 | 收敛 |
 | F20 | 回测执行/收集与读回 | 轮询、回执匹配、结果校验、未知提交隔离 | AR simulation/receipts,matching；runtime/collector；orchestration/recovery | tasks/status；recover 等 | 回执恢复面板 → 任务详情 | 下沉 |
 | F21 | 研究执行/结果归因 | 诊断、归因、机制反馈、后续迭代 | AR workflows/regular/attribution,diagnosis,batch_completion；native_review,native_feedback | research-summary；内部 | Campaign 复盘、证据 → 任务详情/复盘 | 合并 |
-| F22 | 成果评价/RA | 终结 RA 及失败计数；未通过不得启动正式相关性判断 | AR qualification/gates,audit_policy,service | evaluations, status | 审核与优选 → 研究成果/审核证据 | 迁移 |
+| F22 | `test_candidate_pool.test_failed_ra_never_requests_correlations` |
 | F23 | 成果评价/相关性 | 本地预检、PC/SC、适用的组内相关性，完整来源 | AR qualification/correlation,correlation_coordinator | evaluations | 审核与优选 → Alpha 详情 | 下沉 |
-| F24 | 成果评价/Candidate | 完整审核、证据、权威候选池 | AR qualification/pool,publication,repository | status,evaluations；rebuild-pools | 候选看板、审核 → 研究成果/候选 Alpha | 合并 |
+| F24 | `test_candidate_pool.test_reopening_preserves_review_but_duplicate_checks_are_pending` |
 | F25 | 成果评价/Preferred | 候选基础上的独立复核与优选策略 | AR qualification/preferred,policy | evaluations；rebuild-pools | 审核与优选 → 研究成果/优选 Alpha | 合并 |
-| F26 | 成果查询/指标与比较 | 已读回结果、指标来源、最多四条对比 | AR application/queries；FE compare | status,evaluations,research-summary | 候选看板、指标对比 → 研究成果/列表及对比操作 | 合并；全结果索引待补齐 |
-| F27 | 人工记录/Case与Alpha | CRUD、导入导出、ETag CAS、证据失效 | WB persistence/records；FE records | workbench-records | 手工记录 → 研究成果/人工记录 | 迁移；不得授予权威资格 |
+| F26 | `test_postgresql_tasks.test_queue_projection_distinguishes_readback_awaiting_qualification` |
+| F27 | `test_postgresql_tasks.test_workbench_database` |
 | F28 | 研究反馈/知识更新 | 结果提炼、来源核验、接受/拒绝/待补、固定证据发布重试 | AR application/feedback_inbox,feedback_review,native_feedback_review；knowledge/feedback_publication | intelligence/feedback | 反馈待办 → 研究知识/研究反馈 | 合并 |
-| F29 | 任务管理/创建与调度 | Task admission、队列、槽位、Launch | AR application/service,task_admission；orchestration/tasks/supervisor | launch,plan,tasks,slots | 研究启动、监督器 → 统一任务列表 | 收敛 |
-| F30 | 任务管理/停止 | 向原 task 发停止信号，已提交回测仍须核对 | AR ResearchApplication.stop、TaskSupervisor.request_stop；WB workspace | tasks,research；CLI stop 为全局停止标志，语义不同 | LaunchMonitor、ResearchTasks → 任务详情/停止 | 合并 |
-| F31 | 任务管理/恢复 | 原 owner、固定配置与证据、未知回执核对 | AR orchestration/recovery；ResearchApplication.resume/adopt；TaskSupervisor | tasks,research；recover,recover-research,recover-workflow,recover-task | 三个恢复面板 → 任务详情/待处理操作 | 合并，目标由服务端解析 |
+| F29 | `test_postgresql_tasks.test_database_driver` |
+| F30 | `test_postgresql_tasks.test_stop_before_marker` |
+| F31 | `test_workbench.test_stale_identity_prevents_every_task_action` |
 | F32 | 任务管理/继续研究 | Regular Campaign 续跑、显式 continuous 变更 | AR workflows/regular/campaign/continuation,recovery；ResearchApplication.resume | research；run-campaign | Campaign、监督器 → 任务详情/继续研究 | 合并，保留与回执恢复的区别 |
-| F33 | 任务管理/队列恢复及进程确认 | 全局队列与未知进程状态，非业务恢复 | AR TaskSupervisor.resume_queue,acknowledge_exit | tasks,research | LaunchMonitor、监督器 → 系统管理/运行诊断 | 下沉 |
-| F34 | 任务管理/本地证据删除 | 非运行任务二次确认、归属和并发核验，不取消远端操作 | AR application/task_maintenance、state/deletion | research | 任务列表与执行进度 | 共享确认框 |
+| F33 | `test_postgresql_tasks.test_stop_unknown_exit_and_fence_hold_capacity` |
+| F34 | `test_research_deletion.test_rename_invalidates_old_confirmation_without_affecting_neighbours` |
 | F35 | 模型管理/注册与角色 | Provider/CLI Agent、Lead/Executor、选择及探针 | AR agents/registry,router,doctor；integrations/model/providers；application/model_setup | models；models | 启动表单 → 系统管理/模型与任务级选择 | 迁移；不默认开放探针 |
 | F36 | 模型管理/调用与预算 | 调用 journal、会话、token、缓存、未知模型回执 | AR integrations/model/journal,sessions,usage_metrics；agents/usage_accounting | tasks 遥测；models | 原始遥测 → 任务详情/资源与诊断 | 下沉 |
 | F37 | 状态管理/持久化 | 工作区隔离、版本、锁、原子写、证据 | AR state；orchestration/tasks/repository,launch_repository | 内部 | 原始路径 → 技术诊断 | 保留 |
 | F38 | 执行治理/准入授权 | 显式授权、生产控制、证据、授权账本与预算 | AR orchestration/admission,authorization,authority,release,governance | orchestration-* 命令族 | 内部/CLI → 内部/高级诊断 | 保留，不默认暴露写入口 |
-| F39 | 运行观测/任务投影 | Task、Launch、Campaign、原生记录、事件、最近指标窗口 | AR application/queries/service,progress,research；observability.py | status,tasks,tasks/{id}/status,events,launch,launches | 六面板、总览 → 统一详情及只读总览 | 合并 |
-| F40 | 系统维护/诊断与校验 | preflight、只读核验、离线测试、canary、追踪 | AR cli_commands/parser_sections/{diagnostics,canary,orchestration,maintenance} | preflight,brain-readonly-check,brain-read-evidence-status,canary-*,orchestrate-offline,orchestration-* | CLI → CLI/系统诊断摘要 | 保留，不扩张 UI |
+| F39 | `test_workbench_read_views.test_event_query_only_returns_the_selected_task` |
+| F40 | `test_postgresql_tasks.test_database_workbench_routes` |
 | F41 | 系统维护/历史缓存与标签 | 历史索引、已批准标签计划、池重建 | AR simulation/platform_cache,tags；qualification/pool | sync-backtest-cache,tag-alpha,rebuild-pools | CLI → CLI，按现有授权 | 保留 |
 | F42 | 工作台/入口与传输 | Vue 3、HTTP 请求校验、统一客户端、同源访问 | WB http/handler,vue_assets,serve,api/requests；FE shared/api | /、/assets/*、/api/* | 全局 → 全局 | 保留 |
-| F43 | 工作台/总览 | 汇总任务活动、异常、成果，非第二任务管理器 | FE overview；QueryService.workspace_report | status,tasks,slots,workbench-records | 研究总览 → 研究总览 | 收敛 |
+| F43 | `test_workbench_read_views.test_page_boundaries_preserve_identity_and_never_change_capacity` |
 
 CLI 补充归属：knowledge note put、remedy add/review、evidence-validity 属知识维护；void 属未提交草稿归档；orchestration-execution-trace 属诊断；stop/resume 属全局提交停止标志；canary 系列属于受控验证而非日常研究；各 orchestration consent、escrow、grant、release、pilot、recovery-audit 命令属于治理或验证。不得因菜单精简删除 CLI 独立能力。CLI 命令是否仍受当前契约支持须逐项查 dispatcher，不以 parser 存在推定运行可用。
 
@@ -166,7 +166,7 @@ Platform Foundation 持有原生平台事实、会话、账号容量；Data Inte
 | 功能 | 已执行的代表性测试（模块 / 方法） |
 |---|---|
 | F01 | `test_independent_runtime.test_injected_credentials_reauthenticate_after_read_only_401` |
-| F02 | `test_workbench_platform_catalog.test_settings_from_platform_only` |
+| F02 | `test_postgresql_catalog.test_scope_refresh_page_order_and_field_metadata` |
 | F03 | `test_catalog_on_demand.test_concurrent_operator_tasks_fetch_once` |
 | F04 | `test_brain_network_recovery.test_connection_retries_stop_on_ambiguous_post_failure` |
 | F05 | `test_data_profiles_query.test_account_scoped_catalog_and_profile_read_only` |
@@ -177,37 +177,37 @@ Platform Foundation 持有原生平台事实、会话、账号容量；Data Inte
 | F10 | `test_knowledge_packs.test_attach_rejects_pack_outside_its_evidence_repository` |
 | F11 | `test_intelligence_knowledge.test_conflict_history_is_bound_to_versions_and_account` |
 | F12 | `test_cognition_tasks.test_explicit_authorization_and_workflow_boundary` |
-| F13 | `test_workbench.test_read_only_preflight_does_not_require_model_roles` |
+| F13 | `test_workbench.test_planning_does_not_resolve_roles_or_start_execution` |
 | F14 | `test_campaign_coverage.test_dataset_budget_exhaustion_is_independent_of_another_dataset_pause` |
 | F15 | `test_ppa_rules.test_ppa_structural_limits_are_inclusive` |
-| F16 | `test_orchestration_domain_mock_cli.test_super_and_optimization_execute_domain_code_and_persist_intent` |
-| F17 | `test_optimization_diagnosis.test_proposal_cannot_omit_falsifiable_experiment_or_invent_evidence` |
+| F16 | `test_postgresql_tasks.test_drive_super` |
+| F17 | `test_postgresql_tasks.test_drive_optimization` |
 | F18 | `test_signal_hypothesis_contract.test_direction_and_horizon_are_required_and_skips_are_verified` |
 | F19 | `test_simulation_budget.test_diagnostic_and_production_share_limit_before_any_excess_post` |
 | F20 | `test_simulation_intent.test_intent_is_persisted_before_post` |
 | F21 | `test_campaign_feedback.test_repeated_attempts_and_failed_generation_are_visible_without_causal_claim` |
-| F22 | `test_research_agent.test_ra_failure_never_reaches_correlation` |
+| F22 | `test_candidate_pool.test_failed_ra_never_requests_correlations` |
 | F23 | `test_independent_correlation.test_gate_parser_accepts_only_measured_local_pairwise_evidence` |
-| F24 | `test_candidate_pool.test_corrupt_derived_index_is_rebuilt_from_records` |
+| F24 | `test_candidate_pool.test_reopening_preserves_review_but_duplicate_checks_are_pending` |
 | F25 | `test_candidate_pool.test_missing_preferred_is_pending_not_not_candidate` |
-| F26 | `test_workbench_simulation_results.test_readback_pending_tampering_and_diagnostic_exclusion` |
-| F27 | `test_workbench.test_project_records_reject_stale_revision` |
+| F26 | `test_postgresql_tasks.test_queue_projection_distinguishes_readback_awaiting_qualification` |
+| F27 | `test_postgresql_tasks.test_workbench_database` |
 | F28 | `test_m3_feedback_closure.test_feedback_inbox_filters_completed_and_paginates_sources` |
-| F29 | `test_orchestration_domain_mock_cli.test_regular_campaign_real_scheduler_with_scripted_batch` |
-| F30 | `test_stop_signal.test_dangling_global_stop_blocks_operations` |
-| F31 | `test_workbench_task_actions.test_stale_task_revision_is_rejected_before_any_execution` |
+| F29 | `test_postgresql_tasks.test_database_driver` |
+| F30 | `test_postgresql_tasks.test_stop_before_marker` |
+| F31 | `test_workbench.test_stale_identity_prevents_every_task_action` |
 | F32 | `test_campaign_continuous.test_continuation_survives_an_ordinary_resume` |
-| F33 | `test_workbench_lifecycle.test_hard_kill_never_becomes_completed_exit` |
-| F34 | `test_research_deletion.test_cold_workbench_deletes_without_opening_platform_or_credentials` |
+| F33 | `test_postgresql_tasks.test_stop_unknown_exit_and_fence_hold_capacity` |
+| F34 | `test_research_deletion.test_rename_invalidates_old_confirmation_without_affecting_neighbours` |
 | F35 | `test_model_registry.test_business_example_can_resolve_registered_roles_without_model_copy` |
 | F36 | `test_model_budget_recovery.test_backend_change_is_rejected_during_budget_recovery` |
-| F37 | `test_strict_state_records.test_atomic_writer_never_serializes_nonfinite_json` |
+| F37 | `test_strict_state_records.test_checkpoint_rejects_all_nonfinite_numeric_values` |
 | F38 | `test_research_final_release.test_catalog_reads_allow_exact_shape_not_platform_execution` |
-| F39 | `test_workbench_read_views.test_campaign_owner_projection_uses_task_model_snapshot_and_contract` |
-| F40 | `test_execution_trace_cli.test_trace_command_verifies_journal_without_model_roles_or_network` |
+| F39 | `test_workbench_read_views.test_event_query_only_returns_the_selected_task` |
+| F40 | `test_postgresql_tasks.test_database_workbench_routes` |
 | F41 | `test_independent_runtime.test_tag_failure_keeps_completed_simulation_and_resume_retries_only_tags` |
 | F42 | `test_workbench_vue_assets.test_root_entrypoint_and_fingerprinted_assets` |
-| F43 | `test_workbench_read_views.test_overview_uses_bounded_readers_and_omits_full_pool` |
+| F43 | `test_workbench_read_views.test_page_boundaries_preserve_identity_and_never_change_capacity` |
 
 需要保留的验收缺口：F01–F04 的真实平台身份、远端目录与传输；F07–F21、F28、F35–F36 的真实模型和平台调用；F22–F25 的真实资格回执；F26 只覆盖本地现行 Intent（无 Intent 的历史与平台全历史不覆盖）；F33 队列恢复/旧进程确认、F41 缓存同步/标签计划/池重建的全部入口、F40 的全部 CLI dispatcher 未逐条独立运行。F30 另有前端版本绑定停止 mock E2E；F27 有本地 HTTP ETag CAS E2E；F42 有三平台前端构建和浏览器证据。V01–V07 不因代表性用例存在而自动全部通过。
 

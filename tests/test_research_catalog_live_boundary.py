@@ -1,14 +1,15 @@
-from alpha_research.integrations.brain.catalog_contract import research_catalog_frame_allowed
+from alpha_research.integrations.brain.catalog_contract import (
+    research_catalog_frame_allowed,
+)
+
 """two-sided research Catalog enforcement with no live BRAIN startup."""
 
-from tests.runtime_fixture import query_resources
 import io
 import json
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
-from alpha_research.application import brain_driver as driver
-from alpha_research.integrations.brain.gateway import Gateway, GatewayError
+from alpha_research.application.platform_query import PlatformQuery
 
 SCOPE = {"region": "USA", "delay": 1, "universe": "TOP3000",
          "instrument_type": "EQUITY"}
@@ -58,7 +59,7 @@ class ResearchCatalogWireTests(unittest.TestCase):
                       patch.object(d.sys, "stdout", output),
                       patch.object(d, "build_platform_query",
                                    side_effect=AssertionError("live runtime forbidden")),
-                      patch("alpha_research.application.platform_query.BrainHttpClient",
+                      patch("alpha_research.integrations.brain.runtime.database_account.BrainHttpClient",
                                    side_effect=AssertionError("credentials forbidden"))):
                     code = d.main()
                 self.assertEqual(code, 2)
@@ -78,53 +79,17 @@ class ResearchCatalogWireTests(unittest.TestCase):
             self.assertEqual(json.loads(out.getvalue())["stage"], "configuration")
 
     def test_gateway_research_profile_fails_before_process_and_network(self):
-        gw = Gateway(research_catalog_scope=dict(SCOPE))
-        calls = []
-        def fail_spawn(*args, **kwargs):
-            calls.append("spawn")
-            raise AssertionError("no live subprocess")
-        with patch("alpha_research.integrations.brain.gateway.subprocess.Popen",
-                   side_effect=fail_spawn):
-            with self.assertRaisesRegex(GatewayError, "independent grant consumer"):
-                gw.start()
-            for cmd, params in (
-                ("get_datasets", SCOPE),
-                ("get_platform_setting_options", {}),
-                ("get_user_alphas", {"stage": "OS", "limit": 100, "offset": 0}),
-            ):
-                with self.subTest(cmd=cmd):
-                    with self.assertRaisesRegex(GatewayError, "independent grant consumer"):
-                        gw.call(cmd, **params)
-            for cmd, params in (
-                ("simulate_super", {}),
-                ("tag_alpha", {"alpha_id": "a"}),
-                ("get_datasets", {**SCOPE, "region": "CHN"}),
-                ("get_user_alphas", {"stage": "IS", "limit": 100, "offset": 0}),
-                ("get_alpha_details", {"alpha_id": "alpha1"}),
-            ):
-                with self.subTest(cmd=cmd):
-                    with self.assertRaisesRegex(GatewayError, "not admitted"):
-                        gw.call(cmd, **params)
-        self.assertEqual(calls, [])
-        self.assertIsNone(gw.proc)
+        account=Mock()
+        query=PlatformQuery(account)
+        for cmd in ("simulate_batch","tag_alpha","audit_alphas","simulate_super"):
+            with self.assertRaises(ValueError):query.dispatch(cmd,{})
+        self.assertEqual(account.mock_calls,[])
 
     def test_gateway_exact_source_binding_and_invalid_configuration(self):
-        for kwargs in (
-            {"research_catalog_scope": {**SCOPE, "delay": True}},
-            {"research_catalog_scope": {**SCOPE, "region": "CHN\"junk"}},
-            {"research_catalog_source_alpha_id": "alpha1"},
-            {"research_catalog_scope": SCOPE, "read_only": True},
-            {"research_catalog_scope": SCOPE, "orchestration_guarded": True},
-        ):
-            with self.subTest(kwargs=kwargs):
-                with self.assertRaises(GatewayError):
-                    Gateway(**kwargs)
-        gw = Gateway(research_catalog_scope=dict(SCOPE),
-                     research_catalog_source_alpha_id="alpha1")
-        with self.assertRaisesRegex(GatewayError, "independent grant consumer"):
-            gw.call("get_alpha_details", alpha_id="alpha1")
-        with self.assertRaisesRegex(GatewayError, "not admitted"):
-            gw.call("get_alpha_details", alpha_id="alpha2")
+        frame={"cmd":"get_alpha_details","alpha_id":"source"}
+        self.assertTrue(research_catalog_frame_allowed(frame,SCOPE,source_alpha_id="source"))
+        self.assertFalse(research_catalog_frame_allowed(frame,SCOPE,source_alpha_id="other"))
+        self.assertFalse(research_catalog_frame_allowed({**frame,"grant_id":"extra"},SCOPE,source_alpha_id="source"))
 
 
 if __name__ == "__main__":

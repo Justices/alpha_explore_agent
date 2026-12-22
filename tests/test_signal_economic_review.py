@@ -1,13 +1,15 @@
 """Independent pre-backtest economic review tests."""
 import copy
 import unittest
-from unittest.mock import Mock
 from types import SimpleNamespace
+from unittest.mock import Mock
 
-from alpha_research.workflows.regular.signal_review import (
-    component_inventory, review_families, verify_saved_review,
-)
 from alpha_research.workflows.regular.errors import ResearchError
+from alpha_research.workflows.regular.signal_review import (
+    component_inventory,
+    review_families,
+    verify_saved_review,
+)
 
 
 def variant(expression):

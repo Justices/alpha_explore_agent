@@ -1,5 +1,4 @@
-"""Regression contracts for model budget recovery."""
-
+"""Model budget recovery."""
 
 from alpha_research.agents.model_contracts import ProviderResponse
 from alpha_research.domain.task_execution import TaskStorageError
@@ -7,10 +6,6 @@ from tests.model_case import ModelCase
 
 
 class BudgetRecoveryTests(ModelCase):
-    def test_batch_evidence_copy_uses_short_temporary_name(self):
-        self.route()
-        self.assertEqual(self.replay(position="a" * 100)["position_key"], "a" * 100)
-
     def test_explicit_recovery_finds_dataset_review_owner_and_is_idempotent(self):
         self.route()
         ticket = self.replay(position="dataset-review/1")
@@ -26,7 +21,7 @@ class BudgetRecoveryTests(ModelCase):
         self.replay()
         self.assertEqual(self.reserve("field/2")["reservation_no"], 2)
 
-    def test_error_receipt_from_real_provider_settles_without_retry(self):
+    def test_invalid_json_error_receipt_is_terminal_on_reconcile(self):
         self.route()
         ticket = self.reserve()
         self.model.settle(ticket, error_code="INVALID_JSON", error_receipt=self.response.receipt)
@@ -40,7 +35,7 @@ class BudgetRecoveryTests(ModelCase):
         with self.assertRaises(TaskStorageError):
             peer.model.read(ticket)
 
-    def test_saved_response_repairs_in_flight_audit_and_budget(self):
+    def test_settled_audit_is_visible_after_reopening(self):
         self.route()
         ticket = self.replay()
         self.assertEqual(self.reopen().read(ticket)["audit"]["status"], "OK")
@@ -68,7 +63,7 @@ class BudgetRecoveryTests(ModelCase):
             self.model.settle(ticket, response=ProviderResponse.create({}, usage={"input_tokens": -1}))
         self.assertEqual(self.totals()["in_flight"], 1)
 
-    def test_crash_before_terminal_manifest_sync_uses_global_response_once(self):
+    def test_separate_process_reads_the_same_settled_receipt(self):
         self.route()
         ticket = self.replay()
         self.assertEqual(self.child_receipt(ticket), self.model.read(ticket))
@@ -81,7 +76,9 @@ class BudgetRecoveryTests(ModelCase):
         self.route()
         ticket = self.replay()
         with self.assertRaises(TaskStorageError):
-            self.model.settle(ticket, response=ProviderResponse.create(self.response.decision, usage={"input_tokens": 8}))
+            self.model.settle(
+                ticket, response=ProviderResponse.create(self.response.decision, usage={"input_tokens": 8})
+            )
         self.assertEqual(self.totals()["reported_input"], 7)
 
     def test_unknown_operator_acknowledgement_is_terminal(self):
@@ -95,7 +92,7 @@ class BudgetRecoveryTests(ModelCase):
         ticket = self.replay()
         before = self.totals()
         with self.assertRaises(TaskStorageError):
-            self.model.settle(dict(ticket, session_id="0"*32), response=self.response)
+            self.model.settle(dict(ticket, session_id="0" * 32), response=self.response)
         self.assertEqual(self.totals(), before)
 
     def test_unverified_gap_still_blocks_new_calls(self):

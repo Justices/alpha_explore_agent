@@ -1,4 +1,5 @@
 """Check local references in the canonical Markdown entrypoints."""
+
 import re
 import unittest
 from pathlib import Path
@@ -20,20 +21,15 @@ LINK = re.compile(r"\]\(([^)\s]+)(?:\s+[^)]*)?\)")
 
 class CurrentDocumentationLinks(unittest.TestCase):
     def test_canonical_design_documents_only(self):
-        actual = {path.relative_to(ROOT).as_posix()
-                  for directory in (ROOT / "design", ROOT / "docs")
-                  for path in directory.rglob("*")
-                  if path.is_file() and path.suffix.lower() in {".md", ".rst", ".adoc"}}
+        actual = {
+            path.relative_to(ROOT).as_posix()
+            for directory in (ROOT / "design", ROOT / "docs")
+            for path in directory.rglob("*")
+            if path.is_file() and path.suffix.lower() in {".md", ".rst", ".adoc"}
+        }
         expected = {name for name in ACTIVE if name.startswith("design/")}
-        self.assertEqual(actual, expected,
-                         "Merge new design material into the canonical documents")
+        self.assertEqual(actual, expected, "Merge new design material into the canonical documents")
         self.assertFalse((ROOT / "design/G_ACCEPTANCE_MATRIX.md").exists())
-
-    def test_vue_migration_map_is_in_the_canonical_design_document(self):
-        design = (ROOT / "design/CURRENT_DESIGN.md").read_text(encoding="utf-8")
-        self.assertIn("## 13. Vue 工作台正式入口与旧版功能迁移", design)
-        self.assertIn("`action=adopt`", design)
-        self.assertFalse((ROOT / "design/VUE_MIGRATION_MATRIX.md").exists())
 
     def test_local_links_resolve(self):
         for name in ACTIVE:

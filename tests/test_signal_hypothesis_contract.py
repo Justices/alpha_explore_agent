@@ -2,11 +2,17 @@
 import unittest
 from types import SimpleNamespace
 
-from alpha_research.expressions.validator import validate
-from alpha_research.workflows.regular.errors import ResearchError, BatchRecoveryRequired
-from alpha_research.workflows.regular.structure_research import validate_plan, prepare_variants
-from alpha_research.workflows.regular.signal_research import skipped_field, validate_signal_progress
 from alpha_research.expressions.relationships import RELATIONSHIP_TEXT
+from alpha_research.expressions.validator import validate
+from alpha_research.workflows.regular.errors import BatchRecoveryRequired, ResearchError
+from alpha_research.workflows.regular.signal_research import (
+    skipped_field,
+    validate_signal_progress,
+)
+from alpha_research.workflows.regular.structure_research import (
+    prepare_variants,
+    validate_plan,
+)
 
 
 def hypothesis(*, fields=("a",), design="standalone"):
