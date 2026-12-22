@@ -1,3 +1,5 @@
+from alpha_research.domain.platform_failures import GatewayError as GatewayError
+
 WHITELIST = {
     "check_simulation_cache",
     "readonly_probe_datasets",

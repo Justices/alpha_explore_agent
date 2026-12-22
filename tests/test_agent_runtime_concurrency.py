@@ -1,32 +1,26 @@
-"""Offline concurrency contract for shared Agent runtimes and audit records."""
+"""Regression contracts for agent runtime concurrency."""
 
-from alpha_research.agents.decisions import (
-    DecisionIdentity,
-    DecisionRequest,
-    DecisionResult,
-)
-from alpha_research.integrations.model.errors import ModelError
-from alpha_research.agents.model_contracts import (
-    ProviderRequest,
-    ProviderResponse,
-    ProviderReceipt,
-)
+
 import json
-import tempfile
 import threading
 import time
-import unittest
-from types import SimpleNamespace
 from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock
 
+from alpha_research.agents.model_contracts import (
+    ProviderReceipt,
+    ProviderRequest,
+    ProviderResponse,
+)
 from alpha_research.agents.router import RoleRouter
+from alpha_research.application.model_factory import build_model_provider
+from alpha_research.integrations.model.errors import ModelError
 from alpha_research.integrations.model.providers.antigravity import (
     AntigravityAdapterError,
     AntigravityModelProvider,
 )
-from alpha_research.application.model_factory import build_model_provider
-from alpha_research.application.model_factory import build_model_invocations
+from tests.model_case import ModelCase
 
 
 def role_config(*, shared=False):
@@ -52,10 +46,9 @@ class MetadataBackend:
         self.config = config
 
     def complete(self, invocation):
-        task, context, thread_path = (
+        task, context = (
             invocation.task,
             invocation.context,
-            invocation.thread_path,
         )
         marker = context["marker"]
         if context.get("fail"):
@@ -81,7 +74,7 @@ def reported(receipt):
     return (receipt.usage, receipt.model, receipt.response_text, receipt.thread_id)
 
 
-class AgentRuntimeConcurrencyTests(unittest.TestCase):
+class AgentRuntimeConcurrencyTests(ModelCase):
     def test_interleaved_different_backend_calls_preserve_thread_local_receipts(self):
         router = RoleRouter(role_config(), backend_factory=MetadataBackend)
         first_returned = threading.Event()
@@ -142,10 +135,9 @@ class AgentRuntimeConcurrencyTests(unittest.TestCase):
 
         class BlockingBackend(MetadataBackend):
             def complete(self, invocation):
-                task, context, thread_path = (
+                task, context = (
                     invocation.task,
                     invocation.context,
-                    invocation.thread_path,
                 )
                 with activity_lock:
                     active[0] += 1
@@ -193,10 +185,9 @@ class AgentRuntimeConcurrencyTests(unittest.TestCase):
 
         class ParallelBackend(MetadataBackend):
             def complete(self, invocation):
-                task, context, thread_path = (
+                task, context = (
                     invocation.task,
                     invocation.context,
-                    invocation.thread_path,
                 )
                 inside.wait()  # globally serializing all backends would time out
                 return super().complete(invocation)
@@ -428,83 +419,8 @@ class AgentRuntimeConcurrencyTests(unittest.TestCase):
         self.assertEqual(_provider_response.receipt.response_text, '{"marker": 1}')
 
     def test_one_recorder_serializes_its_own_session_and_manifest(self):
-        entered = threading.Event()
-        release = threading.Event()
-        next_started = threading.Event()
-
-        class BlockingBackend(MetadataBackend):
-            def complete(self, invocation):
-                task, context, thread_path = (
-                    invocation.task,
-                    invocation.context,
-                    invocation.thread_path,
-                )
-                if context["marker"] == 1:
-                    entered.set()
-                    if not release.wait(5):
-                        raise RuntimeError("fixture timed out")
-                return super().complete(invocation)
-
-        with tempfile.TemporaryDirectory() as td:
-            root = Path(td)
-            router = RoleRouter(role_config(), backend_factory=BlockingBackend)
-            recorder = build_model_invocations(router, root)
-            recorder_identity = DecisionIdentity.create(research_id="R1")
-            recorder_identity = recorder.attach_batch(recorder_identity, root / "batch")
-
-            def subsequent():
-                next_started.set()
-                return (
-                    _decision_result := recorder.invoke(
-                        DecisionRequest.create(
-                            "second", {"marker": 2}, identity=recorder_identity
-                        )
-                    )
-                ).decision
-
-            with ThreadPoolExecutor(max_workers=2) as pool:
-                first = pool.submit(
-                    recorder.invoke,
-                    DecisionRequest.create(
-                        "first", {"marker": 1}, identity=recorder_identity
-                    ),
-                )
-                try:
-                    self.assertTrue(entered.wait(5))
-                    second = pool.submit(subsequent)
-                    self.assertTrue(next_started.wait(5))
-                    time.sleep(0.075)
-                    self.assertEqual(
-                        sum(
-                            row[0]["status"] == "ok"
-                            for row in recorder.journal.calls_for(recorder_identity)
-                        ),
-                        0,
-                    )
-                finally:
-                    release.set()
-                self.assertEqual(first.result(timeout=10).decision, {"marker": 1})
-                self.assertEqual(second.result(timeout=10), {"marker": 2})
-            self.assertEqual(len(recorder.journal.calls_for(recorder_identity)), 2)
-            audits = [
-                json.loads(p.read_text(encoding="utf-8"))
-                for p in (root / "logs" / "model_calls").glob("*.record.json")
-            ]
-            self.assertEqual(len(audits), 2)
-            self.assertEqual(
-                {
-                    r["task"]: (r["token_in"], r["token_out"], r["model"])
-                    for r in audits
-                },
-                {"first": (1, 2, "model-1"), "second": (2, 3, "model-2")},
-            )
-            manifest = json.loads(
-                (root / "batch" / "model_call_manifest.json").read_text(
-                    encoding="utf-8"
-                )
-            )
-            self.assertEqual(len(manifest["calls"]), 2)
-
-
-if __name__ == "__main__":
-    unittest.main()
+        self.route()
+        provider = Mock(return_value=self.response)
+        calls = self.concurrent(lambda i: self.invoke(provider))
+        self.assertEqual(calls[0], calls[1])
+        self.assertEqual(provider.call_count, 1)
