@@ -475,24 +475,32 @@ BEGIN
     RETURN accepted;
 END $$;
 
-CREATE FUNCTION ar.feedback_page(a uuid,p uuid,after_id uuid,size integer) RETURNS jsonb
+CREATE FUNCTION ar.feedback_page(a uuid,p uuid,after_source text,after_id uuid,size integer) RETURNS jsonb
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,ar,pg_temp AS $$
-    SELECT coalesce(jsonb_agg(jsonb_build_object('observation',entry.observation,
-        'status',coalesce(review.state,'PENDING_REVIEW'),'review_note',review.note) ORDER BY entry.result_id),'[]')
-    FROM (
-        SELECT x.result_id,advisory_observation(a,p,x.result_id) AS observation
-        FROM alpha_result x JOIN visible_run r USING(account_id,project_id,research_id)
-        WHERE x.account_id=a AND x.project_id=p AND r.workflow IN ('super','optimization')
-            AND (after_id IS NULL OR x.result_id>after_id) AND advisory_observation(a,p,x.result_id) IS NOT NULL
-        ORDER BY x.result_id LIMIT least(size,51)
+    WITH sources AS (
+        SELECT 'regular' AS source,i.item_id AS id,r.task_id,i.batch_id,r.workflow,i.position_key AS digest,
+            i.input_id,i.output_id,i.status FROM research_item i JOIN visible_run r USING(account_id,research_id)
+            WHERE i.account_id=a AND r.project_id=p AND i.kind='feedback'
+        UNION ALL
+        SELECT 'native',x.result_id,r.task_id,j.batch_id,r.workflow,NULL,NULL,NULL,NULL FROM alpha_result x
+            JOIN visible_run r USING(account_id,project_id,research_id) JOIN simulation_intent j USING(account_id,research_id,unit_id)
+            WHERE x.account_id=a AND x.project_id=p AND r.workflow IN ('super','optimization')
+                AND advisory_observation(a,p,x.result_id) IS NOT NULL
+    ), page AS (
+        SELECT * FROM sources WHERE after_source IS NULL OR (source COLLATE "C",id)>(after_source COLLATE "C",after_id)
+            ORDER BY source COLLATE "C",id LIMIT least(size,51)
+    )
+    SELECT coalesce(jsonb_agg(to_jsonb(entry) ORDER BY entry.source COLLATE "C",entry.id),'[]') FROM (
+        SELECT s.source,s.id,s.task_id,s.batch_id,s.workflow,s.digest,
+            CASE WHEN s.source='native' THEN advisory_observation(a,p,s.id) ELSE evidence_json(a,s.input_id) END AS observation,
+            coalesce(s.status,n.state,'PENDING_REVIEW') AS status,CASE WHEN s.output_id IS NOT NULL THEN evidence_json(a,s.output_id)->>'reason' ELSE n.note END AS review_note
+        FROM page s LEFT JOIN LATERAL (
+            SELECT CASE WHEN e.kind='native_readback' THEN 'HISTORICAL' ELSE evidence_json(a,e.evidence_id)->>'decision' END AS state,
+                   evidence_json(a,e.evidence_id)->>'review_note' AS note
+            FROM research_evidence e WHERE s.source='native' AND e.account_id=a AND e.project_id=p AND e.owner_kind='result'
+                AND e.owner_id=s.id::text AND e.kind IN ('native_readback','feedback_review') ORDER BY e.saved_at DESC,e.evidence_id LIMIT 1
+        ) n ON true
     ) entry
-    LEFT JOIN LATERAL (
-        SELECT CASE WHEN e.kind='native_readback' THEN 'HISTORICAL' ELSE evidence_json(a,e.evidence_id)->>'decision' END AS state,
-               evidence_json(a,e.evidence_id)->>'review_note' AS note
-        FROM research_evidence e WHERE e.account_id=a AND e.project_id=p AND e.owner_kind='result'
-          AND e.owner_id=entry.result_id::text AND e.kind IN ('native_readback','feedback_review')
-        ORDER BY e.saved_at DESC LIMIT 1
-    ) review ON true
 $$;
 
 CREATE FUNCTION ar.feedback_decision(a uuid,p uuid,target uuid,doc jsonb) RETURNS jsonb
@@ -501,6 +509,12 @@ DECLARE observation jsonb;
 BEGIN
     PERFORM FROM platform_account WHERE account_id=a FOR UPDATE;
     observation:=advisory_observation(a,p,target);
+    IF observation IS NOT NULL AND doc->>'receipt'=observation->>'receipt_sha256' AND
+        (SELECT evidence_json(a,e.evidence_id)=doc FROM research_evidence e WHERE e.account_id=a AND e.project_id=p
+            AND e.owner_kind='result' AND e.owner_id=target::text AND e.kind IN ('native_readback','feedback_review')
+            ORDER BY e.saved_at DESC,e.evidence_id LIMIT 1) THEN
+        RETURN jsonb_build_object('status',doc->>'decision','result_id',target);
+    END IF;
     IF observation IS NULL OR doc->>'decision' IS NULL OR doc->>'decision' NOT IN ('NEEDS_EVIDENCE','REJECTED')
        OR doc->>'receipt' IS DISTINCT FROM observation->>'receipt_sha256' OR nullif(btrim(doc->>'review_note'),'') IS NULL
        OR EXISTS(SELECT FROM research_evidence e WHERE e.account_id=a AND e.project_id=p AND e.owner_kind='result'

@@ -24,6 +24,7 @@ export function makeResearchRequest(f, datasets = [], kind = 'plan') {
     for (const k of ['category', 'universe']) if (optional(f[k])) p[k] = optional(f[k])
     if (kind === 'research') {
       p.ppa = f.ppa === true; p.continuous = f.continuous === true
+      if (!p.continuous && f.optimize_selected === true) p.optimize_selected = true
       p.simulation_slots = integer(f.simulation_slots, '槽位', 8)
       if (f.max_batches !== '') p.max_batches = integer(f.max_batches, '批次预算')
       if (f.max_simulations !== '') p.max_simulations = integer(f.max_simulations, 'Simulation 预算')
@@ -54,28 +55,4 @@ export function makeResearchRequest(f, datasets = [], kind = 'plan') {
 export function isResearchRequestReady(form, datasets = [], kind = 'plan') {
   try { makeResearchRequest(form, datasets, kind); return true }
   catch { return false }
-}
-
-export function makeAdoptResearchAction(row, { lead, executor, simulationSlots = 8 } = {}) {
-  const id = row?.campaign_id || row?.id
-  if (typeof id !== 'string' || !id.trim()) throw new Error('历史 Campaign ID 不可为空')
-  if (row?.resumable !== true || row?.contract_compatible === false) throw new Error('该历史 Campaign 未被服务端标记为可接续')
-  if (row?.task_id) throw new Error('已有 Task ID 的 Campaign 必须通过原任务恢复')
-  if (['queued','running','recovering','execution_unknown'].includes(row?.status)) throw new Error('活动中的 Campaign 不允许创建接续任务')
-  return {
-    action:'adopt',id:id.trim(),workflow:'regular',
-    lead:text(lead,'Lead 模型'),executor:text(executor,'Executor 模型'),
-    simulation_slots:integer(simulationSlots,'回测槽位',8)
-  }
-}
-
-export function makeDeleteResearchAction(row) {
-  const id = row?.outcome?.campaign_id || row?.campaign_id || row?.id
-  const rawTaskId = row?.task_id
-  const taskId = rawTaskId == null || rawTaskId === '' ? null : rawTaskId
-  if (typeof id !== 'string' || !id.trim() ||
-      (taskId !== null && (typeof taskId !== 'string' || !taskId.trim()))) {
-    throw new Error('删除研究记录必须绑定有效 Campaign ID；存在 Task ID 时必须绑定原 Task ID')
-  }
-  return { action: 'delete', id: id.trim(), task_id: taskId === null ? null : taskId.trim() }
 }

@@ -203,8 +203,51 @@ class ResearchRun:
     def finish_regular(self, closed):
         if closed["attribution"] in ("pending", "partial", "unresolved"):
             self.attribute(closed)
-        if not closed["case_closed"] and (closed["dataset_ready"] or closed["regular_scope_ready"]):
+        if closed["dataset_ready"]:
+            review = self.schedule.complete_scope(self.grant, closed)
+            self.review_dataset(closed, review)
+        elif closed["regular_scope_ready"] and not closed["case_closed"]:
             self.schedule.complete_scope(self.grant, closed)
+
+    def review_dataset(self, closed, state):
+        full = self.inputs["command"] in ("start", "resume", "continue")
+        if "context" in state:
+            if not full:
+                return
+            context = state["context"]
+            identity = DecisionIdentity.for_research(self.business, dataset_id=context["dataset_id"])
+            request = DecisionRequest.create("review_dataset_results", context, identity=identity)
+            scope = dict(research_id=self.grant.research_id, execution_id=self.grant.execution_id, launch_id=self.grant.launch_id)
+            self.worker.decide(self.grant, scope, request, position=state["position"], invoke=self.invoke)
+            state = self.schedule.dataset_selection(self.grant, closed)
+        decision = state["decision"]
+        if not full or decision["branch"] != "authorized" or state["child_status"] == "completed":
+            return
+        source = decision["selection"]
+        business = "optimization:" + decision["subtask_id"]
+        grant = self.schedule.open_child(self.grant, dict(closed, batch_id=source["batch_id"]),
+                                         result_id=source["result_id"], business_id=business, iterations=1)
+        request = dict(objective=self.request["objective"], source_alpha_id=source["alpha_id"],
+                       dataset_id=decision["dataset_id"], selection_reason=decision["selection_reason"])
+        inputs = dict(self.inputs, mode="optimization", workflow="optimization", request=request, business_research_id=business)
+        child = ResearchRun(grant, inputs, self.config, self.catalog, self.schedule, self.groups,
+                            self.worker, self.reviews, self.invoke, self.check_stop)
+        batches = state["child_batches"]
+        if batches:
+            batch = batches[0]
+            if batch["status"] != "completed":
+                current = self.schedule.native_action(grant, batch, action="resume", dispatch_id=_id())
+                if current["groups"]:
+                    key, = current["groups"]
+                    original = self.groups.read(grant.research_id, key)
+                    self.worker.resume_unsent(grant, current, original)
+                    child.finish_native(current, child.collect(key))
+                    return
+                child.native_iteration(current)
+            else:
+                self.schedule.complete_scope(grant, batch)
+        else:
+            child.native()
 
     def simulate(self, batch, settings, variants, **options):
         self.check_stop()
@@ -252,13 +295,24 @@ class ResearchRun:
         grant = self.grant
         while self.schedule.cursor(grant)["more"]:
             self.check_stop()
-            source = self.source() if self.inputs["workflow"] == "optimization" else None
-            version, fields, evidence = None, (), {}
-            if source and source["type"] == "REGULAR":
-                version, fields = self.catalog.source_fields(source)
-            else:
-                delay = source["settings"]["delay"] if source else self.request.get("delay")
-                evidence = self.catalog.super_scope(self.inputs["region"], delay)
+            assessment = self.native_iteration()
+            if self.request.get("selection_reason"):
+                return
+            if (assessment["preferred_status"] == "PREFERRED" or "PENDING" in assessment["candidate_status"]
+                    or "PENDING" in assessment["preferred_status"]):
+                return
+
+    def native_iteration(self, batch=None):
+        grant = self.grant
+        source = self.source() if self.inputs["workflow"] == "optimization" else None
+        evidence, fields, version = {}, (), None
+        if source and source["type"] == "REGULAR":
+            if batch is None:
+                version, fields = self.catalog.source_fields(source, dataset_id=self.request.get("dataset_id"))
+        else:
+            delay = source["settings"]["delay"] if source else self.request.get("delay")
+            evidence = self.catalog.super_scope(self.inputs["region"], delay)
+        if batch is None:
             inputs = {"request": self.request, "evidence": evidence}
             if source:
                 settings = source["settings"]
@@ -267,31 +321,28 @@ class ResearchRun:
             batch = self.schedule.start_native(grant, batch_id=_id(), run_id=_id(), dispatch_id=_id(),
                                                platform_batch_id=_id(), source=source, field_version=version,
                                                fields=fields, inputs=inputs)
-            if source:
-                evidence = dict(evidence, advisory_feedback=self.schedule.consume_advisories(grant, batch))
-            facts = self.groups.context(grant, batch)
-            decisions = BatchDecisions(self.worker, grant, batch, self.business, self.invoke)
-            proposal, settings, variant = native_proposal(decisions, self.request, facts, source, evidence)
-            branch = None
-            if source:
-                branch = _id()
-                parts = ({"regular": variant["expression"]} if source["type"] == "REGULAR"
-                         else {k: variant[k] for k in ("selection", "combo")})
-                payload = {"type": source["type"], "settings": to_platform_settings(settings), **parts}
-                self.schedule.native_action(grant, batch, action="before", branch_id=branch, source=self.source(),
-                                            proposal={**proposal, "payload": payload})
-            packet = self.simulate(batch, settings, [variant], branch_id=branch)
-            assessment = self.finish_native(batch, packet)
-            if (assessment["preferred_status"] == "PREFERRED" or "PENDING" in assessment["candidate_status"]
-                    or "PENDING" in assessment["preferred_status"]):
-                return
+        evidence = dict(evidence, advisory_feedback=self.schedule.consume_advisories(grant, batch))
+        facts = self.groups.context(grant, batch)
+        decisions = BatchDecisions(self.worker, grant, batch, self.business, self.invoke)
+        proposal, settings, variant = native_proposal(decisions, self.request, facts, source, evidence)
+        branch = None
+        if source:
+            branch = uuid5(UUID(batch["batch_id"]), "optimization-branch").hex
+            parts = ({"regular": variant["expression"]} if source["type"] == "REGULAR"
+                     else {k: variant[k] for k in ("selection", "combo")})
+            payload = {"type": source["type"], "settings": to_platform_settings(settings), **parts}
+            self.schedule.native_action(grant, batch, action="before", branch_id=branch, source=self.source(),
+                                        proposal={**proposal, "payload": payload})
+        return self.finish_native(batch, self.simulate(batch, settings, [variant], branch_id=branch))
 
     def finish_native(self, batch, packet):
         if packet["kind"] == "optimization" and not packet["source_checked"]:
             self.schedule.native_action(self.grant, batch, action="after", branch_id=packet["group"]["branch_id"],
                                         source=self.source())
         assessment = self.assess(packet)[0]
-        self.schedule.complete(self.grant, batch, cursor=0, report={"review": assessment["review_id"]})
+        closed = self.schedule.complete(self.grant, batch, cursor=0, report={"review": assessment["review_id"]})
+        if self.request.get("selection_reason"):
+            self.schedule.complete_scope(self.grant, closed)
         return assessment
 
     def prestudy(self, batch=None):

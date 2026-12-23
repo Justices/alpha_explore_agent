@@ -117,6 +117,11 @@ class RegularBatchStore:
         with task_transaction(self._database) as session:
             return _dispatch(session, worker_identity(grant), bid, revision, dispatch_id, None, None, None)
 
+    def dataset_selection(self, grant, position):
+        bid, _ = _position(grant, position)
+        with task_transaction(self._database) as session:
+            return result(session, "SELECT ar.dataset_selection(%s,%s,%s::jsonb,%s) AS result", worker_identity(grant), bid)
+
     def open_child(self, grant, position, *, result_id, business_id, iterations):
         bid, _ = _position(grant, position)
         if type(iterations) is not int or not 1 <= iterations <= 20:

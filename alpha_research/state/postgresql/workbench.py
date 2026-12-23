@@ -42,7 +42,7 @@ def export_evidence(database, evidence_id):
 def delete_task(database, snapshot):
     with task_transaction(database) as session:
         return result(session, "SELECT ar.remove_task(%s,%s,%s::jsonb) AS result",
-                      canonical_json_text(current_revision(snapshot)))
+                      canonical_json_text({**current_revision(snapshot), "confirm": snapshot.get("confirm")}))
 
 
 def cleanup(database, task_id, previous=None, operation=None):

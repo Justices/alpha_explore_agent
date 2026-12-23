@@ -16,6 +16,9 @@ function settingScope(settings){
   return [settings.region,settings.delay==null?null:'D'+settings.delay,settings.universe]
     .filter(x=>x!==null&&x!==undefined&&x!=='').join(' / ')
 }
+export function attributionLabel(state){
+  return ({pending:'待归因',partial:'部分完成',complete:'已完成',unresolved:'未决'})[state] || '无归因记录'
+}
 function triState(x){return x===true?'是':x===false?'否':'未记录'}
 function policyState(x){return x===true?'策略一致':x===false?'策略版本已变化':'策略版本未绑定'}
 export function metricTransition(row,key){
@@ -44,9 +47,6 @@ export function researchEvidenceRows(status){
       key:kind+':'+String(row.run_id||row.branch_id||row.id||index),
       kind,workflow,id:row.run_id||row.branch_id||row.id||'—',
       taskId:row.task_id||'',simulationIntentRef:row.simulation_intent_ref||'',
-      recoveryAction:row.task_id?'recover':'adopt',
-      recoverable:row.contract_compatible!==false&&row.recovery_status==='RECOVERABLE'&&
-        typeof row.simulation_intent_ref==='string'&&!!row.simulation_intent_ref,
       sourceAlphaId:row.source_alpha_id||'—',status:row.status||'—',
       candidateStatus:row.candidate_status||'—',preferredStatus:row.preferred_status||'—',
       policyStatus:policyState(row.policy_current),candidateAlphaId:row.candidate_alpha_id||'—',

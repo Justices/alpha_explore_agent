@@ -77,6 +77,7 @@ GRANT USAGE ON SCHEMA ar TO :"task_cleanup";
 GRANT SELECT(project_key,project_id) ON ar.project TO :"task_cleanup";
 GRANT SELECT(account_id,account_namespace,source_type,origin) ON ar.platform_account TO :"task_cleanup";
 GRANT EXECUTE ON FUNCTION ar.remove_task(uuid,uuid,jsonb), ar.cleanup_task(uuid,uuid,text,uuid,text) TO :"task_cleanup";
+GRANT EXECUTE ON FUNCTION ar.dataset_selection(uuid,uuid,jsonb,text) TO :"task_dispatcher";
 GRANT EXECUTE ON FUNCTION ar.open_child(uuid,uuid,jsonb,text,uuid,text,integer) TO :"task_dispatcher";
 GRANT EXECUTE ON FUNCTION ar.batch_attributions(uuid,uuid,jsonb,text) TO :"task_dispatcher";
 GRANT EXECUTE ON FUNCTION ar.current_assessments(uuid,uuid,text,jsonb,text,bigint,integer) TO :"task_review";
@@ -89,8 +90,11 @@ GRANT EXECUTE ON FUNCTION ar.rename_task(uuid,uuid,jsonb,text), ar.bind_runtime(
 GRANT EXECUTE ON FUNCTION ar.schedule_cursor(uuid,uuid,jsonb) TO :"task_dispatcher";
 GRANT EXECUTE ON FUNCTION ar.generation_plan(uuid,uuid,jsonb,text,bytea) TO :"task_dispatcher";
 GRANT EXECUTE ON FUNCTION ar.generation_progress(uuid,uuid,jsonb,text,integer,bytea) TO :"task_dispatcher";
-GRANT EXECUTE ON FUNCTION ar.feedback_page(uuid,uuid,uuid,integer), ar.feedback_decision(uuid,uuid,uuid,jsonb)
+GRANT EXECUTE ON FUNCTION ar.feedback_original(uuid,uuid,text,text,text) TO :"task_review";
+GRANT EXECUTE ON FUNCTION ar.feedback_page(uuid,uuid,text,uuid,integer), ar.feedback_decision(uuid,uuid,uuid,jsonb)
     TO :"task_review";
+GRANT EXECUTE ON FUNCTION ar.browser_page(uuid,uuid,text,text,text,jsonb),ar.operation_receipt(uuid,uuid,text) TO :"task_reader";
+GRANT EXECUTE ON FUNCTION ar.alpha_browser(uuid,uuid,text,text,jsonb) TO :"task_reader";
 GRANT EXECUTE ON FUNCTION ar.visible_assessments(uuid,uuid,text,bigint,integer) TO :"task_reader";
 GRANT EXECUTE ON FUNCTION ar.publish_knowledge(uuid,uuid,uuid,text,bytea,text) TO :"task_profile";
 GRANT EXECUTE ON FUNCTION ar.knowledge_history(uuid,uuid,text,boolean,bigint,integer),

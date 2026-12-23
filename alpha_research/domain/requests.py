@@ -35,6 +35,7 @@ class RegularRequest:
     prestudy_count: int | None = None
     prestudy_fields: tuple | None = None
     missing_probes: tuple | None = None
+    optimize_selected: bool = False
     workflow: ClassVar[str] = "regular"
 
     def __post_init__(self):
@@ -83,6 +84,8 @@ class RegularRequest:
         elif any(value is not None for value in (self.prestudy_offset, self.prestudy_count,
                                                    self.prestudy_fields, self.missing_probes)):
             raise ValueError("field selection belongs to diagnostic-only research")
+        if type(self.optimize_selected) is not bool or (self.optimize_selected and (self.mode != "campaign" or self.continuous)):
+            raise ValueError("Dataset optimization requires a bounded Campaign")
         if self.continuous and self.mode != "campaign":
             raise ValueError("continuous research requires a Campaign")
 
@@ -101,10 +104,10 @@ class RegularRequest:
                 "max_batches",
                 "ppa_profile",
                 "max_simulations",
-                "continuous",
+                "continuous", "optimize_selected",
             }
             and not (key == "max_simulations" and value is None)
-            and not (key == "continuous" and value is False)
+            and not (key in ("continuous", "optimize_selected") and value is False)
         }
 
 

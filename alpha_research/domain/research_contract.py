@@ -5,7 +5,7 @@ Bump only for incompatible workflow changes. A missing version is legacy, not
 the current version. Never stamp old work with a new version.
 """
 
-RESEARCH_CONTRACT_VERSION = 4
+RESEARCH_CONTRACT_VERSION = 5
 
 
 class IncompatibleResearchTaskError(ValueError):

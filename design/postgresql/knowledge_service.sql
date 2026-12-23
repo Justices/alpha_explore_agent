@@ -95,6 +95,11 @@ RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,ar
           ORDER BY i.position_key LIMIT greatest(1,least(page_size,101))) page
 $$;
 
+CREATE FUNCTION ar.feedback_original(a uuid,p uuid,tid text,bid text,digest text) RETURNS jsonb
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,ar,pg_temp AS $$
+    SELECT evidence_json(a,i.input_id) FROM research_item i JOIN visible_run r USING(account_id,research_id)
+    WHERE i.account_id=a AND r.project_id=p AND r.task_id=tid AND i.kind='feedback' AND i.batch_id=bid AND i.position_key=digest
+$$;
 CREATE FUNCTION ar.record_feedback(a uuid,p uuid,bid text,proposal_digest text,raw bytea) RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,ar,pg_temp AS $$
 DECLARE doc jsonb:=convert_from(raw,'UTF8')::jsonb; rid text; item research_item%ROWTYPE; ref uuid;

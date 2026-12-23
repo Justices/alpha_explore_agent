@@ -4,7 +4,7 @@ BEGIN;
 SET LOCAL search_path = pg_catalog, ar, pg_temp;
 
 -- The application and deployment must agree before either may start executable work.
-CREATE FUNCTION ar.executable_contract() RETURNS integer LANGUAGE sql IMMUTABLE AS $$ SELECT 4 $$;
+CREATE FUNCTION ar.executable_contract() RETURNS integer LANGUAGE sql IMMUTABLE AS $$ SELECT 5 $$;
 
 -- Only the owner can issue structured records. Callers cannot choose an issuer or retention key.
 CREATE FUNCTION ar.task_proof(a uuid,p uuid,owner_type text,ref text,purpose text,
@@ -133,6 +133,8 @@ BEGIN
     PERFORM FROM platform_account WHERE account_id=a FOR UPDATE;
     IF NOT FOUND OR nullif(btrim(spec->>'operation_id'),'') IS NULL OR mode_name='field_prestudy'
        OR flow NOT IN ('regular','super','optimization') OR (spec->>'contract_version')::int IS DISTINCT FROM executable_contract()
+       OR (req ? 'optimize_selected' AND (jsonb_typeof(req->'optimize_selected')<>'boolean'
+           OR (req->'optimize_selected'='true' AND (mode_name<>'campaign' OR req->'continuous'='true'))))
        OR nullif(btrim(req->>'objective'),'') IS NULL THEN
         RAISE EXCEPTION 'Invalid admission' USING ERRCODE='23514';
     END IF;

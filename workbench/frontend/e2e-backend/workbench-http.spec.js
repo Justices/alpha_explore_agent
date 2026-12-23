@@ -116,6 +116,40 @@ test('a Campaign ID alone cannot authorize a task change', async ({ page, baseUR
   }
 })
 
+test('original operation is readable from another browser and competing revisions cannot both mutate',async({page,browser,baseURL})=>{
+  const tasks=await (await page.request.get('/api/tasks')).json()
+  const task=tasks.items.find(row=>row.task_name==='disposable_fixture')
+  const second=await browser.newContext({baseURL})
+  const post=(path,data)=>page.request.post(path,{headers:{Origin:baseURL},data})
+  const identity={task_id:task.task_id,launch_id:task.launch_id,revision:task.revision}
+  try{
+    const tab=await second.newPage()
+    const writes=[]
+    tab.on('request',r=>{if(r.method()==='POST')writes.push(r.url())})
+    await tab.goto('/#/research')
+    await tab.getByText('按原操作号查询启动回执',{exact:true}).click()
+    await tab.getByLabel('原操作号',{exact:true}).fill(task.operation_id)
+    await tab.getByRole('button',{name:'查询启动回执'}).click()
+    await expect(tab.getByRole('link',{name:'查看原任务'})).toHaveAttribute('href','#/tasks/'+task.task_id)
+    expect(writes).toEqual([])
+    const receipt=await second.request.get('/api/launch?operation_id='+task.operation_id)
+    expect(await receipt.json()).toMatchObject({operation_id:task.operation_id,accepted:true,task_id:task.task_id})
+    expect(await (await second.request.get('/api/launch?operation_id='+'0'.repeat(32))).json()).toMatchObject({accepted:false})
+    for(const data of [{action:'delete',...identity},{action:'delete',...identity,confirm:true,contract_version:4},
+        {action:'delete',...identity,confirm:true,contract_version:task.contract_version,revision:'stale-revision'}]){
+      const result=await post('/api/research',data)
+      expect([400,409]).toContain(result.status())
+    }
+    const competing=await Promise.all([1,2].map(()=>post('/api/tasks',{...identity,action:'rename',task_name:'disposable_fixture'})))
+    expect(competing.map(result=>result.status()).sort()).toEqual([200,409])
+    const original=tasks.items.find(row=>row.task_name==='原操作接口夹具')
+    const removed=await post('/api/research',{action:'delete',task_id:original.task_id,launch_id:original.launch_id,
+      revision:original.revision,contract_version:original.contract_version,confirm:true})
+    expect(removed.status()).toBe(200)
+    expect(await removed.json()).toMatchObject({deleted:true,task_id:original.task_id})
+  }finally{await second.close()}
+})
+
 test('the Python task list can remove an acknowledged temporary Campaign without credentials',async({page})=>{
   const tasks=await (await page.request.get('/api/tasks')).json()
   const campaign=tasks.items.find(row=>row.task_name==='disposable_fixture')
@@ -153,6 +187,8 @@ test('the Python task list can remove an acknowledged temporary Campaign without
   await expect(page.getByText('待执行预检')).toBeVisible()
   await expect(page.getByText('本地验证任务',{exact:true})).toHaveCount(0)
   expect((await page.request.get('/api/tasks/'+id+'/detail')).status()).toBe(404)
+  const original=await (await page.request.get('/api/launch?operation_id='+campaign.operation_id)).json()
+  expect(original).toMatchObject({accepted:true,deleted:true,task_id:null})
 })
 
 test('the Python task detail deletes a queued plan without credentials or a Campaign',async({page})=>{

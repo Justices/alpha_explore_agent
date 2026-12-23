@@ -411,7 +411,7 @@ def handler_for(
                         return
                     data = DatabaseDirectory(workspace, credentials).query(url.path, params)
                 else:
-                    data = DatabaseViews(database).query(url.path, params)
+                    data = DatabaseViews(database, agent_args).query(url.path, params)
                 self.respond_json(200, data)
             except (TaskStorageError, CatalogStorageError) as exc:
                 self._database_error(exc)

@@ -1,7 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { makeResearchRequest, isResearchRequestReady } from '../src/features/research/requests.js'
-import { makeDeleteResearchAction, makeAdoptResearchAction } from '../src/features/research/requests.js'
 const f = { workflow:'regular',region:'USA',category:'',universe:'',objective:'alpha',
   lead:'model-a',executor:'model-b',ppa:true,continuous:true,simulation_slots:'2',
   max_batches:'',max_simulations:'',max_iterations:'1',delay:'',alpha_id:'' }
@@ -40,13 +39,10 @@ test('research launch requires both model roles and workflow-specific required f
   assert.equal(isResearchRequestReady({...f,workflow:'optimization',alpha_id:'A123'},[],'plan'), true)
 })
 
-test('assigned or non-resumable campaigns cannot enter the legacy adoption action', () => {
-  const options = {lead:'model-a',executor:'model-b',simulationSlots:'4'}
-  const row = {campaign_id:'campaign-1',status:'exited',resumable:true,contract_compatible:true}
-  assert.throws(()=>makeAdoptResearchAction({...row,resumable:false},options),/未被服务端标记为可接续/)
-  assert.throws(()=>makeAdoptResearchAction({...row,task_id:'task-1'},options),/原任务恢复/)
-  assert.throws(()=>makeDeleteResearchAction({task_id:'task-1'}),/Campaign ID/)
-  assert.throws(()=>makeDeleteResearchAction({...row,task_id:'  '}),/Task ID/)
+test('only a bounded campaign can send Dataset branch authorization',()=>{
+  const form={...f,continuous:false,optimize_selected:true}
+  assert.equal(makeResearchRequest(form,[], 'research').optimize_selected,true)
+  assert.equal(makeResearchRequest({...form,continuous:true},[], 'research').optimize_selected,undefined)
 })
 
 test('a task label is optional and independent of the research objective',()=>{

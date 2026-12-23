@@ -1,1 +1,0 @@
-HISTORY_LIMIT = 12

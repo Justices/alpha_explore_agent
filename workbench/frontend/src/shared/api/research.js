@@ -92,10 +92,16 @@ export async function readSummary(id, taskId, {page=1,pageSize=20,q='',direction
   }
   return body
 }
+export async function readLaunchOperation(operationId) {
+  if(!/^[a-f0-9]{32}$/.test(operationId))throw new Error('请输入原操作号的 32 位标识')
+  const {body}=await getJson('/api/launch?'+new URLSearchParams({operation_id:operationId}))
+  if(body?.operation_id!==operationId || typeof body.accepted!=='boolean')throw new Error('操作回执不匹配')
+  return body
+}
+
 export async function issuePlan(payload) { return (await postJson('/api/plan', payload)).body }
 export async function issueLaunch(payload) { return (await postJson('/api/launch', payload)).body }
 export async function issueTaskAction(payload) { return (await postJson('/api/tasks', payload)).body }
-export async function issueResearchAction(payload) { return (await postJson('/api/research', payload)).body }
 export async function saveCredentials({ username, password }) {
   return (await postJson('/api/credentials', { username: username.trim(), password })).body
 }

@@ -15,6 +15,9 @@ from alpha_research.state.fingerprint import fingerprint_json
 class RecordedReviews:
     def __init__(self, store, configuration, account_namespace):
         self._namespace = account_namespace
+        self._validity_seconds = configuration.get("review_freshness_seconds", 3600)
+        if type(self._validity_seconds) is not int or self._validity_seconds < 1:
+            raise ValueError("Invalid current review validity window")
         snapshot = ResearchPolicySnapshot.capture(configuration)
         self._candidate = CandidatePolicy(snapshot)
         self._preferred = PreferredPolicy(snapshot)
@@ -23,18 +26,23 @@ class RecordedReviews:
     def feedback(self, cursor=None, limit=10):
         if type(limit) is not int or not 1 <= limit <= 50 or (cursor is not None and not isinstance(cursor, dict)):
             raise ValueError("Invalid feedback page")
-        rows = self._store.feedback(cursor["proposal_cursor"] if cursor else None, limit + 1)
+        source = cursor.get("source") if cursor else None
+        if cursor and (source not in ("native", "regular") or not cursor.get("proposal_cursor")):
+            raise ValueError("Invalid feedback cursor")
+        rows = self._store.feedback(source, cursor["proposal_cursor"] if cursor else None, limit + 1)
         items = []
         for row in rows[:limit]:
             value = row["observation"]
-            items.append({"task_id": value["task_id"], "workflow": value["workflow"],
-                          "batch_ref": value["batch_id"], "result_id": value["result_id"],
-                          "items": [{"sha256": fingerprint_json(value), "proposal": value,
-                                     "publication": {"status": row["status"], "review_note": row["review_note"]}}]})
+            digest = fingerprint_json(value)
+            if row["source"] == "regular" and row["digest"] != digest:
+                raise ValueError("Feedback digest changed")
+            items.append(dict(source=row["source"], task_id=row["task_id"], workflow=row["workflow"], batch_ref=row["batch_id"],
+                              result_id=row["id"] if row["source"] == "native" else None,
+                              items=[dict(sha256=digest, proposal=value, publication=dict(status=row["status"], review_note=row["review_note"]))]))
         next_page = None
         if len(rows) > limit:
-            last = items[-1]
-            next_page = dict(task_id=last["task_id"], batch_ref=last["batch_ref"], proposal_cursor=last["result_id"])
+            last = rows[limit-1]
+            next_page = dict(task_id=last["task_id"], batch_ref=last["batch_id"], source=last["source"], proposal_cursor=last["id"])
         return {"items": items, "next_cursor": next_page}
 
     def disposition(self, result_id, expected_sha, decision, review_note):
@@ -68,18 +76,18 @@ class RecordedReviews:
         record.update(status="HISTORICAL", evidence_kind="OBSERVED")
         return self._store.publish_advisory(result_id, record, fingerprint_json(key.payload()))
 
-    def current(self, checks=(), *, pool="all", offset=0, limit=50):
+    def current(self, checks=None, *, pool="all", offset=0, limit=50):
         """Checks come from the trusted evidence verifier, never a Workbench request."""
         if (pool not in {"all", "candidate", "preferred"} or type(offset) is not int or offset < 0
                 or type(limit) is not int or not 1 <= limit <= 100):
             raise ValueError("Invalid assessment query")
-        records = list(checks)
+        records = list(checks or ())
         for item in records:
             if (not isinstance(item, dict) or type(item.get("verified")) is not bool
                     or not {"review_id", "evidence_sha"} <= item.keys()
                     or item.keys() - {"review_id", "evidence_sha", "verified", "valid_until"}):
                 raise ValueError("Invalid review evidence")
-        return self._store.current(self._candidate.sha256, records, pool, offset, limit)
+        return self._store.current(self._candidate.sha256, None if checks is None else records, pool, offset, limit)
 
     def assess(self, packet, member_no, evidence, *, review_id):
         if packet["status"] != "READ_BACK" or not 1 <= member_no <= len(packet["results"]):
@@ -126,6 +134,12 @@ class RecordedReviews:
             "self_corr": correlations.get("self"), "local_corr": local.get("value") if isinstance(local, dict) else None,
             "audit": audit, **preferred["metrics"],
         }
+        checked_at = (values.get("evidence_refs") or {}).get("checked_at")
+        validity = None
+        if checked_at and not pending and not values.get("external_pending"):
+            from datetime import datetime, timedelta
+
+            validity = (datetime.fromisoformat(checked_at) + timedelta(seconds=self._validity_seconds)).isoformat()
         feedback = []
         member = packet["group"]["members"][index]
         if evidence.workflow == "regular":
@@ -140,5 +154,5 @@ class RecordedReviews:
                 variants=[member["variant"]])
         return self._store.append(row["result_id"], review_id, {
             "alpha_id": evidence.alpha_id, "workflow": evidence.workflow, "assessment": assessment,
-            "peers": peers, "evidence": values, "payload": member["payload"]},
+            "peers": peers, "evidence": values, "payload": member["payload"], "valid_until": validity},
             batch_id=packet["batch_id"], proposals=feedback)

@@ -76,9 +76,10 @@ class TestGlobalCandidatePool(AuditCase):
             patch.object(AlphaAuditReader, "check_local") as local,
             patch.object(AlphaAuditReader, "check_platform") as platform,
         ):
-            self.assertEqual(
-                self.runtime.qualification(self.record, 0, 0.7, []), {"expected_pairwise_ids": []}
-            )
+            facts = self.runtime.qualification(self.record, 0, 0.7, [])
+            self.assertEqual(facts["expected_pairwise_ids"], [])
+            self.assertEqual(set(facts["evidence_refs"]), {"checked_at"})
+            self.assertNotIn("correlations", facts)
             local.assert_not_called()
             platform.assert_not_called()
         self.assertEqual(self.assess()["candidate_status"], "RA_FAILED")

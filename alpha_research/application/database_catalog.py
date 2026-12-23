@@ -41,8 +41,6 @@ class DatabaseCatalog:
             return reader.document(key, choice=choice)
 
     def call(self, operation, **params):
-        if operation == "get_dataset_details":
-            return None
         if operation == "get_platform_setting_options":
             return self.document(CatalogKey("settings"), prepare=True)[1]
         if operation == "get_datasets":
@@ -52,7 +50,7 @@ class DatabaseCatalog:
 
     def regular(self, request):
         scope = {key: request.get(key) for key in ("region", "delay", "universe", "category", "dataset_ids")}
-        return discover_regular_scope(self, **scope)
+        return discover_regular_scope(self, **scope, catalog_only=True)
 
     def fields(self, scope):
         key = CatalogKey("fields", scope["region"], scope["delay"], scope["universe"], scope["dataset_id"])
@@ -119,7 +117,7 @@ class DatabaseCatalog:
             raise CatalogStorageError("SUPER_POOL_EMPTY")
         return {"eligible_alphas": eligible, "supported_combinations": choices, "region": region, "delay": delay}
 
-    def source_fields(self, source):
+    def source_fields(self, source, *, dataset_id=None):
         import re
         from alpha_research.simulation.matching import extract_expression
 
@@ -129,10 +127,10 @@ class DatabaseCatalog:
         tokens = set(re.findall(r"[A-Za-z_][A-Za-z0-9_]*", extract_expression(source)))
         matches = []
         for dataset in datasets:
-            dataset_id = dataset["id"]
-            if scope.get("dataset_id") and scope["dataset_id"] != dataset_id:
+            original = dataset["id"]
+            if (dataset_id and original != dataset_id) or (scope.get("dataset_id") and original != scope["dataset_id"]):
                 continue
-            version, rows = self.fields({**scope, "dataset_id": dataset_id})
+            version, rows = self.fields({**scope, "dataset_id": original})
             names = [field["id"] for field in rows if field["id"] in tokens]
             if names:
                 matches.append((version, names))

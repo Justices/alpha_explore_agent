@@ -9,6 +9,7 @@ import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useWorkbenchStore } from '../../shared/state/workbench.js'
 import { buildCognitionRequest, cognitionModels, startCognitionTask } from '../../shared/api/intelligence.js'
 import { buildScopePreview, buildScopeStart, retainAndPreview, stageNames, stagesFor } from '../../shared/api/profile-plans.js'
+import { readLaunchOperation } from '../../shared/api/research.js'
 import {prepareFieldCatalog} from '../../shared/api/catalog.js'
 import StatePanel from '../../shared/ui/StatePanel.vue'
 import './cognition.css'
@@ -54,6 +55,8 @@ function readPending(){
   }catch{return {invalid:true}}
 }
 const pending=readPending()
+const lookup=ref(pending?.operation_id || ''), receipt=ref(null)
+watch(lookup,()=>{receipt.value=null})
 const samePending=Boolean(pending&&!pending.invalid&&JSON.stringify(pending.context)===JSON.stringify(currentContext()))
 const operationId=ref(samePending?pending.operation_id:newOperationId())
 if(pending&&!samePending)blockedByPending.value=true
@@ -153,11 +156,20 @@ async function loadModels(){
 watch(()=>store.credentials?.configured,loadModels)
 onMounted(loadModels)
 onUnmounted(()=>{modelGeneration++;modelController?.abort();previewController?.abort()})
-function reconcilePending(){
-  if(!window.confirm('请先在任务监督器回读并确认浏览器中待核实的认知操作不存在。确认后才清除该操作标记并允许创建新任务。'))return
-  try{sessionStorage.removeItem(STORAGE_KEY)}catch{error.value='无法清除待核实操作标记；请检查浏览器会话存储后重试。';return}
-  blockedByPending.value=false;attemptedSignature.value='';operationId.value=newOperationId();error.value=''
-  if(scopePlan)invalidatePreview()
+async function reconcilePending(){
+  if(busy.value)return
+  busy.value=true;error.value='';receipt.value=null
+  try {
+    const id=lookup.value.trim()
+    const result=await readLaunchOperation(id)
+    receipt.value=result
+    if(result.accepted && readPending()?.operation_id===id){
+      sessionStorage.removeItem(STORAGE_KEY)
+      blockedByPending.value=false;attemptedSignature.value='';operationId.value=newOperationId()
+      if(scopePlan)invalidatePreview()
+    }
+  }catch(e){error.value=e.message}
+  finally{busy.value=false}
 }
 async function submit(){
   if(busy.value||blockedByPending.value)return
@@ -167,6 +179,9 @@ async function submit(){
   }catch(e){error.value=e.message;return}
   const signature=JSON.stringify(request)
   const retry=Boolean(attemptedSignature.value)
+  if(retry && (receipt.value?.operation_id!==operationId.value || receipt.value.accepted!==false)){
+    error.value='请先按原操作号查询受理结果。';return
+  }
   if(attemptedSignature.value&&attemptedSignature.value!==signature){
     error.value='本次操作结果尚未核实，不能改变请求内容或更换操作标识。请先在任务监督器核对。'
     return
@@ -183,6 +198,7 @@ async function submit(){
     error.value='浏览器无法保存本次 operation_id；为避免未知提交后重复创建，已阻止发送。'
     return
   }
+  lookup.value=operationId.value;receipt.value=null
   attemptedSignature.value=signature
   busy.value=true;error.value=''
   try{
@@ -291,11 +307,16 @@ async function submit(){
       <ElCheckbox v-if="!scopePlan&&workflow==='data_cognition'&&target.dataset_id" v-model="form.includeDatasetSemantics" :disabled="busy||Boolean(attemptedSignature)">构建独立 Dataset 语义画像</ElCheckbox>
       <ElCheckbox v-if="workflow==='research_cognition'" v-model="form.includeSignalPatterns" :disabled="busy||Boolean(attemptedSignature)">生成独立研究方法和信号模式建议（额外 1 次模型调用）</ElCheckbox>
       <ElCheckbox v-if="!scopePlan||preview?.status==='READY'||preview?.status==='PARTIAL'&&form.acceptPartial" class="full" v-model="form.allowModelCall" aria-required="true" :disabled="busy||Boolean(attemptedSignature)">{{scopePlan?'我授权执行以上封存计划，仅在所示预算内调用模型':'我明确授权本次模型调用；不授权 Simulation、Alpha 提交或平台写操作'}}</ElCheckbox>
-      <p v-if="attemptedSignature" class="notice warn-text full">请求内容和 operation_id 已写入当前浏览器会话并冻结。若提交结果未知，只能核对或重试完全相同的请求。</p>
-      <div v-if="blockedByPending||attemptedSignature" class="actions full"><ElButton :disabled="busy" @click="reconcilePending">我已核对任务列表，清除待核实操作</ElButton></div>
+      <p v-if="attemptedSignature" class="notice warn-text full">待核对操作号 {{operationId}}。查询受理回执后可查看原任务。</p>
+      <OnDemandDetails label="按原操作号查询受理结果">
+        <label>原操作号<ElInput v-model="lookup" maxlength="32" placeholder="32 位操作号"/></label>
+        <ElButton native-type="button" :disabled="busy || !lookup.trim()" @click="reconcilePending">查询受理回执</ElButton>
+        <p v-if="receipt" role="status">{{receipt.accepted ? (receipt.deleted ? '原任务已受理并删除' : '已受理') : '尚未查到受理记录'}}</p>
+        <RouterLink v-if="receipt?.task_id" :to="{name:'task-detail',params:{taskId:receipt.task_id}}">查看原任务</RouterLink>
+      </OnDemandDetails>
       <ElAlert v-if="error" class="full" type="error" :closable="false" show-icon :title="error" />
       <div class="actions full">
-        <ElButton native-type="submit" type="primary" :disabled="!ready&&!attemptedSignature || busy">{{ busy?'正在提交…':attemptedSignature?'使用原操作标识重试':'启动认知任务' }}</ElButton>
+        <ElButton native-type="submit" type="primary" :disabled="busy || (attemptedSignature ? receipt?.operation_id!==operationId || receipt?.accepted!==false : !ready)">{{ busy?'正在提交…':attemptedSignature?'使用原操作标识重试':'启动认知任务' }}</ElButton>
         <ElButton v-if="attemptedSignature" :disabled="busy" @click="store.refresh()">重新读取任务状态</ElButton>
         <ElButton :disabled="busy||Boolean(attemptedSignature)||blockedByPending" @click="emit('cancel')">关闭</ElButton>
       </div>

@@ -72,7 +72,8 @@ BEGIN
             SELECT d.dataset_id,e.evidence_id INTO STRICT ds,parent FROM dataset_subtask d JOIN research_evidence e
                 ON e.account_id=d.account_id AND e.owner_kind='subtask' AND e.owner_id=d.subtask_id AND e.kind='dataset_review' AND e.usage_key='review'
                 WHERE d.account_id=a AND d.research_id=r.research_id AND d.dataset_id=ctx->>'dataset_id'
-                AND ctx->'manifest'=dataset_review_manifest(a,r.research_id,d.subtask_id);
+                AND ctx=dataset_review_context(a,r.research_id,d.subtask_id,dataset_review_manifest(a,r.research_id,d.subtask_id))
+                AND pos='dataset-review:'||d.subtask_id;
         END IF;
     ELSE
         SELECT ev.proof_id,k.dataset_id INTO STRICT parent,ds FROM research_event ev

@@ -1,14 +1,14 @@
 """Application service for the local, read-only status projection."""
 
 
-from alpha_research.config import DEFAULT_CONFIG
+from alpha_research.qualification.pool import policy_hash
 
 
-def policy_projection(current_policy):
+def policy_projection(config):
     return {
         "status": "available",
         "version": "preferred-v1",
-        "candidate": DEFAULT_CONFIG["gate"],
-        "preferred": DEFAULT_CONFIG["preferred"],
-        "policy_sha256": current_policy,
+        "candidate": config["gate"],
+        "preferred": config["preferred"],
+        "policy_sha256": policy_hash(config),
     }

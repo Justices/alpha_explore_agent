@@ -104,4 +104,11 @@ class AuditCase(SimulationCase):
             ticket=self.model.reserve(self.grant,self.closed_batch,request,position=part["position_key"])
             self.model.settle(ticket,response=ProviderResponse.create({"summary":"recorded"}))
             self.assertTrue(self.model.adopt_attribution(ticket)["adopted"])
-        return self.schedule.complete_scope(self.grant,self.closed_batch)
+        scope = self.schedule.complete_scope(self.grant,self.closed_batch)
+        if "context" in scope:
+            request = DecisionRequest.create("review_dataset_results",scope["context"],identity=self.decision.identity)
+            ticket = self.model.reserve(self.grant,dict(self.closed_batch,batch_id=None),request,position=scope["position"])
+            self.model.settle(ticket,response=ProviderResponse.create(dict(selection=None,summary="Synthetic audit case",
+                selection_reason="No optimization hypothesis in this fixture.")))
+            self.schedule.dataset_selection(self.grant,self.closed_batch)
+        return scope

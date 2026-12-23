@@ -1,0 +1,278 @@
+"""Isolated PostgreSQL regressions for Dataset decisions and Workbench contracts G10–G20."""
+
+from contextlib import redirect_stdout
+from datetime import datetime, timezone
+from io import StringIO
+import json
+from types import SimpleNamespace
+from unittest.mock import patch
+from uuid import uuid4
+
+from alpha_research.agents.model_contracts import ProviderResponse
+from alpha_research.application.database_research import ResearchRun
+from alpha_research.application.task_composition import database_application, open_database_reviews
+from alpha_research.domain.requests import RegularRequest, SuperRequest
+from alpha_research.domain.task_execution import TaskStorageError
+from tests.audit_case import AuditCase
+from tests.database_case import DatabaseCase, resolved
+from workbench.application.commands import WorkbenchCommands
+from workbench.application.database_views import DatabaseViews
+
+
+class DatasetReviewTests(DatabaseCase):
+    def run_campaign(self, *, authorized, budget, interrupt=False):
+        runtime, config = self.production_fixture()
+        self.alphas["/alphas/AA"]["is"].update(sharpe=1.45, fitness=.86)
+        calls = []
+
+        def complete(invocation):
+            calls.append(invocation.task)
+            if invocation.task == "review_dataset_results":
+                self.assertEqual(invocation.context["eligible_sources"], ["AA"])
+                self.assertTrue(invocation.context["attributions"])
+                return ProviderResponse.create(dict(summary="AA has positive measured fitness.", selection="AA",
+                    selection_reason="Test whether reducing turnover retains the source signal."))
+            if invocation.task == "optimize_alpha":
+                return ProviderResponse.create(dict(hypothesis="test", rationale="synthetic", failure_criterion="test",
+                    expression="z", research=self.variant()["research"]))
+            if invocation.task == "review_native_signal":
+                return self.native_review_response(invocation)
+            return self.provider(invocation)
+
+        def transport(method, path, **kwargs):
+            if method == "POST" and self.posts:
+                self.reads["/simulations/group2"] = {"status": "COMPLETE", "alpha": "BB"}
+                self.alphas["/alphas/BB"] = dict(kwargs["json"], id="BB", tags=[], **{"is": {"checks": []}})
+            return self.network(method, path, **kwargs)
+
+        self.client.request = transport
+        app = self.enterContext(database_application(environment=self.env, runtime=runtime,
+            model_factory=lambda model: SimpleNamespace(complete=complete)))
+        queued = self.register(resolved(RegularRequest("Check turnover", "USA", universe="TOP", max_batches=1,
+            max_simulations=budget, optimize_selected=authorized)), configuration=config)
+        tid = queued["task_id"]
+        if interrupt:
+            with patch.object(ResearchRun, "finish_native", side_effect=RuntimeError("interrupted after child readback")):
+                app.supervisor.dispatch()
+                self.assertEqual(app.supervisor.wait(tid)["status"], "unresolved")
+            self.assertEqual(len(self.posts), 2)
+            app.supervisor.resume(tid, command="resume")
+        else:
+            app.supervisor.dispatch()
+        receipt = app.supervisor.wait(tid)
+        self.assertEqual(receipt["status"], "completed", receipt)
+        self.assertEqual(calls.count("review_dataset_results"), 1)
+        views = DatabaseViews(SimpleNamespace(reader=self.reader, cleanup_enabled=False))
+        campaign, = views.history("/api/campaigns", {"task_id": tid})["items"]
+        self.assertFalse(views.history("/api/campaigns", {"owner": "unassigned"})["items"])
+        query = {"id": campaign["research_id"], "task_id": tid}
+        selected, = views.query("/api/campaign-detail", dict(query, view="selected_datasets"))["items"]
+        self.assertFalse(views.query("/api/campaign-detail", dict(query, view="unselected_datasets"))["items"])
+        coverage, = views.query("/api/campaign-detail", dict(query, view="combinations"))["items"]
+        self.assertEqual((coverage["dataset_id"], coverage["universe"], coverage["status"]), ("demo", "TOP", "settled"))
+        pending, = views.query("/api/campaign-detail", dict(query, view="unresolved"))["items"]
+        self.assertEqual((pending["kind"], pending["alpha_id"], pending["reason"]),
+                         ("qualification", "AA", "CANDIDATE_EVIDENCE_PENDING"))
+        self.assertEqual(selected["alpha_id"], "AA")
+        summary = views.query("/api/research-summary", query)
+        review, = summary["dataset_reviews"]
+        self.assertEqual(review["selection"]["batch_id"], summary["research_attempts"][0]["batch_id"])
+        self.assertEqual(review["review_id"], selected["review_id"])
+        self.assertEqual(calls.count("optimize_alpha"), len(self.posts)-1)
+        return tid, review
+
+    def test_selection_without_permission_does_not_launch_optimization(self):
+        _, review = self.run_campaign(authorized=False, budget=2)
+        self.assertEqual((len(self.posts), review["branch"]), (1, "not_authorized"))
+
+    def test_selection_respects_exhausted_task_budget(self):
+        _, review = self.run_campaign(authorized=True, budget=1)
+        self.assertEqual((len(self.posts), review["branch"]), (1, "budget_exhausted"))
+
+    def test_resume_child_readback_and_review_both_feedback_sources(self):
+        tid, review = self.run_campaign(authorized=True, budget=2, interrupt=True)
+        self.assertEqual((review["child_status"], len(self.posts)), ("completed", 2))
+        self.assertEqual(self.sql("SELECT count(*) FROM ar.optimization_branch WHERE account_id=%s"), 1)
+        inbox = self.enterContext(open_database_reviews(configuration={}, environment=self.env))
+        rows, cursor = [], None
+        while True:
+            page = inbox.feedback(cursor, limit=1)
+            rows.extend(page["items"])
+            cursor = page["next_cursor"]
+            if cursor is None:
+                break
+        self.assertEqual({row["source"] for row in rows}, {"regular", "native"})
+        self.assertEqual(len({row["items"][0]["sha256"] for row in rows}), len(rows))
+        commands = WorkbenchCommands(SimpleNamespace(arguments=[]))
+        with patch.dict("os.environ", self.env):
+            for source in ("native", "regular"):
+                row = next(record for record in rows if record["source"] == source)
+                item = row["items"][0]
+                args = dict(source=source, result_id=row["result_id"], batch_ref=row["batch_ref"],
+                            task_id=tid, sha256=item["sha256"], review_note="Synthetic original reviewed.")
+                self.assertEqual(commands.feedback(dict(args, action="preview"))[1]["proposal_sha256"], item["sha256"])
+                with self.assertRaises((TaskStorageError, ValueError)):
+                    commands.feedback(dict(args, action="accept", task_id=uuid4().hex))
+                self.assertEqual(commands.feedback(dict(args, action="accept")), commands.feedback(dict(args, action="accept")))
+                with self.assertRaises((TaskStorageError, ValueError)):
+                    commands.feedback(dict(args, action="disposition", decision="REJECTED"))
+
+
+class AttributionQueryTests(DatabaseCase):
+    def projections(self, expected):
+        from alpha_research.cli import main
+
+        tid, bid = self.task["task_id"], self.batch["batch_id"]
+        views = DatabaseViews(SimpleNamespace(reader=self.reader, cleanup_enabled=False))
+        with patch.dict("os.environ", self.env):
+            for args in (["--task-id", tid, "--batches"], ["--report", "batches"]):
+                captured = StringIO()
+                with redirect_stdout(captured):
+                    self.assertEqual(main(["db-task", *args]), 0)
+                rows = json.loads(captured.getvalue())["rows"]
+                projected = rows[0].get("attrs", rows[0])
+                self.assertEqual((projected["batch_id"], projected["attribution"]), (bid, expected))
+        query = dict(id=self.task["research_id"], task_id=tid)
+        observed = (views.query("/api/tasks/" + tid + "/detail", {})["batches"],
+                    views.query("/api/campaign-detail", dict(query, view="batches"))["items"],
+                    views.query("/api/research-summary", query)["research_attempts"])
+        for rows in observed:
+            self.assertEqual((rows[0]["batch_id"], rows[0]["attribution"]), (bid, expected))
+
+    def two_readbacks(self):
+        self.additional_groups = {"two": "z"}
+        grant, first = self.charged()
+        self.projections(None)
+        second = self.groups.publish(grant, self.batch, group_key="two", settings=self.settings, variants=[self.variant("z")])
+        second = self.groups.charge(grant, self.batch, self.groups.prepare(grant, self.batch, second))
+        for key, packet, alpha, location in (("one", first, "AA", "one"), ("two", second, "BB", "group2")):
+            self.groups.submit(grant, packet)
+            self.reads["/simulations/" + location] = {"status": "COMPLETE", "alpha": alpha}
+            self.alphas["/alphas/" + alpha] = {**self.posts[-1], "id": alpha, "tags": [], "is": {"sharpe": 1.25}}
+            self.groups.reconcile(grant.research_id, key)
+            self.groups.verify_tags(grant.research_id, key)
+        closed = self.schedule.complete(grant, self.batch, cursor=2, report=dict(generation_complete=True,
+            generation_outcome="admitted_families"))
+        self.projections("pending")
+        return grant, closed
+
+    def settle_part(self, grant, closed, part, *, error=False):
+        from alpha_research.agents.decisions import DecisionRequest
+
+        request = DecisionRequest.create("attribute_results", {"part": part["manifest"]}, identity=self.decision.identity)
+        ticket = self.model.reserve(grant, closed, request, position=part["position_key"])
+        if error:
+            self.model.settle(ticket, error_code="provider_failure")
+        else:
+            self.model.settle(ticket, response=ProviderResponse.create({"summary": "Measured in original group."}))
+            self.model.adopt_attribution(ticket)
+
+    def test_attribution_changes_without_rewriting_snapshot_and_selection_keeps_other_reason(self):
+        from alpha_research.agents.decisions import DecisionRequest
+
+        grant, closed = self.two_readbacks()
+        for part, state in zip(self.schedule.attributions(grant, closed), ("partial", "complete"), strict=True):
+            self.settle_part(grant, closed, part)
+            self.projections(state)
+        scope = self.schedule.complete_scope(grant, closed)
+        chosen, other = scope["context"]["sources"]
+        review = DecisionRequest.create("review_dataset_results", scope["context"], identity=self.decision.identity)
+        ticket = self.model.reserve(grant, dict(closed, batch_id=None), review, position=scope["position"])
+        reason = "The second signal has no independently specified improvement."
+        self.model.settle(ticket, response=ProviderResponse.create(dict(summary="Two measured sources.",
+            selection=chosen["result_id"], selection_reason="Test turnover at the first source's measured Sharpe.",
+            unselected_reasons={other["result_id"]: reason})))
+        saved = self.schedule.dataset_selection(grant, closed)["decision"]
+        self.assertEqual(saved["selection"]["result_id"], chosen["result_id"])
+        self.assertEqual([(r["result_id"], r["reason"]) for r in saved["unselected"]], [(other["result_id"], reason)])
+        self.assertEqual(self.reader.batches(self.task["task_id"])["rows"][0]["attribution_snapshot"], "pending")
+
+    def test_unresolved_attribution_is_visible_on_every_read_path(self):
+        grant, closed = self.two_readbacks()
+        self.settle_part(grant, closed, self.schedule.attributions(grant, closed)[0], error=True)
+        self.projections("unresolved")
+
+
+class AssessmentBrowserTests(AuditCase):
+    def views(self):
+        return DatabaseViews(SimpleNamespace(reader=self.reader, cleanup_enabled=False))
+
+    def test_saved_checks_in_worker_and_browser_follow_policy_and_latest_audit(self):
+        self.observed()
+        checked = {"checked_at": datetime.now(timezone.utc).isoformat(), "local_self_correlation": self.local()}
+        first = self.assess(evidence_refs=checked)
+        self.assertEqual(self.review.current()[0]["candidate_status"], "CANDIDATE")
+        views = self.views()
+        query = dict(task_id=self.task["task_id"], q="AA", ids='["AA","OTHER"]')
+        entry = views.results("/api/alpha-results", query)["items"][0]["entry"]
+        self.assertEqual((entry["review_id"], entry["candidate_status"]), (first["review_id"], "CANDIDATE"))
+        self.assertEqual(self.open_review(self_corr_max=.25).current()[0]["candidate_status"], "POLICY_STALE")
+        self.assertEqual(views.results("/api/alpha-results", dict(query, task_id=uuid4().hex))["total"], 0)
+        with self.assertRaises(ValueError):
+            views.results("/api/alpha-results", dict(query, unexpected=1))
+        self.assess(evidence_refs=dict(checked, checked_at="2000-01-01T00:00:00+00:00"))
+        self.assertEqual(self.review.current()[0]["candidate_status"], "EVIDENCE_PENDING")
+        self.assess(correlations={"prod": .98, "self": .3}, evidence_refs=checked)
+        latest = views.results("/api/alpha-results", query)["items"][0]["entry"]
+        self.assertEqual((latest["recorded_candidate"], latest["candidate_status"]), ("CORR_REJECTED", "CORR_REJECTED"))
+        self.assertEqual(views.status("overview")["global_alpha_pool"]["candidate_count"], 0)
+
+    def test_task_history_cannot_reinstate_an_older_passing_review_of_the_same_alpha(self):
+        catalog_transport = self.client.request
+        self.observed(finish=True)
+        first = self.assess(evidence_refs={"checked_at": datetime.now(timezone.utc).isoformat(),
+                                           "local_self_correlation": self.local()})
+        original = self.task["task_id"]
+        self.client.request = catalog_transport
+        self.drive_native(True)
+        views = self.views()
+        historical, = views.alpha_report({"task_id": original}, ["AA"])["items"]
+        latest, = views.alpha_report({}, ["AA"])["items"]
+        self.assertEqual((historical["review_id"], historical["recorded_candidate"]), (first["review_id"], "CANDIDATE"))
+        self.assertEqual(historical["candidate_status"], "SUPERSEDED")
+        self.assertEqual(historical["current_review_id"], latest["review_id"])
+        self.assertNotEqual(first["review_id"], latest["review_id"])
+        self.assertEqual(views.alpha_report({"task_id": original, "qualification": "candidate"})["total"], 0)
+
+    def test_review_order_including_ties_zero_and_missing_correlations(self):
+        self.observed()
+        for prod in (None, .6, 0, .6):
+            self.assess(correlations={"prod": prod, "self": .1})
+        views = self.views()
+        for direction, expected in (("asc", [0, .6, .6, None]), ("desc", [.6, .6, 0, None])):
+            options = dict(task_id=self.task["task_id"], kind="candidate", sort="prod", direction=direction, page_size=2)
+            rows = [row for page in (1, 2) for row in views.results("/api/evaluations", dict(options, page=page))["rows"]]
+            self.assertEqual([row["prod"] for row in rows], expected)
+            tied = [row["id"] for row in rows if row["prod"] == .6]
+            self.assertEqual(tied, sorted(tied))
+
+
+class BatchPageTests(DatabaseCase):
+    def test_filter_order_count_and_boundaries_after_five_hundred_batches(self):
+        from alpha_research.state.postgresql.tasks import worker_identity
+
+        self.seed(datasets=tuple(f"ds{n:03}" for n in range(501)))
+        task, grant = self.start(self.register())
+        self.schedule.freeze_scope(grant)
+        other = self.register(resolved(SuperRequest("different task", "USA")))
+        view = DatabaseViews(SimpleNamespace(reader=self.reader, cleanup_enabled=False))
+        rid = self.reader.inspect(task["task_id"])["research_id"]
+        opts = dict(task_id=task["task_id"], page_size=100, direction="asc")
+        previous = 0
+        for count in (0, 100, 101, 500, 501):
+            if count > previous:
+                # Create genuine held positions through the dispatcher function without a network round trip per row.
+                self.admin.execute("""SELECT ar.reserve_regular(%s,%s,%s::jsonb,'page-'||lpad(n::text,3,'0'),true,NULL)
+                    FROM generate_series(%s::integer,%s::integer) n ORDER BY n""",
+                    (self.account, self.project, worker_identity(grant), previous+1, count)).fetchall()
+            first = view.browse("batches", opts, ref=rid)
+            last = view.browse("batches", dict(opts, page=999), ref=rid)
+            self.assertEqual(first["total"], count)
+            self.assertEqual(last["page"], max(1, (count+99)//100))
+            if count:
+                self.assertEqual((first["items"][0]["ordinal"], last["items"][-1]["ordinal"]), (1, count))
+            previous = count
+        self.assertEqual(view.browse("batches", dict(opts, direction="desc"), ref=rid)["items"][0]["ordinal"], 501)
+        self.assertEqual(view.browse("batches", dict(opts, q="page-501"), ref=rid)["total"], 1)
+        with self.assertRaises(TaskStorageError):
+            view.browse("batches", dict(opts, task_id=other["task_id"]), ref=rid)

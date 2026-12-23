@@ -29,8 +29,6 @@ class _FrozenDiscovery:
         self.support = {}
 
     def call(self, operation, **scope):
-        if operation == "get_dataset_details":
-            return None
         if operation != "get_datasets":
             raise ValueError("Unsupported scope operation")
         key = CatalogKey("datasets", scope["region"], scope["delay"], scope["universe"])
@@ -64,7 +62,7 @@ def discover_schedule(research_id, request, catalog: ScopeCatalog):
         gateway, region=original.region,
         dataset_ids=list(original.dataset_ids) if original.dataset_ids else None,
         category=original.category, delay=original.delay, universe=original.universe,
-        options=json.loads(settings.raw),
+        options=json.loads(settings.raw), catalog_only=True,
     )
     issues = plan["unresolved"]
     verified_empty = (original.mode == "campaign" and original.dataset_ids is None

@@ -1,7 +1,7 @@
 import {checkboxControl,checkOption,choose,chooseScope,dropdown} from './controls.js'
 import {pageByName} from '../src/app/navigation.js'
 import {resultRows} from '../src/features/compare/result-rows.js'
-import {candidateFilterOptions,filterCandidateRows} from '../src/features/candidates/candidates.js'
+import {candidateFilterOptions,filterCandidateRows} from '../tests/candidate-filter-fixture.js'
 import {mockPage,mockDatasetPage} from './mock-pages.js'
 import { test, expect } from '@playwright/test'
 import { readFile } from 'node:fs/promises'
@@ -149,16 +149,16 @@ async function mockWorkbenchApi(page,{feedbackEnabled=false,cognitionEnabled=fal
     if(request.method()==='POST'&&path==='/api/intelligence/feedback'){
       const payload=request.postDataJSON()
       if(payload.action==='inbox')return route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({
-        items:[{workflow:'regular',task_id:'task-feedback-1',batch_ref:'batch-feedback-1',
+        items:[{source:'regular',workflow:'regular',task_id:'task-feedback-1',batch_ref:'batch-feedback-1',
           items:[{sha256:'a'.repeat(64),proposal:{kind:'research_direction',alpha_id:'ALPHA-FB-1',
             field_ids:['analyst_revision_ratio'],hypothesis:'analyst revisions predict future returns'},
-            publication:{status:'PENDING_REVIEW',review_note:''}}],retry:{generate:{status:'RETRY_REQUIRED'}}}],
+            publication:{status:'PENDING_REVIEW',review_note:''}}]}],
         next_cursor:null,scanned:1,unavailable_records:0,tasks_scanned:1,sources_scanned:1,unavailable_sources:0,
         consistency:'LIVE_SCAN'
       })})
       writes.push({path,method:'POST',payload})
       return route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({
-        status:payload.action==='retry'?'RETRY_ACCEPTED':'REVIEW_RECORDED'
+        status:'REVIEW_RECORDED'
       })})
     }
     if(request.method()==='POST'&&path==='/api/workbench-records'){
@@ -605,18 +605,18 @@ test('feedback review requires a note and explicit confirmation, then locks writ
   await page.getByText('核对来源任务和批次').click()
   await expect(page.getByText(/task-feedback-1 · batch-feedback-1/)).toBeVisible()
   await page.locator('.feedback-proposal > summary').click()
-  await page.getByRole('button',{name:'接受为建议性知识'}).click()
+  await page.getByRole('button',{name:'接受本批反馈'}).click()
   await expect(page.getByRole('alert')).toContainText('复核依据不能为空')
   expect(writes).toHaveLength(0)
   await page.getByLabel('复核依据（必填）').fill('已核对原任务冻结证据；仅作为建议性知识，不代表预测效应。')
   page.once('dialog',dialog=>dialog.dismiss())
-  await page.getByRole('button',{name:'接受为建议性知识'}).click()
+  await page.getByRole('button',{name:'接受本批反馈'}).click()
   expect(writes).toHaveLength(0)
   page.once('dialog',dialog=>dialog.accept())
-  await page.getByRole('button',{name:'接受为建议性知识'}).click()
+  await page.getByRole('button',{name:'接受本批反馈'}).click()
   await expect(page.locator('p.notice[role="status"]')).toContainText('REVIEW_RECORDED')
   await expect(page.getByText(/上次写入已发出或结果未知/)).toBeVisible()
-  await expect(page.getByRole('button',{name:'接受为建议性知识'})).toBeDisabled()
+  await expect(page.getByRole('button',{name:'接受本批反馈'})).toBeDisabled()
   expect(writes).toHaveLength(1)
   expect(writes[0]).toMatchObject({path:'/api/intelligence/feedback',payload:{
     action:'accept',task_id:'task-feedback-1',batch_ref:'batch-feedback-1',
@@ -624,23 +624,40 @@ test('feedback review requires a note and explicit confirmation, then locks writ
   }})
 })
 
-test('feedback retry uses the frozen phase and locks further actions after an uncertain write',async({page})=>{
+test('feedback reread never exposes a retired generation retry',async({page})=>{
   const writes=await mockWorkbenchApi(page,{feedbackEnabled:true})
   await page.goto('/#/feedback')
   await page.getByRole('button',{name:'从首页重新扫描'}).click()
   await expect(page.getByRole('heading',{name:'Regular 研究 · 1 项反馈'})).toBeVisible()
-  await page.getByText('核对来源任务和批次').click()
-  await expect(page.getByText(/task-feedback-1 · batch-feedback-1/)).toBeVisible()
-  page.once('dialog',dialog=>dialog.accept())
-  await page.getByRole('button',{name:'按冻结证据重试'}).click()
-  await expect(page.locator('p.notice[role="status"]')).toContainText('RETRY_ACCEPTED')
-  expect(writes).toHaveLength(1)
-  expect(writes[0]).toMatchObject({path:'/api/intelligence/feedback',payload:{
-    action:'retry',task_id:'task-feedback-1',batch_ref:'batch-feedback-1',phase:'generate'
-  }})
-  await expect(page.getByRole('button',{name:'按冻结证据重试'})).toBeDisabled()
+  await expect(page.getByRole('button',{name:'按冻结证据重试'})).toHaveCount(0)
+  expect(writes).toHaveLength(0)
 })
 
+test('a lost cognition response requires a read of the original operation and never starts a second task',async({page})=>{
+  await mockWorkbenchApi(page,{cognitionEnabled:true})
+  const posts=[]
+  await page.route('**/api/intelligence/tasks',route=>{
+    posts.push(route.request().postDataJSON())
+    return route.abort('connectionreset')
+  })
+  await page.route('**/api/launch?operation_id=*',route=>{
+    const id=new URL(route.request().url()).searchParams.get('operation_id')
+    return route.fulfill({json:{operation_id:id,accepted:true,task_id:id,deleted:false}})
+  })
+  await page.goto('/#/intelligence')
+  await chooseScope(page,'USA','D1','TOP3000')
+  await choose(page,'Dataset','analyst10 · Analyst estimates')
+  await page.getByRole('button',{name:'启动独立研究认知'}).click()
+  await choose(page,'Lead 模型','deepseek-flash · llm / deepseek')
+  await choose(page,'Executor 模型','codex-cli · agent / codex')
+  await checkOption(page.getByLabel('我明确授权本次模型调用；不授权 Simulation、Alpha 提交或平台写操作'))
+  await page.getByRole('button',{name:'启动认知任务'}).click()
+  await expect(page.getByRole('button',{name:'使用原操作标识重试'})).toBeDisabled()
+  await page.getByText('按原操作号查询受理结果',{exact:true}).click()
+  await page.getByRole('button',{name:'查询受理回执'}).click()
+  await expect(page.getByRole('link',{name:'查看原任务'})).toHaveAttribute('href','#/tasks/'+posts[0].operation_id)
+  expect(posts).toHaveLength(1)
+})
 
 test('research cognition requires explicit model-call consent and sends the selected scope and operation id',async({page})=>{
   const writes=await mockWorkbenchApi(page,{cognitionEnabled:true})

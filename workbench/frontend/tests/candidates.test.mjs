@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { candidateFilterOptions, filterCandidateRows } from '../src/features/candidates/candidates.js'
+import { candidateFilterOptions, filterCandidateRows } from './candidate-filter-fixture.js'
 
 const rows=[
   {id:'A1',alphaId:'A1',candidateId:'c1',region:'USA',workflow:'regular',status:'CANDIDATE',metrics:{sharpe:1.8,fitness:1.2,turnover:.2,drawdown:.1,coverage:.8,robustness:.9,costs:.03}},

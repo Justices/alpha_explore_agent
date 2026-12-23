@@ -75,13 +75,18 @@ def _parse_filters(filters):
     return filters, bounds
 
 
-def alpha_page(rows, *, page=1, page_size=20, direction="asc", filters=None, ids=None):
-    validate_page(page, page_size)
-    validate_search("", direction)
+def alpha_filters(filters, ids):
     filters, bounds = _parse_filters(filters or {})
     if ids is not None and (not isinstance(ids, list) or not 1 <= len(ids) <= 4
                             or any(not isinstance(x, str) or not x or len(x) > 200 for x in ids) or len(set(ids)) != len(ids)):
         raise ValueError("对比最多四个明确 Alpha ID")
+    return filters, bounds
+
+
+def alpha_page(rows, *, page=1, page_size=20, direction="asc", filters=None, ids=None):
+    validate_page(page, page_size)
+    validate_search("", direction)
+    filters, bounds = alpha_filters(filters, ids)
     needle = filters.get("q", "").strip().casefold()
 
     def matches(row):

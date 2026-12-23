@@ -3,7 +3,7 @@ import { ElAlert, ElButton, ElInput } from 'element-plus'
 import 'element-plus/es/components/input/style/css'
 import { computed, onUnmounted, reactive, ref } from 'vue'
 import { useWorkbenchStore } from '../../shared/state/workbench.js'
-import { feedbackInbox, feedbackDecision, retryFeedbackPublication } from '../../shared/api/intelligence.js'
+import { feedbackInbox, feedbackDecision } from '../../shared/api/intelligence.js'
 import {workflowLabel} from '../../shared/ui/research-labels.js'
 import OnDemandDetails from '../../shared/ui/OnDemandDetails.vue'
 import StatePanel from '../../shared/ui/StatePanel.vue'
@@ -47,7 +47,7 @@ async function decide(source,item,decision){
   const note=(notes[key(source,item)]||'').trim()
   if(!note){error.value='复核依据不能为空';return}
   if(note.length>1200){error.value='复核依据不能超过 1200 字符';return}
-  if(!window.confirm('确认对已核验来源的反馈作出 '+decision+' 决定？接受仅代表建议性知识发布，不证明预测效应。'))return
+  if(!window.confirm('确认对已核验来源的反馈作出 '+decision+' 决定？'))return
   submitting.value=true;error.value='';message.value=''
   try{
     const result=await feedbackDecision({source,item,decision,reviewNote:note})
@@ -56,23 +56,12 @@ async function decide(source,item,decision){
   }catch(e){unknown.value=true;error.value=e.message+'。操作结果可能不确定，请重新核对原反馈来源，避免重复提交。'}
   finally{submitting.value=false}
 }
-async function retry(source,phase){
-  if(!available.value||submitting.value||unknown.value||!Object.hasOwn(source.retry||{},phase))return
-  if(!window.confirm('按原冻结证据重试 '+phase+' 的反馈生成？如结果未知，不可猜测结果或重复生成。'))return
-  submitting.value=true;error.value='';message.value=''
-  try{
-    const result=await retryFeedbackPublication({source,phase})
-    unknown.value=true
-    message.value='反馈重试回执 '+(result.status||'状态未知')+'。请重新读取提议与阶段状态。'
-  }catch(e){unknown.value=true;error.value=e.message+'。请核对原回执再决定是否需要恢复。'}
-  finally{submitting.value=false}
-}
 function nextPage(){if(next.value&&!loading.value)refresh(next.value,page.value+1)}
 onUnmounted(()=>{request++})
 </script>
 <template>
   <StatePanel title="认知反馈待办与人工复核" :error="''" :empty="false">
-    <p>只显示当前账号的反馈。接受后将发布为研究建议，不改变 Alpha 资格。</p>
+    <p>Regular 反馈按原批次复核。Super 与 Optimization 反馈按原结果复核，接受后可作为后续研究建议。</p>
     <p v-if="!available" class="notice warn-text">需先配置本地 BRAIN 凭证才能读取核验账号来源的反馈。</p>
     <div class="form-row">
       <ElButton :disabled="!available || loading || submitting" @click="refresh()">从首页重新扫描</ElButton>
@@ -84,9 +73,9 @@ onUnmounted(()=>{request++})
     <p v-if="message" class="notice" role="status">{{ message }}</p>
     <p v-if="unknown" class="notice warn-text">上次写入已发出或结果未知。全部写操作锁定；必须重新读取当前状态后再人工判断，绝不能直接重发。</p>
     <template v-if="data">
-      <p class="notice">本页任务扫描 {{ data.tasks_scanned ?? '未知' }} · 来源扫描 {{ data.sources_scanned ?? '未知' }} · 无法核验来源 {{ data.unavailable_sources ?? '未知' }}。</p>
+      <p class="notice">本页共 {{ data.items.length }} 条反馈。</p>
       <p v-if="!data.items.length" class="notice">本页无待复核反馈；不代表其他任务或未来数据为空。</p>
-      <article v-for="source in data.items" :key="source.task_id+':'+source.batch_ref" class="feedback-source">
+      <article v-for="source in data.items" :key="source.task_id+':'+source.batch_ref+':'+source.items[0].sha256" class="feedback-source">
         <h3>{{workflowLabel(source)}} · {{source.items?.length??0}} 项反馈</h3>
         <OnDemandDetails label="核对来源任务和批次">
           <p class="wrap">{{source.task_id}} · {{source.batch_ref}}</p>
@@ -101,15 +90,11 @@ onUnmounted(()=>{request++})
             <ElInput type="textarea" resize="vertical" v-model="notes[key(source,item)]" :rows="3" maxlength="1200" show-word-limit placeholder="注明核验依据与不确定性" />
           </label>
           <div class="form-row">
-            <ElButton :disabled="submitting || unknown || !available" @click="decide(source,item,'accept')">接受为建议性知识</ElButton>
+            <ElButton :disabled="submitting || unknown || !available || !actionableStatuses.has(item.publication?.status)" @click="decide(source,item,'accept')">{{ source.source==='regular' ? '接受本批反馈' : '接受为建议性知识' }}</ElButton>
             <ElButton :disabled="submitting || unknown || !actionableStatuses.has(item.publication?.status)" @click="decide(source,item,'REJECTED')">拒绝</ElButton>
             <ElButton :disabled="submitting || unknown || !actionableStatuses.has(item.publication?.status)" @click="decide(source,item,'NEEDS_EVIDENCE')">待补证据</ElButton>
           </div>
         </OnDemandDetails>
-        <div v-for="(receipt,phase) in source.retry||{}" :key="phase" class="feedback-retry">
-          {{ phase }} · {{ receipt.status || 'RETRY_REQUIRED' }}
-          <ElButton :disabled="submitting || unknown || !available" @click="retry(source,phase)">按冻结证据重试</ElButton>
-        </div>
       </article>
       <div class="form-row">
         <ElButton :disabled="!next || loading || submitting" @click="nextPage">下一扫描页</ElButton>

@@ -382,6 +382,18 @@ class DatabaseCase(unittest.TestCase):
             raise AssertionError(invocation.task)
         return ProviderResponse.create(proposal)
 
+    @staticmethod
+    def native_review_response(invocation):
+        reviews = [
+            dict(part, components=[dict(item, assessment="informative", contribution="test")
+                                   for item in part["components"]], verdict="PASS", reason="synthetic",
+                 risks=[], hypothesis_consistent=True, material_risk_unresolved=False)
+            for part in invocation.context["parts"]
+        ]
+        return ProviderResponse.create(dict(reviews=reviews, overall_verdict="PASS",
+            overall_hypothesis_consistent=True, overall_reason="synthetic",
+            overall_material_risk_unresolved=False, overall_risks=[]))
+
     def drive_native(self, super_alpha, *, interrupt_review=False):
         from alpha_research.application.task_composition import database_application
         from alpha_research.simulation.settings import to_platform_settings
@@ -414,33 +426,7 @@ class DatabaseCase(unittest.TestCase):
 
         def complete(invocation):
             if invocation.task == "review_native_signal":
-                rows = []
-                for v in invocation.context["parts"]:
-                    components = [
-                        dict(item, assessment="informative", contribution="test")
-                        for item in v["components"]
-                    ]
-                    rows.append(
-                        dict(
-                            v,
-                            components=components,
-                            verdict="PASS",
-                            reason="synthetic",
-                            risks=[],
-                            hypothesis_consistent=True,
-                            material_risk_unresolved=False,
-                        )
-                    )
-                return ProviderResponse.create(
-                    dict(
-                        reviews=rows,
-                        overall_verdict="PASS",
-                        overall_hypothesis_consistent=True,
-                        overall_reason="synthetic",
-                        overall_material_risk_unresolved=False,
-                        overall_risks=[],
-                    )
-                )
+                return self.native_review_response(invocation)
             proposal = dict(hypothesis="test", rationale="synthetic", failure_criterion="test")
             if super_alpha:
                 proposal.update(selection="turnover", combo="1", settings=settings)

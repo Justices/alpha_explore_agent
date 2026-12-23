@@ -1,17 +1,17 @@
 # PostgreSQL 迁移逐文件清单
 
-2026-12-23 · 基线 `299c470f` · 205 个静态入口未达文件 · 本轮已退役 12 个，余下 193 个保留。
+2026-12-23 · 基线 `299c470f` · 205 个静态入口未达文件 · 累计退役 50 个，1 个移入测试，154 个保留原路径。
 
 [缺口及仍在使用的旧端口](postgresql_gap_review_20261223.md) · [执行计划](../CURRENT_DESIGN.md#db-gap-plan) · [检查方法](../OFFLINE_VALIDATION.md#db-gap-audit)
 
-本表覆盖基线的 203 个 Python 模块和 2 个前端文件。同一模块可能被其他未接入的模块引用，直接引用中保留原关系。已退役路径链接到基线提交，其他路径链接到当前工作树。
+本表覆盖基线的 203 个 Python 模块和 2 个前端文件。同一模块可能被其他未接入的模块引用，直接引用中保留原关系。已退役路径链接到基线提交，保留路径及迁入的夹具链接到当前工作树。
 
 | 分组 | 本轮处置 | 依据 |
 | --- | --- | --- |
 | C1 | 11 个全部退役 | 移除了七个仅初始化日志的模块、两个失效接口、旧启动常量和孤立的 `taskGroups`。现行 CLI、Runtime、共享前端 API 及禁止旧依赖的检查仍有明确负责人。 |
-| C2 | 退役 1 个，保留 34 个 | `orchestration/recovery/contracts.py` 的最后一个调用方是已退役的 Pilot。其他模块尚有独立行为、调用方或待迁移的规则。 |
-| C3 | 保留 10 个 | 查询投影的失败、过滤、空值和分页还需逐项对照。 |
-| C4–C7 | 分别保留 68、27、42、12 个 | 涉及资格和诊断规则、独立操作、夹具和包边界。G13 已复用 C4 中的对手筛选逻辑。 |
+| C2 | 退役 29 个，保留 6 个 | `orchestration/recovery/contracts.py` 的最后一个调用方是已退役的 Pilot。其余按实际消费者逐项归并，保留控制、事件及追踪契约。 |
+| C3 | 退役 7 个，保留 3 个 | 排序规则接入正式查询，独立画像证据与槽位映射继续保留。 |
+| C4–C7 | C4、C5 全部保留，C6 迁 1 留 41，C7 删 3 留 9 | 涉及资格和诊断规则、独立操作、夹具和包边界。G13 已复用 C4 中的对手筛选逻辑。 |
 
 仓库内引用、离线架构边界及标准构建的核对结果见[验证记录](../OFFLINE_VALIDATION.md#db-gap-recovery)。仓库外的私有脚本没有可供枚举的清单。
 
@@ -27,17 +27,17 @@
 
 | 程序文件 | 行数 | 支持链 | 直接引用模块 | 直接引用的测试或脚本 | 关联 | 依据或待核内容 |
 | --- | ---: | --- | --- | --- | --- | --- |
-| [alpha_research/application/feedback_review.py](https://github.com/Justices/alpha_explore_agent/blob/299c470fefc87f8a7e34619363ccebdd08a6417f/alpha_research/application/feedback_review.py) | 6 | — | — | — | G14 | 无实现与消费者的 FeedbackCatalog，复核归 database_reviews |
-| [alpha_research/application/pilot_recovery.py](https://github.com/Justices/alpha_explore_agent/blob/299c470fefc87f8a7e34619363ccebdd08a6417f/alpha_research/application/pilot_recovery.py) | 5 | — | — | — | G08 | 撤销的 Pilot 始终抛错，复盘归 database_research 和 batches |
-| [alpha_research/application/research_application.py](https://github.com/Justices/alpha_explore_agent/blob/299c470fefc87f8a7e34619363ccebdd08a6417f/alpha_research/application/research_application.py) | 3 | — | — | — | G20 | 仅日志对象，受理归 task_composition 和 database_supervisor |
-| [alpha_research/integrations/brain/runtime/capacity.py](https://github.com/Justices/alpha_explore_agent/blob/299c470fefc87f8a7e34619363ccebdd08a6417f/alpha_research/integrations/brain/runtime/capacity.py) | 3 | — | — | — | G03 | 仅日志对象，容量由任务和回测数据库事务管理 |
-| [alpha_research/integrations/process/launcher.py](https://github.com/Justices/alpha_explore_agent/blob/299c470fefc87f8a7e34619363ccebdd08a6417f/alpha_research/integrations/process/launcher.py) | 3 | — | — | — | G20 | 仅日志对象，宿主归 database_supervisor |
-| [alpha_research/orchestration/tasks/supervisor.py](https://github.com/Justices/alpha_explore_agent/blob/299c470fefc87f8a7e34619363ccebdd08a6417f/alpha_research/orchestration/tasks/supervisor.py) | 3 | — | — | — | G20 | 仅日志对象，宿主归 database_supervisor |
-| [alpha_research/state/launch_lifecycle.py](https://github.com/Justices/alpha_explore_agent/blob/299c470fefc87f8a7e34619363ccebdd08a6417f/alpha_research/state/launch_lifecycle.py) | 5 | — | — | — | G19 | 旧启动环境变量和协议常量，保留子进程环境过滤 |
-| [alpha_research/workflows/optimization/run.py](https://github.com/Justices/alpha_explore_agent/blob/299c470fefc87f8a7e34619363ccebdd08a6417f/alpha_research/workflows/optimization/run.py) | 3 | — | — | — | G05 | 仅日志对象，执行归 ResearchRun.native |
-| [alpha_research/workflows/regular/field_pipeline/dispatcher.py](https://github.com/Justices/alpha_explore_agent/blob/299c470fefc87f8a7e34619363ccebdd08a6417f/alpha_research/workflows/regular/field_pipeline/dispatcher.py) | 3 | — | — | — | G02 | 仅日志对象，分组和执行归 database_research 与 database_execution |
-| [alpha_research/workflows/super_alpha/run.py](https://github.com/Justices/alpha_explore_agent/blob/299c470fefc87f8a7e34619363ccebdd08a6417f/alpha_research/workflows/super_alpha/run.py) | 3 | — | — | — | G05 | 仅日志对象，执行归 ResearchRun.native |
-| [workbench/frontend/src/features/research/research.js](https://github.com/Justices/alpha_explore_agent/blob/299c470fefc87f8a7e34619363ccebdd08a6417f/workbench/frontend/src/features/research/research.js) | 17 | — | — | — | G15 | 孤立的 taskGroups 依赖旧状态汇总，现行列表读分页接口 |
+| [alpha_research/application/feedback_review.py](https://github.com/Justices/alpha_explore_agent/blob/299c470fefc87f8a7e34619363ccebdd08a6417f/alpha_research/application/feedback_review.py) | 6 | — | — | — | G14 | 已退役。无实现与消费者的 FeedbackCatalog，复核归 database_reviews |
+| [alpha_research/application/pilot_recovery.py](https://github.com/Justices/alpha_explore_agent/blob/299c470fefc87f8a7e34619363ccebdd08a6417f/alpha_research/application/pilot_recovery.py) | 5 | — | — | — | G08 | 已退役。撤销的 Pilot 始终抛错，复盘归 database_research 和 batches |
+| [alpha_research/application/research_application.py](https://github.com/Justices/alpha_explore_agent/blob/299c470fefc87f8a7e34619363ccebdd08a6417f/alpha_research/application/research_application.py) | 3 | — | — | — | G20 | 已退役。仅日志对象，受理归 task_composition 和 database_supervisor |
+| [alpha_research/integrations/brain/runtime/capacity.py](https://github.com/Justices/alpha_explore_agent/blob/299c470fefc87f8a7e34619363ccebdd08a6417f/alpha_research/integrations/brain/runtime/capacity.py) | 3 | — | — | — | G03 | 已退役。仅日志对象，容量由任务和回测数据库事务管理 |
+| [alpha_research/integrations/process/launcher.py](https://github.com/Justices/alpha_explore_agent/blob/299c470fefc87f8a7e34619363ccebdd08a6417f/alpha_research/integrations/process/launcher.py) | 3 | — | — | — | G20 | 已退役。仅日志对象，宿主归 database_supervisor |
+| [alpha_research/orchestration/tasks/supervisor.py](https://github.com/Justices/alpha_explore_agent/blob/299c470fefc87f8a7e34619363ccebdd08a6417f/alpha_research/orchestration/tasks/supervisor.py) | 3 | — | — | — | G20 | 已退役。仅日志对象，宿主归 database_supervisor |
+| [alpha_research/state/launch_lifecycle.py](https://github.com/Justices/alpha_explore_agent/blob/299c470fefc87f8a7e34619363ccebdd08a6417f/alpha_research/state/launch_lifecycle.py) | 5 | — | — | — | G19 | 已退役。旧启动环境变量和协议常量，保留子进程环境过滤 |
+| [alpha_research/workflows/optimization/run.py](https://github.com/Justices/alpha_explore_agent/blob/299c470fefc87f8a7e34619363ccebdd08a6417f/alpha_research/workflows/optimization/run.py) | 3 | — | — | — | G05 | 已退役。仅日志对象，执行归 ResearchRun.native |
+| [alpha_research/workflows/regular/field_pipeline/dispatcher.py](https://github.com/Justices/alpha_explore_agent/blob/299c470fefc87f8a7e34619363ccebdd08a6417f/alpha_research/workflows/regular/field_pipeline/dispatcher.py) | 3 | — | — | — | G02 | 已退役。仅日志对象，分组和执行归 database_research 与 database_execution |
+| [alpha_research/workflows/super_alpha/run.py](https://github.com/Justices/alpha_explore_agent/blob/299c470fefc87f8a7e34619363ccebdd08a6417f/alpha_research/workflows/super_alpha/run.py) | 3 | — | — | — | G05 | 已退役。仅日志对象，执行归 ResearchRun.native |
+| [workbench/frontend/src/features/research/research.js](https://github.com/Justices/alpha_explore_agent/blob/299c470fefc87f8a7e34619363ccebdd08a6417f/workbench/frontend/src/features/research/research.js) | 17 | — | — | — | G15 | 已退役。孤立的 taskGroups 依赖旧状态汇总，现行列表读分页接口 |
 
 <a id="c2"></a>
 
@@ -47,41 +47,41 @@
 
 | 程序文件 | 行数 | 支持链 | 直接引用模块 | 直接引用的测试或脚本 | 关联 | 依据或待核内容 |
 | --- | ---: | --- | --- | --- | --- | --- |
-| [alpha_research/application/composition.py](../../alpha_research/application/composition.py) | 5 | — | — | — | G20 | 对照 application/cli.py、task_composition 与 database_supervisor |
-| [alpha_research/application/control/pilot.py](../../alpha_research/application/control/pilot.py) | 66 | — | — | — | G19 | 旧控制与试点，核对已撤命令和独立模拟边界 |
-| [alpha_research/application/control/preparation.py](../../alpha_research/application/control/preparation.py) | 22 | — | — | — | G19 | 旧控制与试点，核对已撤命令和独立模拟边界 |
-| [alpha_research/application/control/rehearsal.py](../../alpha_research/application/control/rehearsal.py) | 72 | — | — | — | G19 | 旧控制与试点，核对已撤命令和独立模拟边界 |
-| [alpha_research/application/dependencies.py](../../alpha_research/application/dependencies.py) | 13 | — | — | — | G20 | 对照 application/cli.py、task_composition 与 database_supervisor |
-| [alpha_research/application/research_execution.py](../../alpha_research/application/research_execution.py) | 14 | — | — | — | G20 | 对照 application/cli.py、task_composition 与 database_supervisor |
-| [alpha_research/application/task_admission.py](../../alpha_research/application/task_admission.py) | 19 | — | — | — | G20 | 对照 application/cli.py、task_composition 与 database_supervisor |
-| [alpha_research/application/task_maintenance.py](../../alpha_research/application/task_maintenance.py) | 5 | — | `ar.application.queries.task_actions` | — | G19 | 先处理 queries.task_actions 的反向依赖，删除权限归数据库 |
-| [alpha_research/domain/events.py](../../alpha_research/domain/events.py) | 6 | — | — | — | G20 | 核对任务状态、错误和停止语义，保留独立领域规则 |
-| [alpha_research/integrations/brain/catalog_choice_cache.py](../../alpha_research/integrations/brain/catalog_choice_cache.py) | 7 | — | — | — | G01 | 比对 PostgreSQL 目录身份、有效期与版本 |
-| [alpha_research/integrations/brain/runtime/capacity_timing.py](../../alpha_research/integrations/brain/runtime/capacity_timing.py) | 9 | — | — | — | G03 G04 | 比对 DatabaseGroups 的占用、许可和终态 |
-| [alpha_research/integrations/brain/runtime/catalog_snapshots.py](../../alpha_research/integrations/brain/runtime/catalog_snapshots.py) | 7 | — | — | — | G03 G04 | 比对 DatabaseGroups 的占用、许可和终态 |
-| [alpha_research/integrations/brain/runtime/ledger.py](../../alpha_research/integrations/brain/runtime/ledger.py) | 4 | — | — | — | G03 G04 | 比对 DatabaseGroups 的占用、许可和终态 |
-| [alpha_research/integrations/brain/runtime/task.py](../../alpha_research/integrations/brain/runtime/task.py) | 19 | — | — | — | G03 G04 | 比对 DatabaseGroups 的占用、许可和终态 |
-| [alpha_research/integrations/brain/runtime/terminal_capacity.py](../../alpha_research/integrations/brain/runtime/terminal_capacity.py) | 7 | — | — | — | G03 G04 | 比对 DatabaseGroups 的占用、许可和终态 |
-| [alpha_research/integrations/brain/service.py](../../alpha_research/integrations/brain/service.py) | 1 | — | — | — | G04 | 比对正式传输与独立网关的分页、账户和返回限制 |
-| [alpha_research/integrations/model/evidence.py](../../alpha_research/integrations/model/evidence.py) | 3 | — | — | — | G02 | 核对调用身份校验，保留架构审查的临时样例 |
-| [alpha_research/orchestration/authorization/identity.py](../../alpha_research/orchestration/authorization/identity.py) | 3 | — | — | — | G20 | 独立授权与研究库分离，先核预算和授权凭据职责 |
-| [alpha_research/orchestration/authorization/reservation.py](../../alpha_research/orchestration/authorization/reservation.py) | 1 | — | — | — | G20 | 独立授权与研究库分离，先核预算和授权凭据职责 |
-| [alpha_research/orchestration/evidence/scope_binding.py](../../alpha_research/orchestration/evidence/scope_binding.py) | 5 | — | — | — | G04 | 核对审计原件、离线证据和准入消费者 |
-| [alpha_research/orchestration/evidence/trace_records.py](../../alpha_research/orchestration/evidence/trace_records.py) | 23 | — | — | — | G04 | 核对审计原件、离线证据和准入消费者 |
-| [alpha_research/orchestration/execution/context.py](../../alpha_research/orchestration/execution/context.py) | 7 | — | — | — | G20 | 核对离线命令、模拟及隔离环境，不接入生产授权 |
-| [alpha_research/orchestration/execution/plan.py](../../alpha_research/orchestration/execution/plan.py) | 8 | — | — | — | G20 | 核对离线命令、模拟及隔离环境，不接入生产授权 |
-| [alpha_research/orchestration/recovery/contracts.py](https://github.com/Justices/alpha_explore_agent/blob/299c470fefc87f8a7e34619363ccebdd08a6417f/alpha_research/orchestration/recovery/contracts.py) | 11 | — | `ar.application.pilot_recovery` | — | G04 G08 | 核对原意图恢复，先解除旧 Pilot 依赖 |
-| [alpha_research/orchestration/recovery/simulation.py](../../alpha_research/orchestration/recovery/simulation.py) | 5 | — | — | — | G04 G08 | 核对原意图恢复，先解除旧 Pilot 依赖 |
-| [alpha_research/simulation/budget.py](../../alpha_research/simulation/budget.py) | 2 | — | — | — | G03 G04 | 比对 SimulationStore 和 DatabaseGroups 的预算、提交与回执约束 |
-| [alpha_research/simulation/coordinator.py](../../alpha_research/simulation/coordinator.py) | 6 | — | — | — | G03 G04 | 比对 SimulationStore 和 DatabaseGroups 的预算、提交与回执约束 |
-| [alpha_research/simulation/evidence_scan.py](../../alpha_research/simulation/evidence_scan.py) | 3 | — | — | — | G03 G04 | 比对 SimulationStore 和 DatabaseGroups 的预算、提交与回执约束 |
-| [alpha_research/simulation/queue.py](../../alpha_research/simulation/queue.py) | 16 | — | — | — | G03 G04 | 比对 SimulationStore 和 DatabaseGroups 的预算、提交与回执约束 |
-| [alpha_research/workflows/native_feedback.py](../../alpha_research/workflows/native_feedback.py) | 5 | — | — | — | G14 | 对照原生建议的记录与发布状态 |
-| [alpha_research/workflows/regular/campaign/preflight.py](../../alpha_research/workflows/regular/campaign/preflight.py) | 13 | — | — | — | G08 G15 | 比对覆盖、复盘、漏斗和恢复语义 |
-| [alpha_research/workflows/regular/campaign/runner.py](../../alpha_research/workflows/regular/campaign/runner.py) | 37 | — | — | — | G08 G15 | 比对覆盖、复盘、漏斗和恢复语义 |
-| [alpha_research/workflows/regular/dataset_review.py](../../alpha_research/workflows/regular/dataset_review.py) | 4 | — | — | — | G10 | 核对选源和不选原因，迁完状态再清理 |
-| [alpha_research/workflows/regular/mechanism_history.py](../../alpha_research/workflows/regular/mechanism_history.py) | 1 | — | — | — | G01 G02 | 比对字段池、信号证据、组完整性与生成进度 |
-| [alpha_research/workflows/regular/preparation.py](../../alpha_research/workflows/regular/preparation.py) | 1 | — | — | — | G01 G02 | 比对字段池、信号证据、组完整性与生成进度 |
+| [alpha_research/application/composition.py](https://github.com/Justices/alpha_explore_agent/blob/299c470fefc87f8a7e34619363ccebdd08a6417f/alpha_research/application/composition.py) | 5 | — | — | — | G20 | 已退役，现行负责人见 [task_composition.py](../../alpha_research/application/task_composition.py)。对照 application/cli.py、task_composition 与 database_supervisor |
+| [alpha_research/application/control/pilot.py](../../alpha_research/application/control/pilot.py) | 66 | — | — | — | G19 | 保留独立调用或证据契约。旧控制与试点，核对已撤命令和独立模拟边界 |
+| [alpha_research/application/control/preparation.py](../../alpha_research/application/control/preparation.py) | 22 | — | — | — | G19 | 保留独立调用或证据契约。旧控制与试点，核对已撤命令和独立模拟边界 |
+| [alpha_research/application/control/rehearsal.py](../../alpha_research/application/control/rehearsal.py) | 72 | — | — | — | G19 | 保留独立调用或证据契约。旧控制与试点，核对已撤命令和独立模拟边界 |
+| [alpha_research/application/dependencies.py](https://github.com/Justices/alpha_explore_agent/blob/299c470fefc87f8a7e34619363ccebdd08a6417f/alpha_research/application/dependencies.py) | 13 | — | — | — | G20 | 已退役，现行负责人见 [task_composition.py](../../alpha_research/application/task_composition.py)。对照 application/cli.py、task_composition 与 database_supervisor |
+| [alpha_research/application/research_execution.py](https://github.com/Justices/alpha_explore_agent/blob/299c470fefc87f8a7e34619363ccebdd08a6417f/alpha_research/application/research_execution.py) | 14 | — | — | — | G20 | 已退役，现行负责人见 [database_research.py](../../alpha_research/application/database_research.py)。对照 application/cli.py、task_composition 与 database_supervisor |
+| [alpha_research/application/task_admission.py](https://github.com/Justices/alpha_explore_agent/blob/299c470fefc87f8a7e34619363ccebdd08a6417f/alpha_research/application/task_admission.py) | 19 | — | — | — | G20 | 已退役，现行负责人见 [task_composition.py](../../alpha_research/application/task_composition.py)。对照 application/cli.py、task_composition 与 database_supervisor |
+| [alpha_research/application/task_maintenance.py](https://github.com/Justices/alpha_explore_agent/blob/299c470fefc87f8a7e34619363ccebdd08a6417f/alpha_research/application/task_maintenance.py) | 5 | — | `ar.application.queries.task_actions` | — | G19 | 已退役，现行负责人见 [workbench_service.sql](../../design/postgresql/workbench_service.sql)。先处理 queries.task_actions 的反向依赖，删除权限归数据库 |
+| [alpha_research/domain/events.py](../../alpha_research/domain/events.py) | 6 | — | — | — | G20 | 保留独立调用或证据契约。核对任务状态、错误和停止语义，保留独立领域规则 |
+| [alpha_research/integrations/brain/catalog_choice_cache.py](https://github.com/Justices/alpha_explore_agent/blob/299c470fefc87f8a7e34619363ccebdd08a6417f/alpha_research/integrations/brain/catalog_choice_cache.py) | 7 | — | — | — | G01 | 已退役，现行负责人见 [database_catalog.py](../../alpha_research/application/database_catalog.py)。比对 PostgreSQL 目录身份、有效期与版本 |
+| [alpha_research/integrations/brain/runtime/capacity_timing.py](https://github.com/Justices/alpha_explore_agent/blob/299c470fefc87f8a7e34619363ccebdd08a6417f/alpha_research/integrations/brain/runtime/capacity_timing.py) | 9 | — | — | — | G03 G04 | 已退役，现行负责人见 [database_supervisor.py](../../alpha_research/application/database_supervisor.py)。比对 DatabaseGroups 的占用、许可和终态 |
+| [alpha_research/integrations/brain/runtime/catalog_snapshots.py](https://github.com/Justices/alpha_explore_agent/blob/299c470fefc87f8a7e34619363ccebdd08a6417f/alpha_research/integrations/brain/runtime/catalog_snapshots.py) | 7 | — | — | — | G03 G04 | 已退役，现行负责人见 [database_catalog.py](../../alpha_research/application/database_catalog.py)。比对 DatabaseGroups 的占用、许可和终态 |
+| [alpha_research/integrations/brain/runtime/ledger.py](https://github.com/Justices/alpha_explore_agent/blob/299c470fefc87f8a7e34619363ccebdd08a6417f/alpha_research/integrations/brain/runtime/ledger.py) | 4 | — | — | — | G03 G04 | 已退役，现行负责人见 [simulation_service.sql](../../design/postgresql/simulation_service.sql)。比对 DatabaseGroups 的占用、许可和终态 |
+| [alpha_research/integrations/brain/runtime/task.py](https://github.com/Justices/alpha_explore_agent/blob/299c470fefc87f8a7e34619363ccebdd08a6417f/alpha_research/integrations/brain/runtime/task.py) | 19 | — | — | — | G03 G04 | 已退役，现行负责人见 [task_service.sql](../../design/postgresql/task_service.sql)。比对 DatabaseGroups 的占用、许可和终态 |
+| [alpha_research/integrations/brain/runtime/terminal_capacity.py](https://github.com/Justices/alpha_explore_agent/blob/299c470fefc87f8a7e34619363ccebdd08a6417f/alpha_research/integrations/brain/runtime/terminal_capacity.py) | 7 | — | — | — | G03 G04 | 已退役，现行负责人见 [task_service.sql](../../design/postgresql/task_service.sql)。比对 DatabaseGroups 的占用、许可和终态 |
+| [alpha_research/integrations/brain/service.py](https://github.com/Justices/alpha_explore_agent/blob/299c470fefc87f8a7e34619363ccebdd08a6417f/alpha_research/integrations/brain/service.py) | 1 | — | — | — | G04 | 已退役，现行负责人见 [database_research.py](../../alpha_research/application/database_research.py)。比对正式传输与独立网关的分页、账户和返回限制 |
+| [alpha_research/integrations/model/evidence.py](https://github.com/Justices/alpha_explore_agent/blob/299c470fefc87f8a7e34619363ccebdd08a6417f/alpha_research/integrations/model/evidence.py) | 3 | — | — | — | G02 | 已退役，现行负责人见 [database_model.py](../../alpha_research/application/database_model.py)。核对调用身份校验，保留架构审查的临时样例 |
+| [alpha_research/orchestration/authorization/identity.py](https://github.com/Justices/alpha_explore_agent/blob/299c470fefc87f8a7e34619363ccebdd08a6417f/alpha_research/orchestration/authorization/identity.py) | 3 | — | — | — | G20 | 已退役，现行负责人见 [task_service.sql](../../design/postgresql/task_service.sql)。独立授权与研究库分离，先核预算和授权凭据职责 |
+| [alpha_research/orchestration/authorization/reservation.py](https://github.com/Justices/alpha_explore_agent/blob/299c470fefc87f8a7e34619363ccebdd08a6417f/alpha_research/orchestration/authorization/reservation.py) | 1 | — | — | — | G20 | 已退役，现行负责人见 [task_service.sql](../../design/postgresql/task_service.sql)。独立授权与研究库分离，先核预算和授权凭据职责 |
+| [alpha_research/orchestration/evidence/scope_binding.py](https://github.com/Justices/alpha_explore_agent/blob/299c470fefc87f8a7e34619363ccebdd08a6417f/alpha_research/orchestration/evidence/scope_binding.py) | 5 | — | — | — | G04 | 已退役，现行负责人见 [task_service.sql](../../design/postgresql/task_service.sql)。核对审计原件、离线证据和准入消费者 |
+| [alpha_research/orchestration/evidence/trace_records.py](../../alpha_research/orchestration/evidence/trace_records.py) | 23 | — | — | — | G04 | 保留独立调用或证据契约。核对审计原件、离线证据和准入消费者 |
+| [alpha_research/orchestration/execution/context.py](../../alpha_research/orchestration/execution/context.py) | 7 | — | — | — | G20 | 保留独立调用或证据契约。核对离线命令、模拟及隔离环境，不接入生产授权 |
+| [alpha_research/orchestration/execution/plan.py](https://github.com/Justices/alpha_explore_agent/blob/299c470fefc87f8a7e34619363ccebdd08a6417f/alpha_research/orchestration/execution/plan.py) | 8 | — | — | — | G20 | 已退役，现行负责人见 [database_research.py](../../alpha_research/application/database_research.py)。核对离线命令、模拟及隔离环境，不接入生产授权 |
+| [alpha_research/orchestration/recovery/contracts.py](https://github.com/Justices/alpha_explore_agent/blob/299c470fefc87f8a7e34619363ccebdd08a6417f/alpha_research/orchestration/recovery/contracts.py) | 11 | — | `ar.application.pilot_recovery` | — | G04 G08 | 已退役。核对原意图恢复，先解除旧 Pilot 依赖 |
+| [alpha_research/orchestration/recovery/simulation.py](https://github.com/Justices/alpha_explore_agent/blob/299c470fefc87f8a7e34619363ccebdd08a6417f/alpha_research/orchestration/recovery/simulation.py) | 5 | — | — | — | G04 G08 | 已退役，现行负责人见 [database_research.py](../../alpha_research/application/database_research.py)。核对原意图恢复，先解除旧 Pilot 依赖 |
+| [alpha_research/simulation/budget.py](https://github.com/Justices/alpha_explore_agent/blob/299c470fefc87f8a7e34619363ccebdd08a6417f/alpha_research/simulation/budget.py) | 2 | — | — | — | G03 G04 | 已退役，现行负责人见 [simulation_service.sql](../../design/postgresql/simulation_service.sql)。比对 SimulationStore 和 DatabaseGroups 的预算、提交与回执约束 |
+| [alpha_research/simulation/coordinator.py](https://github.com/Justices/alpha_explore_agent/blob/299c470fefc87f8a7e34619363ccebdd08a6417f/alpha_research/simulation/coordinator.py) | 6 | — | — | — | G03 G04 | 已退役，现行负责人见 [simulation_service.sql](../../design/postgresql/simulation_service.sql)。比对 SimulationStore 和 DatabaseGroups 的预算、提交与回执约束 |
+| [alpha_research/simulation/evidence_scan.py](https://github.com/Justices/alpha_explore_agent/blob/299c470fefc87f8a7e34619363ccebdd08a6417f/alpha_research/simulation/evidence_scan.py) | 3 | — | — | — | G03 G04 | 已退役，现行负责人见 [simulation_service.sql](../../design/postgresql/simulation_service.sql)。比对 SimulationStore 和 DatabaseGroups 的预算、提交与回执约束 |
+| [alpha_research/simulation/queue.py](https://github.com/Justices/alpha_explore_agent/blob/299c470fefc87f8a7e34619363ccebdd08a6417f/alpha_research/simulation/queue.py) | 16 | — | — | — | G03 G04 | 已退役，现行负责人见 [simulation_service.sql](../../design/postgresql/simulation_service.sql)。比对 SimulationStore 和 DatabaseGroups 的预算、提交与回执约束 |
+| [alpha_research/workflows/native_feedback.py](https://github.com/Justices/alpha_explore_agent/blob/299c470fefc87f8a7e34619363ccebdd08a6417f/alpha_research/workflows/native_feedback.py) | 5 | — | — | — | G14 | 已退役，现行负责人见 [database_reviews.py](../../alpha_research/application/database_reviews.py)。对照原生建议的记录与发布状态 |
+| [alpha_research/workflows/regular/campaign/preflight.py](https://github.com/Justices/alpha_explore_agent/blob/299c470fefc87f8a7e34619363ccebdd08a6417f/alpha_research/workflows/regular/campaign/preflight.py) | 13 | — | — | — | G08 G15 | 已退役，现行负责人见 [database_catalog.py](../../alpha_research/application/database_catalog.py)。比对覆盖、复盘、漏斗和恢复语义 |
+| [alpha_research/workflows/regular/campaign/runner.py](https://github.com/Justices/alpha_explore_agent/blob/299c470fefc87f8a7e34619363ccebdd08a6417f/alpha_research/workflows/regular/campaign/runner.py) | 37 | — | — | — | G08 G15 | 已退役，现行负责人见 [database_research.py](../../alpha_research/application/database_research.py)。比对覆盖、复盘、漏斗和恢复语义 |
+| [alpha_research/workflows/regular/dataset_review.py](https://github.com/Justices/alpha_explore_agent/blob/299c470fefc87f8a7e34619363ccebdd08a6417f/alpha_research/workflows/regular/dataset_review.py) | 4 | — | — | — | G10 | 已退役，现行负责人见 [batch_service.sql](../../design/postgresql/batch_service.sql)。核对选源和不选原因，迁完状态再清理 |
+| [alpha_research/workflows/regular/mechanism_history.py](https://github.com/Justices/alpha_explore_agent/blob/299c470fefc87f8a7e34619363ccebdd08a6417f/alpha_research/workflows/regular/mechanism_history.py) | 1 | — | — | — | G01 G02 | 已退役，现行负责人见 [batch_service.sql](../../design/postgresql/batch_service.sql)。比对字段池、信号证据、组完整性与生成进度 |
+| [alpha_research/workflows/regular/preparation.py](https://github.com/Justices/alpha_explore_agent/blob/299c470fefc87f8a7e34619363ccebdd08a6417f/alpha_research/workflows/regular/preparation.py) | 1 | — | — | — | G01 G02 | 已退役，现行负责人见 [database_catalog.py](../../alpha_research/application/database_catalog.py)。比对字段池、信号证据、组完整性与生成进度 |
 
 <a id="c3"></a>
 
@@ -91,16 +91,16 @@
 
 | 程序文件 | 行数 | 支持链 | 直接引用模块 | 直接引用的测试或脚本 | 关联 | 依据或待核内容 |
 | --- | ---: | --- | --- | --- | --- | --- |
-| [alpha_research/application/queries/data_profiles.py](../../alpha_research/application/queries/data_profiles.py) | 47 | — | — | — | G07 | 对照 database_directory 和 database_diagnostics 的证据状态 |
-| [alpha_research/application/queries/dataset_progress.py](../../alpha_research/application/queries/dataset_progress.py) | 39 | — | — | — | G15 G16 | 对照 database_views 和 workbench_service.sql 的归属、进度与分页 |
-| [alpha_research/application/queries/evaluations.py](../../alpha_research/application/queries/evaluations.py) | 37 | — | — | — | G17 | 对照 DatabaseViews.results 的排序字段和空值 |
-| [alpha_research/application/queries/expression_queue.py](../../alpha_research/application/queries/expression_queue.py) | 4 | — | — | — | G02 | 对照 workbench_service.sql 中的真实占用及组计数 |
-| [alpha_research/application/queries/research/record_details.py](../../alpha_research/application/queries/research/record_details.py) | 8 | — | — | — | G15 G16 | 对照 database_views 和 workbench_service.sql 的归属、进度与分页 |
-| [alpha_research/application/queries/runtime_history.py](../../alpha_research/application/queries/runtime_history.py) | 2 | — | — | — | G15 | 对照 DatabaseViews.history 的类型和归属 |
-| [alpha_research/application/queries/service.py](../../alpha_research/application/queries/service.py) | 61 | — | — | — | G15 G16 | 对照 database_views 和 workbench_service.sql 的归属、进度与分页 |
-| [alpha_research/application/queries/task_actions.py](../../alpha_research/application/queries/task_actions.py) | 15 | — | — | — | G19 | 对照 task_view 和 WorkbenchCommands.task_action 的权限与版本 |
-| [alpha_research/application/queries/workspace_records.py](../../alpha_research/application/queries/workspace_records.py) | 26 | — | — | — | G15 G16 | 对照 database_views 和 workbench_service.sql 的归属、进度与分页 |
-| [workbench/platform/catalog.py](../../workbench/platform/catalog.py) | 16 | — | — | — | G16 | 对照 DatabaseDirectory 的目录分页 |
+| [alpha_research/application/queries/data_profiles.py](../../alpha_research/application/queries/data_profiles.py) | 47 | — | — | — | G07 | 保留，独立画像证据状态仍有单独语义。对照 database_directory 和 database_diagnostics 的证据状态 |
+| [alpha_research/application/queries/dataset_progress.py](../../alpha_research/application/queries/dataset_progress.py) | 39 | — | — | — | G15 G16 | 保留，槽位身份与 Dataset 进度不能由批次总数推断。对照 database_views 和 workbench_service.sql 的归属、进度与分页 |
+| [alpha_research/application/queries/evaluations.py](../../alpha_research/application/queries/evaluations.py) | 37 | — | — | — | G17 | 已接入数据库工作台，集中定义真实可排序字段。对照 DatabaseViews.results 的排序字段和空值 |
+| [alpha_research/application/queries/expression_queue.py](https://github.com/Justices/alpha_explore_agent/blob/299c470fefc87f8a7e34619363ccebdd08a6417f/alpha_research/application/queries/expression_queue.py) | 4 | — | — | — | G02 | 已退役，现行负责人见 [database_views.py](../../workbench/application/database_views.py)。对照 workbench_service.sql 中的真实占用及组计数 |
+| [alpha_research/application/queries/research/record_details.py](https://github.com/Justices/alpha_explore_agent/blob/299c470fefc87f8a7e34619363ccebdd08a6417f/alpha_research/application/queries/research/record_details.py) | 8 | — | — | — | G15 G16 | 已退役，现行负责人见 [database_views.py](../../workbench/application/database_views.py)。对照 database_views 和 workbench_service.sql 的归属、进度与分页 |
+| [alpha_research/application/queries/runtime_history.py](https://github.com/Justices/alpha_explore_agent/blob/299c470fefc87f8a7e34619363ccebdd08a6417f/alpha_research/application/queries/runtime_history.py) | 2 | — | — | — | G15 | 已退役，现行负责人见 [database_views.py](../../workbench/application/database_views.py)。对照 DatabaseViews.history 的类型和归属 |
+| [alpha_research/application/queries/service.py](https://github.com/Justices/alpha_explore_agent/blob/299c470fefc87f8a7e34619363ccebdd08a6417f/alpha_research/application/queries/service.py) | 61 | — | — | — | G15 G16 | 已退役，现行负责人见 [database_views.py](../../workbench/application/database_views.py)。对照 database_views 和 workbench_service.sql 的归属、进度与分页 |
+| [alpha_research/application/queries/task_actions.py](https://github.com/Justices/alpha_explore_agent/blob/299c470fefc87f8a7e34619363ccebdd08a6417f/alpha_research/application/queries/task_actions.py) | 15 | — | — | — | G19 | 已退役，现行负责人见 [commands.py](../../workbench/application/commands.py)。对照 task_view 和 WorkbenchCommands.task_action 的权限与版本 |
+| [alpha_research/application/queries/workspace_records.py](https://github.com/Justices/alpha_explore_agent/blob/299c470fefc87f8a7e34619363ccebdd08a6417f/alpha_research/application/queries/workspace_records.py) | 26 | — | — | — | G15 G16 | 已退役，现行负责人见 [database_views.py](../../workbench/application/database_views.py)。对照 database_views 和 workbench_service.sql 的归属、进度与分页 |
+| [workbench/platform/catalog.py](https://github.com/Justices/alpha_explore_agent/blob/299c470fefc87f8a7e34619363ccebdd08a6417f/workbench/platform/catalog.py) | 16 | — | — | — | G16 | 已退役，现行负责人见 [database_directory.py](../../workbench/application/database_directory.py)。对照 DatabaseDirectory 的目录分页 |
 
 <a id="c4"></a>
 
@@ -110,74 +110,74 @@
 
 | 程序文件 | 行数 | 支持链 | 直接引用模块 | 直接引用的测试或脚本 | 关联 | 依据或待核内容 |
 | --- | ---: | --- | --- | --- | --- | --- |
-| [alpha_research/agents/usage_accounting.py](../../alpha_research/agents/usage_accounting.py) | 53 | — | — | — | G02 | 核对 model_service.sql 的用量结算与纠正 |
-| [alpha_research/application/data_cognition.py](../../alpha_research/application/data_cognition.py) | 167 | 有 | — | `tests.test_cognition_discovery` | G14 | 核对 DatabaseProfiles 的画像构建与消费 |
-| [alpha_research/application/native_research_knowledge.py](../../alpha_research/application/native_research_knowledge.py) | 18 | — | — | — | G14 | 比对历史建议消费的来源、范围和发布凭据 |
-| [alpha_research/application/research_knowledge.py](../../alpha_research/application/research_knowledge.py) | 62 | 有 | — | `tests.test_cognition_discovery` | G14 | 比对 consume_fields 的固定版本与可选知识 |
-| [alpha_research/domain/outcomes.py](../../alpha_research/domain/outcomes.py) | 118 | — | `ar.application.research_execution`、`ar.workflows.outcomes` | — | G20 | 核对任务状态、错误和停止语义，保留独立领域规则 |
-| [alpha_research/domain/super_run.py](../../alpha_research/domain/super_run.py) | 82 | 有 | `ar.state.native_codec`、`ar.workflows.super_alpha.aggregate` | `tests.test_native_aggregate_ownership` | G05 | 核对原生运行与分支不变量 |
-| [alpha_research/expressions/robustness.py](../../alpha_research/expressions/robustness.py) | 96 | 有 | — | `tests.test_robustness_plan` | G02 | 保留表达式结构、稳健性和对照完整性校验 |
-| [alpha_research/expressions/structure.py](../../alpha_research/expressions/structure.py) | 68 | 有 | `ar.workflows.regular.signal_research`、`ar.workflows.regular.structure_research` | — | G02 | 保留表达式结构、稳健性和对照完整性校验 |
-| [alpha_research/integrations/brain/pagination.py](../../alpha_research/integrations/brain/pagination.py) | 44 | 有 | — | `tests.test_pagination` | G04 | 比对正式传输与独立网关的分页、账户和返回限制 |
-| [alpha_research/integrations/brain/runtime/qualification_jobs.py](../../alpha_research/integrations/brain/runtime/qualification_jobs.py) | 108 | 有 | `ar.integrations.brain.runtime.task` | `tests.audit_case` | G13 | 比对 DatabaseAccount.qualification 的证据顺序与对手 |
-| [alpha_research/knowledge/cognition_hints.py](../../alpha_research/knowledge/cognition_hints.py) | 98 | 有 | `ar.application.research_knowledge` | `tests.test_cognition_hints` | G14 | 核对可选建议、画像、知识版本与发布约束 |
-| [alpha_research/knowledge/dataset_semantic_discovery.py](../../alpha_research/knowledge/dataset_semantic_discovery.py) | 78 | 有 | — | `tests.test_cognition_discovery` | G14 | 核对可选建议、画像、知识版本与发布约束 |
-| [alpha_research/knowledge/distillation.py](../../alpha_research/knowledge/distillation.py) | 182 | 有 | — | `tests.test_research_diagnostics` | G11 | 保留知识提炼的证据和补救约束 |
-| [alpha_research/knowledge/experiment_interpretation.py](../../alpha_research/knowledge/experiment_interpretation.py) | 27 | — | — | — | G14 | 核对可选建议、画像、知识版本与发布约束 |
-| [alpha_research/knowledge/feedback_hints.py](../../alpha_research/knowledge/feedback_hints.py) | 55 | 有 | `ar.application.research_knowledge` | — | G14 | 核对可选建议、画像、知识版本与发布约束 |
-| [alpha_research/knowledge/field_semantic_discovery.py](../../alpha_research/knowledge/field_semantic_discovery.py) | 59 | 有 | — | `tests.test_cognition_discovery` | G14 | 核对可选建议、画像、知识版本与发布约束 |
-| [alpha_research/knowledge/history.py](../../alpha_research/knowledge/history.py) | 188 | 有 | — | `tests.test_optimization_feedback`、`tests.test_super_feedback` | G14 | 核对可选建议、画像、知识版本与发布约束 |
-| [alpha_research/knowledge/mechanisms.py](../../alpha_research/knowledge/mechanisms.py) | 96 | 有 | `ar.workflows.regular.mechanism_memory` | `tests.test_mechanism_memory` | G14 | 核对可选建议、画像、知识版本与发布约束 |
-| [alpha_research/knowledge/native_feedback_hints.py](../../alpha_research/knowledge/native_feedback_hints.py) | 49 | — | `ar.application.native_research_knowledge` | — | G14 | 核对可选建议、画像、知识版本与发布约束 |
-| [alpha_research/knowledge/research_asset_hints.py](../../alpha_research/knowledge/research_asset_hints.py) | 48 | 有 | `ar.application.research_knowledge`、`ar.knowledge.cognition_hints` | `tests.test_cognition_discovery` | G14 | 核对可选建议、画像、知识版本与发布约束 |
-| [alpha_research/knowledge/research_hint_projection.py](../../alpha_research/knowledge/research_hint_projection.py) | 45 | 有 | `ar.application.research_knowledge` | `tests.test_m3_feedback_closure` | G14 | 核对可选建议、画像、知识版本与发布约束 |
-| [alpha_research/knowledge/rules.py](../../alpha_research/knowledge/rules.py) | 42 | — | — | — | G14 | 核对可选建议、画像、知识版本与发布约束 |
-| [alpha_research/knowledge/semantic_rebinding.py](../../alpha_research/knowledge/semantic_rebinding.py) | 63 | 有 | `ar.application.data_cognition` | `tests.test_cognition_discovery` | G14 | 核对可选建议、画像、知识版本与发布约束 |
-| [alpha_research/knowledge/service.py](../../alpha_research/knowledge/service.py) | 179 | — | — | — | G14 | 核对可选建议、画像、知识版本与发布约束 |
-| [alpha_research/orchestration/contracts/proposal.py](../../alpha_research/orchestration/contracts/proposal.py) | 55 | — | — | — | G20 | 核对独立控制任务、授权和调度，不凭名称删除 |
-| [alpha_research/qualification/audit_policy.py](../../alpha_research/qualification/audit_policy.py) | 228 | 有 | — | `tests.test_brain_flow_integration` | G12 G13 | 对照 RecordedReviews 与 DatabaseAccount 的资格和关联证据 |
-| [alpha_research/qualification/comparators.py](../../alpha_research/qualification/comparators.py) | 52 | — | `ar.qualification.correlation_coordinator` | — | G12 G13 | 对照 RecordedReviews 与 DatabaseAccount 的资格和关联证据 |
-| [alpha_research/qualification/correlation_coordinator.py](../../alpha_research/qualification/correlation_coordinator.py) | 272 | — | — | — | G12 G13 | 对照 RecordedReviews 与 DatabaseAccount 的资格和关联证据 |
-| [alpha_research/qualification/diagnostic_evidence.py](../../alpha_research/qualification/diagnostic_evidence.py) | 20 | 有 | — | `tests.test_research_diagnostics` | G12 G13 | 对照 RecordedReviews 与 DatabaseAccount 的资格和关联证据 |
-| [alpha_research/qualification/diagnostics.py](../../alpha_research/qualification/diagnostics.py) | 219 | 有 | — | `tests.test_optimization_feedback`、`tests.test_research_diagnostics`、`tests.test_super_feedback` | G12 G13 | 对照 RecordedReviews 与 DatabaseAccount 的资格和关联证据 |
-| [alpha_research/qualification/pending_audit.py](../../alpha_research/qualification/pending_audit.py) | 41 | — | — | — | G12 G13 | 对照 RecordedReviews 与 DatabaseAccount 的资格和关联证据 |
-| [alpha_research/qualification/service.py](../../alpha_research/qualification/service.py) | 124 | — | — | — | G12 G13 | 对照 RecordedReviews 与 DatabaseAccount 的资格和关联证据 |
-| [alpha_research/workflows/iteration.py](../../alpha_research/workflows/iteration.py) | 40 | — | — | — | G05 G08 | 核对原生与 Regular 迭代、停止、结批语义 |
-| [alpha_research/workflows/optimization/branch.py](../../alpha_research/workflows/optimization/branch.py) | 42 | — | — | — | G05 G10 | 核对来源冻结、分支和聚合兼容导出 |
-| [alpha_research/workflows/outcomes.py](../../alpha_research/workflows/outcomes.py) | 127 | — | `ar.workflows.optimization.workflow`、`ar.workflows.super_alpha.workflow` | — | G05 G08 | 核对原生与 Regular 迭代、停止、结批语义 |
-| [alpha_research/workflows/regular/batch_context.py](../../alpha_research/workflows/regular/batch_context.py) | 33 | — | — | — | G01 G02 | 比对字段池、信号证据、组完整性与生成进度 |
-| [alpha_research/workflows/regular/campaign/funnel_report.py](../../alpha_research/workflows/regular/campaign/funnel_report.py) | 91 | — | — | — | G08 G15 | 比对覆盖、复盘、漏斗和恢复语义 |
-| [alpha_research/workflows/regular/campaign/parallel.py](../../alpha_research/workflows/regular/campaign/parallel.py) | 54 | — | — | — | G08 G15 | 比对覆盖、复盘、漏斗和恢复语义 |
-| [alpha_research/workflows/regular/canary/assessment.py](../../alpha_research/workflows/regular/canary/assessment.py) | 385 | 有 | — | `tests.canary_case`、`tests.test_canary_field_decision`、`tests.test_canary_recordsets`、`tests.test_canary_recordsets_review`、`tests.test_canary_review`、`tests.test_canary_shortlist` | G07 | 保留独立诊断证据和分布规则，禁止提升为回测绩效 |
-| [alpha_research/workflows/regular/canary/distribution.py](../../alpha_research/workflows/regular/canary/distribution.py) | 311 | 有 | — | `tests.distribution_case`、`tests.test_canary_distribution`、`tests.test_canary_distribution_package` | G07 | 保留独立诊断证据和分布规则，禁止提升为回测绩效 |
-| [alpha_research/workflows/regular/canary/field_decision.py](../../alpha_research/workflows/regular/canary/field_decision.py) | 15 | — | — | — | G07 | 保留独立诊断证据和分布规则，禁止提升为回测绩效 |
-| [alpha_research/workflows/regular/canary/field_review.py](../../alpha_research/workflows/regular/canary/field_review.py) | 28 | — | — | — | G07 | 保留独立诊断证据和分布规则，禁止提升为回测绩效 |
-| [alpha_research/workflows/regular/canary/recordsets.py](../../alpha_research/workflows/regular/canary/recordsets.py) | 8 | — | — | — | G07 | 保留独立诊断证据和分布规则，禁止提升为回测绩效 |
-| [alpha_research/workflows/regular/canary/recordsets_review.py](../../alpha_research/workflows/regular/canary/recordsets_review.py) | 76 | — | — | — | G07 | 保留独立诊断证据和分布规则，禁止提升为回测绩效 |
-| [alpha_research/workflows/regular/canary/review.py](../../alpha_research/workflows/regular/canary/review.py) | 6 | — | — | — | G07 | 保留独立诊断证据和分布规则，禁止提升为回测绩效 |
-| [alpha_research/workflows/regular/canary/service.py](../../alpha_research/workflows/regular/canary/service.py) | 87 | 有 | `ar.workflows.regular.canary.assessment`、`ar.workflows.regular.canary.distribution` | `tests.canary_case`、`tests.test_canary_distribution`、`tests.test_canary_distribution_package`、`tests.test_canary_field_decision`、`tests.test_canary_recordsets`、`tests.test_canary_recordsets_review`、`tests.test_canary_review` | G07 | 保留独立诊断证据和分布规则，禁止提升为回测绩效 |
-| [alpha_research/workflows/regular/canary/shortlist.py](../../alpha_research/workflows/regular/canary/shortlist.py) | 14 | — | — | — | G07 | 保留独立诊断证据和分布规则，禁止提升为回测绩效 |
-| [alpha_research/workflows/regular/case_state.py](../../alpha_research/workflows/regular/case_state.py) | 139 | — | — | — | G01 G02 | 比对字段池、信号证据、组完整性与生成进度 |
-| [alpha_research/workflows/regular/diagnosis.py](../../alpha_research/workflows/regular/diagnosis.py) | 96 | 有 | — | `tests.test_research_diagnostics` | G11 | 保留诊断证据和失败原因的判别 |
-| [alpha_research/workflows/regular/explicit_field_selection.py](../../alpha_research/workflows/regular/explicit_field_selection.py) | 19 | 有 | — | `tests.test_explicit_field_selection` | G01 G02 | 比对字段池、信号证据、组完整性与生成进度 |
-| [alpha_research/workflows/regular/field_diagnostics.py](../../alpha_research/workflows/regular/field_diagnostics.py) | 14 | 有 | `ar.workflows.regular.semantic_analysis`、`ar.workflows.regular.signal_review` | — | G01 G02 | 比对字段池、信号证据、组完整性与生成进度 |
-| [alpha_research/workflows/regular/field_pipeline/common.py](../../alpha_research/workflows/regular/field_pipeline/common.py) | 122 | 有 | `ar.workflows.regular.signal_research` | `tests.test_field_generation_packets`、`tests.test_signal_family_grouping` | G01 G02 | 比对字段池、信号证据、组完整性与生成进度 |
-| [alpha_research/workflows/regular/field_pipeline/feedback.py](../../alpha_research/workflows/regular/field_pipeline/feedback.py) | 88 | 有 | — | `tests.test_signal_feedback` | G14 | 核对 Regular 反馈落库与消费 |
-| [alpha_research/workflows/regular/field_pipeline/funnel.py](../../alpha_research/workflows/regular/field_pipeline/funnel.py) | 74 | 有 | — | `tests.test_research_funnel` | G01 G02 | 比对字段池、信号证据、组完整性与生成进度 |
-| [alpha_research/workflows/regular/mechanism_memory.py](../../alpha_research/workflows/regular/mechanism_memory.py) | 78 | 有 | — | `tests.test_mechanism_memory` | G01 G02 | 比对字段池、信号证据、组完整性与生成进度 |
-| [alpha_research/workflows/regular/mechanism_sharing.py](../../alpha_research/workflows/regular/mechanism_sharing.py) | 18 | — | — | — | G01 G02 | 比对字段池、信号证据、组完整性与生成进度 |
-| [alpha_research/workflows/regular/probe_groups.py](../../alpha_research/workflows/regular/probe_groups.py) | 27 | — | — | — | G01 G02 | 比对字段池、信号证据、组完整性与生成进度 |
-| [alpha_research/workflows/regular/relationship_graph.py](../../alpha_research/workflows/regular/relationship_graph.py) | 124 | 有 | `ar.workflows.regular.signal_research` | `tests.test_field_relationship_graph` | G01 G02 | 比对字段池、信号证据、组完整性与生成进度 |
-| [alpha_research/workflows/regular/semantic_analysis.py](../../alpha_research/workflows/regular/semantic_analysis.py) | 118 | — | — | — | G01 G02 | 比对字段池、信号证据、组完整性与生成进度 |
-| [alpha_research/workflows/regular/semantic_contracts.py](../../alpha_research/workflows/regular/semantic_contracts.py) | 112 | 有 | `ar.workflows.regular.semantic_analysis`、`ar.workflows.regular.semantic_field_plan` | `tests.profile_case`、`tests.test_semantic_analysis` | G01 G02 | 比对字段池、信号证据、组完整性与生成进度 |
-| [alpha_research/workflows/regular/semantic_evidence.py](../../alpha_research/workflows/regular/semantic_evidence.py) | 112 | 有 | `ar.workflows.regular.relationship_graph`、`ar.workflows.regular.semantic_analysis`、`ar.workflows.regular.semantic_contracts`、`ar.workflows.regular.semantic_field_plan`、`ar.workflows.regular.signal_research`、`ar.workflows.regular.signal_review` | `tests.test_dataset_semantic_evidence` | G01 G02 | 比对字段池、信号证据、组完整性与生成进度 |
-| [alpha_research/workflows/regular/semantic_field_plan.py](../../alpha_research/workflows/regular/semantic_field_plan.py) | 262 | 有 | `ar.workflows.regular.semantic_analysis` | `tests.profile_case`、`tests.test_continuous_expression_queue`、`tests.test_semantic_analysis` | G01 G02 | 比对字段池、信号证据、组完整性与生成进度 |
-| [alpha_research/workflows/regular/semantic_knowledge.py](../../alpha_research/workflows/regular/semantic_knowledge.py) | 109 | 有 | `ar.workflows.regular.semantic_field_plan` | — | G01 G02 | 比对字段池、信号证据、组完整性与生成进度 |
-| [alpha_research/workflows/regular/signal_context.py](../../alpha_research/workflows/regular/signal_context.py) | 48 | 有 | — | `tests.test_signal_context_projection` | G01 G02 | 比对字段池、信号证据、组完整性与生成进度 |
-| [alpha_research/workflows/regular/signal_research.py](../../alpha_research/workflows/regular/signal_research.py) | 132 | 有 | `ar.workflows.regular.structure_research` | `tests.test_signal_hypothesis_contract` | G01 G02 | 比对字段池、信号证据、组完整性与生成进度 |
-| [alpha_research/workflows/regular/signal_review.py](../../alpha_research/workflows/regular/signal_review.py) | 128 | 有 | `ar.workflows.regular.signal_research` | `tests.test_signal_economic_review` | G01 G02 | 比对字段池、信号证据、组完整性与生成进度 |
-| [alpha_research/workflows/regular/structure_comparison.py](../../alpha_research/workflows/regular/structure_comparison.py) | 50 | 有 | — | `tests.test_dataset_structure_research` | G01 G02 | 比对字段池、信号证据、组完整性与生成进度 |
-| [alpha_research/workflows/regular/structure_research.py](../../alpha_research/workflows/regular/structure_research.py) | 97 | 有 | — | `tests.test_dataset_semantic_evidence`、`tests.test_signal_hypothesis_contract` | G01 G02 | 比对字段池、信号证据、组完整性与生成进度 |
+| [alpha_research/agents/usage_accounting.py](../../alpha_research/agents/usage_accounting.py) | 53 | — | — | — | G02 | 保留领域规则。核对 model_service.sql 的用量结算与纠正 |
+| [alpha_research/application/data_cognition.py](../../alpha_research/application/data_cognition.py) | 167 | 有 | — | `tests.test_cognition_discovery` | G14 | 保留领域规则。核对 DatabaseProfiles 的画像构建与消费 |
+| [alpha_research/application/native_research_knowledge.py](../../alpha_research/application/native_research_knowledge.py) | 18 | — | — | — | G14 | 保留领域规则。比对历史建议消费的来源、范围和发布凭据 |
+| [alpha_research/application/research_knowledge.py](../../alpha_research/application/research_knowledge.py) | 62 | 有 | — | `tests.test_cognition_discovery` | G14 | 保留领域规则。比对 consume_fields 的固定版本与可选知识 |
+| [alpha_research/domain/outcomes.py](../../alpha_research/domain/outcomes.py) | 118 | — | `ar.application.research_execution`、`ar.workflows.outcomes` | — | G20 | 保留领域规则。核对任务状态、错误和停止语义，保留独立领域规则 |
+| [alpha_research/domain/super_run.py](../../alpha_research/domain/super_run.py) | 82 | 有 | `ar.state.native_codec`、`ar.workflows.super_alpha.aggregate` | `tests.test_native_aggregate_ownership` | G05 | 保留领域规则。核对原生运行与分支不变量 |
+| [alpha_research/expressions/robustness.py](../../alpha_research/expressions/robustness.py) | 96 | 有 | — | `tests.test_robustness_plan` | G02 | 保留领域规则。保留表达式结构、稳健性和对照完整性校验 |
+| [alpha_research/expressions/structure.py](../../alpha_research/expressions/structure.py) | 68 | 有 | `ar.workflows.regular.signal_research`、`ar.workflows.regular.structure_research` | — | G02 | 保留领域规则。保留表达式结构、稳健性和对照完整性校验 |
+| [alpha_research/integrations/brain/pagination.py](../../alpha_research/integrations/brain/pagination.py) | 44 | 有 | — | `tests.test_pagination` | G04 | 保留领域规则。比对正式传输与独立网关的分页、账户和返回限制 |
+| [alpha_research/integrations/brain/runtime/qualification_jobs.py](../../alpha_research/integrations/brain/runtime/qualification_jobs.py) | 108 | 有 | `ar.integrations.brain.runtime.task` | `tests.audit_case` | G13 | 保留领域规则。比对 DatabaseAccount.qualification 的证据顺序与对手 |
+| [alpha_research/knowledge/cognition_hints.py](../../alpha_research/knowledge/cognition_hints.py) | 98 | 有 | `ar.application.research_knowledge` | `tests.test_cognition_hints` | G14 | 保留领域规则。核对可选建议、画像、知识版本与发布约束 |
+| [alpha_research/knowledge/dataset_semantic_discovery.py](../../alpha_research/knowledge/dataset_semantic_discovery.py) | 78 | 有 | — | `tests.test_cognition_discovery` | G14 | 保留领域规则。核对可选建议、画像、知识版本与发布约束 |
+| [alpha_research/knowledge/distillation.py](../../alpha_research/knowledge/distillation.py) | 182 | 有 | — | `tests.test_research_diagnostics` | G11 | 保留领域规则。保留知识提炼的证据和补救约束 |
+| [alpha_research/knowledge/experiment_interpretation.py](../../alpha_research/knowledge/experiment_interpretation.py) | 27 | — | — | — | G14 | 保留领域规则。核对可选建议、画像、知识版本与发布约束 |
+| [alpha_research/knowledge/feedback_hints.py](../../alpha_research/knowledge/feedback_hints.py) | 55 | 有 | `ar.application.research_knowledge` | — | G14 | 保留领域规则。核对可选建议、画像、知识版本与发布约束 |
+| [alpha_research/knowledge/field_semantic_discovery.py](../../alpha_research/knowledge/field_semantic_discovery.py) | 59 | 有 | — | `tests.test_cognition_discovery` | G14 | 保留领域规则。核对可选建议、画像、知识版本与发布约束 |
+| [alpha_research/knowledge/history.py](../../alpha_research/knowledge/history.py) | 188 | 有 | — | `tests.test_optimization_feedback`、`tests.test_super_feedback` | G14 | 保留领域规则。核对可选建议、画像、知识版本与发布约束 |
+| [alpha_research/knowledge/mechanisms.py](../../alpha_research/knowledge/mechanisms.py) | 96 | 有 | `ar.workflows.regular.mechanism_memory` | `tests.test_mechanism_memory` | G14 | 保留领域规则。核对可选建议、画像、知识版本与发布约束 |
+| [alpha_research/knowledge/native_feedback_hints.py](../../alpha_research/knowledge/native_feedback_hints.py) | 49 | — | `ar.application.native_research_knowledge` | — | G14 | 保留领域规则。核对可选建议、画像、知识版本与发布约束 |
+| [alpha_research/knowledge/research_asset_hints.py](../../alpha_research/knowledge/research_asset_hints.py) | 48 | 有 | `ar.application.research_knowledge`、`ar.knowledge.cognition_hints` | `tests.test_cognition_discovery` | G14 | 保留领域规则。核对可选建议、画像、知识版本与发布约束 |
+| [alpha_research/knowledge/research_hint_projection.py](../../alpha_research/knowledge/research_hint_projection.py) | 45 | 有 | `ar.application.research_knowledge` | `tests.test_m3_feedback_closure` | G14 | 保留领域规则。核对可选建议、画像、知识版本与发布约束 |
+| [alpha_research/knowledge/rules.py](../../alpha_research/knowledge/rules.py) | 42 | — | — | — | G14 | 保留领域规则。核对可选建议、画像、知识版本与发布约束 |
+| [alpha_research/knowledge/semantic_rebinding.py](../../alpha_research/knowledge/semantic_rebinding.py) | 63 | 有 | `ar.application.data_cognition` | `tests.test_cognition_discovery` | G14 | 保留领域规则。核对可选建议、画像、知识版本与发布约束 |
+| [alpha_research/knowledge/service.py](../../alpha_research/knowledge/service.py) | 179 | — | — | — | G14 | 保留领域规则。核对可选建议、画像、知识版本与发布约束 |
+| [alpha_research/orchestration/contracts/proposal.py](../../alpha_research/orchestration/contracts/proposal.py) | 55 | — | — | — | G20 | 保留领域规则。核对独立控制任务、授权和调度，不凭名称删除 |
+| [alpha_research/qualification/audit_policy.py](../../alpha_research/qualification/audit_policy.py) | 228 | 有 | — | `tests.test_brain_flow_integration` | G12 G13 | 保留领域规则。对照 RecordedReviews 与 DatabaseAccount 的资格和关联证据 |
+| [alpha_research/qualification/comparators.py](../../alpha_research/qualification/comparators.py) | 52 | — | `ar.qualification.correlation_coordinator` | — | G12 G13 | 保留领域规则。对照 RecordedReviews 与 DatabaseAccount 的资格和关联证据 |
+| [alpha_research/qualification/correlation_coordinator.py](../../alpha_research/qualification/correlation_coordinator.py) | 272 | — | — | — | G12 G13 | 保留领域规则。对照 RecordedReviews 与 DatabaseAccount 的资格和关联证据 |
+| [alpha_research/qualification/diagnostic_evidence.py](../../alpha_research/qualification/diagnostic_evidence.py) | 20 | 有 | — | `tests.test_research_diagnostics` | G12 G13 | 保留领域规则。对照 RecordedReviews 与 DatabaseAccount 的资格和关联证据 |
+| [alpha_research/qualification/diagnostics.py](../../alpha_research/qualification/diagnostics.py) | 219 | 有 | — | `tests.test_optimization_feedback`、`tests.test_research_diagnostics`、`tests.test_super_feedback` | G12 G13 | 保留领域规则。对照 RecordedReviews 与 DatabaseAccount 的资格和关联证据 |
+| [alpha_research/qualification/pending_audit.py](../../alpha_research/qualification/pending_audit.py) | 41 | — | — | — | G12 G13 | 保留领域规则。对照 RecordedReviews 与 DatabaseAccount 的资格和关联证据 |
+| [alpha_research/qualification/service.py](../../alpha_research/qualification/service.py) | 124 | — | — | — | G12 G13 | 保留领域规则。对照 RecordedReviews 与 DatabaseAccount 的资格和关联证据 |
+| [alpha_research/workflows/iteration.py](../../alpha_research/workflows/iteration.py) | 40 | — | — | — | G05 G08 | 保留领域规则。核对原生与 Regular 迭代、停止、结批语义 |
+| [alpha_research/workflows/optimization/branch.py](../../alpha_research/workflows/optimization/branch.py) | 42 | — | — | — | G05 G10 | 保留领域规则。核对来源冻结、分支和聚合兼容导出 |
+| [alpha_research/workflows/outcomes.py](../../alpha_research/workflows/outcomes.py) | 127 | — | `ar.workflows.optimization.workflow`、`ar.workflows.super_alpha.workflow` | — | G05 G08 | 保留领域规则。核对原生与 Regular 迭代、停止、结批语义 |
+| [alpha_research/workflows/regular/batch_context.py](../../alpha_research/workflows/regular/batch_context.py) | 33 | — | — | — | G01 G02 | 保留领域规则。比对字段池、信号证据、组完整性与生成进度 |
+| [alpha_research/workflows/regular/campaign/funnel_report.py](../../alpha_research/workflows/regular/campaign/funnel_report.py) | 91 | — | — | — | G08 G15 | 保留领域规则。比对覆盖、复盘、漏斗和恢复语义 |
+| [alpha_research/workflows/regular/campaign/parallel.py](../../alpha_research/workflows/regular/campaign/parallel.py) | 54 | — | — | — | G08 G15 | 保留领域规则。比对覆盖、复盘、漏斗和恢复语义 |
+| [alpha_research/workflows/regular/canary/assessment.py](../../alpha_research/workflows/regular/canary/assessment.py) | 385 | 有 | — | `tests.canary_case`、`tests.test_canary_field_decision`、`tests.test_canary_recordsets`、`tests.test_canary_recordsets_review`、`tests.test_canary_review`、`tests.test_canary_shortlist` | G07 | 保留领域规则。保留独立诊断证据和分布规则，禁止提升为回测绩效 |
+| [alpha_research/workflows/regular/canary/distribution.py](../../alpha_research/workflows/regular/canary/distribution.py) | 311 | 有 | — | `tests.distribution_case`、`tests.test_canary_distribution`、`tests.test_canary_distribution_package` | G07 | 保留领域规则。保留独立诊断证据和分布规则，禁止提升为回测绩效 |
+| [alpha_research/workflows/regular/canary/field_decision.py](../../alpha_research/workflows/regular/canary/field_decision.py) | 15 | — | — | — | G07 | 保留领域规则。保留独立诊断证据和分布规则，禁止提升为回测绩效 |
+| [alpha_research/workflows/regular/canary/field_review.py](../../alpha_research/workflows/regular/canary/field_review.py) | 28 | — | — | — | G07 | 保留领域规则。保留独立诊断证据和分布规则，禁止提升为回测绩效 |
+| [alpha_research/workflows/regular/canary/recordsets.py](../../alpha_research/workflows/regular/canary/recordsets.py) | 8 | — | — | — | G07 | 保留领域规则。保留独立诊断证据和分布规则，禁止提升为回测绩效 |
+| [alpha_research/workflows/regular/canary/recordsets_review.py](../../alpha_research/workflows/regular/canary/recordsets_review.py) | 76 | — | — | — | G07 | 保留领域规则。保留独立诊断证据和分布规则，禁止提升为回测绩效 |
+| [alpha_research/workflows/regular/canary/review.py](../../alpha_research/workflows/regular/canary/review.py) | 6 | — | — | — | G07 | 保留领域规则。保留独立诊断证据和分布规则，禁止提升为回测绩效 |
+| [alpha_research/workflows/regular/canary/service.py](../../alpha_research/workflows/regular/canary/service.py) | 87 | 有 | `ar.workflows.regular.canary.assessment`、`ar.workflows.regular.canary.distribution` | `tests.canary_case`、`tests.test_canary_distribution`、`tests.test_canary_distribution_package`、`tests.test_canary_field_decision`、`tests.test_canary_recordsets`、`tests.test_canary_recordsets_review`、`tests.test_canary_review` | G07 | 保留领域规则。保留独立诊断证据和分布规则，禁止提升为回测绩效 |
+| [alpha_research/workflows/regular/canary/shortlist.py](../../alpha_research/workflows/regular/canary/shortlist.py) | 14 | — | — | — | G07 | 保留领域规则。保留独立诊断证据和分布规则，禁止提升为回测绩效 |
+| [alpha_research/workflows/regular/case_state.py](../../alpha_research/workflows/regular/case_state.py) | 139 | — | — | — | G01 G02 | 保留领域规则。比对字段池、信号证据、组完整性与生成进度 |
+| [alpha_research/workflows/regular/diagnosis.py](../../alpha_research/workflows/regular/diagnosis.py) | 96 | 有 | — | `tests.test_research_diagnostics` | G11 | 保留领域规则。保留诊断证据和失败原因的判别 |
+| [alpha_research/workflows/regular/explicit_field_selection.py](../../alpha_research/workflows/regular/explicit_field_selection.py) | 19 | 有 | — | `tests.test_explicit_field_selection` | G01 G02 | 保留领域规则。比对字段池、信号证据、组完整性与生成进度 |
+| [alpha_research/workflows/regular/field_diagnostics.py](../../alpha_research/workflows/regular/field_diagnostics.py) | 14 | 有 | `ar.workflows.regular.semantic_analysis`、`ar.workflows.regular.signal_review` | — | G01 G02 | 保留领域规则。比对字段池、信号证据、组完整性与生成进度 |
+| [alpha_research/workflows/regular/field_pipeline/common.py](../../alpha_research/workflows/regular/field_pipeline/common.py) | 122 | 有 | `ar.workflows.regular.signal_research` | `tests.test_field_generation_packets`、`tests.test_signal_family_grouping` | G01 G02 | 保留领域规则。比对字段池、信号证据、组完整性与生成进度 |
+| [alpha_research/workflows/regular/field_pipeline/feedback.py](../../alpha_research/workflows/regular/field_pipeline/feedback.py) | 88 | 有 | — | `tests.test_signal_feedback` | G14 | 保留领域规则。核对 Regular 反馈落库与消费 |
+| [alpha_research/workflows/regular/field_pipeline/funnel.py](../../alpha_research/workflows/regular/field_pipeline/funnel.py) | 74 | 有 | — | `tests.test_research_funnel` | G01 G02 | 保留领域规则。比对字段池、信号证据、组完整性与生成进度 |
+| [alpha_research/workflows/regular/mechanism_memory.py](../../alpha_research/workflows/regular/mechanism_memory.py) | 78 | 有 | — | `tests.test_mechanism_memory` | G01 G02 | 保留领域规则。比对字段池、信号证据、组完整性与生成进度 |
+| [alpha_research/workflows/regular/mechanism_sharing.py](../../alpha_research/workflows/regular/mechanism_sharing.py) | 18 | — | — | — | G01 G02 | 保留领域规则。比对字段池、信号证据、组完整性与生成进度 |
+| [alpha_research/workflows/regular/probe_groups.py](../../alpha_research/workflows/regular/probe_groups.py) | 27 | — | — | — | G01 G02 | 保留领域规则。比对字段池、信号证据、组完整性与生成进度 |
+| [alpha_research/workflows/regular/relationship_graph.py](../../alpha_research/workflows/regular/relationship_graph.py) | 124 | 有 | `ar.workflows.regular.signal_research` | `tests.test_field_relationship_graph` | G01 G02 | 保留领域规则。比对字段池、信号证据、组完整性与生成进度 |
+| [alpha_research/workflows/regular/semantic_analysis.py](../../alpha_research/workflows/regular/semantic_analysis.py) | 118 | — | — | — | G01 G02 | 保留领域规则。比对字段池、信号证据、组完整性与生成进度 |
+| [alpha_research/workflows/regular/semantic_contracts.py](../../alpha_research/workflows/regular/semantic_contracts.py) | 112 | 有 | `ar.workflows.regular.semantic_analysis`、`ar.workflows.regular.semantic_field_plan` | `tests.profile_case`、`tests.test_semantic_analysis` | G01 G02 | 保留领域规则。比对字段池、信号证据、组完整性与生成进度 |
+| [alpha_research/workflows/regular/semantic_evidence.py](../../alpha_research/workflows/regular/semantic_evidence.py) | 112 | 有 | `ar.workflows.regular.relationship_graph`、`ar.workflows.regular.semantic_analysis`、`ar.workflows.regular.semantic_contracts`、`ar.workflows.regular.semantic_field_plan`、`ar.workflows.regular.signal_research`、`ar.workflows.regular.signal_review` | `tests.test_dataset_semantic_evidence` | G01 G02 | 保留领域规则。比对字段池、信号证据、组完整性与生成进度 |
+| [alpha_research/workflows/regular/semantic_field_plan.py](../../alpha_research/workflows/regular/semantic_field_plan.py) | 262 | 有 | `ar.workflows.regular.semantic_analysis` | `tests.profile_case`、`tests.test_continuous_expression_queue`、`tests.test_semantic_analysis` | G01 G02 | 保留领域规则。比对字段池、信号证据、组完整性与生成进度 |
+| [alpha_research/workflows/regular/semantic_knowledge.py](../../alpha_research/workflows/regular/semantic_knowledge.py) | 109 | 有 | `ar.workflows.regular.semantic_field_plan` | — | G01 G02 | 保留领域规则。比对字段池、信号证据、组完整性与生成进度 |
+| [alpha_research/workflows/regular/signal_context.py](../../alpha_research/workflows/regular/signal_context.py) | 48 | 有 | — | `tests.test_signal_context_projection` | G01 G02 | 保留领域规则。比对字段池、信号证据、组完整性与生成进度 |
+| [alpha_research/workflows/regular/signal_research.py](../../alpha_research/workflows/regular/signal_research.py) | 132 | 有 | `ar.workflows.regular.structure_research` | `tests.test_signal_hypothesis_contract` | G01 G02 | 保留领域规则。比对字段池、信号证据、组完整性与生成进度 |
+| [alpha_research/workflows/regular/signal_review.py](../../alpha_research/workflows/regular/signal_review.py) | 128 | 有 | `ar.workflows.regular.signal_research` | `tests.test_signal_economic_review` | G01 G02 | 保留领域规则。比对字段池、信号证据、组完整性与生成进度 |
+| [alpha_research/workflows/regular/structure_comparison.py](../../alpha_research/workflows/regular/structure_comparison.py) | 50 | 有 | — | `tests.test_dataset_structure_research` | G01 G02 | 保留领域规则。比对字段池、信号证据、组完整性与生成进度 |
+| [alpha_research/workflows/regular/structure_research.py](../../alpha_research/workflows/regular/structure_research.py) | 97 | 有 | — | `tests.test_dataset_semantic_evidence`、`tests.test_signal_hypothesis_contract` | G01 G02 | 保留领域规则。比对字段池、信号证据、组完整性与生成进度 |
 
 <a id="c5"></a>
 
@@ -187,33 +187,33 @@
 
 | 程序文件 | 行数 | 支持链 | 直接引用模块 | 直接引用的测试或脚本 | 关联 | 依据或待核内容 |
 | --- | ---: | --- | --- | --- | --- | --- |
-| [alpha_research/application/control/live.py](../../alpha_research/application/control/live.py) | 43 | — | — | — | G19 | 旧控制与试点，核对已撤命令和独立模拟边界 |
-| [alpha_research/domain/execution.py](../../alpha_research/domain/execution.py) | 80 | — | — | — | G20 | 核对任务状态、错误和停止语义，保留独立领域规则 |
-| [alpha_research/orchestration/admission/production.py](../../alpha_research/orchestration/admission/production.py) | 32 | — | — | — | G20 | 核对独立控制任务、授权和调度，不凭名称删除 |
-| [alpha_research/orchestration/admission/simulation.py](../../alpha_research/orchestration/admission/simulation.py) | 13 | — | — | — | G20 | 核对独立控制任务、授权和调度，不凭名称删除 |
-| [alpha_research/orchestration/authorization/consent.py](../../alpha_research/orchestration/authorization/consent.py) | 75 | — | — | — | G20 | 独立授权与研究库分离，先核预算和授权凭据职责 |
-| [alpha_research/orchestration/authorization/escrow.py](../../alpha_research/orchestration/authorization/escrow.py) | 11 | — | — | — | G20 | 独立授权与研究库分离，先核预算和授权凭据职责 |
-| [alpha_research/orchestration/authorization/grant_audit.py](../../alpha_research/orchestration/authorization/grant_audit.py) | 17 | — | — | — | G20 | 独立授权与研究库分离，先核预算和授权凭据职责 |
-| [alpha_research/orchestration/authorization/handoff.py](../../alpha_research/orchestration/authorization/handoff.py) | 28 | — | — | — | G20 | 独立授权与研究库分离，先核预算和授权凭据职责 |
-| [alpha_research/orchestration/authorization/receipt.py](../../alpha_research/orchestration/authorization/receipt.py) | 37 | — | — | — | G20 | 独立授权与研究库分离，先核预算和授权凭据职责 |
-| [alpha_research/orchestration/authorization/review.py](../../alpha_research/orchestration/authorization/review.py) | 28 | — | — | — | G20 | 独立授权与研究库分离，先核预算和授权凭据职责 |
-| [alpha_research/orchestration/authorization/scope.py](../../alpha_research/orchestration/authorization/scope.py) | 80 | — | `ar.orchestration.evidence.manifest` | — | G20 | 独立授权与研究库分离，先核预算和授权凭据职责 |
-| [alpha_research/orchestration/contracts/task.py](../../alpha_research/orchestration/contracts/task.py) | 37 | — | `ar.application.control.preparation`、`ar.orchestration.evidence.manifest` | — | G20 | 核对独立控制任务、授权和调度，不凭名称删除 |
-| [alpha_research/orchestration/contracts/workflow.py](../../alpha_research/orchestration/contracts/workflow.py) | 96 | — | `ar.application.control.pilot`、`ar.application.control.rehearsal`、`ar.orchestration.contracts.proposal`、`ar.orchestration.execution.prepared` | — | G20 | 核对独立控制任务、授权和调度，不凭名称删除 |
-| [alpha_research/orchestration/control/context.py](../../alpha_research/orchestration/control/context.py) | 30 | — | — | — | G20 | 核对独立控制任务、授权和调度，不凭名称删除 |
-| [alpha_research/orchestration/control/task.py](../../alpha_research/orchestration/control/task.py) | 360 | — | — | — | G20 | 核对独立控制任务、授权和调度，不凭名称删除 |
-| [alpha_research/orchestration/evidence/journal.py](../../alpha_research/orchestration/evidence/journal.py) | 20 | — | — | — | G04 | 核对审计原件、离线证据和准入消费者 |
-| [alpha_research/orchestration/evidence/manifest.py](../../alpha_research/orchestration/evidence/manifest.py) | 65 | — | — | — | G04 | 核对审计原件、离线证据和准入消费者 |
-| [alpha_research/orchestration/evidence/preparation.py](../../alpha_research/orchestration/evidence/preparation.py) | 23 | — | — | — | G04 | 核对审计原件、离线证据和准入消费者 |
-| [alpha_research/orchestration/execution/offline.py](../../alpha_research/orchestration/execution/offline.py) | 30 | — | `ar.orchestration.execution.prepared` | — | G20 | 核对离线命令、模拟及隔离环境，不接入生产授权 |
-| [alpha_research/orchestration/execution/prepared.py](../../alpha_research/orchestration/execution/prepared.py) | 43 | — | — | — | G20 | 核对离线命令、模拟及隔离环境，不接入生产授权 |
-| [alpha_research/orchestration/execution/regular_rehearsal.py](../../alpha_research/orchestration/execution/regular_rehearsal.py) | 91 | — | — | — | G20 | 核对离线命令、模拟及隔离环境，不接入生产授权 |
-| [alpha_research/orchestration/execution/runtime.py](../../alpha_research/orchestration/execution/runtime.py) | 87 | — | — | — | G20 | 核对离线命令、模拟及隔离环境，不接入生产授权 |
-| [alpha_research/orchestration/release/control_plane.py](../../alpha_research/orchestration/release/control_plane.py) | 40 | — | — | — | G20 | 保留离线验收与发布边界验证 |
-| [alpha_research/simulation/intent.py](../../alpha_research/simulation/intent.py) | 166 | — | — | — | G03 G04 | 比对 SimulationStore 和 DatabaseGroups 的预算、提交与回执约束 |
-| [alpha_research/state/native_codec.py](../../alpha_research/state/native_codec.py) | 220 | — | — | — | G05 | 核对原生身份、源快照和分支，防止恢复旧执行契约 |
-| [alpha_research/workflows/optimization/workflow.py](../../alpha_research/workflows/optimization/workflow.py) | 28 | — | — | — | G05 G10 | 核对来源冻结、分支和聚合兼容导出 |
-| [alpha_research/workflows/super_alpha/workflow.py](../../alpha_research/workflows/super_alpha/workflow.py) | 25 | — | — | — | G05 | 核对原生设置、选择组合和聚合兼容导出 |
+| [alpha_research/application/control/live.py](../../alpha_research/application/control/live.py) | 43 | — | — | — | G19 | 隔离保留独立契约。旧控制与试点，核对已撤命令和独立模拟边界 |
+| [alpha_research/domain/execution.py](../../alpha_research/domain/execution.py) | 80 | — | — | — | G20 | 隔离保留独立契约。核对任务状态、错误和停止语义，保留独立领域规则 |
+| [alpha_research/orchestration/admission/production.py](../../alpha_research/orchestration/admission/production.py) | 32 | — | — | — | G20 | 隔离保留独立契约。核对独立控制任务、授权和调度，不凭名称删除 |
+| [alpha_research/orchestration/admission/simulation.py](../../alpha_research/orchestration/admission/simulation.py) | 13 | — | — | — | G20 | 隔离保留独立契约。核对独立控制任务、授权和调度，不凭名称删除 |
+| [alpha_research/orchestration/authorization/consent.py](../../alpha_research/orchestration/authorization/consent.py) | 75 | — | — | — | G20 | 隔离保留独立契约。独立授权与研究库分离，先核预算和授权凭据职责 |
+| [alpha_research/orchestration/authorization/escrow.py](../../alpha_research/orchestration/authorization/escrow.py) | 11 | — | — | — | G20 | 隔离保留独立契约。独立授权与研究库分离，先核预算和授权凭据职责 |
+| [alpha_research/orchestration/authorization/grant_audit.py](../../alpha_research/orchestration/authorization/grant_audit.py) | 17 | — | — | — | G20 | 隔离保留独立契约。独立授权与研究库分离，先核预算和授权凭据职责 |
+| [alpha_research/orchestration/authorization/handoff.py](../../alpha_research/orchestration/authorization/handoff.py) | 28 | — | — | — | G20 | 隔离保留独立契约。独立授权与研究库分离，先核预算和授权凭据职责 |
+| [alpha_research/orchestration/authorization/receipt.py](../../alpha_research/orchestration/authorization/receipt.py) | 37 | — | — | — | G20 | 隔离保留独立契约。独立授权与研究库分离，先核预算和授权凭据职责 |
+| [alpha_research/orchestration/authorization/review.py](../../alpha_research/orchestration/authorization/review.py) | 28 | — | — | — | G20 | 隔离保留独立契约。独立授权与研究库分离，先核预算和授权凭据职责 |
+| [alpha_research/orchestration/authorization/scope.py](../../alpha_research/orchestration/authorization/scope.py) | 80 | — | `ar.orchestration.evidence.manifest` | — | G20 | 隔离保留独立契约。独立授权与研究库分离，先核预算和授权凭据职责 |
+| [alpha_research/orchestration/contracts/task.py](../../alpha_research/orchestration/contracts/task.py) | 37 | — | `ar.application.control.preparation`、`ar.orchestration.evidence.manifest` | — | G20 | 隔离保留独立契约。核对独立控制任务、授权和调度，不凭名称删除 |
+| [alpha_research/orchestration/contracts/workflow.py](../../alpha_research/orchestration/contracts/workflow.py) | 96 | — | `ar.application.control.pilot`、`ar.application.control.rehearsal`、`ar.orchestration.contracts.proposal`、`ar.orchestration.execution.prepared` | — | G20 | 隔离保留独立契约。核对独立控制任务、授权和调度，不凭名称删除 |
+| [alpha_research/orchestration/control/context.py](../../alpha_research/orchestration/control/context.py) | 30 | — | — | — | G20 | 隔离保留独立契约。核对独立控制任务、授权和调度，不凭名称删除 |
+| [alpha_research/orchestration/control/task.py](../../alpha_research/orchestration/control/task.py) | 360 | — | — | — | G20 | 隔离保留独立契约。核对独立控制任务、授权和调度，不凭名称删除 |
+| [alpha_research/orchestration/evidence/journal.py](../../alpha_research/orchestration/evidence/journal.py) | 20 | — | — | — | G04 | 隔离保留独立契约。核对审计原件、离线证据和准入消费者 |
+| [alpha_research/orchestration/evidence/manifest.py](../../alpha_research/orchestration/evidence/manifest.py) | 65 | — | — | — | G04 | 隔离保留独立契约。核对审计原件、离线证据和准入消费者 |
+| [alpha_research/orchestration/evidence/preparation.py](../../alpha_research/orchestration/evidence/preparation.py) | 23 | — | — | — | G04 | 隔离保留独立契约。核对审计原件、离线证据和准入消费者 |
+| [alpha_research/orchestration/execution/offline.py](../../alpha_research/orchestration/execution/offline.py) | 30 | — | `ar.orchestration.execution.prepared` | — | G20 | 隔离保留独立契约。核对离线命令、模拟及隔离环境，不接入生产授权 |
+| [alpha_research/orchestration/execution/prepared.py](../../alpha_research/orchestration/execution/prepared.py) | 43 | — | — | — | G20 | 隔离保留独立契约。核对离线命令、模拟及隔离环境，不接入生产授权 |
+| [alpha_research/orchestration/execution/regular_rehearsal.py](../../alpha_research/orchestration/execution/regular_rehearsal.py) | 91 | — | — | — | G20 | 隔离保留独立契约。核对离线命令、模拟及隔离环境，不接入生产授权 |
+| [alpha_research/orchestration/execution/runtime.py](../../alpha_research/orchestration/execution/runtime.py) | 87 | — | — | — | G20 | 隔离保留独立契约。核对离线命令、模拟及隔离环境，不接入生产授权 |
+| [alpha_research/orchestration/release/control_plane.py](../../alpha_research/orchestration/release/control_plane.py) | 40 | — | — | — | G20 | 隔离保留独立契约。保留离线验收与发布边界验证 |
+| [alpha_research/simulation/intent.py](../../alpha_research/simulation/intent.py) | 166 | — | — | — | G03 G04 | 隔离保留独立契约。比对 SimulationStore 和 DatabaseGroups 的预算、提交与回执约束 |
+| [alpha_research/state/native_codec.py](../../alpha_research/state/native_codec.py) | 220 | — | — | — | G05 | 隔离保留独立契约。核对原生身份、源快照和分支，防止恢复旧执行契约 |
+| [alpha_research/workflows/optimization/workflow.py](../../alpha_research/workflows/optimization/workflow.py) | 28 | — | — | — | G05 G10 | 隔离保留独立契约。核对来源冻结、分支和聚合兼容导出 |
+| [alpha_research/workflows/super_alpha/workflow.py](../../alpha_research/workflows/super_alpha/workflow.py) | 25 | — | — | — | G05 | 隔离保留独立契约。核对原生设置、选择组合和聚合兼容导出 |
 
 <a id="c6"></a>
 
@@ -223,48 +223,48 @@
 
 | 程序文件 | 行数 | 支持链 | 直接引用模块 | 直接引用的测试或脚本 | 关联 | 依据或待核内容 |
 | --- | ---: | --- | --- | --- | --- | --- |
-| [alpha_research/application/cognition_execution.py](../../alpha_research/application/cognition_execution.py) | 15 | 有 | — | `tests.test_cognition_tasks` | G14 | 核对画像计划与调用授权 |
-| [alpha_research/application/model_probe.py](../../alpha_research/application/model_probe.py) | 69 | 有 | — | `tests.test_model_bridge`、`tests.test_model_smoke_pair` | G02 | 核对模型凭据、调用和探测测试，不恢复本机线程查找 |
-| [alpha_research/application/model_setup.py](../../alpha_research/application/model_setup.py) | 62 | 有 | — | `tests.grant_case`、`tests.test_runtime_config` | G02 | 核对模型凭据、调用和探测测试，不恢复本机线程查找 |
-| [alpha_research/application/queries/progress.py](../../alpha_research/application/queries/progress.py) | 125 | 有 | — | `tests.test_capacity_observations`、`tests.test_pipeline_progress` | G16 | 核对任务页进度和现有遥测测试，不能用零值掩盖缺证 |
-| [alpha_research/integrations/brain/catalog_contract.py](../../alpha_research/integrations/brain/catalog_contract.py) | 128 | 有 | `ar.orchestration.evidence.catalog_audit`、`ar.orchestration.evidence.driver_session`、`ar.orchestration.execution.runtime` | `tests.grant_case`、`tests.test_research_catalog_live_boundary`、`tests.test_research_catalog_protocol` | G01 | 比对 PostgreSQL 目录身份、有效期与版本 |
-| [alpha_research/integrations/brain/gateway.py](../../alpha_research/integrations/brain/gateway.py) | 51 | 有 | — | `tests.test_async_simulation_recovery`、`tests.test_catalog_domain_ownership`、`tests.test_catalog_driver_phase_diagnostics` | G04 | 比对正式传输与独立网关的分页、账户和返回限制 |
-| [alpha_research/integrations/brain/runtime/jobs.py](../../alpha_research/integrations/brain/runtime/jobs.py) | 109 | 有 | — | `tests.test_brain_network_recovery` | G03 G04 | 比对 DatabaseGroups 的占用、许可和终态 |
-| [alpha_research/integrations/process/log_stream.py](../../alpha_research/integrations/process/log_stream.py) | 75 | 有 | — | `tests.test_runtime_logging` | G20 | 保留进程日志脱敏和数据库配置隔离的测试 |
-| [alpha_research/integrations/process/transport.py](../../alpha_research/integrations/process/transport.py) | 30 | 有 | — | `tests.test_postgresql_catalog` | G20 | 保留进程日志脱敏和数据库配置隔离的测试 |
-| [alpha_research/orchestration/authority/client.py](../../alpha_research/orchestration/authority/client.py) | 159 | 有 | — | `tests.test_research_final_release` | G20 | 保留独立授权客户端和回环契约验证 |
-| [alpha_research/orchestration/authorization/grant_ledger.py](../../alpha_research/orchestration/authorization/grant_ledger.py) | 59 | 有 | `ar.orchestration.evidence.driver_gate`、`ar.orchestration.execution.model_rehearsal` | `tests.test_research_final_release` | G20 | 独立授权与研究库分离，先核预算和授权凭据职责 |
-| [alpha_research/orchestration/evidence/catalog_audit.py](../../alpha_research/orchestration/evidence/catalog_audit.py) | 31 | 有 | `ar.orchestration.release.rehearsal` | `tests.test_research_final_release` | G04 | 核对审计原件、离线证据和准入消费者 |
-| [alpha_research/orchestration/evidence/driver_gate.py](../../alpha_research/orchestration/evidence/driver_gate.py) | 60 | 有 | — | `tests.test_research_final_release` | G04 | 核对审计原件、离线证据和准入消费者 |
-| [alpha_research/orchestration/evidence/driver_session.py](../../alpha_research/orchestration/evidence/driver_session.py) | 82 | 有 | `ar.orchestration.evidence.driver_gate`、`ar.orchestration.evidence.read_session` | `tests.test_research_final_release` | G04 | 核对审计原件、离线证据和准入消费者 |
-| [alpha_research/orchestration/evidence/gateway.py](../../alpha_research/orchestration/evidence/gateway.py) | 15 | 有 | — | `tests.test_agent_runtime_boundaries`、`tests.test_model_bridge` | G04 | 核对审计原件、离线证据和准入消费者 |
-| [alpha_research/orchestration/evidence/platform_read.py](../../alpha_research/orchestration/evidence/platform_read.py) | 29 | 有 | — | `tests.test_readonly_brain_probe` | G04 | 核对审计原件、离线证据和准入消费者 |
-| [alpha_research/orchestration/evidence/probe.py](../../alpha_research/orchestration/evidence/probe.py) | 54 | 有 | — | `tests.test_readonly_brain_probe` | G04 | 核对审计原件、离线证据和准入消费者 |
-| [alpha_research/orchestration/evidence/provider_audit.py](../../alpha_research/orchestration/evidence/provider_audit.py) | 174 | 有 | `ar.orchestration.release.rehearsal` | `tests.test_research_final_release` | G04 | 核对审计原件、离线证据和准入消费者 |
-| [alpha_research/orchestration/evidence/read_session.py](../../alpha_research/orchestration/evidence/read_session.py) | 147 | 有 | — | `tests.test_integrated_release` | G04 | 核对审计原件、离线证据和准入消费者 |
-| [alpha_research/orchestration/execution/mock.py](../../alpha_research/orchestration/execution/mock.py) | 120 | 有 | `ar.orchestration.execution.runtime` | `tests.test_native_economic_review` | G20 | 核对离线命令、模拟及隔离环境，不接入生产授权 |
-| [alpha_research/orchestration/execution/model_rehearsal.py](../../alpha_research/orchestration/execution/model_rehearsal.py) | 301 | 有 | `ar.orchestration.release.rehearsal` | `tests.test_research_final_release` | G20 | 核对离线命令、模拟及隔离环境，不接入生产授权 |
-| [alpha_research/orchestration/governance/billing.py](../../alpha_research/orchestration/governance/billing.py) | 117 | 有 | — | `tests.test_integrated_release`、`tests.test_provider_billing` | G02 | 保留预算、计价和供应方治理的独立验证 |
-| [alpha_research/orchestration/governance/pricing.py](../../alpha_research/orchestration/governance/pricing.py) | 88 | 有 | `ar.orchestration.execution.model_rehearsal` | `tests.test_research_final_release` | G02 | 保留预算、计价和供应方治理的独立验证 |
-| [alpha_research/orchestration/governance/provider.py](../../alpha_research/orchestration/governance/provider.py) | 108 | 有 | `ar.orchestration.evidence.provider_audit`、`ar.orchestration.execution.model_rehearsal`、`ar.orchestration.governance.pricing`、`ar.orchestration.release.rehearsal` | `tests.grant_case`、`tests.test_research_final_release`、`tests.test_research_only_admission` | G02 | 保留预算、计价和供应方治理的独立验证 |
-| [alpha_research/orchestration/release/canary.py](../../alpha_research/orchestration/release/canary.py) | 146 | 有 | `ar.orchestration.evidence.read_session`、`ar.orchestration.release.gate`、`ar.orchestration.release.readiness`、`ar.orchestration.release.supervision` | `tests.test_research_final_release` | G20 | 保留离线验收与发布边界验证 |
-| [alpha_research/orchestration/release/contracts.py](../../alpha_research/orchestration/release/contracts.py) | 42 | 有 | `ar.orchestration.evidence.read_session`、`ar.orchestration.governance.billing`、`ar.orchestration.release.evidence`、`ar.orchestration.release.supervision` | `tests.test_release_contracts` | G20 | 保留离线验收与发布边界验证 |
-| [alpha_research/orchestration/release/evidence.py](../../alpha_research/orchestration/release/evidence.py) | 241 | 有 | `ar.orchestration.release.matrix` | — | G20 | 保留离线验收与发布边界验证 |
-| [alpha_research/orchestration/release/gate.py](../../alpha_research/orchestration/release/gate.py) | 88 | 有 | — | `tests.grant_case`、`tests.test_integrated_release`、`tests.test_research_final_release` | G20 | 保留离线验收与发布边界验证 |
-| [alpha_research/orchestration/release/matrix.py](../../alpha_research/orchestration/release/matrix.py) | 117 | 有 | `ar.orchestration.release.gate` | `tests.test_integrated_release` | G20 | 保留离线验收与发布边界验证 |
-| [alpha_research/orchestration/release/readiness.py](../../alpha_research/orchestration/release/readiness.py) | 140 | 有 | `ar.orchestration.release.gate`、`ar.orchestration.release.matrix`、`ar.orchestration.release.rehearsal` | `tests.test_research_final_release` | G20 | 保留离线验收与发布边界验证 |
-| [alpha_research/orchestration/release/rehearsal.py](../../alpha_research/orchestration/release/rehearsal.py) | 94 | 有 | — | `tests.test_research_final_release` | G20 | 保留离线验收与发布边界验证 |
-| [alpha_research/orchestration/release/research.py](../../alpha_research/orchestration/release/research.py) | 124 | 有 | `ar.orchestration.release.canary`、`ar.orchestration.release.gate` | `tests.grant_case`、`tests.test_research_final_release` | G20 | 保留离线验收与发布边界验证 |
-| [alpha_research/orchestration/release/supervision.py](../../alpha_research/orchestration/release/supervision.py) | 158 | 有 | — | `tests.test_integrated_release` | G20 | 保留离线验收与发布边界验证 |
-| [alpha_research/simulation/ports.py](../../alpha_research/simulation/ports.py) | 44 | 有 | `ar.integrations.brain.runtime.qualification_jobs`、`ar.orchestration.execution.runtime`、`ar.qualification.correlation_coordinator` | — | G03 G04 | 比对 SimulationStore 和 DatabaseGroups 的预算、提交与回执约束 |
-| [alpha_research/simulation/receipts.py](../../alpha_research/simulation/receipts.py) | 18 | 有 | — | `tests.test_research_acceptance` | G03 G04 | 比对 SimulationStore 和 DatabaseGroups 的预算、提交与回执约束 |
-| [alpha_research/state/capacity.py](../../alpha_research/state/capacity.py) | 99 | 有 | — | `tests.test_cognition_tasks`、`tests.test_shared_research_scheduler` | G20 | 核对独立验证、用量和容量边界，保留负向测试 |
-| [alpha_research/state/json_contract.py](../../alpha_research/state/json_contract.py) | 10 | 有 | — | `tests.test_strict_state_records` | G20 | 核对独立验证、用量和容量边界，保留负向测试 |
-| [alpha_research/state/metering.py](../../alpha_research/state/metering.py) | 12 | 有 | — | `tests.test_logic` | G20 | 核对独立验证、用量和容量边界，保留负向测试 |
-| [alpha_research/state/records.py](../../alpha_research/state/records.py) | 272 | 有 | — | `tests.test_strict_state_records` | G20 | 核对独立验证、用量和容量边界，保留负向测试 |
-| [alpha_research/workflows/optimization/aggregate.py](../../alpha_research/workflows/optimization/aggregate.py) | 8 | 有 | `ar.workflows.optimization.branch` | `tests.test_native_aggregate_ownership` | G05 G10 | 核对来源冻结、分支和聚合兼容导出 |
-| [alpha_research/workflows/super_alpha/aggregate.py](../../alpha_research/workflows/super_alpha/aggregate.py) | 4 | 有 | — | `tests.test_native_aggregate_ownership` | G05 | 核对原生设置、选择组合和聚合兼容导出 |
-| [workbench/frontend/src/features/candidates/candidates.js](../../workbench/frontend/src/features/candidates/candidates.js) | 40 | 有 | — | `tests/candidates.test.mjs`、`e2e/workbench.spec.js` | G12 G18 | 仅前端测试引用本地筛选。补真实 API 反例后决定是否移入夹具 |
+| [alpha_research/application/cognition_execution.py](../../alpha_research/application/cognition_execution.py) | 15 | 有 | — | `tests.test_cognition_tasks` | G14 | 保留测试或独立用途。核对画像计划与调用授权 |
+| [alpha_research/application/model_probe.py](../../alpha_research/application/model_probe.py) | 69 | 有 | — | `tests.test_model_bridge`、`tests.test_model_smoke_pair` | G02 | 保留测试或独立用途。核对模型凭据、调用和探测测试，不恢复本机线程查找 |
+| [alpha_research/application/model_setup.py](../../alpha_research/application/model_setup.py) | 62 | 有 | — | `tests.grant_case`、`tests.test_runtime_config` | G02 | 保留测试或独立用途。核对模型凭据、调用和探测测试，不恢复本机线程查找 |
+| [alpha_research/application/queries/progress.py](../../alpha_research/application/queries/progress.py) | 125 | 有 | — | `tests.test_capacity_observations`、`tests.test_pipeline_progress` | G16 | 保留测试或独立用途。核对任务页进度和现有遥测测试，不能用零值掩盖缺证 |
+| [alpha_research/integrations/brain/catalog_contract.py](../../alpha_research/integrations/brain/catalog_contract.py) | 128 | 有 | `ar.orchestration.evidence.catalog_audit`、`ar.orchestration.evidence.driver_session`、`ar.orchestration.execution.runtime` | `tests.grant_case`、`tests.test_research_catalog_live_boundary`、`tests.test_research_catalog_protocol` | G01 | 保留测试或独立用途。比对 PostgreSQL 目录身份、有效期与版本 |
+| [alpha_research/integrations/brain/gateway.py](../../alpha_research/integrations/brain/gateway.py) | 51 | 有 | — | `tests.test_async_simulation_recovery`、`tests.test_catalog_domain_ownership`、`tests.test_catalog_driver_phase_diagnostics` | G04 | 保留测试或独立用途。比对正式传输与独立网关的分页、账户和返回限制 |
+| [alpha_research/integrations/brain/runtime/jobs.py](../../alpha_research/integrations/brain/runtime/jobs.py) | 109 | 有 | — | `tests.test_brain_network_recovery` | G03 G04 | 保留测试或独立用途。比对 DatabaseGroups 的占用、许可和终态 |
+| [alpha_research/integrations/process/log_stream.py](../../alpha_research/integrations/process/log_stream.py) | 75 | 有 | — | `tests.test_runtime_logging` | G20 | 保留测试或独立用途。保留进程日志脱敏和数据库配置隔离的测试 |
+| [alpha_research/integrations/process/transport.py](../../alpha_research/integrations/process/transport.py) | 30 | 有 | — | `tests.test_postgresql_catalog` | G20 | 保留测试或独立用途。保留进程日志脱敏和数据库配置隔离的测试 |
+| [alpha_research/orchestration/authority/client.py](../../alpha_research/orchestration/authority/client.py) | 159 | 有 | — | `tests.test_research_final_release` | G20 | 保留测试或独立用途。保留独立授权客户端和回环契约验证 |
+| [alpha_research/orchestration/authorization/grant_ledger.py](../../alpha_research/orchestration/authorization/grant_ledger.py) | 59 | 有 | `ar.orchestration.evidence.driver_gate`、`ar.orchestration.execution.model_rehearsal` | `tests.test_research_final_release` | G20 | 保留测试或独立用途。独立授权与研究库分离，先核预算和授权凭据职责 |
+| [alpha_research/orchestration/evidence/catalog_audit.py](../../alpha_research/orchestration/evidence/catalog_audit.py) | 31 | 有 | `ar.orchestration.release.rehearsal` | `tests.test_research_final_release` | G04 | 保留测试或独立用途。核对审计原件、离线证据和准入消费者 |
+| [alpha_research/orchestration/evidence/driver_gate.py](../../alpha_research/orchestration/evidence/driver_gate.py) | 60 | 有 | — | `tests.test_research_final_release` | G04 | 保留测试或独立用途。核对审计原件、离线证据和准入消费者 |
+| [alpha_research/orchestration/evidence/driver_session.py](../../alpha_research/orchestration/evidence/driver_session.py) | 82 | 有 | `ar.orchestration.evidence.driver_gate`、`ar.orchestration.evidence.read_session` | `tests.test_research_final_release` | G04 | 保留测试或独立用途。核对审计原件、离线证据和准入消费者 |
+| [alpha_research/orchestration/evidence/gateway.py](../../alpha_research/orchestration/evidence/gateway.py) | 15 | 有 | — | `tests.test_agent_runtime_boundaries`、`tests.test_model_bridge` | G04 | 保留测试或独立用途。核对审计原件、离线证据和准入消费者 |
+| [alpha_research/orchestration/evidence/platform_read.py](../../alpha_research/orchestration/evidence/platform_read.py) | 29 | 有 | — | `tests.test_readonly_brain_probe` | G04 | 保留测试或独立用途。核对审计原件、离线证据和准入消费者 |
+| [alpha_research/orchestration/evidence/probe.py](../../alpha_research/orchestration/evidence/probe.py) | 54 | 有 | — | `tests.test_readonly_brain_probe` | G04 | 保留测试或独立用途。核对审计原件、离线证据和准入消费者 |
+| [alpha_research/orchestration/evidence/provider_audit.py](../../alpha_research/orchestration/evidence/provider_audit.py) | 174 | 有 | `ar.orchestration.release.rehearsal` | `tests.test_research_final_release` | G04 | 保留测试或独立用途。核对审计原件、离线证据和准入消费者 |
+| [alpha_research/orchestration/evidence/read_session.py](../../alpha_research/orchestration/evidence/read_session.py) | 147 | 有 | — | `tests.test_integrated_release` | G04 | 保留测试或独立用途。核对审计原件、离线证据和准入消费者 |
+| [alpha_research/orchestration/execution/mock.py](../../alpha_research/orchestration/execution/mock.py) | 120 | 有 | `ar.orchestration.execution.runtime` | `tests.test_native_economic_review` | G20 | 保留测试或独立用途。核对离线命令、模拟及隔离环境，不接入生产授权 |
+| [alpha_research/orchestration/execution/model_rehearsal.py](../../alpha_research/orchestration/execution/model_rehearsal.py) | 301 | 有 | `ar.orchestration.release.rehearsal` | `tests.test_research_final_release` | G20 | 保留测试或独立用途。核对离线命令、模拟及隔离环境，不接入生产授权 |
+| [alpha_research/orchestration/governance/billing.py](../../alpha_research/orchestration/governance/billing.py) | 117 | 有 | — | `tests.test_integrated_release`、`tests.test_provider_billing` | G02 | 保留测试或独立用途。保留预算、计价和供应方治理的独立验证 |
+| [alpha_research/orchestration/governance/pricing.py](../../alpha_research/orchestration/governance/pricing.py) | 88 | 有 | `ar.orchestration.execution.model_rehearsal` | `tests.test_research_final_release` | G02 | 保留测试或独立用途。保留预算、计价和供应方治理的独立验证 |
+| [alpha_research/orchestration/governance/provider.py](../../alpha_research/orchestration/governance/provider.py) | 108 | 有 | `ar.orchestration.evidence.provider_audit`、`ar.orchestration.execution.model_rehearsal`、`ar.orchestration.governance.pricing`、`ar.orchestration.release.rehearsal` | `tests.grant_case`、`tests.test_research_final_release`、`tests.test_research_only_admission` | G02 | 保留测试或独立用途。保留预算、计价和供应方治理的独立验证 |
+| [alpha_research/orchestration/release/canary.py](../../alpha_research/orchestration/release/canary.py) | 146 | 有 | `ar.orchestration.evidence.read_session`、`ar.orchestration.release.gate`、`ar.orchestration.release.readiness`、`ar.orchestration.release.supervision` | `tests.test_research_final_release` | G20 | 保留测试或独立用途。保留离线验收与发布边界验证 |
+| [alpha_research/orchestration/release/contracts.py](../../alpha_research/orchestration/release/contracts.py) | 42 | 有 | `ar.orchestration.evidence.read_session`、`ar.orchestration.governance.billing`、`ar.orchestration.release.evidence`、`ar.orchestration.release.supervision` | `tests.test_release_contracts` | G20 | 保留测试或独立用途。保留离线验收与发布边界验证 |
+| [alpha_research/orchestration/release/evidence.py](../../alpha_research/orchestration/release/evidence.py) | 241 | 有 | `ar.orchestration.release.matrix` | — | G20 | 保留测试或独立用途。保留离线验收与发布边界验证 |
+| [alpha_research/orchestration/release/gate.py](../../alpha_research/orchestration/release/gate.py) | 88 | 有 | — | `tests.grant_case`、`tests.test_integrated_release`、`tests.test_research_final_release` | G20 | 保留测试或独立用途。保留离线验收与发布边界验证 |
+| [alpha_research/orchestration/release/matrix.py](../../alpha_research/orchestration/release/matrix.py) | 117 | 有 | `ar.orchestration.release.gate` | `tests.test_integrated_release` | G20 | 保留测试或独立用途。保留离线验收与发布边界验证 |
+| [alpha_research/orchestration/release/readiness.py](../../alpha_research/orchestration/release/readiness.py) | 140 | 有 | `ar.orchestration.release.gate`、`ar.orchestration.release.matrix`、`ar.orchestration.release.rehearsal` | `tests.test_research_final_release` | G20 | 保留测试或独立用途。保留离线验收与发布边界验证 |
+| [alpha_research/orchestration/release/rehearsal.py](../../alpha_research/orchestration/release/rehearsal.py) | 94 | 有 | — | `tests.test_research_final_release` | G20 | 保留测试或独立用途。保留离线验收与发布边界验证 |
+| [alpha_research/orchestration/release/research.py](../../alpha_research/orchestration/release/research.py) | 124 | 有 | `ar.orchestration.release.canary`、`ar.orchestration.release.gate` | `tests.grant_case`、`tests.test_research_final_release` | G20 | 保留测试或独立用途。保留离线验收与发布边界验证 |
+| [alpha_research/orchestration/release/supervision.py](../../alpha_research/orchestration/release/supervision.py) | 158 | 有 | — | `tests.test_integrated_release` | G20 | 保留测试或独立用途。保留离线验收与发布边界验证 |
+| [alpha_research/simulation/ports.py](../../alpha_research/simulation/ports.py) | 44 | 有 | `ar.integrations.brain.runtime.qualification_jobs`、`ar.orchestration.execution.runtime`、`ar.qualification.correlation_coordinator` | — | G03 G04 | 保留测试或独立用途。比对 SimulationStore 和 DatabaseGroups 的预算、提交与回执约束 |
+| [alpha_research/simulation/receipts.py](../../alpha_research/simulation/receipts.py) | 18 | 有 | — | `tests.test_research_acceptance` | G03 G04 | 保留测试或独立用途。比对 SimulationStore 和 DatabaseGroups 的预算、提交与回执约束 |
+| [alpha_research/state/capacity.py](../../alpha_research/state/capacity.py) | 99 | 有 | — | `tests.test_cognition_tasks`、`tests.test_shared_research_scheduler` | G20 | 保留测试或独立用途。核对独立验证、用量和容量边界，保留负向测试 |
+| [alpha_research/state/json_contract.py](../../alpha_research/state/json_contract.py) | 10 | 有 | — | `tests.test_strict_state_records` | G20 | 保留测试或独立用途。核对独立验证、用量和容量边界，保留负向测试 |
+| [alpha_research/state/metering.py](../../alpha_research/state/metering.py) | 12 | 有 | — | `tests.test_logic` | G20 | 保留测试或独立用途。核对独立验证、用量和容量边界，保留负向测试 |
+| [alpha_research/state/records.py](../../alpha_research/state/records.py) | 272 | 有 | — | `tests.test_strict_state_records` | G20 | 保留测试或独立用途。核对独立验证、用量和容量边界，保留负向测试 |
+| [alpha_research/workflows/optimization/aggregate.py](../../alpha_research/workflows/optimization/aggregate.py) | 8 | 有 | `ar.workflows.optimization.branch` | `tests.test_native_aggregate_ownership` | G05 G10 | 保留测试或独立用途。核对来源冻结、分支和聚合兼容导出 |
+| [alpha_research/workflows/super_alpha/aggregate.py](../../alpha_research/workflows/super_alpha/aggregate.py) | 4 | 有 | — | `tests.test_native_aggregate_ownership` | G05 | 保留测试或独立用途。核对原生设置、选择组合和聚合兼容导出 |
+| [workbench/frontend/src/features/candidates/candidates.js](https://github.com/Justices/alpha_explore_agent/blob/299c470fefc87f8a7e34619363ccebdd08a6417f/workbench/frontend/src/features/candidates/candidates.js) | 40 | 有 | — | `tests/candidates.test.mjs`、`e2e/workbench.spec.js` | G12 G18 | 已迁入 [Node 与模拟浏览器夹具](../../workbench/frontend/tests/candidate-filter-fixture.js)。仅前端测试引用本地筛选。补真实 API 反例后决定是否移入夹具 |
 
 <a id="c7"></a>
 
@@ -274,15 +274,15 @@
 
 | 程序文件 | 行数 | 支持链 | 直接引用模块 | 直接引用的测试或脚本 | 关联 | 依据或待核内容 |
 | --- | ---: | --- | --- | --- | --- | --- |
-| [alpha_research/application/control/__init__.py](../../alpha_research/application/control/__init__.py) | 1 | — | — | — | 包 | 仅表示包边界，跟随子模块和打包清单判断 |
-| [alpha_research/integrations/process/__init__.py](../../alpha_research/integrations/process/__init__.py) | 1 | 有 | — | `tests.test_postgresql_catalog`、`tests.test_runtime_logging` | 包 | 仅表示包边界，跟随子模块和打包清单判断 |
-| [alpha_research/orchestration/contracts/__init__.py](../../alpha_research/orchestration/contracts/__init__.py) | 1 | — | `ar.application.control.pilot`、`ar.application.control.preparation`、`ar.application.control.rehearsal`、`ar.orchestration.contracts.proposal`、`ar.orchestration.evidence.manifest`、`ar.orchestration.execution.prepared` | — | 包 | 仅表示包边界，跟随子模块和打包清单判断 |
-| [alpha_research/orchestration/control/__init__.py](../../alpha_research/orchestration/control/__init__.py) | 1 | — | — | — | 包 | 仅表示包边界，跟随子模块和打包清单判断 |
-| [alpha_research/orchestration/execution/__init__.py](../../alpha_research/orchestration/execution/__init__.py) | 1 | 有 | `ar.orchestration.execution.prepared`、`ar.orchestration.execution.runtime`、`ar.orchestration.release.rehearsal` | `tests.test_native_economic_review`、`tests.test_research_final_release` | 包 | 仅表示包边界，跟随子模块和打包清单判断 |
-| [alpha_research/orchestration/release/__init__.py](../../alpha_research/orchestration/release/__init__.py) | 1 | 有 | `ar.orchestration.evidence.read_session`、`ar.orchestration.governance.billing`、`ar.orchestration.release.canary`、`ar.orchestration.release.evidence`、`ar.orchestration.release.gate`、`ar.orchestration.release.matrix`、`ar.orchestration.release.readiness`、`ar.orchestration.release.rehearsal`、`ar.orchestration.release.supervision` | `tests.grant_case`、`tests.test_integrated_release`、`tests.test_release_contracts`、`tests.test_research_final_release` | 包 | 仅表示包边界，跟随子模块和打包清单判断 |
-| [alpha_research/orchestration/tasks/__init__.py](../../alpha_research/orchestration/tasks/__init__.py) | 1 | — | — | — | 包 | 仅表示包边界，跟随子模块和打包清单判断 |
-| [alpha_research/state/migrations/__init__.py](../../alpha_research/state/migrations/__init__.py) | 1 | — | — | — | 包 | 仅表示包边界，跟随子模块和打包清单判断 |
-| [alpha_research/workflows/regular/canary/__init__.py](../../alpha_research/workflows/regular/canary/__init__.py) | 1 | 有 | `ar.workflows.regular.canary.assessment`、`ar.workflows.regular.canary.distribution` | `tests.canary_case`、`tests.distribution_case`、`tests.test_canary_distribution`、`tests.test_canary_distribution_package`、`tests.test_canary_field_decision`、`tests.test_canary_recordsets`、`tests.test_canary_recordsets_review`、`tests.test_canary_review`、`tests.test_canary_shortlist` | 包 | 仅表示包边界，跟随子模块和打包清单判断 |
-| [alpha_research/workflows/regular/field_pipeline/__init__.py](../../alpha_research/workflows/regular/field_pipeline/__init__.py) | 1 | 有 | `ar.workflows.regular.signal_research` | `tests.test_field_generation_packets`、`tests.test_research_funnel`、`tests.test_signal_family_grouping`、`tests.test_signal_feedback` | 包 | 仅表示包边界，跟随子模块和打包清单判断 |
-| [alpha_research/workflows/super_alpha/__init__.py](../../alpha_research/workflows/super_alpha/__init__.py) | 1 | 有 | — | `tests.test_native_aggregate_ownership` | 包 | 仅表示包边界，跟随子模块和打包清单判断 |
-| [workbench/platform/__init__.py](../../workbench/platform/__init__.py) | 1 | — | — | — | 包 | 仅表示包边界，跟随子模块和打包清单判断 |
+| [alpha_research/application/control/__init__.py](../../alpha_research/application/control/__init__.py) | 1 | — | — | — | 包 | 保留现有子模块的包边界。仅表示包边界，跟随子模块和打包清单判断 |
+| [alpha_research/integrations/process/__init__.py](../../alpha_research/integrations/process/__init__.py) | 1 | 有 | — | `tests.test_postgresql_catalog`、`tests.test_runtime_logging` | 包 | 保留现有子模块的包边界。仅表示包边界，跟随子模块和打包清单判断 |
+| [alpha_research/orchestration/contracts/__init__.py](../../alpha_research/orchestration/contracts/__init__.py) | 1 | — | `ar.application.control.pilot`、`ar.application.control.preparation`、`ar.application.control.rehearsal`、`ar.orchestration.contracts.proposal`、`ar.orchestration.evidence.manifest`、`ar.orchestration.execution.prepared` | — | 包 | 保留现有子模块的包边界。仅表示包边界，跟随子模块和打包清单判断 |
+| [alpha_research/orchestration/control/__init__.py](../../alpha_research/orchestration/control/__init__.py) | 1 | — | — | — | 包 | 保留现有子模块的包边界。仅表示包边界，跟随子模块和打包清单判断 |
+| [alpha_research/orchestration/execution/__init__.py](../../alpha_research/orchestration/execution/__init__.py) | 1 | 有 | `ar.orchestration.execution.prepared`、`ar.orchestration.execution.runtime`、`ar.orchestration.release.rehearsal` | `tests.test_native_economic_review`、`tests.test_research_final_release` | 包 | 保留现有子模块的包边界。仅表示包边界，跟随子模块和打包清单判断 |
+| [alpha_research/orchestration/release/__init__.py](../../alpha_research/orchestration/release/__init__.py) | 1 | 有 | `ar.orchestration.evidence.read_session`、`ar.orchestration.governance.billing`、`ar.orchestration.release.canary`、`ar.orchestration.release.evidence`、`ar.orchestration.release.gate`、`ar.orchestration.release.matrix`、`ar.orchestration.release.readiness`、`ar.orchestration.release.rehearsal`、`ar.orchestration.release.supervision` | `tests.grant_case`、`tests.test_integrated_release`、`tests.test_release_contracts`、`tests.test_research_final_release` | 包 | 保留现有子模块的包边界。仅表示包边界，跟随子模块和打包清单判断 |
+| [alpha_research/orchestration/tasks/__init__.py](https://github.com/Justices/alpha_explore_agent/blob/299c470fefc87f8a7e34619363ccebdd08a6417f/alpha_research/orchestration/tasks/__init__.py) | 1 | — | — | — | 包 | 已删除空包，子目录已无可打包模块。仅表示包边界，跟随子模块和打包清单判断 |
+| [alpha_research/state/migrations/__init__.py](https://github.com/Justices/alpha_explore_agent/blob/299c470fefc87f8a7e34619363ccebdd08a6417f/alpha_research/state/migrations/__init__.py) | 1 | — | — | — | 包 | 已删除空包，子目录已无可打包模块。仅表示包边界，跟随子模块和打包清单判断 |
+| [alpha_research/workflows/regular/canary/__init__.py](../../alpha_research/workflows/regular/canary/__init__.py) | 1 | 有 | `ar.workflows.regular.canary.assessment`、`ar.workflows.regular.canary.distribution` | `tests.canary_case`、`tests.distribution_case`、`tests.test_canary_distribution`、`tests.test_canary_distribution_package`、`tests.test_canary_field_decision`、`tests.test_canary_recordsets`、`tests.test_canary_recordsets_review`、`tests.test_canary_review`、`tests.test_canary_shortlist` | 包 | 保留现有子模块的包边界。仅表示包边界，跟随子模块和打包清单判断 |
+| [alpha_research/workflows/regular/field_pipeline/__init__.py](../../alpha_research/workflows/regular/field_pipeline/__init__.py) | 1 | 有 | `ar.workflows.regular.signal_research` | `tests.test_field_generation_packets`、`tests.test_research_funnel`、`tests.test_signal_family_grouping`、`tests.test_signal_feedback` | 包 | 保留现有子模块的包边界。仅表示包边界，跟随子模块和打包清单判断 |
+| [alpha_research/workflows/super_alpha/__init__.py](../../alpha_research/workflows/super_alpha/__init__.py) | 1 | 有 | — | `tests.test_native_aggregate_ownership` | 包 | 保留现有子模块的包边界。仅表示包边界，跟随子模块和打包清单判断 |
+| [workbench/platform/__init__.py](https://github.com/Justices/alpha_explore_agent/blob/299c470fefc87f8a7e34619363ccebdd08a6417f/workbench/platform/__init__.py) | 1 | — | — | — | 包 | 已删除空包，子目录已无可打包模块。仅表示包边界，跟随子模块和打包清单判断 |

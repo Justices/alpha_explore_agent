@@ -55,6 +55,7 @@ DEFAULT_CONFIG = {
     "probe": {"windows": [5, 66]},
     "field_diagnostics": {"max_probes": 0, "production_reserve": 3, "ttl_days": 7},
     "exec": {"multisim_wait_threshold_s": 1200},
+    "review_freshness_seconds": 3600,
     "auth": {"mode": "auto", "credential_env": "BRAIN_CREDENTIALS_FILE"},
     "model": load_role_profile(),
     "knowledge": {},

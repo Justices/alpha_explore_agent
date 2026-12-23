@@ -26,6 +26,7 @@ def register_launch_arguments(sub):
     campaign.add_argument("--delay", type=int)
     campaign.add_argument("--universe")
     campaign.add_argument("--max-batches", type=int, help="optional legacy attempt limit per Dataset")
+    campaign.add_argument("--optimize-selected", action="store_true", help="authorize one measured optimization per completed Dataset")
     campaign.add_argument("--continuous", action="store_true",
                           help="continue generating Dataset rounds until stopped or an explicit budget/blocker is reached")
     campaign.add_argument("--max-simulations", type=int, help="total expression attempts across all Datasets, probes and optimization branches")

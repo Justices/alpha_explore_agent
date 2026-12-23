@@ -14,16 +14,15 @@ const submitting = ref(false)
 
 async function removeTask() {
   if (submitting.value) return
-  const { task_id, action_launch_id, action_revision, action_tokens, available_actions } = props.row
-  if (!available_actions?.includes('delete') || !task_id || !action_launch_id || !action_revision) {
+  const { task_id, action_launch_id, action_revision, contract_version, available_actions } = props.row
+  if (!available_actions?.includes('delete') || !task_id || !action_launch_id || !action_revision || !Number.isInteger(contract_version)) {
     emit('failed', '任务状态已变化，请刷新后重试。')
     return
   }
   submitting.value = true
   try {
     const result = await issueTaskAction({
-      action:'delete', task_id, launch_id:action_launch_id, revision:action_revision,
-      ...(action_tokens?.delete ? {action_token:action_tokens.delete} : {})
+      action:'delete', task_id, launch_id:action_launch_id, revision:action_revision, confirm:true, contract_version
     })
     if (result.task_id !== task_id || !result.deleted) throw new Error('无法核对删除回执')
     store.forgetTaskDetail(task_id)

@@ -48,6 +48,10 @@ class KnowledgeJournal:
             return result(session, "SELECT ar.research_feedback(%s,%s,%s,%s,%s::integer) AS result",
                           batch_id, after, size)
 
+    def feedback_original(self, task_id, batch_id, digest):
+        with task_transaction(self._database, readonly=True) as session:
+            return result(session, "SELECT ar.feedback_original(%s,%s,%s,%s,%s) AS result", task_id, batch_id, digest)
+
     def record_feedback(self, batch_id, digest, record):
         with task_transaction(self._database) as session:
             return result(session, "SELECT ar.record_feedback(%s,%s,%s,%s,%s) AS result",

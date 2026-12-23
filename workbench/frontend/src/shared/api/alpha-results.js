@@ -1,12 +1,13 @@
 import {getJson} from './http.js'
 import {validatePage} from './pagination.js'
 
-export async function readAlphaPage(source,{page=1,pageSize=20,q='',direction='asc',filters={},ids,signal}={}){
+export async function readAlphaPage(source,{page=1,pageSize=20,q='',direction='asc',filters={},ids,taskId,signal}={}){
   if(!['agent','manual'].includes(source))throw new Error('Alpha 来源无效')
   const params=new URLSearchParams({source,page:String(page),page_size:String(pageSize),direction})
   for(const [key,value] of Object.entries(filters)){
     if(value!==''&&value!=null)params.set(key==='query'?'q':key,String(value))
   }
+  if(taskId)params.set('task_id',taskId)
   if(q)params.set('q',q)
   if(ids!==undefined){
     if(!Array.isArray(ids)||ids.length<1||ids.length>4||ids.some(id=>typeof id!=='string'||!id||id.length>200)||new Set(ids).size!==ids.length)

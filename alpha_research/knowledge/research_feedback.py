@@ -53,6 +53,13 @@ class FeedbackProposalStore:
                 raise ValueError("feedback evidence changed")
         return {"items": rows[:limit], "next_cursor": rows[limit-1]["sha256"] if len(rows) > limit else None}
 
+    def original(self, task_id, digest):
+        digest_value(digest)
+        row = self.journal.feedback_original(task_id, self.batch_id, digest)
+        if row is None or fingerprint_json(row) != digest:
+            raise ValueError("Feedback source or digest changed")
+        return row
+
     def save_review(self, digest, record):
         digest_value(digest)
         if record.get("proposal_sha256") != digest or record.get("status") == "PENDING_REVIEW":

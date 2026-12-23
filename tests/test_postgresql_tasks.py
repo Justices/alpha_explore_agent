@@ -444,10 +444,12 @@ class PostgreSQLTasks(DatabaseCase):
         self.assertEqual(self.sql("SELECT count(*) FROM ar.alpha_result WHERE account_id=%s"), 0)
 
     def test_attributed_scope(self):
+        self.request = resolved(RegularRequest("check thesis", "USA", universe="TOP", max_batches=1, optimize_selected=True))
         grant, charged = self.charged()
         self.groups.submit(grant, charged)
         self.reads["/simulations/one"] = {"status": "COMPLETE", "alpha": "AA"}
         self.alphas["/alphas/AA"] = {**self.posts[0], "id": "AA", "tags": []}
+        self.alphas["/alphas/AA"]["is"] = {"sharpe": 1.2, "fitness": 0.7}
         packet = self.groups.reconcile(grant.research_id, "one")
         report = {"generation_complete": True, "generation_outcome": "admitted_families"}
         with self.assertRaises(TaskStorageError):
@@ -466,6 +468,14 @@ class PostgreSQLTasks(DatabaseCase):
         scope = self.schedule.complete_scope(grant, closed)
         self.assertEqual(scope["manifest"]["dataset_id"], "demo")
         choice = dict(result_id=packet["results"][0]["result_id"], business_id="child-A", iterations=1)
+        with self.assertRaises(TaskStorageError):
+            self.schedule.open_child(grant, closed, **choice)
+        selection = DecisionRequest.create("review_dataset_results", scope["context"], identity=self.decision.identity)
+        ticket = self.model.reserve(grant, dict(closed, batch_id=None), selection, position=scope["position"])
+        self.model.settle(ticket, response=ProviderResponse.create(dict(summary="measured", selection="AA",
+            selection_reason="Fitness 0.7, test the turnover cost using a slower decay on this source.")))
+        decision = self.schedule.dataset_selection(grant, closed)["decision"]
+        self.assertEqual((decision["selection"]["result_id"], decision["branch"]), (choice["result_id"], "authorized"))
         child = self.schedule.open_child(grant, closed, **choice)
         self.assertEqual(child, self.schedule.open_child(grant, closed, **choice))
         with self.assertRaises(TaskStorageError):
@@ -934,7 +944,8 @@ class PostgreSQLTasks(DatabaseCase):
     )
     def test_database_browser(self):
         import hashlib
-        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        from http.server import BaseHTTPRequestHandler
+        from workbench.serve import WorkbenchServer
         import subprocess
         from threading import Thread
 
@@ -953,7 +964,7 @@ class PostgreSQLTasks(DatabaseCase):
             "UPDATE ar.project SET manual_bytes=%s,manual_revision=manual_revision+1 WHERE project_id=%s",
             (raw, self.project),
         )
-        with ThreadingHTTPServer(("127.0.0.1", 0), BaseHTTPRequestHandler) as server:
+        with WorkbenchServer(("127.0.0.1", 0), BaseHTTPRequestHandler) as server:
             port = server.server_port
             with patch.dict(os.environ, self.env):
                 server.RequestHandlerClass = handler_for([], port)
@@ -1323,6 +1334,11 @@ class PostgreSQLTasks(DatabaseCase):
             from workbench.application.database_views import DatabaseViews
 
             views = DatabaseViews(SimpleNamespace(reader=self.reader, cleanup_enabled=False))
+            query = dict(id=queued["research_id"], task_id=queued["task_id"])
+            review_row, = views.query("/api/campaign-detail", dict(query, view="reviews"))["items"]
+            self.assertEqual((review_row["selection"], review_row["branch"]), (None, "not_selected"))
+            unselected, = views.query("/api/campaign-detail", dict(query, view="unselected_datasets"))["items"]
+            self.assertEqual((unselected["alpha_id"], unselected["reason"]), ("AA", "NO_MEASURED_SOURCE"))
             pool = views.status("overview")["global_alpha_pool"]
             self.assertEqual((pool["alpha_count"], pool["candidate_count"]), (1, 0))
             report = views.results("/api/alpha-results", {"source": "agent"})

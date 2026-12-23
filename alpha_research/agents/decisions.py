@@ -22,6 +22,7 @@ CONTEXT_BYTE_LIMITS = {
     "discover_research_directions": 65536,
     "diagnose_failures": 65536,
     "attribute_results": 65536,
+    "review_dataset_results": 262144,
     "optimize_alpha": 131072,
 }
 

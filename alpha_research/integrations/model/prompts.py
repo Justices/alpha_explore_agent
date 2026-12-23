@@ -446,11 +446,12 @@ TASK_INSTRUCTIONS = {
         "Synthesize the supplied batch attributions for one Dataset. Explain which hypotheses "
         "the measurements support, what failed, and the limits of the evidence. State concrete "
         "lessons for the next study. Compare settings separately when they differ. "
-        "Return {summary, selection, selection_reason}. Select at most one Alpha for one "
+        "Return {summary, selection, selection_reason, unselected_reasons}. Select at most one Alpha for one "
         "targeted optimization, only from eligible_sources. Use selection=null when there is "
-        "no measured and actionable hypothesis. Otherwise selection is the exact Alpha ID "
+        "no measured and actionable hypothesis. Otherwise use the exact result_id or an unambiguous Alpha ID "
         "and selection_reason must name a measured result, an observed weakness and a specific "
-        "improvement to test within the source scope. Never declare Candidate or authorize submission."
+        "improvement to test within the source scope. Give a reason for every other measured source keyed by its result_id. "
+        "Never declare Candidate or authorize submission."
     ),
     "diagnose_failures": (
         "Explain the deterministic signatures without changing the gate verdict. Choose only "

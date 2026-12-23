@@ -1,6 +1,6 @@
 """Translate validated Workbench requests into database application operations."""
 
-from alpha_research.application.task_composition import open_database_reviews
+from alpha_research.application.task_composition import open_database_feedback, open_database_reviews
 from alpha_research.application.research_arguments import parse_research_arguments
 from alpha_research.domain.catalog_storage import CatalogKey
 from alpha_research.domain.task_execution import TaskStorageError
@@ -21,6 +21,8 @@ class WorkbenchCommands:
 
             refuse_inline_secrets(request)
             return DatabaseDirectory(self.workspace, credentials).intelligence(publish=True).publish(path, request)
+        if path == "/api/intelligence/feedback":
+            return self.feedback(request)
         app = self.workspace.open(credentials)
         if path in ("/api/launch", "/api/plan"):
             scope = dict(request)
@@ -44,21 +46,54 @@ class WorkbenchCommands:
             return 200, app.preview(request)
         if path == "/api/intelligence/tasks":
             return 202, app.accept(request)
-        if path == "/api/intelligence/feedback":
-            with open_database_reviews(configuration=app.configuration.snapshot(None)["config"]) as reviews:
-                if request.get("action") == "inbox":
-                    return 200, reviews.feedback(request.get("cursor"), request.get("limit", 10))
-                if request.get("action") == "disposition":
-                    return 200, reviews.disposition(request["result_id"], request["sha256"],
-                                                    request["decision"], request["review_note"])
-                if request.get("action") == "preview":
-                    return 200, reviews.advisory_proposal(request["result_id"])
-                if request.get("action") == "accept":
-                    return 200, reviews.accept_advisory(request["result_id"], expected_sha=request.get("proposal_sha256", request.get("sha256")),
-                                                        review_note=request["review_note"])
         if path == "/api/catalog/pull":
             return 200, self.pull(app.catalog, request)
         raise ValueError("操作无效或缺少数据库计划")
+
+    def feedback(self, request):
+        from alpha_research.application.task_configuration import initialize_research_config
+
+        action = request.get("action")
+        if action not in ("inbox", "preview", "disposition", "accept"):
+            raise ValueError("未知反馈操作")
+        if action != "inbox" and not all(isinstance(request.get(k), str) and request[k].strip() for k in ("task_id", "batch_ref", "sha256")):
+            raise ValueError("反馈需要原任务、批次和摘要")
+        source = request.get("source", "native")
+        if source == "native" and action != "inbox" and not request.get("result_id"):
+            raise ValueError("原生反馈需要结果号")
+        if source == "regular" and request.get("action") in ("accept", "disposition", "preview"):
+            from alpha_research.knowledge.intelligence_contracts import text_value
+
+            if request.get("result_id"):
+                raise ValueError("Regular 反馈仅接受批次与提案摘要")
+            digest = request["sha256"]
+            with open_database_feedback(request["batch_ref"]) as inbox:
+                original = inbox.original(request["task_id"], digest)
+                if request["action"] == "preview":
+                    return 200, dict(observation=original, proposal_sha256=digest)
+                note = text_value(request["review_note"], 1200)
+                status = "ACCEPTED" if request["action"] == "accept" else request["decision"]
+                if status not in ("ACCEPTED", "NEEDS_EVIDENCE", "REJECTED") or (status == "ACCEPTED" and request["action"] != "accept"):
+                    raise ValueError("未知反馈裁决")
+                return 200, inbox.save_review(digest, dict(proposal_sha256=digest, status=status, reviewer="workbench", reason=note))
+        if source != "native":
+            raise ValueError("未知反馈来源")
+        with open_database_reviews(configuration=initialize_research_config(self.workspace.arguments)) as reviews:
+            if request.get("action") == "inbox":
+                return 200, reviews.feedback(request.get("cursor"), request.get("limit", 10))
+            original = reviews.advisory_proposal(request["result_id"])
+            value = original["observation"]
+            if (original["proposal_sha256"] != request["sha256"] or
+                    (value["task_id"], value["batch_id"]) != (request["task_id"], request["batch_ref"])):
+                raise ValueError("反馈归属不匹配")
+            if request.get("action") == "disposition":
+                return 200, reviews.disposition(request["result_id"], request["sha256"],
+                                                request["decision"], request["review_note"])
+            if request.get("action") == "preview":
+                return 200, original
+            if request.get("action") == "accept":
+                return 200, reviews.accept_advisory(request["result_id"], expected_sha=request.get("proposal_sha256", request.get("sha256")),
+                                                    review_note=request["review_note"])
 
     def fill_missing(self, app, request, credentials):
         from workbench.application.database_directory import DatabaseDirectory
@@ -78,7 +113,11 @@ class WorkbenchCommands:
         return 202, dict(row, operation_id=plan["operation_id"], max_simulations=limit)
 
     def task_action(self, supervisor, request):
-        action = request["action"]
+        action = request.get("action")
+        if action not in {"resume-queue", "rename", "stop", "delete", "recover", "resume", "continue", "attribute"}:
+            raise ValueError("未知任务动作")
+        if "recovery_token" in request or "action_token" in request:
+            raise ValueError("当前恢复入口需要原任务代次，指定证据请按原意图或批次核对")
         if request == {"action": "resume-queue"}:
             return 202, supervisor.resume_queue()
         if not isinstance(request.get("task_id"), str) or not request["task_id"]:
@@ -93,8 +132,10 @@ class WorkbenchCommands:
         if action == "stop":
             return 202, supervisor.stop(task_id, **expected)
         if action == "delete":
+            if request.get("confirm") is not True or request.get("contract_version") != row["contract_version"]:
+                raise ValueError("删除需要当前契约版本及显式确认")
             return 200, self.workspace.database.remove(dict(task_id=task_id, confirm=True,
-                                                           contract_version=row["contract_version"], **expected))
+                                                           contract_version=request["contract_version"], **expected))
         if action in {"recover", "resume", "continue", "attribute"}:
             if not row["closed_at"] or row["status"] == "completed":
                 raise TaskStorageError("TASK_REJECTED")

@@ -47,19 +47,11 @@ export async function feedbackDecision({source,item,decision,reviewNote}) {
   if(!['accept','REJECTED','NEEDS_EVIDENCE'].includes(decision))throw new Error('未知反馈复核操作')
   const action=decision==='accept'?'accept':'disposition'
   return (await postJson('/api/intelligence/feedback',{
-    action,task_id:source.task_id,batch_ref:source.batch_ref,sha256:item.sha256,
+    action,source:source.source || (source.result_id ? 'native' : 'regular'),task_id:source.task_id,batch_ref:source.batch_ref,sha256:item.sha256,
     ...(source.result_id ? {result_id:source.result_id} : {}),
     ...(action==='disposition'?{decision}:{}),review_note:reviewNote.trim()
   })).body
 }
-export async function retryFeedbackPublication({source,phase}) {
-  if(!source?.task_id || !source.batch_ref || !Object.hasOwn(source.retry||{},phase))throw new Error('没有可以重试的固定阶段')
-  return (await postJson('/api/intelligence/feedback',{
-    action:'retry',task_id:source.task_id,batch_ref:source.batch_ref,phase
-  })).body
-}
-
-
 export function buildCognitionRequest({
   scope,target,workflow,maximum,lead,executor,allowModelCall,
   operationId,expected=null,includeFieldSemantics=false,includeDatasetSemantics=false,

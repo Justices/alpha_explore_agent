@@ -23,6 +23,9 @@ logger = get_logger("workbench.serve")
 
 
 class WorkbenchServer(ThreadingHTTPServer):
+    # Route changes load several lazy JS and CSS chunks in parallel.
+    request_queue_size = 128
+
     def handle_error(self, request, client_address):
         logger.error("HTTP 请求处理异常 error=%s", failure_detail(sys.exc_info()[1]))
 

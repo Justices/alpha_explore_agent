@@ -35,7 +35,7 @@ class RecordedDecisions:
     @contextmanager
     def provider_turn(self, grant, batch, request, *, position):
         """Hold a process lane during a new provider wait. Never hold a database transaction."""
-        key = (grant.research_id, grant.launch_id, required_id(batch["batch_id"]))
+        key = (grant.research_id, grant.launch_id, required_id(batch.get("batch_id") or position))
         lane = decision_lane(request, batch_key=key)
         with self._parallel.admit(grant.research_id, lane), self._lock:
             live = self._parallel.live_fields(request, batch_key=key)

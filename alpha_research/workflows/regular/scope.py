@@ -43,7 +43,7 @@ def _rows(value):
 
 
 def discover_regular_scope(gateway, *, region, dataset_ids=None, category=None,
-                           delay=None, universe=None, options=None):
+                           delay=None, universe=None, options=None, catalog_only=False):
     """Return every proven eligible Dataset/Delay/Universe combination.
 
     A supplied Dataset or Category whose eligibility cannot be proved is
@@ -138,7 +138,7 @@ def discover_regular_scope(gateway, *, region, dataset_ids=None, category=None,
             evidence = exact_catalog_scope(catalog_row, scope)
             source = "exact_catalog"
             detail = None
-            if evidence is None or (category is not None and actual_category is None):
+            if not catalog_only and (evidence is None or (category is not None and actual_category is None)):
                 if dataset_id not in detail_cache:
                     try:
                         detail_cache[dataset_id] = gateway.call(

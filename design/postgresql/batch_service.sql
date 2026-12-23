@@ -461,7 +461,8 @@ BEGIN
         UPDATE research_run SET status='completed',revision=revision+1,updated_at=clock_timestamp()
             WHERE account_id=a AND research_id=r.research_id AND status<>'completed';
     END IF;
-    RETURN jsonb_build_object('batch_id',bid,'subtask_id',b.subtask_id,'manifest',manifest,'proof_id',proof);
+    RETURN jsonb_build_object('batch_id',bid,'subtask_id',b.subtask_id,'manifest',manifest,'proof_id',proof)
+        ||CASE WHEN b.subtask_id IS NOT NULL THEN dataset_selection(a,p,w,bid) ELSE '{}'::jsonb END;
 END $$;
 
 CREATE FUNCTION ar.start_native(a uuid,p uuid,w jsonb,spec jsonb,fields uuid) RETURNS jsonb
@@ -504,6 +505,10 @@ BEGIN
                 AND coalesce(srcrow#>>'{regular,code}',srcrow->>'regular')=
                     coalesce(detail#>>'{regular,code}',detail->>'regular')) THEN
                 RAISE EXCEPTION 'Chosen source definition changed' USING ERRCODE='23514';
+            END IF;
+            IF scope->>'dataset_id' IS DISTINCT FROM (SELECT dataset_id FROM dataset_subtask WHERE account_id=a
+                AND research_id=r.parent_research_id AND subtask_id=r.parent_subtask_id) THEN
+                RAISE EXCEPTION 'Child Dataset changed' USING ERRCODE='23514';
             END IF;
             pool:=fields;
         END IF;
@@ -581,6 +586,79 @@ BEGIN
     RETURN batch_view(b);
 END $$;
 
+-- Read only original receipts for the completed Dataset. The model and the
+-- decision adopter receive the same projection, including the full attribution.
+CREATE FUNCTION ar.dataset_review_context(a uuid,rid text,sub text,manifest jsonb) RETURNS jsonb
+LANGUAGE sql STABLE SET search_path=pg_catalog,ar,pg_temp AS $$
+    WITH sources AS (
+        SELECT x.result_id,x.alpha_id,b.batch_id,x.readback_id,x.sharpe,x.fitness,x.margin,x.turnover,
+               x.drawdown,i.settings_sha,(x.tag_receipt_id IS NOT NULL AND (x.sharpe IS NOT NULL OR x.fitness IS NOT NULL)) AS eligible
+        FROM research_batch b JOIN simulation_intent i USING(account_id,research_id,batch_id)
+        JOIN alpha_result x USING(account_id,research_id,unit_id,readback_id)
+        WHERE b.account_id=a AND b.research_id=rid AND b.subtask_id=sub AND b.status='completed'
+            AND i.kind='regular' AND i.status='READ_BACK'
+    )
+    SELECT jsonb_build_object('dataset_id',manifest->'dataset_id','manifest',manifest,
+        'sources',coalesce((SELECT jsonb_agg(to_jsonb(s) ORDER BY s.alpha_id COLLATE "C") FROM sources s),'[]'),
+        'eligible_sources',coalesce((SELECT jsonb_agg(alpha_id ORDER BY alpha_id COLLATE "C") FROM sources WHERE eligible),'[]'),
+        'attributions',coalesce((SELECT jsonb_agg(evidence_json(a,(v->>3)::uuid)->'summary' ORDER BY n)
+            FROM jsonb_array_elements(manifest->'attribution') WITH ORDINALITY AS parts(v,n)),'[]'))
+$$;
+
+CREATE FUNCTION ar.dataset_selection(a uuid,p uuid,w jsonb,bid text) RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,ar,pg_temp AS $$
+DECLARE r research_run:=authorized_run(a,p,w,'settle',bid); sub text; proof uuid; ctx jsonb; saved jsonb;
+        c model_call%ROWTYPE; d jsonb; chosen jsonb; reason text; branch text; pos text; child research_run%ROWTYPE;
+BEGIN
+    SELECT b.subtask_id,e.evidence_id INTO STRICT sub,proof FROM research_batch b JOIN research_evidence e
+        ON e.account_id=b.account_id AND e.project_id=p AND e.owner_kind='subtask' AND e.owner_id=b.subtask_id
+            AND e.kind='dataset_review' AND e.usage_key='review'
+        WHERE b.account_id=a AND b.research_id=r.research_id AND b.batch_id=bid AND b.status='completed';
+    pos:='dataset-review:'||sub;
+    SELECT evidence_json(a,evidence_id) INTO saved FROM research_evidence WHERE account_id=a AND project_id=p
+        AND owner_kind='subtask' AND owner_id=sub AND usage_key='selection' AND parent_id=proof;
+    IF saved IS NULL THEN
+        ctx:=dataset_review_context(a,r.research_id,sub,evidence_json(a,proof));
+        IF ctx->'eligible_sources'='[]'::jsonb THEN
+            reason:='NO_MEASURED_SOURCE';
+        ELSE
+            SELECT * INTO c FROM model_call WHERE account_id=a AND research_id=r.research_id AND position_key=pos
+                AND call_task='review_dataset_results' AND batch_id IS NULL AND status='OK'
+                AND dataset_id=ctx->>'dataset_id' AND evidence_json(a,context_id)=ctx ORDER BY attempt_no DESC LIMIT 1;
+            IF NOT FOUND THEN RETURN jsonb_build_object('context',ctx,'position',pos); END IF;
+            d:=evidence_json(a,c.response_id)->'result';
+            reason:=nullif(btrim(d->>'selection_reason'),'');
+            IF NOT (d ? 'selection') OR jsonb_typeof(d->'selection') NOT IN ('string','null') OR reason IS NULL
+                OR nullif(btrim(d->>'summary'),'') IS NULL THEN RAISE EXCEPTION 'Dataset review incomplete' USING ERRCODE='23514'; END IF;
+            IF d->>'selection' IS NOT NULL THEN
+                SELECT value INTO STRICT chosen FROM jsonb_array_elements(ctx->'sources')
+                    WHERE value->'eligible'='true' AND (value->>'result_id'=d->>'selection' OR value->>'alpha_id'=d->>'selection');
+                IF EXISTS (SELECT FROM jsonb_array_elements(ctx->'sources') s WHERE s->'eligible'='true' AND s<>chosen
+                    AND coalesce(nullif(btrim(d->'unselected_reasons'->>(s->>'result_id')),''),
+                                 nullif(btrim(d->'unselected_reasons'->>(s->>'alpha_id')),'')) IS NULL) THEN
+                    RAISE EXCEPTION 'Unselected measured source lacks a reason' USING ERRCODE='23514';
+                END IF;
+            END IF;
+        END IF;
+        branch:=CASE WHEN chosen IS NULL THEN 'not_selected'
+            WHEN evidence_json(a,r.request_id)->'optimize_selected' IS DISTINCT FROM 'true'::jsonb THEN 'not_authorized'
+            WHEN EXISTS (SELECT FROM research_task t WHERE t.account_id=a AND t.task_id=r.task_id AND t.expression_limit<=
+                (SELECT coalesce(sum(i.member_count),0) FROM simulation_intent i JOIN research_run x USING(account_id,research_id)
+                WHERE i.account_id=a AND x.task_id=t.task_id AND i.charged_at IS NOT NULL)) THEN 'budget_exhausted' ELSE 'authorized' END;
+        saved:=jsonb_build_object('dataset_id',ctx->'dataset_id','subtask_id',sub,'manifest_id',proof,'call_id',c.call_id,
+            'summary',coalesce(d->>'summary',reason),'selection',chosen,'selection_reason',reason,'branch',branch,
+            'unselected',coalesce((SELECT jsonb_agg(s||jsonb_build_object('reason',CASE WHEN s->'eligible'='false'
+                THEN 'NO_MEASURED_SOURCE' ELSE coalesce(nullif(btrim(d->'unselected_reasons'->>(s->>'result_id')),''),
+                     nullif(btrim(d->'unselected_reasons'->>(s->>'alpha_id')),''),reason) END)
+                ORDER BY s->>'alpha_id') FROM jsonb_array_elements(ctx->'sources') s WHERE s IS DISTINCT FROM chosen),'[]'));
+        PERFORM task_proof(a,p,'subtask',sub,'selection','dataset_selection',convert_to(saved::text,'UTF8'),proof);
+    END IF;
+    SELECT * INTO child FROM research_run WHERE account_id=a AND parent_research_id=r.research_id AND parent_subtask_id=sub;
+    RETURN jsonb_build_object('decision',saved,'child_status',child.status,'child_batches',coalesce((
+        SELECT jsonb_agg(batch_view(b) ORDER BY b.attempt_no) FROM research_batch b
+        WHERE b.account_id=a AND b.research_id=child.research_id),'[]'));
+END $$;
+
 CREATE FUNCTION ar.open_child(a uuid,p uuid,w jsonb,bid text,chosen uuid,business_id text,iterations integer)
 RETURNS text LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,ar,pg_temp AS $$
 DECLARE r research_run:=authorized_run(a,p,w,'batch',bid); previous research_run%ROWTYPE;
@@ -593,6 +671,14 @@ BEGIN
       JOIN alpha_result x ON x.account_id=a AND x.unit_id=i.unit_id AND x.result_id=chosen
       WHERE b.account_id=a AND b.research_id=r.research_id AND b.batch_id=bid AND d.status='completed'
         AND r.mode='campaign' AND i.kind='regular' AND x.tag_receipt_id IS NOT NULL;
+    IF iterations IS DISTINCT FROM 1 OR campaign_is_continuous(a,r.research_id)
+       OR evidence_json(a,r.request_id)->'optimize_selected' IS DISTINCT FROM 'true'::jsonb
+       OR NOT EXISTS (SELECT FROM research_evidence e WHERE e.account_id=a AND e.project_id=p AND e.owner_kind='subtask'
+            AND e.owner_id=sub AND e.kind='dataset_selection' AND e.usage_key='selection'
+            AND evidence_json(a,e.evidence_id)#>>'{selection,result_id}'=chosen::text
+            AND evidence_json(a,e.evidence_id)->>'branch'='authorized') THEN
+        RAISE EXCEPTION 'Selected source and explicit optimization authorization required' USING ERRCODE='23514';
+    END IF;
     SELECT * INTO previous FROM research_run WHERE account_id=a AND parent_research_id=r.research_id
         AND parent_subtask_id=sub;
     IF FOUND THEN
@@ -601,6 +687,11 @@ BEGIN
             RAISE EXCEPTION 'Conflicting optimization choice' USING ERRCODE='23514';
         END IF;
         RETURN previous.research_id;
+    END IF;
+    IF EXISTS (SELECT FROM research_task t WHERE t.account_id=a AND t.task_id=r.task_id AND t.expression_limit<=
+        (SELECT coalesce(sum(i.member_count),0) FROM simulation_intent i JOIN research_run rr USING(account_id,research_id)
+            WHERE i.account_id=a AND rr.task_id=t.task_id AND i.charged_at IS NOT NULL)) THEN
+        RAISE EXCEPTION 'Optimization budget exhausted' USING ERRCODE='23514';
     END IF;
     manifest:=dataset_review_manifest(a,r.research_id,sub);
     IF NOT EXISTS (SELECT FROM research_evidence e WHERE e.account_id=a AND e.project_id=p

@@ -8,9 +8,9 @@ class ReviewStore:
     def __init__(self, database):
         self._database = database
 
-    def feedback(self, after_id, size):
+    def feedback(self, source, after_id, size):
         with task_transaction(self._database, readonly=True) as session:
-            return result(session, "SELECT ar.feedback_page(%s,%s,%s::uuid,%s::integer) AS result", after_id, size)
+            return result(session, "SELECT ar.feedback_page(%s,%s,%s,%s::uuid,%s::integer) AS result", source, after_id, size)
 
     def disposition(self, result_id, doc):
         with task_transaction(self._database) as session:
@@ -29,7 +29,7 @@ class ReviewStore:
     def current(self, policy, checks, pool, offset, limit):
         with task_transaction(self._database, readonly=True) as session:
             return result(session, "SELECT ar.current_assessments(%s,%s,%s,%s::jsonb,%s,%s::bigint,%s::integer) AS result",
-                          policy, canonical_json_text(checks), pool, offset, limit)
+                          policy, canonical_json_text(checks) if checks is not None else None, pool, offset, limit)
 
     def append(self, result_id, review_id, request, *, batch_id=None, proposals=()):
         with task_transaction(self._database) as session:

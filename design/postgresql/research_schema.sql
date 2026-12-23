@@ -3328,7 +3328,13 @@ BEGIN
                     'research_id',p_research,'reason','NO_ELIGIBLE_DATASET','datasets','[]'::jsonb);
             END IF;
             RETURN EXISTS (SELECT FROM dataset_subtask d WHERE d.account_id=p_account AND d.research_id=p_research
-                AND (d.status<>'completed' OR NOT dataset_positions_complete(p_account,p_research,d.subtask_id)));
+                AND (d.status<>'completed' OR NOT dataset_positions_complete(p_account,p_research,d.subtask_id)
+                    OR (r.contract_version>=5 AND NOT EXISTS (SELECT FROM research_evidence e WHERE e.account_id=p_account
+                        AND e.project_id=r.project_id AND e.owner_kind='subtask' AND e.owner_id=d.subtask_id
+                        AND e.kind='dataset_selection' AND e.usage_key='selection' AND
+                        (evidence_json(p_account,e.evidence_id)->>'branch'<>'authorized' OR EXISTS (
+                            SELECT FROM research_run child WHERE child.account_id=p_account AND child.parent_research_id=p_research
+                                AND child.parent_subtask_id=d.subtask_id AND child.status='completed'))))));
         END IF;
     END IF;
     SELECT count(*) INTO total FROM research_batch b WHERE b.account_id=p_account AND b.research_id=p_research
@@ -6246,7 +6252,7 @@ CREATE VIEW alpha_latest AS
 WITH latest AS (
     SELECT DISTINCT ON (a.account_id,a.project_id,a.alpha_id) a.account_id,h.review_id
     FROM alpha_result a JOIN alpha_review h USING(account_id,project_id,result_id)
-    ORDER BY a.account_id,a.project_id,a.alpha_id,h.reviewed_at DESC,h.candidate_id DESC,h.review_no DESC
+    ORDER BY a.account_id,a.project_id,a.alpha_id,h.reviewed_at DESC,h.candidate_id DESC,h.review_no DESC,h.review_id
 )
 SELECT account_id,project_id,alpha_id,result_id,research_id,candidate_id,review_no,review_id,
        candidate_status AS recorded_candidate,preferred_status AS recorded_preferred,

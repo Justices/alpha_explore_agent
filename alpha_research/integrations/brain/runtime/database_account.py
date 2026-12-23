@@ -45,16 +45,29 @@ class DatabaseAccount:
         return self.transport.json(self.transport.request("GET", "/alphas/" + _component(alpha_id, "Alpha")))
 
     def qualification(self, packet, member, limit, peers):
+        from datetime import datetime, timezone
+        from alpha_research.domain.optimization import source_properties_digest
         from alpha_research.integrations.brain.runtime.audit import AlphaAuditReader
         from alpha_research.qualification.gates import (
             local_self_correlation_state, parse_correlations, ra_correlation_check_state,
         )
 
         details = packet["readback"]["details"][member]
-        if ra_correlation_check_state(details) != "pass":
-            return {"expected_pairwise_ids": peers}
-        self.account_namespace()
+        state = ra_correlation_check_state(details)
         evidence = {}
+        if state in ("pass", "fail"):
+            started = datetime.now(timezone.utc).isoformat()
+            try:
+                current = self.alpha(details["id"])
+                audited = ("is", "os", "stage", "status", "classifications")
+                if (source_properties_digest(details) == source_properties_digest(current)
+                        and all(details.get(key) == current.get(key) for key in audited)):
+                    evidence["checked_at"] = started
+            except PlatformError:
+                pass
+        if state != "pass":
+            return {"expected_pairwise_ids": peers, "evidence_refs": evidence}
+        self.account_namespace()
         pnls = {}
 
         def retain(alpha_id, digest, payload):

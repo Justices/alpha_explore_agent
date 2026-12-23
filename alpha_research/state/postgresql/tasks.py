@@ -53,6 +53,20 @@ class TaskQueries:
             return result(session, "SELECT ar.diagnostic_facts(%s,%s,%s::jsonb,%s) AS result",
                           canonical_json_text(scope), dataset)
 
+    def browser_page(self, area, task_id, ref, options):
+        with task_transaction(self._database, readonly=True) as session:
+            return result(session, "SELECT ar.browser_page(%s,%s,%s,%s,%s,%s::jsonb) AS result",
+                          area, task_id, ref, canonical_json_text(options))
+
+    def alphas(self, policy, task_id, options):
+        with task_transaction(self._database, readonly=True) as session:
+            return result(session, "SELECT ar.alpha_browser(%s,%s,%s,%s,%s::jsonb) AS result",
+                          policy, task_id, canonical_json_text(options))
+
+    def operation(self, operation_id):
+        with task_transaction(self._database, readonly=True) as session:
+            return result(session, "SELECT ar.operation_receipt(%s,%s,%s) AS result", required_id(operation_id))
+
     def assessments(self, policy, *, offset=0, limit=100):
         if not 0 <= offset <= 2**63 - 1 or not 1 <= limit <= 100:
             raise ValueError("Invalid assessment page")

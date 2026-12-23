@@ -18,6 +18,7 @@ def campaign_arguments(data):
             "simulation_slots",
             "max_simulations",
             "continuous",
+            "optimize_selected",
         }
     ):
         raise ValueError("需要 Region 和研究目标")
@@ -75,6 +76,10 @@ def campaign_arguments(data):
     args.extend(f"--dataset={dataset}" for dataset in datasets)
     if ppa:
         args.append("--ppa")
+    if type(data.get("optimize_selected", False)) is not bool or (data.get("optimize_selected") and data.get("continuous")):
+        raise ValueError("复盘优化需要有限轮次及明确授权")
+    if data.get("optimize_selected"):
+        args.append("--optimize-selected")
     if data.get("continuous"):
         args.append("--continuous")
     return args

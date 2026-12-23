@@ -121,6 +121,7 @@ class ResearchRequestResolver:
                 max_batches=args.max_batches,
                 max_simulations=getattr(args, "max_simulations", None),
                 continuous=getattr(args, "continuous", False),
+                optimize_selected=getattr(args, "optimize_selected", False),
                 ppa_profile=args.ppa,
                 **regular_scope(args, self.config),
             )

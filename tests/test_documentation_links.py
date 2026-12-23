@@ -15,6 +15,9 @@ ACTIVE = (
     "design/OFFLINE_VALIDATION.md",
     # Explicitly approved Workbench functional ownership and refactoring design.
     "design/WORKBENCH_REFACTOR_DESIGN.md",
+    # Approved execution review and its per-file evidence inventory.
+    "design/validation/postgresql_gap_review_20261223.md",
+    "design/validation/postgresql_cleanup_inventory_20261223.md",
 )
 LINK = re.compile(r"\]\(([^)\s]+)(?:\s+[^)]*)?\)")
 

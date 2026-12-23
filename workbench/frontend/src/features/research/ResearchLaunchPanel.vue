@@ -11,7 +11,7 @@ import StatePanel from '../../shared/ui/StatePanel.vue'
 import PaginationControls from '../../shared/ui/PaginationControls.vue'
 import BulkSelection from '../../shared/ui/BulkSelection.vue'
 import {mergeSelection,removeSelectionKeys} from '../../shared/ui/bulk-selection.js'
-import { listModels, platformSettings, issuePlan, issueLaunch } from '../../shared/api/research.js'
+import { listModels, platformSettings, issuePlan, issueLaunch, readLaunchOperation } from '../../shared/api/research.js'
 import { catalogDatasetPage } from '../../shared/api/catalog.js'
 import { prepareFieldCatalog, prepareOperatorCatalog } from '../../shared/api/catalog.js'
 import { makeResearchRequest, isResearchRequestReady } from './requests.js'
@@ -20,7 +20,7 @@ const store = useWorkbenchStore()
 const form = reactive({
   workflow:'regular', region:'', universe:'', category:'', delay:'',
   task_name:'', alpha_id:'', objective:'', lead:'', executor:'',
-  ppa:false, continuous:true, max_batches:'', max_simulations:'',
+  ppa:false, continuous:true, optimize_selected:false, max_batches:'', max_simulations:'',
   simulation_slots:'1', max_iterations:'1'
 })
 const settings = ref(null), models = ref([]), catalog = ref(null), categoryOptions=ref([])
@@ -33,6 +33,21 @@ const fieldPreparationBusy = ref(false), operatorPreparationBusy = ref(false)
 const directoryNotice = ref(''), directoryError = ref('')
 let catalogGeneration = 0, catalogAbort=null
 const operation = {fingerprint:'', id:''}
+const lookup=ref(''), lookupReceipt=ref(null), pendingId=ref('')
+let lastKind=''
+onMounted(()=>{
+  try {
+    const saved=sessionStorage.getItem('workbench.research.pending')
+    if(!saved)return
+    const original=saved.startsWith('{') ? JSON.parse(saved) : {id:saved}
+    if(!/^[0-9a-f]{32}$/.test(original.id))return
+    Object.assign(operation,{id:original.id,fingerprint:original.fingerprint || ''})
+    pendingId.value=lookup.value=original.id
+    lastKind='research'
+    requiresReview.value=true
+  } catch {}
+})
+watch(lookup,()=>{lookupReceipt.value=null})
 const scopes = computed(() => settings.value?.scopes || [])
 const regions = computed(() => [...new Set(scopes.value.filter(s => form.workflow !== 'regular' || s.delay === 1).map(s => s.region))].sort())
 const universes = computed(() => [...new Set(scopes.value.filter(s => s.region === form.region && s.delay === 1).flatMap(s => s.universes || []))].sort())
@@ -216,19 +231,38 @@ async function submit(kind) {
   busy.value = true
   try {
     const request = newOperation(kind, payload)
+    lastKind=kind
+    if(kind==='research'){
+      lookup.value=request.operation_id
+      pendingId.value=request.operation_id
+      sessionStorage.setItem('workbench.research.pending',JSON.stringify(operation))
+    }
     result.value = kind === 'plan' ? await issuePlan(request) : await issueLaunch(request)
     requiresReview.value = true
     await store.refresh()
   } catch(e) {
     error.value = e.message
     if (e.status === undefined || e.status >= 500) requiresReview.value = true
+    else if(kind==='research'){pendingId.value='';sessionStorage.removeItem('workbench.research.pending')}
   } finally { busy.value = false }
 }
 async function reconcile() {
-  await store.refresh()
-  result.value = null
-  requiresReview.value = false
-  error.value = '已刷新本地记录；请人工核对上一次请求是否成功。再次发起完全相同的请求仍复用相同 operation_id。'
+  try {
+    if(lastKind==='research' || lookup.value){
+      const id=lookup.value.trim()
+      lookupReceipt.value=await readLaunchOperation(id)
+      if(pendingId.value && id!==pendingId.value)return
+      if(lookupReceipt.value.accepted){
+        if(lookupReceipt.value.task_id)result.value=lookupReceipt.value
+        pendingId.value=''
+        operation.fingerprint=''
+        sessionStorage.removeItem('workbench.research.pending')
+      }
+    }
+    await store.refresh()
+    requiresReview.value=false
+    error.value=''
+  }catch(e){error.value=e.message}
 }
 const preview = computed(() => {
   try { return JSON.stringify(makeResearchRequest(form, selected.value, 'plan'),null,2) }
@@ -339,6 +373,7 @@ onUnmounted(() => {clearTimeout(datasetSearchTimer);cancelDatasetBulk();catalogG
         <label>回测总预算（可选）<ElInput v-model.number="form.max_simulations" type="number" min="1" step="1" placeholder="沿用配置" /></label>
         <div class="actions launch-options">
           <ElSwitch v-model="form.continuous" aria-label="自动持续研究" active-text="自动持续研究"/>
+          <ElSwitch v-if="!form.continuous" v-model="form.optimize_selected" active-text="授权每个 Dataset 复盘后优化一个来源" />
           <ElCheckbox v-model="form.ppa">PPA Profile</ElCheckbox>
         </div>
       </template>
@@ -370,6 +405,12 @@ onUnmounted(() => {clearTimeout(datasetSearchTimer);cancelDatasetBulk();catalogG
     <p v-if="requiresReview" class="notice warn-text">上次操作已发起或状态未知。先核对受管任务、启动历史和平台回执，切勿盲目重复提交。
       <ElButton :disabled="store.loading" @click="reconcile">刷新本地状态并核对</ElButton>
     </p>
+    <OnDemandDetails label="按原操作号查询启动回执">
+      <label>原操作号<ElInput v-model="lookup" maxlength="32"/></label>
+      <ElButton :disabled="busy || !lookup" @click="reconcile">查询启动回执</ElButton>
+      <p v-if="lookupReceipt" role="status">{{lookupReceipt.accepted ? (lookupReceipt.deleted ? '原任务已删除' : '原请求已受理') : '尚未查到受理记录'}}</p>
+      <RouterLink v-if="lookupReceipt?.task_id" :to="{name:'task-detail',params:{taskId:lookupReceipt.task_id}}">查看原任务</RouterLink>
+    </OnDemandDetails>
     <OnDemandDetails label="请求范围预览"><pre class="detail">{{ preview }}</pre></OnDemandDetails>
     <OnDemandDetails v-if="result" label="服务端操作回执"><pre class="detail">{{ JSON.stringify(result,null,2) }}</pre></OnDemandDetails>
   </StatePanel>

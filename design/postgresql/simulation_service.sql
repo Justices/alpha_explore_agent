@@ -435,6 +435,17 @@ BEGIN
     RETURN unit_packet(u);
 END $$;
 
+CREATE FUNCTION ar.review_case_peers(a uuid,p uuid,target uuid) RETURNS jsonb
+LANGUAGE sql STABLE SET search_path=pg_catalog,ar,pg_temp AS $$
+    SELECT to_jsonb(ARRAY(SELECT DISTINCT y.alpha_id FROM research_batch peer
+        JOIN simulation_intent j USING(account_id,research_id,batch_id) JOIN alpha_result y USING(account_id,research_id,unit_id,readback_id)
+        WHERE peer.account_id=a AND y.project_id=p AND peer.research_id=b.research_id AND peer.case_id=b.case_id
+            AND j.kind='regular' AND j.status='READ_BACK' AND y.alpha_id<>x.alpha_id ORDER BY y.alpha_id))
+    FROM alpha_result x JOIN simulation_intent i USING(account_id,research_id,unit_id)
+    JOIN research_batch b USING(account_id,research_id,batch_id)
+    WHERE x.account_id=a AND x.project_id=p AND x.result_id=target AND b.case_id IS NOT NULL
+$$;
+
 CREATE FUNCTION ar.save_review(a uuid,p uuid,target uuid,identity uuid,raw bytea) RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,ar,pg_temp AS $$
 DECLARE x alpha_result%ROWTYPE; doc jsonb:=convert_from(raw,'UTF8')::jsonb; h alpha_review%ROWTYPE;
@@ -465,19 +476,44 @@ BEGIN
     h.audit_id:=task_proof(a,p,'review',identity::text,'assessment','qualification',convert_to(proof::text,'UTF8'),
         x.readback_id,h.policy_sha,h.evidence_sha);
     PERFORM publish_assessment(h,peers);
+    IF doc->>'valid_until' IS NOT NULL AND doc#>>'{evidence,evidence_refs,checked_at}' IS NOT NULL
+       AND (doc#>>'{evidence,evidence_refs,checked_at}')::timestamptz BETWEEN x.verified_at AND h.reviewed_at
+       AND (doc->>'valid_until')::timestamptz>h.reviewed_at
+       AND (doc->>'workflow'<>'regular' OR review_case_peers(a,p,target)=
+           (SELECT coalesce(jsonb_agg(v->>'peer_alpha_id' ORDER BY v->>'peer_alpha_id'),'[]') FROM jsonb_array_elements(peers) v))
+       AND h.candidate_status<>'EVALUATION_PENDING' THEN
+        PERFORM task_proof(a,p,'review',identity::text,'verified','qualification_check',
+            convert_to(jsonb_build_object('valid_until',doc->>'valid_until','case_peers',review_case_peers(a,p,target))::text,'UTF8'),
+            h.audit_id,h.policy_sha,h.evidence_sha);
+    END IF;
     RETURN to_jsonb(h)-ARRAY['project_id','account_id'];
 END $$;
+
+-- Only review-role writes create this proof. A later case peer invalidates an
+-- earlier positive assessment even while its original audit is still fresh.
+CREATE FUNCTION ar.saved_review_checks(a uuid,p uuid) RETURNS review_check[]
+LANGUAGE sql STABLE SET search_path=pg_catalog,ar,pg_temp AS $$
+    SELECT coalesce(array_agg(ROW(h.review_id,h.evidence_sha,true,(doc->>'valid_until')::timestamptz)::review_check),'{}')
+    FROM alpha_latest h JOIN research_evidence e ON e.account_id=h.account_id AND e.project_id=h.project_id
+        AND e.owner_kind='review' AND e.owner_id=h.review_id::text AND e.usage_key='verified'
+        AND e.kind='qualification_check' AND e.parent_id=h.audit_id AND e.source_sha=h.policy_sha AND e.canonical_sha=h.evidence_sha
+    CROSS JOIN LATERAL (SELECT evidence_json(a,e.evidence_id) doc) original
+    WHERE h.account_id=a AND h.project_id=p AND (doc->>'valid_until')::timestamptz>statement_timestamp()
+        AND (h.workflow<>'regular' OR (doc->'case_peers' IS NOT NULL AND doc->'case_peers'=
+            (SELECT review_case_peers(a,p,h.result_id))))
+$$;
 
 CREATE FUNCTION ar.current_assessments(a uuid,p uuid,policy text,checks jsonb,pool text,skip_rows bigint,take_rows integer)
 RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path=pg_catalog,ar,pg_temp AS $$
 DECLARE verified review_check[]; page jsonb;
 BEGIN
     IF skip_rows<0 OR take_rows NOT BETWEEN 1 AND 100 OR pool NOT IN ('all','candidate','preferred')
-        OR jsonb_typeof(checks) IS DISTINCT FROM 'array' THEN
+        OR (checks IS NOT NULL AND jsonb_typeof(checks) IS DISTINCT FROM 'array') THEN
         RAISE EXCEPTION 'Invalid assessment window' USING ERRCODE='22023';
     END IF;
-    SELECT coalesce(array_agg(v),'{}'::review_check[]) INTO verified
-        FROM jsonb_populate_recordset(NULL::review_check,checks) v;
+    IF checks IS NULL THEN verified:=saved_review_checks(a,p);
+    ELSE SELECT coalesce(array_agg(v),'{}'::review_check[]) INTO verified FROM jsonb_populate_recordset(NULL::review_check,checks) v;
+    END IF;
     SELECT coalesce(jsonb_agg(to_jsonb(s) ORDER BY s.reviewed_at DESC,s.review_id),'[]') INTO page
         FROM (SELECT * FROM assessed_alphas(a,p,policy::digest_hex,verified) x
             WHERE pool='all' OR (x.candidate_status='CANDIDATE'

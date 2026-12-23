@@ -1,10 +1,9 @@
-import {choose} from './controls.js'
 import {mockPage} from './mock-pages.js'
 import {test,expect} from '@playwright/test'
 
 const taskId='a'.repeat(32),launch='b'.repeat(32),revision='c'.repeat(64),token='d'.repeat(64),intent='e'.repeat(64)
 const task={task_id:taskId,workflow:'regular',task_kind:'alpha',status:'exited',contract_compatible:true,
-  action_launch_id:launch,action_revision:revision,available_actions:['recover','resume','delete'],
+  contract_version:5,action_launch_id:launch,action_revision:revision,available_actions:['recover','resume','delete'],
   recovery_choices:[{token:intent,label:'原批次',status:'OUTCOME_UNKNOWN'}],
   action_tokens:{resume:token,delete:token},models:{lead:'deepseek-flash',executor:'codex-cli'},reserved_slots:0,slots:1,pending_simulations:0}
 
@@ -186,13 +185,13 @@ test('cached identity cannot authorize an action or a new evidence read until re
   expect(reads).not.toContain('/api/campaigns')
   expect(writes).toEqual([])
 })
-test('recovery submits only generation and server evidence token, not a filesystem path',async({page})=>{
+test('recovery reconciles the current task generation',async({page})=>{
   const {writes}=await installTaskApi(page)
   page.on('dialog',d=>d.accept())
   await openTask(page)
   await page.getByRole('button',{name:'恢复执行',exact:true}).click()
   await expect.poll(()=>writes.length).toBe(1)
-  expect(writes[0]).toEqual({path:'/api/tasks',payload:{action:'recover',task_id:taskId,launch_id:launch,revision,recovery_token:intent}})
+  expect(writes[0]).toEqual({path:'/api/tasks',payload:{action:'recover',task_id:taskId,launch_id:launch,revision}})
 })
 test('campaign continuation preserves original task and campaign revision',async({page})=>{
   const {writes}=await installTaskApi(page)
@@ -200,7 +199,7 @@ test('campaign continuation preserves original task and campaign revision',async
   await openTask(page)
   await page.getByRole('button',{name:'继续研究',exact:true}).click()
   await expect.poll(()=>writes.length).toBe(1)
-  expect(writes[0]).toEqual({path:'/api/tasks',payload:{action:'resume',task_id:taskId,launch_id:launch,revision,action_token:token}})
+  expect(writes[0]).toEqual({path:'/api/tasks',payload:{action:'resume',task_id:taskId,launch_id:launch,revision}})
 })
 test('detail deletion needs only a confirmation and submits the displayed version once',async({page})=>{
   const {writes}=await installTaskApi(page)
@@ -218,20 +217,14 @@ test('detail deletion needs only a confirmation and submits the displayed versio
   await expect(page).toHaveURL(/#\/tasks$/)
   await expect(page.getByText('没有匹配的任务。',{exact:false})).toBeVisible()
   await expect.poll(()=>writes.length).toBe(1)
-  expect(writes[0]).toEqual({path:'/api/tasks',payload:{action:'delete',task_id:taskId,launch_id:launch,revision,action_token:token}})
+  expect(writes[0]).toEqual({path:'/api/tasks',payload:{action:'delete',task_id:taskId,launch_id:launch,revision,confirm:true,contract_version:5}})
 })
-test('multiple recovery choices are explicit and rejected stale evidence disables further actions',async({page})=>{
-  const {writes}=await installTaskApi(page,[{...task,available_actions:[],recovery_choices:[{token:intent,label:'原批次'},{token:'f'.repeat(64),label:'另一个批次'}]}],{reject:true})
-  page.on('dialog',d=>d.accept())
+test('obsolete recovery tokens cannot grant a task action',async({page})=>{
+  const {writes}=await installTaskApi(page,[{...task,available_actions:[],recovery_choices:[{token:intent},{token:'f'.repeat(64)}]}])
   await openTask(page)
-  const button=page.getByRole('button',{name:'恢复所选证据'})
-  await expect(button).toBeDisabled()
-  await choose(page,'选择已核验恢复证据','另一个批次')
-  await button.click()
-  await expect.poll(()=>writes.length).toBe(1)
-  expect(writes[0].payload.recovery_token).toBe('f'.repeat(64))
-  await expect(page.getByText(/任务状态版本已变化/)).toBeVisible()
-  await expect(button).toBeDisabled()
+  await expect(page.getByRole('button',{name:'恢复所选证据'})).toHaveCount(0)
+  await expect(page.getByRole('button',{name:'恢复执行'})).toHaveCount(0)
+  expect(writes).toEqual([])
 })
 test('a pending task list poll cannot swallow the next task search',async({page})=>{
   const other={...task,task_id:'2'.repeat(32)}
@@ -324,7 +317,7 @@ test('confirmed interruption can be deleted from the narrow task list after an o
   await expect(page.getByText('paused_dataset')).toHaveCount(0)
   await expect(page.getByText('other_dataset')).toBeVisible()
   expect(reads.filter(path=>path.endsWith('/detail'))).toEqual(Array(2).fill('/api/tasks/'+taskId+'/detail'))
-  expect(writes).toEqual([{path:'/api/tasks',payload:{action:'delete',task_id:taskId,launch_id:launch,revision,action_token:token}}])
+  expect(writes).toEqual([{path:'/api/tasks',payload:{action:'delete',task_id:taskId,launch_id:launch,revision,confirm:true,contract_version:5}}])
 })
 
 test('task list rejects a changed revision without sending a deletion',async({page})=>{
@@ -372,5 +365,5 @@ test('a queued plan needs no Campaign token and cannot be submitted twice',async
     await expect(dialog).toBeVisible()
   }finally{release()}
   await expect(page.getByText('任务已删除。')).toBeVisible()
-  expect(writes).toEqual([{path:'/api/tasks',payload:{action:'delete',task_id:taskId,launch_id:launch,revision}}])
+  expect(writes).toEqual([{path:'/api/tasks',payload:{action:'delete',task_id:taskId,launch_id:launch,revision,confirm:true,contract_version:5}}])
 })

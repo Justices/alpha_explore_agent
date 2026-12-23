@@ -47,6 +47,7 @@
   "exec": {
     "multisim_wait_threshold_s": 1200
   },
+  "review_freshness_seconds": 3600,
   "auth": {
     "mode": "auto",
     "credential_env": "BRAIN_CREDENTIALS_FILE"

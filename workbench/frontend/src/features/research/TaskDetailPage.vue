@@ -1,14 +1,13 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElAlert, ElButton, ElDialog, ElInput, ElOption } from 'element-plus'
+import { ElAlert, ElButton, ElDialog, ElInput } from 'element-plus'
 import { EditPen, Refresh } from '@element-plus/icons-vue'
 import TaskPreflight from './TaskPreflight.vue'
 import { useWorkbenchStore } from '../../shared/state/workbench.js'
 import { readTaskDetail, issueTaskAction } from '../../shared/api/research.js'
 import { localTime } from '../../shared/ui/research-labels.js'
 import OnDemandDetails from '../../shared/ui/OnDemandDetails.vue'
-import SelectField from '../../shared/ui/SelectField.vue'
 import TaskIdentity from './TaskIdentity.vue'
 import TaskState from './TaskState.vue'
 import TaskDeleteDialog from './TaskDeleteDialog.vue'
@@ -33,19 +32,16 @@ const recoveryCheck = computed(()=>{
   return data && (data.global_error || data.pending?.length || data.attribution_pending ||
     Object.keys(data.dataset_blocks||{}).length) ? data : null
 })
-const choices = computed(() => row.value?.recovery_choices || [])
-const recoveryToken = ref('')
 const completedStudy = computed(() => row.value?.task_kind==='prestudy' && (row.value.status==='completed' || (row.value.status==='exited' &&
   row.value.outcome?.result_status==='FIELD_PRESTUDY_COMPLETE')) && row.value.pending_simulations===0 &&
   row.value.contract_compatible===true)
-const labels={attribute:'仅恢复归因',stop:'停止',recover:'恢复执行',resume:'继续研究',continue:'启用持续研究',delete:'删除任务',acknowledge:'确认旧进程已结束'}
+const labels={attribute:'仅恢复归因',stop:'停止',recover:'恢复执行',resume:'继续研究',continue:'启用持续研究',delete:'删除任务'}
 const confirmations={
   attribute:'仅为已读回且归因待完成的批次恢复归因，可能调用原模型。不会发起回测或优化，未结算的调用保持隔离。确认？',
   stop:'向原任务发送停止信号；已发送的 Simulation 不会被撤销。确认？',
   recover:'按原任务和冻结证据恢复，不重发未知 Simulation。确认？',
   resume:'沿用原模型、范围和预算继续研究。确认？',
-  continue:'在原 Campaign 上启用持续研究，保持原范围与预算约束。确认？',
-  acknowledge:'确认旧 Agent 与 Driver 已退出，并已核对可能未完成的 Simulation？此操作不证明远端已结束。'
+  continue:'在原 Campaign 上启用持续研究，保持原范围与预算约束。确认？'
 }
 
 let timer, disposed = false, controller
@@ -66,19 +62,16 @@ async function refresh() {
   }
 }
 
-function canAct(kind, token = null) {
+function canAct(kind) {
   if (!progress.value || stale.value || busy.value || loading.value || deletion.value || renameTarget.value) return false
   if (!row.value?.action_launch_id || !row.value.action_revision) return false
   if (!['stop','delete'].includes(kind) && !store.credentials?.configured) return false
-  if (kind === 'recover' && choices.value.length > 1) return choices.value.some(item=>item.token===token)
   return row.value.available_actions.includes(kind)
 }
 
-async function act(kind, token = null) {
-  if (!canAct(kind,token)) return
-  const {action_launch_id:launch_id, action_revision:revision, action_tokens} = row.value
-  const actionToken = action_tokens?.[kind]
-  if (kind==='recover' && choices.value.length===1) token=choices.value[0].token
+async function act(kind) {
+  if (!canAct(kind)) return
+  const {action_launch_id:launch_id, action_revision:revision} = row.value
   if (kind === 'delete') {
     deletion.value = row.value
     message.value = ''
@@ -89,9 +82,7 @@ async function act(kind, token = null) {
   message.value = ''
   try {
     const result = await issueTaskAction({
-      action:kind, task_id:props.taskId, launch_id, revision,
-      ...(token ? {recovery_token:token} : {}),
-      ...(actionToken ? {action_token:actionToken} : {})
+      action:kind, task_id:props.taskId, launch_id, revision
     })
     message.value = '服务端回执：'+(result.status||labels[kind])+'；请核对实际状态。'
   } catch (e) {
@@ -184,7 +175,7 @@ onUnmounted(() => {
         <ElButton :icon="Refresh" circle title="刷新任务" aria-label="刷新任务"
           @click="refresh" :disabled="busy||loading"/>
         <template v-if="progress && row">
-          <ElButton v-for="kind in row.available_actions" :key="kind" plain
+          <ElButton v-for="kind in row.available_actions.filter(action => Object.hasOwn(labels,action))" :key="kind" plain
             :type="kind==='delete'?'danger':kind==='stop'?'warning':'default'"
             :disabled="!canAct(kind)" @click="act(kind)">{{ labels[kind]||kind }}</ElButton>
         </template>
@@ -198,13 +189,6 @@ onUnmounted(() => {
       <TaskPreflight v-if="recoveryCheck" :check="recoveryCheck" :notice="row.action_notice"/>
       <p v-else-if="row.action_notice && !completedStudy" class="warn-text">{{row.action_notice}}</p>
       <template v-if="progress">
-        <div v-if="choices.length>1" class="actions">
-          <SelectField label="选择已核验恢复证据" v-model="recoveryToken" clearable value-on-clear="" placeholder="请选择" filterable>
-            <ElOption v-for="item in choices" :key="item.token" :value="item.token"
-              :label="[item.label,item.run_id,item.status].filter(Boolean).join(' · ')" />
-          </SelectField>
-          <ElButton :disabled="!canAct('recover',recoveryToken)" @click="act('recover',recoveryToken)">恢复所选证据</ElButton>
-        </div>
         <OnDemandDetails v-if="completedStudy && row.action_notice" label="恢复操作说明">
           <p>{{row.action_notice}}</p>
         </OnDemandDetails>
