@@ -8,7 +8,6 @@ from unittest.mock import Mock
 from alpha_research.application.database_catalog import DatabaseCatalog
 from alpha_research.domain.catalog_storage import CatalogStorageError
 from alpha_research.workflows.optimization.contracts import OptimizationError
-from alpha_research.workflows.regular.errors import ResearchError
 
 
 class ResearchCatalogTests(unittest.TestCase):
@@ -55,15 +54,19 @@ class ResearchCatalogTests(unittest.TestCase):
 
     def test_pool_limit_and_empty_results_never_expand_scope(self):
         self.rows = [dict(self.field, id=f"f{i}") for i in range(101)]
-        version, fields = self.catalog.pool(self.scope)
-        self.assertEqual(len(set(fields)), 100)
-        self.assertEqual(self.catalog.pool(self.scope), (version, fields))
-        self.rows = [dict(self.field, alphaCount=801)]
-        with self.assertRaisesRegex(CatalogStorageError, "NO_ELIGIBLE_FIELDS"):
-            self.catalog.pool(self.scope)
-        self.rows = [dict(self.field, dataset="other")]
-        with self.assertRaises(ResearchError):
-            self.catalog.pool(self.scope)
+        eligible = {row["id"] for row in self.rows}
+        for _ in range(2):
+            version, fields = self.catalog.pool(self.scope)
+            self.assertEqual(version, "fields-demo")
+            self.assertEqual(len(fields), 100)
+            self.assertEqual(len(set(fields)), len(fields))
+            self.assertTrue(set(fields) <= eligible)
+        for excluded in (dict(self.field, alphaCount=801), dict(self.field, dataset="other")):
+            with self.subTest(excluded=excluded):
+                self.rows = [excluded]
+                with self.assertRaisesRegex(CatalogStorageError, "NO_ELIGIBLE_FIELDS"):
+                    self.catalog.pool(self.scope)
+        self.assertEqual(self.account.mock_calls, [])
 
     def test_super_pool_filters_status_region_and_delay_and_fails_closed_on_gaps(self):
         item = {"status": "ACTIVE", "settings": {"region": "USA", "delay": 1}}

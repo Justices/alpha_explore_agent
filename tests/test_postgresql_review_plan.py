@@ -22,7 +22,8 @@ from workbench.application.database_views import DatabaseViews
 class DatasetReviewTests(DatabaseCase):
     def run_campaign(self, *, authorized, budget, interrupt=False):
         runtime, config = self.production_fixture()
-        self.alphas["/alphas/AA"]["is"].update(sharpe=1.45, fitness=.86)
+        self.alphas["/alphas/AA"]["is"].update(sharpe=2.1, fitness=1.4, sharpe_2y=2.0, turnover=.25,
+            margin=.001, checks=[{"name": "LOW_SHARPE", "result": "PENDING"}])
         calls = []
 
         def complete(invocation):
@@ -70,7 +71,11 @@ class DatasetReviewTests(DatabaseCase):
         self.assertFalse(views.query("/api/campaign-detail", dict(query, view="unselected_datasets"))["items"])
         coverage, = views.query("/api/campaign-detail", dict(query, view="combinations"))["items"]
         self.assertEqual((coverage["dataset_id"], coverage["universe"], coverage["status"]), ("demo", "TOP", "settled"))
-        pending, = views.query("/api/campaign-detail", dict(query, view="unresolved"))["items"]
+        evaluations = views.results("/api/evaluations", {"task_id": tid, "kind": "candidate"})["rows"]
+        self.assertIn(("AA", "EVALUATION_PENDING"), [(e["alpha_id"], e["candidate_status"]) for e in evaluations])
+        unresolved = views.query("/api/campaign-detail", dict(query, view="unresolved"))["items"]
+        self.assertEqual(len(unresolved), 1, unresolved)
+        pending = unresolved[0]
         self.assertEqual((pending["kind"], pending["alpha_id"], pending["reason"]),
                          ("qualification", "AA", "CANDIDATE_EVIDENCE_PENDING"))
         self.assertEqual(selected["alpha_id"], "AA")
@@ -219,12 +224,30 @@ class AssessmentBrowserTests(AuditCase):
 
     def test_task_history_cannot_reinstate_an_older_passing_review_of_the_same_alpha(self):
         catalog_transport = self.client.request
-        self.observed(finish=True)
+        variant = self.variant
+
+        def earlier_signal(expression="rank(rank(z))"):
+            return variant(expression)
+
+        # Two different admissible requests produce the same Alpha ID in this controlled history.
+        with patch.object(self, "variant", new=earlier_signal):
+            self.observed(finish=True)
         first = self.assess(evidence_refs={"checked_at": datetime.now(timezone.utc).isoformat(),
                                            "local_self_correlation": self.local()})
         original = self.task["task_id"]
         self.client.request = catalog_transport
-        self.drive_native(True)
+        transport = self.network
+
+        def next_simulation(method, path, **options):
+            response = transport(method, path, **options)
+            if method == "POST":
+                location = "/simulations/second-task"
+                self.reads[location] = self.reads["/simulations/one"]
+                response.headers["Location"] = location
+            return response
+
+        with patch.object(self, "network", side_effect=next_simulation):
+            self.drive_native(False)
         views = self.views()
         historical, = views.alpha_report({"task_id": original}, ["AA"])["items"]
         latest, = views.alpha_report({}, ["AA"])["items"]

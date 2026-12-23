@@ -66,7 +66,10 @@ class DatabaseAccount:
             except PlatformError:
                 pass
         if state != "pass":
-            return {"expected_pairwise_ids": peers, "evidence_refs": evidence}
+            facts = {"expected_pairwise_ids": peers}
+            if evidence:
+                facts["evidence_refs"] = evidence
+            return facts
         self.account_namespace()
         pnls = {}
 

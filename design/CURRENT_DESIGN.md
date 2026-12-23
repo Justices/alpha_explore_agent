@@ -3223,7 +3223,7 @@ UX-02 并发复核补充。字段决策的并发窗口同时适用于独立字�
 
 ## 第 6.1 节补充　PostgreSQL 迁移整改执行计划（2026-12-23）
 
-**整改实施中。** 本节是[全仓持久化边界](#db-runtime)下的整改设计，沿用 DB-01 至 DB-10 和 M1–M6。基线为 `299c470f`。产品验收场景、影响范围与逐项关闭条件见[缺口清单 G01–G20](validation/postgresql_gap_review_20261223.md)，程序文件处置见[逐文件清单 C1–C7](validation/postgresql_cleanup_inventory_20261223.md)。实施后的断点测试与基线反例分开登记。
+**整改已实施，实测范围见[统一验收](OFFLINE_VALIDATION.md#db-gap-final)。** 本节是[全仓持久化边界](#db-runtime)下的整改设计，沿用 DB-01 至 DB-10 和 M1–M6。基线为 `299c470f`。产品验收场景、影响范围与逐项关闭条件见[缺口清单 G01–G20](validation/postgresql_gap_review_20261223.md)，程序文件处置见[逐文件清单 C1–C7](validation/postgresql_cleanup_inventory_20261223.md)。实施后的断点测试与基线反例分开登记。
 
 ### 目标与交付顺序
 

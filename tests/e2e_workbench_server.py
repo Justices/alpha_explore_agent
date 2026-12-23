@@ -79,6 +79,9 @@ def seed(dsn, admin):
         register_research(
             writer, resolved(SuperRequest("check", "USA")), **dict(options(), task_name="待执行预检")
         )
+        register_research(
+            writer, resolved(SuperRequest("verify previous URL", "USA")), **dict(options(), task_name="原操作接口夹具")
+        )
     return env
 
 

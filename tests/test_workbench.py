@@ -245,11 +245,13 @@ class TaskAuthorizationTests(unittest.TestCase):
     def test_unassigned_campaign_cannot_authorize_adoption_or_deletion(self):
         workspace = Mock()
         app = workspace.open.return_value
-        for action in ("adopt", "delete"):
-            with self.subTest(action=action), self.assertRaisesRegex(ValueError, "任务 ID"):
-                WorkbenchCommands(workspace).execute(
-                    "/api/research", {"action": action, "id": "orphan"}, None
-                )
+        commands = WorkbenchCommands(workspace)
+        for action, reason in (("adopt", "未知任务动作"), ("delete", "缺少任务 ID")):
+            with self.subTest(action=action), self.assertRaisesRegex(ValueError, reason):
+                commands.execute("/api/research", {"action": action, "id": "orphan"}, None)
+        with self.assertRaisesRegex(ValueError, "未知任务动作"):
+            commands.execute("/api/tasks", dict(action="adopt", task_id="original", launch_id="launch",
+                                                 revision="current"), None)
         app.supervisor.current.assert_not_called()
         workspace.database.remove.assert_not_called()
         app.start.assert_not_called()

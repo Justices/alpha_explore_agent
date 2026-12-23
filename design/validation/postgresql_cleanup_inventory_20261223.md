@@ -13,7 +13,7 @@
 | C3 | 退役 7 个，保留 3 个 | 排序规则接入正式查询，独立画像证据与槽位映射继续保留。 |
 | C4–C7 | C4、C5 全部保留，C6 迁 1 留 41，C7 删 3 留 9 | 涉及资格和诊断规则、独立操作、夹具和包边界。G13 已复用 C4 中的对手筛选逻辑。 |
 
-仓库内引用、离线架构边界及标准构建的核对结果见[验证记录](../OFFLINE_VALIDATION.md#db-gap-recovery)。仓库外的私有脚本没有可供枚举的清单。
+仓库内引用、离线架构边界、安装包和测试的核对结果见[统一验收](../OFFLINE_VALIDATION.md#db-gap-final)。仓库外的私有脚本没有可供枚举的清单。
 
 “支持链”指来自测试、脚本、部署或打包的直接或间接静态引用。“—”表示本次未找到。直接引用栏用 `ar.` 代表 `alpha_research.`，前端测试路径相对于 `workbench/frontend/`。同名不同目录的文件按完整路径区分。
 
@@ -70,7 +70,7 @@
 | [alpha_research/orchestration/evidence/trace_records.py](../../alpha_research/orchestration/evidence/trace_records.py) | 23 | — | — | — | G04 | 保留独立调用或证据契约。核对审计原件、离线证据和准入消费者 |
 | [alpha_research/orchestration/execution/context.py](../../alpha_research/orchestration/execution/context.py) | 7 | — | — | — | G20 | 保留独立调用或证据契约。核对离线命令、模拟及隔离环境，不接入生产授权 |
 | [alpha_research/orchestration/execution/plan.py](https://github.com/Justices/alpha_explore_agent/blob/299c470fefc87f8a7e34619363ccebdd08a6417f/alpha_research/orchestration/execution/plan.py) | 8 | — | — | — | G20 | 已退役，现行负责人见 [database_research.py](../../alpha_research/application/database_research.py)。核对离线命令、模拟及隔离环境，不接入生产授权 |
-| [alpha_research/orchestration/recovery/contracts.py](https://github.com/Justices/alpha_explore_agent/blob/299c470fefc87f8a7e34619363ccebdd08a6417f/alpha_research/orchestration/recovery/contracts.py) | 11 | — | `ar.application.pilot_recovery` | — | G04 G08 | 已退役。核对原意图恢复，先解除旧 Pilot 依赖 |
+| [alpha_research/orchestration/recovery/contracts.py](https://github.com/Justices/alpha_explore_agent/blob/299c470fefc87f8a7e34619363ccebdd08a6417f/alpha_research/orchestration/recovery/contracts.py) | 11 | — | `ar.application.pilot_recovery` | — | G04 G08 | 已退役。原意图恢复由 Runtime 核对，旧 Pilot 依赖已移除 |
 | [alpha_research/orchestration/recovery/simulation.py](https://github.com/Justices/alpha_explore_agent/blob/299c470fefc87f8a7e34619363ccebdd08a6417f/alpha_research/orchestration/recovery/simulation.py) | 5 | — | — | — | G04 G08 | 已退役，现行负责人见 [database_research.py](../../alpha_research/application/database_research.py)。核对原意图恢复，先解除旧 Pilot 依赖 |
 | [alpha_research/simulation/budget.py](https://github.com/Justices/alpha_explore_agent/blob/299c470fefc87f8a7e34619363ccebdd08a6417f/alpha_research/simulation/budget.py) | 2 | — | — | — | G03 G04 | 已退役，现行负责人见 [simulation_service.sql](../../design/postgresql/simulation_service.sql)。比对 SimulationStore 和 DatabaseGroups 的预算、提交与回执约束 |
 | [alpha_research/simulation/coordinator.py](https://github.com/Justices/alpha_explore_agent/blob/299c470fefc87f8a7e34619363ccebdd08a6417f/alpha_research/simulation/coordinator.py) | 6 | — | — | — | G03 G04 | 已退役，现行负责人见 [simulation_service.sql](../../design/postgresql/simulation_service.sql)。比对 SimulationStore 和 DatabaseGroups 的预算、提交与回执约束 |
@@ -264,7 +264,7 @@
 | [alpha_research/state/records.py](../../alpha_research/state/records.py) | 272 | 有 | — | `tests.test_strict_state_records` | G20 | 保留测试或独立用途。核对独立验证、用量和容量边界，保留负向测试 |
 | [alpha_research/workflows/optimization/aggregate.py](../../alpha_research/workflows/optimization/aggregate.py) | 8 | 有 | `ar.workflows.optimization.branch` | `tests.test_native_aggregate_ownership` | G05 G10 | 保留测试或独立用途。核对来源冻结、分支和聚合兼容导出 |
 | [alpha_research/workflows/super_alpha/aggregate.py](../../alpha_research/workflows/super_alpha/aggregate.py) | 4 | 有 | — | `tests.test_native_aggregate_ownership` | G05 | 保留测试或独立用途。核对原生设置、选择组合和聚合兼容导出 |
-| [workbench/frontend/src/features/candidates/candidates.js](https://github.com/Justices/alpha_explore_agent/blob/299c470fefc87f8a7e34619363ccebdd08a6417f/workbench/frontend/src/features/candidates/candidates.js) | 40 | 有 | — | `tests/candidates.test.mjs`、`e2e/workbench.spec.js` | G12 G18 | 已迁入 [Node 与模拟浏览器夹具](../../workbench/frontend/tests/candidate-filter-fixture.js)。仅前端测试引用本地筛选。补真实 API 反例后决定是否移入夹具 |
+| [workbench/frontend/src/features/candidates/candidates.js](https://github.com/Justices/alpha_explore_agent/blob/299c470fefc87f8a7e34619363ccebdd08a6417f/workbench/frontend/src/features/candidates/candidates.js) | 40 | 有 | — | `tests/candidates.test.mjs`、`e2e/workbench.spec.js` | G12 G18 | 已迁入 [Node 与模拟浏览器夹具](../../workbench/frontend/tests/candidate-filter-fixture.js)。仅前端测试引用本地筛选，工作台按任务与审核的数据库查询已覆盖 |
 
 <a id="c7"></a>
 
