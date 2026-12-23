@@ -1758,7 +1758,7 @@ Import 62 项：{"REMOVE":14,"KEEP":32,"KEEP_CONSERVATIVE":16}。顶层定义 41
 | DB-09、08 父子数据时效，新发现 | 更新同 ID 的 Dataset 名称和分类后，[字段视图](postgresql/research_schema.sql#L3981)显示新分类，原字段响应仍写 Demo，catalog_fresh 为真且画像为 PROPOSED。另用 9 天前的设置和 Dataset 列表配新字段，字段可单独冻结。字段新鲜只说明该字段响应的时间 | 当前页分别返回范围、Dataset、字段的时效和来源一致性。名称、分类等参与选择的依据冲突时提示待核实，保留原件，使用前核验所有必需来源。允许浏览，不据单一新鲜标志放行研究。按[选项缓存](https://github.com/Justices/alpha_explore_agent/blob/d0b2cb28750cca4ef1ab27b6a7363221c4733795/alpha_research/integrations/brain/catalog_choice_cache.py#L37)与[执行快照](https://github.com/Justices/alpha_explore_agent/blob/d0b2cb28750cca4ef1ab27b6a7363221c4733795/alpha_research/integrations/brain/runtime/catalog_snapshots.py#L121)分别验恰好七天的边界，SQL 目前统一按小于 168 小时处理 |
 | DB-08 证据冻结的调用顺序，新发现 | 在[已冻结字段](postgresql/contract_examples.sql#L298)后把约束改为立即检查，再以新用途冻结一个合法字段，报 23514 Incomplete evidence members。[冻结函数](postgresql/research_schema.sql#L2502)先写头后写成员，[数量检查](postgresql/research_schema.sql#L2616)依赖延迟约束 | 在事务接口明确成员写入前的延迟约束和最后的完整性检查，避免前一个操作留下立即检查状态。验同一事务先校验再冻结、缺一个成员回滚和重复用途幂等 |
 | DB-01 启动、退出和执行会话，旧问题并有新发现 | 队列取消仍要求进程退出回执，报 23514。保留未关闭行再排队报 23505。受管运行可写入不带 task_id 和 launch_id 的会话。另将任务槽位由 2 改为 8、契约号改为 42，旧启动仍预约 2，原运行契约仍为 3 | 对齐[监督器](https://github.com/Justices/alpha_explore_agent/blob/6b7804f2197350447605470cabe7de30c84027bb/alpha_research/orchestration/tasks/supervisor.py#L341)和会话身份校验（当时版本 `alpha_research/state/sessions.py#L41`）。区分尚未启动的撤销、已退出、隔离确认。运行中的请求、启动配置、契约和会话归属不可任意改写。独立 CLI 可无任务，受管会话要核对代次。关闭进程不解除远端未决占用 |
-| DB-01、10 计划和工作项，新发现 | 预研目标没有 task_id 仍能与计划一起写成 completed。两工作项互为依赖可写入，事件流首条序号可为 8。当前只证明数据库接受这些输入，不代表所有事件流都要求连续 | 预研目标按[分组受理](../alpha_research/application/database_profiles.py)核实相同操作号和任务。画像预览仍可早于任务。工作项由原服务校验无环。需要连续证据的流按[原日志规则](../alpha_research/orchestration/evidence/journal.py#L66)校验序号、前序摘要、重复与缺口 |
+| DB-01、10 计划和工作项，新发现 | 预研目标没有 task_id 仍能与计划一起写成 completed。两工作项互为依赖可写入，事件流首条序号可为 8。当前只证明数据库接受这些输入，不代表所有事件流都要求连续 | 预研目标按[分组受理](../alpha_research/application/database_profiles.py)核实相同操作号和任务。画像预览仍可早于任务。工作项由原服务校验无环。需要连续证据的流按[原日志规则](https://github.com/Justices/alpha_explore_agent/blob/daa3304abcfce730c6953d5accc99d59e1a97507/alpha_research/orchestration/evidence/journal.py#L66)校验序号、前序摘要、重复与缺口 |
 | DB-02 优化来源，前次未解决 | 第 6 组 PREPARED 后修改 native_run.source_alpha_id 成功，原分支的 source_verified 仍为真。[建组检查](postgresql/research_schema.sql#L3310)不能约束此后的来源变化 | 固定源 ID、类型、范围、原始快照及属性摘要，按优化完成检查（当时版本 `alpha_research/workflows/optimization/completion.py#L56`）重新核对。源改变时不能沿用已核实标志。单独验证源 Alpha 为 Super 的优化分支及原生选择、组合输入 |
 | DB-03 模型身份与未知结果，旧问题并有新发现 | UNKNOWN 后仍能在相同研究新增调用，并可把已确认 UNKNOWN 改为 OK。还可在调用未结时将 Dataset 改为 D2、backend 改为 other，批次仍属 D1 | 由[治理入口](../alpha_research/agents/governance.py#L264)校验原并行例外、预算和精确指纹。固定实际后端与归属。按[人工确认未知的语义](../alpha_research/agents/governance.py#L352)阻止新增和改判成功，允许既有独立调用收尾 |
 | DB-03 用量更正，前次未解决 | 两次累计用量为 30/4 和 48/9，仅更正第二行并申报一行，model_usage 合计得到 78/13。完整更正应为 48/9 | [更正校验](postgresql/research_schema.sql#L3121)须结合原模型审计（当时版本 `alpha_research/application/model_usage_correction.py#L98`）确定线程、截止位置和应覆盖的全部调用，漏首行、中间行或末行都不能生效。不得只比较提交方自报行数 |
@@ -2001,7 +2001,7 @@ Import 62 项：{"REMOVE":14,"KEEP":32,"KEEP_CONSERVATIVE":16}。顶层定义 41
 | [命令行入口](../alpha_research/application/cli.py#L46)、当时的独立执行和连接管理器（已退役） | 连接管理器或进程内启动管理器，两者都用任务、准入、工作区和代次。普通研究没有强制前置计划 | 删除单独的“CLI 可直接扣费”假设。预览、只读资料、独立账号操作和离线合成不凭此获得真实写权限 |
 | [任务恢复](https://github.com/Justices/alpha_explore_agent/blob/6b7804f2197350447605470cabe7de30c84027bb/alpha_research/orchestration/tasks/supervisor.py#L414)、主会话（当时版本 `alpha_research/application/agent_composition.py#L41`）、受控执行（当时版本 `alpha_research/application/controlled_execution.py#L96`） | 一个任务可反复启动。取消、启动失败或维护可以没有研究会话。常规命令执行一次 run 或 resume，受控执行明确拒绝二次执行 | 优先尝试把主会话并入 task_execution。保留 launch_id 和 execution_id 两种外部标识，分别记录进程状态、会话状态、修订和结果。合并前用所有可执行入口验证每代至多一个主会话 |
 | Regular Case（当时版本 `alpha_research/workflows/regular/case_runner.py#L48`）、Campaign（当时版本 `alpha_research/workflows/regular/campaign/aggregate.py#L23`） | 一项研究可跨代次、多个 Dataset 和多批。组合可以未访问，Case 可跨批复用，批次可在生成任何组之前失败 | 保留研究、Dataset、组合、Case 与批次。单 Case 路径跳过 Dataset 调度层。批次状态独立于任务是否退出 |
-| [Dataset 复盘](https://github.com/Justices/alpha_explore_agent/blob/d0b2cb28750cca4ef1ab27b6a7363221c4733795/alpha_research/workflows/regular/dataset_review.py#L496)和[子研究上下文](../alpha_research/domain/execution.py#L78) | 内嵌优化沿用父执行上下文，单独冻结来源和恢复意图。一次启动可以推进子研究，代码未为其再创建主会话 | 保留父子研究关系。事件区分执行所属研究与本次操作涉及的子研究，校验父链和相同任务。当前 [guard_event](postgresql/research_schema.sql#L2786) 要求二者相同，直接写父会话和子批次会被拒 |
+| [Dataset 复盘](https://github.com/Justices/alpha_explore_agent/blob/d0b2cb28750cca4ef1ab27b6a7363221c4733795/alpha_research/workflows/regular/dataset_review.py#L496)和[子研究上下文](https://github.com/Justices/alpha_explore_agent/blob/daa3304abcfce730c6953d5accc99d59e1a97507/alpha_research/domain/execution.py#L78) | 内嵌优化沿用父执行上下文，单独冻结来源和恢复意图。一次启动可以推进子研究，代码未为其再创建主会话 | 保留父子研究关系。事件区分执行所属研究与本次操作涉及的子研究，校验父链和相同任务。当前 [guard_event](postgresql/research_schema.sql#L2786) 要求二者相同，直接写父会话和子批次会被拒 |
 | [原生迭代](../alpha_research/workflows/iteration.py#L440)、[Super](https://github.com/Justices/alpha_explore_agent/blob/d0b2cb28750cca4ef1ab27b6a7363221c4733795/alpha_research/workflows/super_alpha/run.py#L50)、[优化](https://github.com/Justices/alpha_explore_agent/blob/d0b2cb28750cca4ef1ab27b6a7363221c4733795/alpha_research/workflows/optimization/run.py#L65) | 一项研究固定迭代会话、范围和目标。每轮先有 run_id，预登记前失败可能没有实际业务 batch_id | 继续共用研究批次表。内部行键、真实原生 run_id、稍后产生的业务批次号要能分别定位，不能为早停轮次虚构回测批次 |
 | [回测协调](https://github.com/Justices/alpha_explore_agent/blob/d0b2cb28750cca4ef1ab27b6a7363221c4733795/alpha_research/simulation/coordinator.py#L37)和[审核读取](../alpha_research/qualification/pool.py#L35) | 一批零至多组，一组有序成员，一次预登记可对应多次有凭据的发送尝试。每个读回成员一份成果，每份成果可复核多轮 | 保留组、成员、尝试、成果、审核和对照。查看批次时先聚合各组及尝试，再取成员当次审核，避免展开交叉乘积 |
 
@@ -2713,3 +2713,14 @@ SRP 与 DIP 核对了研究编排、模型账本、Runtime 发送和存储事务
 - 实施时复核了原有测试对字段池的假设。首次选择面对 101 个可用字段时独立抽取 100 个，已冻结的排程复用原池。仅有其他 Dataset 字段或超出拥挤度上限时，保留 `NO_ELIGIBLE_FIELDS`。RA 未决且没有可信核验时沿用原响应结构，已复核的原件才携带核验时间。跨任务历史资格夹具使用不同的合法请求和回执地址，以便覆盖同一 Alpha 的两份审核及真实的去重规则。
 
 **验收结论。** G10 起的剩余整改和 C1–C7 清单在上述本地环境通过验收。线上 BRAIN、真实模型、已有生产库的 v5 升级、持续负载和多宿主容灾均未演练。
+
+
+<a id="c5-final-validation"></a>
+
+## C5 逐文件核定与剩余清理
+
+本轮以 `daa3304abcfce730c6953d5accc99d59e1a97507` 为基线核对 27 个 C5 文件。全部均没有在用入口或测试消费者，仅有内部及四个孤立旧模块的引用。删除 C5 全部 27 个及 C2/C4 的四个直接依赖方。205 项清单累计退役 81 个、迁入夹具 1 个、保留 123 个，C5 待核项为零。逐项原因及现行所有者已写入[清单](validation/postgresql_cleanup_inventory_20261223.md#c5)。
+
+审查包括 Python 静态导入、符号引用、动态加载、CLI 和 Workbench 装配、仓库测试、脚本、部署、setuptools 发现与资源规则。历史验收源码链接指向删除前版本。独立 Authority、现行授权消费与 release/rehearsal 的测试入口继续保留。
+
+全部清理及文档更新完成后统一测试。运行验收待执行。

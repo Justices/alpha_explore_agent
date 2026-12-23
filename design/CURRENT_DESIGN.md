@@ -49,7 +49,7 @@ flowchart TD
 
 普通 Regular 的诊断探针回答预先声明的字段问题，生产表达式另行预登记。显式 PPA Profile 才启用最多 8 个算子、3 个不同数据字段以及 Sharpe 至少 1.0 的局部判定。平台 PPA 分类、Candidate 和 Preferred 各自有独立证据。优化流程可以提出成对的窗口扰动计划，计划本身的已执行回测数为零。
 
-源码见 [database_research.py](../alpha_research/application/database_research.py)、[Campaign](../alpha_research/application/database_research.py)、[Super](../alpha_research/workflows/super_alpha/workflow.py) 和 [Optimization](../alpha_research/workflows/optimization/workflow.py)。
+源码见 [database_research.py](../alpha_research/application/database_research.py)、[Campaign](../alpha_research/application/database_research.py)、[Super](../alpha_research/application/database_research.py) 和 [Optimization](../alpha_research/application/database_research.py)。
 
 ## 3. 模型决策、研究知识与确定性执行
 
@@ -423,11 +423,11 @@ erDiagram
 | 现有所有者 | 目标改造 | 验收边界 |
 | --- | --- | --- |
 | [database_supervisor.py](../alpha_research/application/database_supervisor.py)、[database_supervisor.py](../alpha_research/application/database_supervisor.py)、[tasks.py](../alpha_research/state/postgresql/tasks.py)、[监督器](../alpha_research/application/database_supervisor.py) | create_task_once 以原操作号和请求摘要创建任务。按工作区分配研究键。claim_launch 预约 Runtime 及整份槽位，save_with_revision 按旧修订写回 | 同参不同工作区互不覆盖。单任务一个未闭代次，拒绝过期修订和墓碑后复活 |
-| [tasks.py](../alpha_research/state/postgresql/tasks.py)、[tasks.py](../alpha_research/state/postgresql/tasks.py)、[database_supervisor.py](../alpha_research/application/database_supervisor.py)、[执行事件](../alpha_research/orchestration/evidence/journal.py) | 在 task_execution 绑定主研究、授权和可选会话。checkpoint_step 按 session_revision 推进。record_receipt 保存终态。令牌和授权消费仍由 Authority 核准 | 无会话退出、排空、子研究派发、仅归因和指定批次恢复分别验证，事件不能跨代借用 |
+| [tasks.py](../alpha_research/state/postgresql/tasks.py)、[tasks.py](../alpha_research/state/postgresql/tasks.py)、[database_supervisor.py](../alpha_research/application/database_supervisor.py)、[执行事件](../alpha_research/state/postgresql/tasks.py) | 在 task_execution 绑定主研究、授权和可选会话。checkpoint_step 按 session_revision 推进。record_receipt 保存终态。令牌和授权消费仍由 Authority 核准 | 无会话退出、排空、子研究派发、仅归因和指定批次恢复分别验证，事件不能跨代借用 |
 | [快照](../alpha_research/application/database_catalog.py)、[目录维护](../alpha_research/integrations/brain/runtime/catalog_maintenance.py)、[database_catalog.py](../alpha_research/application/database_catalog.py)、[database_catalog.py](../alpha_research/application/database_catalog.py) | read_current、publish_catalog、freeze_catalog_input。原 Runtime 获取并核验，包括拟接入的 Theme。设置发布在同一事务写入有效范围和回测参数，现有设置接口读取两表后保留原有响应结构。SQL 适配器集合写入。只读接口没有拉取能力 | 上次观察时间匹配且响应更新才允许发布，筛选页不能冒充完整分区。画像浏览无模型、平台或目录刷新 |
 | [字段筛选](../alpha_research/domain/field_filters.py)、[预研](../alpha_research/domain/prestudy.py)、[画像计划](../alpha_research/application/profile_build.py) | page_fields、save_plan、attach_target、resume_targets。先一次读取轻量候选列，按原抽样算法选定后同事务冻结实际输入及目标，分配任务时再锁单个目标 | 页数、顺序、非法与缺省边界不变，未创建任务也能回显预览。原操作号重入不重复创建 |
 | [batches.py](../alpha_research/state/postgresql/batches.py)、[调度器](../alpha_research/application/database_research.py)、[batches.py](../alpha_research/state/postgresql/batches.py)、[batches.py](../alpha_research/state/postgresql/batches.py)、[表达式组](../alpha_research/state/postgresql/simulations.py) | reserve_batch 锁研究和 Dataset 定位，freeze_pool 固定池，publish_group 与成员原子写，settle_batch 先核游标、调用和全部组。查询用 case_scope、dataset_work | 独立 Case、预研和 Campaign 各自计次。恢复不重新抽样或漏掉未访问组合 |
-| [tasks.py](../alpha_research/state/postgresql/tasks.py)、[Super](../alpha_research/workflows/super_alpha/workflow.py)、[优化](../alpha_research/workflows/optimization/workflow.py) | freeze_native_input 分配顺序并登记原生运行，产生业务批次号时补齐。capture_source 和 record_branch 校验父成果、来源类型、候选及读回证据 | 并发首轮、换源、冒用别组读回、父子越界均拒绝。重启先核对已发意图 |
+| [tasks.py](../alpha_research/state/postgresql/tasks.py)、[Super](../alpha_research/application/database_research.py)、[优化](../alpha_research/application/database_research.py) | freeze_native_input 分配顺序并登记原生运行，产生业务批次号时补齐。capture_source 和 record_branch 校验父成果、来源类型、候选及读回证据 | 并发首轮、换源、冒用别组读回、父子越界均拒绝。重启先核对已发意图 |
 | [database_model.py](../alpha_research/application/database_model.py)、[database_model.py](../alpha_research/application/database_model.py) | reserve_call 带 launch_id 和作用位置。seal_response、settle_call 绑定上下文和审计。correct_usage 截止封存位置求差 | 停止和代次结束后只能收尾，未知冻结用量。核正后新增增量不重复求差 |
 | [回测协调](../design/postgresql/simulation_service.sql)、[预算](../design/postgresql/simulation_service.sql)、[simulations.py](../alpha_research/state/postgresql/simulations.py)、[账本](../design/postgresql/simulation_service.sql)、[历史](../alpha_research/integrations/brain/runtime/history.py) | 协调器携带实际派发号调用 prepare_unit 和 reserve_unit，或用 close_unsubmitted 独立关闭。Runtime 独占 admit_attempt、mark_post_started、collect_receipt 和 settle_attempt。读回事务逐成员核验 | 诊断共用账号防重和占用。即使数据库提交回执丢失也先查原尝试。禁止未知重发 |
 | [审计读取](../alpha_research/integrations/brain/runtime/audit.py)、[资格服务](../alpha_research/qualification/service.py)、[成果池](../alpha_research/qualification/pool.py) | save_observations、publish_assessment、latest_by_alpha。追加审核与对照，以 assessed_alphas 核对当前资格，按轮次读取 audit 及证据 | 新失败覆盖旧通过。原 RA、预筛、PC、SC、成对冲突和 Preferred 规则保持不变 |
@@ -3299,3 +3299,18 @@ UX-02 并发复核补充。字段决策的并发窗口同时适用于独立字�
 **集中验收。** 在隔离 PostgreSQL、模拟平台和合成模型下，分别于写入前后注入故障，关闭原连接并用新宿主恢复。检查首次和重复恢复的任务状态、原意图、POST 次数、成员、费用、槽位、回执、标签、审核、归因及复盘。另测并发抢占、暂停、撤销、删除冲突、不同账号、不同契约和拒绝写入。用同一数据对照数据库、CLI、HTTP 和浏览器。验证命令与回填要求详见[集中验收安排](OFFLINE_VALIDATION.md#db-gap-audit)。
 
 **停止与回退。** 若出现重复发送、预算双扣、未知占用释放、错账号读写、资格误升或原件丢失，停止受影响路径的派发，保全原库、任务、证据和版本。仅回退与当前存储及执行契约兼容的程序变更。契约不兼容时维持隔离并修复，禁止重建用户库、迁入历史任务、退回文件存储或用旧版本续跑。部署升级、真实平台与真实模型另行验收。
+
+
+<a id="c5-final-cleanup"></a>
+
+### C5 逐项核定与依赖链清理
+
+本次按用户要求核定 C5 的 27 个文件，沿用 M5 清理和 M6 验收。审查基线为 `daa3304abcfce730c6953d5accc99d59e1a97507`。产品验收要求为每个路径明确删除或保留及可追溯依据，现行 CLI、工作台、独立授权和离线入口继续正常运行。历史资产及原始回执继续按原身份保存。
+
+源码核对覆盖全部受版本控制的 Python 导入、公开符号、动态加载、CLI/Workbench 装配、测试、脚本、部署及打包配置。C5 的 27 个模块均未被在用入口或测试消费。仅有的静态入边来自这组内部及四个同样没有入口的旧模块，分别为 C2 的 control/pilot.py、control/preparation.py、control/rehearsal.py 和 C4 的 contracts/proposal.py。这 31 个文件作为完整依赖链退役，逐文件说明保存于[清理清单](validation/postgresql_cleanup_inventory_20261223.md#c5)。
+
+当前执行继续使用 application/database_research.py、database_execution.py、database_supervisor.py 和 state/postgresql 的任务、模型、批次及意图契约。独立授权的 admission/research.py、authorization/consumption.py、grant_ledger.py、authority 以及被 release/rehearsal.py 消费的模拟入口有真实消费者与契约测试，继续保留。历史原生聚合编解码器没有现行读取入口，其移除只涉及程序文件。
+
+六项原则复核覆盖如下事项。SRP 由现行所有者维护任务、预算与证据。OCP 保留在用装配及扩展契约。LSP 通过现行入口的正向及拒绝场景验证外部行为，本轮无替换实现。DIP 核对完整导入图，消除孤立旧流程。ISP 保留现行查询、授权和发送的独立权限。LoD 删除无消费者的旧控制绑定，现行服务通过公开契约访问数据。
+
+全部删除、引用和清单更新完成后，统一执行 Python 回归、存储与架构检查、离线流程矩阵、真实 HTTP 浏览器及标准 wheel 安装检查。运行结果写入[验收记录](OFFLINE_VALIDATION.md#c5-final-validation)，源码审查阶段的运行验收保持待执行。

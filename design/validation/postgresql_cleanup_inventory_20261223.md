@@ -1,6 +1,6 @@
 # PostgreSQL 迁移逐文件清单
 
-2026-12-23 · 基线 `299c470f` · 205 个静态入口未达文件 · 累计退役 50 个，1 个移入测试，154 个保留原路径。
+2026-12-23 · 基线 `299c470f` · 205 个静态入口未达文件 · 累计退役 81 个，1 个移入测试，123 个保留原路径。
 
 [缺口及仍在使用的旧端口](postgresql_gap_review_20261223.md) · [执行计划](../CURRENT_DESIGN.md#db-gap-plan) · [检查方法](../OFFLINE_VALIDATION.md#db-gap-audit)
 
@@ -9,15 +9,15 @@
 | 分组 | 本轮处置 | 依据 |
 | --- | --- | --- |
 | C1 | 11 个全部退役 | 移除了七个仅初始化日志的模块、两个失效接口、旧启动常量和孤立的 `taskGroups`。现行 CLI、Runtime、共享前端 API 及禁止旧依赖的检查仍有明确负责人。 |
-| C2 | 退役 29 个，保留 6 个 | `orchestration/recovery/contracts.py` 的最后一个调用方是已退役的 Pilot。其余按实际消费者逐项归并，保留控制、事件及追踪契约。 |
+| C2 | 退役 32 个，保留 3 个 | `orchestration/recovery/contracts.py` 的最后一个调用方是已退役的 Pilot。其余按实际消费者逐项归并，保留控制、事件及追踪契约。 |
 | C3 | 退役 7 个，保留 3 个 | 排序规则接入正式查询，独立画像证据与槽位映射继续保留。 |
-| C4–C7 | C4、C5 全部保留，C6 迁 1 留 41，C7 删 3 留 9 | 涉及资格和诊断规则、独立操作、夹具和包边界。G13 已复用 C4 中的对手筛选逻辑。 |
+| C4–C7 | C4 删 1 留 67，C5 退役 27 个，C6 迁 1 留 41，C7 删 3 留 9 | C4 保留现行资格、诊断、对手与独立授权规则，孤立的 proposal 随 C5 退役。C5 逐项核定结果见下表。C6、C7 保留测试用途及包边界。 |
 
-仓库内引用、离线架构边界、安装包和测试的核对结果见[统一验收](../OFFLINE_VALIDATION.md#db-gap-final)。仓库外的私有脚本没有可供枚举的清单。
+仓库内引用、离线架构边界、安装包和测试的核对结果见[C5 清理验收](../OFFLINE_VALIDATION.md#c5-final-validation)。仓库外的私有脚本没有可供枚举的清单。
 
 “支持链”指来自测试、脚本、部署或打包的直接或间接静态引用。“—”表示本次未找到。直接引用栏用 `ar.` 代表 `alpha_research.`，前端测试路径相对于 `workbench/frontend/`。同名不同目录的文件按完整路径区分。
 
-[C1 优先退役（11）](#c1) · [C2 随调用链清理（35）](#c2) · [C3 对齐投影后退役（10）](#c3) · [C4 保留业务规则并比对（68）](#c4) · [C5 隔离待核（27）](#c5) · [C6 保留测试或独立用途（42）](#c6) · [C7 保留包边界（12）](#c7)
+[C1 优先退役（11）](#c1) · [C2 随调用链清理（35）](#c2) · [C3 对齐投影后退役（10）](#c3) · [C4 保留业务规则并比对（68）](#c4) · [C5 已核定退役（27）](#c5) · [C6 保留测试或独立用途（42）](#c6) · [C7 保留包边界（12）](#c7)
 
 <a id="c1"></a>
 
@@ -25,7 +25,7 @@
 
 本组已全部退役。表格保留原路径、基线行数和替代实现。
 
-| 程序文件 | 行数 | 支持链 | 直接引用模块 | 直接引用的测试或脚本 | 关联 | 依据或待核内容 |
+| 程序文件 | 行数 | 支持链 | 直接引用模块 | 直接引用的测试或脚本 | 关联 | 处置依据 |
 | --- | ---: | --- | --- | --- | --- | --- |
 | [alpha_research/application/feedback_review.py](https://github.com/Justices/alpha_explore_agent/blob/299c470fefc87f8a7e34619363ccebdd08a6417f/alpha_research/application/feedback_review.py) | 6 | — | — | — | G14 | 已退役。无实现与消费者的 FeedbackCatalog，复核归 database_reviews |
 | [alpha_research/application/pilot_recovery.py](https://github.com/Justices/alpha_explore_agent/blob/299c470fefc87f8a7e34619363ccebdd08a6417f/alpha_research/application/pilot_recovery.py) | 5 | — | — | — | G08 | 已退役。撤销的 Pilot 始终抛错，复盘归 database_research 和 batches |
@@ -45,12 +45,12 @@
 
 比对现行契约，迁完有效约束和调用方再删。
 
-| 程序文件 | 行数 | 支持链 | 直接引用模块 | 直接引用的测试或脚本 | 关联 | 依据或待核内容 |
+| 程序文件 | 行数 | 支持链 | 直接引用模块 | 直接引用的测试或脚本 | 关联 | 处置依据 |
 | --- | ---: | --- | --- | --- | --- | --- |
 | [alpha_research/application/composition.py](https://github.com/Justices/alpha_explore_agent/blob/299c470fefc87f8a7e34619363ccebdd08a6417f/alpha_research/application/composition.py) | 5 | — | — | — | G20 | 已退役，现行负责人见 [task_composition.py](../../alpha_research/application/task_composition.py)。对照 application/cli.py、task_composition 与 database_supervisor |
-| [alpha_research/application/control/pilot.py](../../alpha_research/application/control/pilot.py) | 66 | — | — | — | G19 | 保留独立调用或证据契约。旧控制与试点，核对已撤命令和独立模拟边界 |
-| [alpha_research/application/control/preparation.py](../../alpha_research/application/control/preparation.py) | 22 | — | — | — | G19 | 保留独立调用或证据契约。旧控制与试点，核对已撤命令和独立模拟边界 |
-| [alpha_research/application/control/rehearsal.py](../../alpha_research/application/control/rehearsal.py) | 72 | — | — | — | G19 | 保留独立调用或证据契约。旧控制与试点，核对已撤命令和独立模拟边界 |
+| [alpha_research/application/control/pilot.py](https://github.com/Justices/alpha_explore_agent/blob/daa3304abcfce730c6953d5accc99d59e1a97507/alpha_research/application/control/pilot.py) | 66 | — | — | — | G19 | 已退役。C2 关联清理。旧 Pilot 请求检查全仓无调用，仅依赖本轮退役的 contracts/workflow.py，现行 CLI 无该入口。 |
+| [alpha_research/application/control/preparation.py](https://github.com/Justices/alpha_explore_agent/blob/daa3304abcfce730c6953d5accc99d59e1a97507/alpha_research/application/control/preparation.py) | 22 | — | — | — | G19 | 已退役。C2 关联清理。_assert_fresh 全仓无调用，仅依赖本轮退役的 contracts/task.py，随旧准备链退役。 |
+| [alpha_research/application/control/rehearsal.py](https://github.com/Justices/alpha_explore_agent/blob/daa3304abcfce730c6953d5accc99d59e1a97507/alpha_research/application/control/rehearsal.py) | 72 | — | — | — | G19 | 已退役。C2 关联清理。旧 _build_request 无调用，固定 TOP3000 的模拟入口已撤销，现行离线矩阵调用正式数据库用例。 |
 | [alpha_research/application/dependencies.py](https://github.com/Justices/alpha_explore_agent/blob/299c470fefc87f8a7e34619363ccebdd08a6417f/alpha_research/application/dependencies.py) | 13 | — | — | — | G20 | 已退役，现行负责人见 [task_composition.py](../../alpha_research/application/task_composition.py)。对照 application/cli.py、task_composition 与 database_supervisor |
 | [alpha_research/application/research_execution.py](https://github.com/Justices/alpha_explore_agent/blob/299c470fefc87f8a7e34619363ccebdd08a6417f/alpha_research/application/research_execution.py) | 14 | — | — | — | G20 | 已退役，现行负责人见 [database_research.py](../../alpha_research/application/database_research.py)。对照 application/cli.py、task_composition 与 database_supervisor |
 | [alpha_research/application/task_admission.py](https://github.com/Justices/alpha_explore_agent/blob/299c470fefc87f8a7e34619363ccebdd08a6417f/alpha_research/application/task_admission.py) | 19 | — | — | — | G20 | 已退役，现行负责人见 [task_composition.py](../../alpha_research/application/task_composition.py)。对照 application/cli.py、task_composition 与 database_supervisor |
@@ -89,7 +89,7 @@
 
 按查询输入、字段和权限比对，补齐差异后删旧实现。
 
-| 程序文件 | 行数 | 支持链 | 直接引用模块 | 直接引用的测试或脚本 | 关联 | 依据或待核内容 |
+| 程序文件 | 行数 | 支持链 | 直接引用模块 | 直接引用的测试或脚本 | 关联 | 处置依据 |
 | --- | ---: | --- | --- | --- | --- | --- |
 | [alpha_research/application/queries/data_profiles.py](../../alpha_research/application/queries/data_profiles.py) | 47 | — | — | — | G07 | 保留，独立画像证据状态仍有单独语义。对照 database_directory 和 database_diagnostics 的证据状态 |
 | [alpha_research/application/queries/dataset_progress.py](../../alpha_research/application/queries/dataset_progress.py) | 39 | — | — | — | G15 G16 | 保留，槽位身份与 Dataset 进度不能由批次总数推断。对照 database_views 和 workbench_service.sql 的归属、进度与分页 |
@@ -108,7 +108,7 @@
 
 先核业务反例并复用唯一规则，不批量删除。
 
-| 程序文件 | 行数 | 支持链 | 直接引用模块 | 直接引用的测试或脚本 | 关联 | 依据或待核内容 |
+| 程序文件 | 行数 | 支持链 | 直接引用模块 | 直接引用的测试或脚本 | 关联 | 处置依据 |
 | --- | ---: | --- | --- | --- | --- | --- |
 | [alpha_research/agents/usage_accounting.py](../../alpha_research/agents/usage_accounting.py) | 53 | — | — | — | G02 | 保留领域规则。核对 model_service.sql 的用量结算与纠正 |
 | [alpha_research/application/data_cognition.py](../../alpha_research/application/data_cognition.py) | 167 | 有 | — | `tests.test_cognition_discovery` | G14 | 保留领域规则。核对 DatabaseProfiles 的画像构建与消费 |
@@ -134,7 +134,7 @@
 | [alpha_research/knowledge/rules.py](../../alpha_research/knowledge/rules.py) | 42 | — | — | — | G14 | 保留领域规则。核对可选建议、画像、知识版本与发布约束 |
 | [alpha_research/knowledge/semantic_rebinding.py](../../alpha_research/knowledge/semantic_rebinding.py) | 63 | 有 | `ar.application.data_cognition` | `tests.test_cognition_discovery` | G14 | 保留领域规则。核对可选建议、画像、知识版本与发布约束 |
 | [alpha_research/knowledge/service.py](../../alpha_research/knowledge/service.py) | 179 | — | — | — | G14 | 保留领域规则。核对可选建议、画像、知识版本与发布约束 |
-| [alpha_research/orchestration/contracts/proposal.py](../../alpha_research/orchestration/contracts/proposal.py) | 55 | — | — | — | G20 | 保留领域规则。核对独立控制任务、授权和调度，不凭名称删除 |
+| [alpha_research/orchestration/contracts/proposal.py](https://github.com/Justices/alpha_explore_agent/blob/daa3304abcfce730c6953d5accc99d59e1a97507/alpha_research/orchestration/contracts/proposal.py) | 55 | — | — | — | G20 | 已退役。C4 关联清理。build_execution_proposal 无消费者，依赖本轮退役的 contracts/workflow.py。当前任务受理与模型提案通过数据库保存原件。 |
 | [alpha_research/qualification/audit_policy.py](../../alpha_research/qualification/audit_policy.py) | 228 | 有 | — | `tests.test_brain_flow_integration` | G12 G13 | 保留领域规则。对照 RecordedReviews 与 DatabaseAccount 的资格和关联证据 |
 | [alpha_research/qualification/comparators.py](../../alpha_research/qualification/comparators.py) | 52 | — | `ar.qualification.correlation_coordinator` | — | G12 G13 | 保留领域规则。对照 RecordedReviews 与 DatabaseAccount 的资格和关联证据 |
 | [alpha_research/qualification/correlation_coordinator.py](../../alpha_research/qualification/correlation_coordinator.py) | 272 | — | — | — | G12 G13 | 保留领域规则。对照 RecordedReviews 与 DatabaseAccount 的资格和关联证据 |
@@ -181,39 +181,51 @@
 
 <a id="c5"></a>
 
-## C5 隔离待核（27）
+## C5 已核定退役（27）
 
-核对独立入口、调用方及公开承诺，证据不足保留。
+27 个文件全部核定退役。仅有的入边来自组内及无入口的 C2/C4 旧模块，本轮连同 4 个直接依赖方共退役 31 个。核对全仓导入及符号、CLI、测试、脚本、部署和打包后未找到在用消费者。现行功能由下列逐项所有者承担。
 
-| 程序文件 | 行数 | 支持链 | 直接引用模块 | 直接引用的测试或脚本 | 关联 | 依据或待核内容 |
+| 程序文件 | 行数 | 支持链 | 直接引用模块 | 直接引用的测试或脚本 | 关联 | 处置依据 |
 | --- | ---: | --- | --- | --- | --- | --- |
-| [alpha_research/application/control/live.py](../../alpha_research/application/control/live.py) | 43 | — | — | — | G19 | 隔离保留独立契约。旧控制与试点，核对已撤命令和独立模拟边界 |
-| [alpha_research/domain/execution.py](../../alpha_research/domain/execution.py) | 80 | — | — | — | G20 | 隔离保留独立契约。核对任务状态、错误和停止语义，保留独立领域规则 |
-| [alpha_research/orchestration/admission/production.py](../../alpha_research/orchestration/admission/production.py) | 32 | — | — | — | G20 | 隔离保留独立契约。核对独立控制任务、授权和调度，不凭名称删除 |
-| [alpha_research/orchestration/admission/simulation.py](../../alpha_research/orchestration/admission/simulation.py) | 13 | — | — | — | G20 | 隔离保留独立契约。核对独立控制任务、授权和调度，不凭名称删除 |
-| [alpha_research/orchestration/authorization/consent.py](../../alpha_research/orchestration/authorization/consent.py) | 75 | — | — | — | G20 | 隔离保留独立契约。独立授权与研究库分离，先核预算和授权凭据职责 |
-| [alpha_research/orchestration/authorization/escrow.py](../../alpha_research/orchestration/authorization/escrow.py) | 11 | — | — | — | G20 | 隔离保留独立契约。独立授权与研究库分离，先核预算和授权凭据职责 |
-| [alpha_research/orchestration/authorization/grant_audit.py](../../alpha_research/orchestration/authorization/grant_audit.py) | 17 | — | — | — | G20 | 隔离保留独立契约。独立授权与研究库分离，先核预算和授权凭据职责 |
-| [alpha_research/orchestration/authorization/handoff.py](../../alpha_research/orchestration/authorization/handoff.py) | 28 | — | — | — | G20 | 隔离保留独立契约。独立授权与研究库分离，先核预算和授权凭据职责 |
-| [alpha_research/orchestration/authorization/receipt.py](../../alpha_research/orchestration/authorization/receipt.py) | 37 | — | — | — | G20 | 隔离保留独立契约。独立授权与研究库分离，先核预算和授权凭据职责 |
-| [alpha_research/orchestration/authorization/review.py](../../alpha_research/orchestration/authorization/review.py) | 28 | — | — | — | G20 | 隔离保留独立契约。独立授权与研究库分离，先核预算和授权凭据职责 |
-| [alpha_research/orchestration/authorization/scope.py](../../alpha_research/orchestration/authorization/scope.py) | 80 | — | `ar.orchestration.evidence.manifest` | — | G20 | 隔离保留独立契约。独立授权与研究库分离，先核预算和授权凭据职责 |
-| [alpha_research/orchestration/contracts/task.py](../../alpha_research/orchestration/contracts/task.py) | 37 | — | `ar.application.control.preparation`、`ar.orchestration.evidence.manifest` | — | G20 | 隔离保留独立契约。核对独立控制任务、授权和调度，不凭名称删除 |
-| [alpha_research/orchestration/contracts/workflow.py](../../alpha_research/orchestration/contracts/workflow.py) | 96 | — | `ar.application.control.pilot`、`ar.application.control.rehearsal`、`ar.orchestration.contracts.proposal`、`ar.orchestration.execution.prepared` | — | G20 | 隔离保留独立契约。核对独立控制任务、授权和调度，不凭名称删除 |
-| [alpha_research/orchestration/control/context.py](../../alpha_research/orchestration/control/context.py) | 30 | — | — | — | G20 | 隔离保留独立契约。核对独立控制任务、授权和调度，不凭名称删除 |
-| [alpha_research/orchestration/control/task.py](../../alpha_research/orchestration/control/task.py) | 360 | — | — | — | G20 | 隔离保留独立契约。核对独立控制任务、授权和调度，不凭名称删除 |
-| [alpha_research/orchestration/evidence/journal.py](../../alpha_research/orchestration/evidence/journal.py) | 20 | — | — | — | G04 | 隔离保留独立契约。核对审计原件、离线证据和准入消费者 |
-| [alpha_research/orchestration/evidence/manifest.py](../../alpha_research/orchestration/evidence/manifest.py) | 65 | — | — | — | G04 | 隔离保留独立契约。核对审计原件、离线证据和准入消费者 |
-| [alpha_research/orchestration/evidence/preparation.py](../../alpha_research/orchestration/evidence/preparation.py) | 23 | — | — | — | G04 | 隔离保留独立契约。核对审计原件、离线证据和准入消费者 |
-| [alpha_research/orchestration/execution/offline.py](../../alpha_research/orchestration/execution/offline.py) | 30 | — | `ar.orchestration.execution.prepared` | — | G20 | 隔离保留独立契约。核对离线命令、模拟及隔离环境，不接入生产授权 |
-| [alpha_research/orchestration/execution/prepared.py](../../alpha_research/orchestration/execution/prepared.py) | 43 | — | — | — | G20 | 隔离保留独立契约。核对离线命令、模拟及隔离环境，不接入生产授权 |
-| [alpha_research/orchestration/execution/regular_rehearsal.py](../../alpha_research/orchestration/execution/regular_rehearsal.py) | 91 | — | — | — | G20 | 隔离保留独立契约。核对离线命令、模拟及隔离环境，不接入生产授权 |
-| [alpha_research/orchestration/execution/runtime.py](../../alpha_research/orchestration/execution/runtime.py) | 87 | — | — | — | G20 | 隔离保留独立契约。核对离线命令、模拟及隔离环境，不接入生产授权 |
-| [alpha_research/orchestration/release/control_plane.py](../../alpha_research/orchestration/release/control_plane.py) | 40 | — | — | — | G20 | 隔离保留独立契约。保留离线验收与发布边界验证 |
-| [alpha_research/simulation/intent.py](../../alpha_research/simulation/intent.py) | 166 | — | — | — | G03 G04 | 隔离保留独立契约。比对 SimulationStore 和 DatabaseGroups 的预算、提交与回执约束 |
-| [alpha_research/state/native_codec.py](../../alpha_research/state/native_codec.py) | 220 | — | — | — | G05 | 隔离保留独立契约。核对原生身份、源快照和分支，防止恢复旧执行契约 |
-| [alpha_research/workflows/optimization/workflow.py](../../alpha_research/workflows/optimization/workflow.py) | 28 | — | — | — | G05 G10 | 隔离保留独立契约。核对来源冻结、分支和聚合兼容导出 |
-| [alpha_research/workflows/super_alpha/workflow.py](../../alpha_research/workflows/super_alpha/workflow.py) | 25 | — | — | — | G05 | 隔离保留独立契约。核对原生设置、选择组合和聚合兼容导出 |
+| [alpha_research/application/control/live.py](https://github.com/Justices/alpha_explore_agent/blob/daa3304abcfce730c6953d5accc99d59e1a97507/alpha_research/application/control/live.py) | 43 | — | — | — | G19 | 已退役。BoundedSimulationGateway 仅剩旧 Pilot 的进程内计数包装，全仓无调用。发送与预算现由 DatabaseExecution、DatabaseGroups 和 SimulationStore 的持久化许可约束负责。 |
+| [alpha_research/domain/execution.py](https://github.com/Justices/alpha_explore_agent/blob/daa3304abcfce730c6953d5accc99d59e1a97507/alpha_research/domain/execution.py) | 80 | — | — | — | G20 | 已退役。ExecutionContext、ExecutionPolicy 和绑定端口全仓无消费者。当前任务使用 domain/task_execution.py 的 WorkerGrant，由数据库核定诊断、分支与恢复权限。 |
+| [alpha_research/orchestration/admission/production.py](https://github.com/Justices/alpha_explore_agent/blob/daa3304abcfce730c6953d5accc99d59e1a97507/alpha_research/orchestration/admission/production.py) | 32 | — | — | — | G20 | 已退役。仅剩 _execution_result 与 _alpha_ids，均无调用。当前任务结果由数据库读回、审核与终态投影提供。 |
+| [alpha_research/orchestration/admission/simulation.py](https://github.com/Justices/alpha_explore_agent/blob/daa3304abcfce730c6953d5accc99d59e1a97507/alpha_research/orchestration/admission/simulation.py) | 13 | — | — | — | G20 | 已退役。仅剩旧 STAGED_NO_DISPATCH 状态和版本常量，全仓无导入。当前 SimulationStore 管理意图准入和原件。 |
+| [alpha_research/orchestration/authorization/consent.py](https://github.com/Justices/alpha_explore_agent/blob/daa3304abcfce730c6953d5accc99d59e1a97507/alpha_research/orchestration/authorization/consent.py) | 75 | — | — | — | G20 | 已退役。仅剩旧 consent 常量及 _utc、_trust_key，无调用及签名验收入口。现行独立授权使用 admission/research.py 与 authority/application.py，相关测试直接覆盖现行入口。 |
+| [alpha_research/orchestration/authorization/escrow.py](https://github.com/Justices/alpha_explore_agent/blob/daa3304abcfce730c6953d5accc99d59e1a97507/alpha_research/orchestration/authorization/escrow.py) | 11 | — | — | — | G20 | 已退役。仅有旧 escrow 常量，未提供预留或结算实现，全仓无导入。现行预算与消耗由独立 Authority 及数据库事务管理。 |
+| [alpha_research/orchestration/authorization/grant_audit.py](https://github.com/Justices/alpha_explore_agent/blob/daa3304abcfce730c6953d5accc99d59e1a97507/alpha_research/orchestration/authorization/grant_audit.py) | 17 | — | — | — | G20 | 已退役。仅有旧审计字段及状态常量，全仓无导入。现行审计消费者使用 authorization/grant_ledger.py。 |
+| [alpha_research/orchestration/authorization/handoff.py](https://github.com/Justices/alpha_explore_agent/blob/daa3304abcfce730c6953d5accc99d59e1a97507/alpha_research/orchestration/authorization/handoff.py) | 28 | — | — | — | G20 | 已退役。仅有未调用的 _packet 组装函数。现行 research 授权与消费回执有独立明确契约。 |
+| [alpha_research/orchestration/authorization/receipt.py](https://github.com/Justices/alpha_explore_agent/blob/daa3304abcfce730c6953d5accc99d59e1a97507/alpha_research/orchestration/authorization/receipt.py) | 37 | — | — | — | G20 | 已退役。仅剩旧执行授权字段和时间解析，无消费者。当前授权绑定由任务数据库与独立 Authority 的现行契约处理。 |
+| [alpha_research/orchestration/authorization/review.py](https://github.com/Justices/alpha_explore_agent/blob/daa3304abcfce730c6953d5accc99d59e1a97507/alpha_research/orchestration/authorization/review.py) | 28 | — | — | — | G20 | 已退役。仅剩旧审批上下文和时间解析，无调用。现行命令及授权不会导入该模块。 |
+| [alpha_research/orchestration/authorization/scope.py](https://github.com/Justices/alpha_explore_agent/blob/daa3304abcfce730c6953d5accc99d59e1a97507/alpha_research/orchestration/authorization/scope.py) | 80 | — | `ar.orchestration.evidence.manifest` | — | G20 | 已退役。_validate_plan 唯一消费者为同组无入口的 evidence/manifest.py。二者一并退役，当前范围由请求受理、冻结排程及数据库发送许可绑定。 |
+| [alpha_research/orchestration/contracts/task.py](https://github.com/Justices/alpha_explore_agent/blob/daa3304abcfce730c6953d5accc99d59e1a97507/alpha_research/orchestration/contracts/task.py) | 37 | — | `ar.application.control.preparation`、`ar.orchestration.evidence.manifest` | — | G20 | 已退役。仅供旧 preparation.py 和 manifest.py 判断 schema_version=1 的 CREATED 任务。三者组成无入口依赖链，当前 v5 任务由 task_execution.py 与任务事务核验。 |
+| [alpha_research/orchestration/contracts/workflow.py](https://github.com/Justices/alpha_explore_agent/blob/daa3304abcfce730c6953d5accc99d59e1a97507/alpha_research/orchestration/contracts/workflow.py) | 96 | — | `ar.application.control.pilot`、`ar.application.control.rehearsal`、`ar.orchestration.contracts.proposal`、`ar.orchestration.execution.prepared` | — | G20 | 已退役。仅被旧 Pilot、rehearsal、proposal 和 prepared 导入。该闭合依赖链全无 CLI、测试或部署入口，当前三工作流由 ResearchWorker 装配。 |
+| [alpha_research/orchestration/control/context.py](https://github.com/Justices/alpha_explore_agent/blob/daa3304abcfce730c6953d5accc99d59e1a97507/alpha_research/orchestration/control/context.py) | 30 | — | — | — | G20 | 已退役。ControlStepBinding 无实例化或导入者。当前任务身份、恢复目标与事件由 WorkerGrant、TaskReader/Writer 和数据库服务处理。 |
+| [alpha_research/orchestration/control/task.py](https://github.com/Justices/alpha_explore_agent/blob/daa3304abcfce730c6953d5accc99d59e1a97507/alpha_research/orchestration/control/task.py) | 360 | — | — | — | G20 | 已退役。ControlTask、ControlBudget、StepCheckpoint 旧内存聚合全仓无消费者。当前任务状态、预算和恢复由 PostgreSQL 事务执行，历史资产保留在其原存储。 |
+| [alpha_research/orchestration/evidence/journal.py](https://github.com/Justices/alpha_explore_agent/blob/daa3304abcfce730c6953d5accc99d59e1a97507/alpha_research/orchestration/evidence/journal.py) | 20 | — | — | — | G04 | 已退役。仅剩序列化、摘要函数及异常类，已无事件写入实现或消费者。执行事件现由 state/postgresql/tasks.py 及 task_service.sql 保存。 |
+| [alpha_research/orchestration/evidence/manifest.py](https://github.com/Justices/alpha_explore_agent/blob/daa3304abcfce730c6953d5accc99d59e1a97507/alpha_research/orchestration/evidence/manifest.py) | 65 | — | — | — | G04 | 已退役。_validate_candidate 无调用，只反向依赖旧 task/scope 模块。当前原生提案、来源与请求清单由 ResearchWorker 和数据库证据契约管理。 |
+| [alpha_research/orchestration/evidence/preparation.py](https://github.com/Justices/alpha_explore_agent/blob/daa3304abcfce730c6953d5accc99d59e1a97507/alpha_research/orchestration/evidence/preparation.py) | 23 | — | — | — | G04 | 已退役。仅剩旧目录名、状态和字段集合，无读取或写入消费者。当前模型输入与原件由 PostgreSQL model/batch 服务存储。 |
+| [alpha_research/orchestration/execution/offline.py](https://github.com/Justices/alpha_explore_agent/blob/daa3304abcfce730c6953d5accc99d59e1a97507/alpha_research/orchestration/execution/offline.py) | 30 | — | `ar.orchestration.execution.prepared` | — | G20 | 已退役。仅被同组 prepared.py 导入。现行离线矩阵直接使用 tests/database_case.py 和 PostgreSQLTasks 的合成传输。 |
+| [alpha_research/orchestration/execution/prepared.py](https://github.com/Justices/alpha_explore_agent/blob/daa3304abcfce730c6953d5accc99d59e1a97507/alpha_research/orchestration/execution/prepared.py) | 43 | — | — | — | G20 | 已退役。build_prepared_mock_adapter 全仓无调用。当前离线矩阵验证实际数据库执行路径。 |
+| [alpha_research/orchestration/execution/regular_rehearsal.py](https://github.com/Justices/alpha_explore_agent/blob/daa3304abcfce730c6953d5accc99d59e1a97507/alpha_research/orchestration/execution/regular_rehearsal.py) | 91 | — | — | — | G20 | 已退役。RegularRehearsalModel 无调用。当前合成模型位于 tests/database_case.py，正式离线矩阵从 scripts/offline_acceptance_matrix.py 进入。 |
+| [alpha_research/orchestration/execution/runtime.py](https://github.com/Justices/alpha_explore_agent/blob/daa3304abcfce730c6953d5accc99d59e1a97507/alpha_research/orchestration/execution/runtime.py) | 87 | — | — | — | G20 | 已退役。_ScopedScriptedCatalog 无消费者。现行 model_rehearsal.py、catalog_contract.py 及其调用测试直接验证独立模拟目录和授权。 |
+| [alpha_research/orchestration/release/control_plane.py](https://github.com/Justices/alpha_explore_agent/blob/daa3304abcfce730c6953d5accc99d59e1a97507/alpha_research/orchestration/release/control_plane.py) | 40 | — | — | — | G20 | 已退役。仅剩未调用的 _status 和旧组件列表。现行任务/发布状态分别由数据库查询和 release/rehearsal.py 的在用契约提供。 |
+| [alpha_research/simulation/intent.py](https://github.com/Justices/alpha_explore_agent/blob/daa3304abcfce730c6953d5accc99d59e1a97507/alpha_research/simulation/intent.py) | 166 | — | — | — | G03 G04 | 已退役。旧 schema_version=1 的 SimulationIntent 无导入者。SimulationStore 与 SQL 独占意图状态、扣记和未知请求恢复，当前恢复无该序列化依赖。 |
+| [alpha_research/state/native_codec.py](https://github.com/Justices/alpha_explore_agent/blob/daa3304abcfce730c6953d5accc99d59e1a97507/alpha_research/state/native_codec.py) | 220 | — | — | — | G05 | 已退役。所有原生聚合编解码函数均无调用者，未接入历史导入命令。当前来源、分支与回执由 PostgreSQL 原件及投影读取。 |
+| [alpha_research/workflows/optimization/workflow.py](https://github.com/Justices/alpha_explore_agent/blob/daa3304abcfce730c6953d5accc99d59e1a97507/alpha_research/workflows/optimization/workflow.py) | 28 | — | — | — | G05 G10 | 已退役。OptimizationWorkflow 已无装配或调用者。当前首次执行及恢复使用 ResearchWorker/ResearchRun 与原生分支数据库服务。 |
+| [alpha_research/workflows/super_alpha/workflow.py](https://github.com/Justices/alpha_explore_agent/blob/daa3304abcfce730c6953d5accc99d59e1a97507/alpha_research/workflows/super_alpha/workflow.py) | 25 | — | — | — | G05 | 已退役。SuperWorkflow 已无装配或调用者。当前 Super 首次执行及恢复由 ResearchWorker/ResearchRun 管理。 |
+
+### 相邻在用契约的保留依据
+
+| 在用模块 | 调用与验证依据 |
+| --- | --- |
+| `orchestration/admission/research.py` | 由 `authorization/consumption.py` 及 `authority/application.py` 消费，`test_operator_consent.py`、`test_research_only_admission.py` 覆盖独立授权及拒绝条件。 |
+| `orchestration/authorization/consumption.py`、`grant_ledger.py` | 由 `authority/grants.py`、`evidence/driver_gate.py`、`execution/model_rehearsal.py` 消费，`tests/grant_case.py` 和 `test_research_final_release.py` 验证回执、一次消费及失效条件。 |
+| `orchestration/authority/` | 独立服务及 PostgreSQL 授权存储，`test_authority_deployment.py`、`test_research_final_release.py` 验证现行部署与服务契约。 |
+| `orchestration/execution/model_rehearsal.py`、`mock.py` | 前者由 `release/rehearsal.py` 的离线 canary 调用，后者由 `test_native_economic_review.py` 调用。现有测试覆盖隔离模型演练与原生审核。 |
+| `state/postgresql/tasks.py`、`simulations.py`、`batches.py` | 由当前应用及 Runtime 装配消费，`test_postgresql_tasks.py`、`test_postgresql_gap_recovery.py` 验证任务、预算、未知回执和恢复。 |
+
+上述路径按仓库 `alpha_research/` 为根。它们提供可追溯的在用契约，C5 旧文件的退役不改变其权限或调用方式。
 
 <a id="c6"></a>
 
@@ -221,7 +233,7 @@
 
 先确认测试或独立用途，迁移行为断言后再决定。
 
-| 程序文件 | 行数 | 支持链 | 直接引用模块 | 直接引用的测试或脚本 | 关联 | 依据或待核内容 |
+| 程序文件 | 行数 | 支持链 | 直接引用模块 | 直接引用的测试或脚本 | 关联 | 处置依据 |
 | --- | ---: | --- | --- | --- | --- | --- |
 | [alpha_research/application/cognition_execution.py](../../alpha_research/application/cognition_execution.py) | 15 | 有 | — | `tests.test_cognition_tasks` | G14 | 保留测试或独立用途。核对画像计划与调用授权 |
 | [alpha_research/application/model_probe.py](../../alpha_research/application/model_probe.py) | 69 | 有 | — | `tests.test_model_bridge`、`tests.test_model_smoke_pair` | G02 | 保留测试或独立用途。核对模型凭据、调用和探测测试，不恢复本机线程查找 |
@@ -272,7 +284,7 @@
 
 核对包发现和资源打包，子模块未清空不删。
 
-| 程序文件 | 行数 | 支持链 | 直接引用模块 | 直接引用的测试或脚本 | 关联 | 依据或待核内容 |
+| 程序文件 | 行数 | 支持链 | 直接引用模块 | 直接引用的测试或脚本 | 关联 | 处置依据 |
 | --- | ---: | --- | --- | --- | --- | --- |
 | [alpha_research/application/control/__init__.py](../../alpha_research/application/control/__init__.py) | 1 | — | — | — | 包 | 保留现有子模块的包边界。仅表示包边界，跟随子模块和打包清单判断 |
 | [alpha_research/integrations/process/__init__.py](../../alpha_research/integrations/process/__init__.py) | 1 | 有 | — | `tests.test_postgresql_catalog`、`tests.test_runtime_logging` | 包 | 保留现有子模块的包边界。仅表示包边界，跟随子模块和打包清单判断 |
