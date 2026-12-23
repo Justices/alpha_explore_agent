@@ -37,6 +37,7 @@ class CampaignContinuousTests(CampaignCase):
         self.assertFalse(campaign_can_resume({"continuous": True, "request": {"max_batches": 1}}))
 
     def test_explicit_simulation_budget_stops_new_rounds(self):
+        self.additional_groups = {"second": "z"}
         self.scenario(budget=1)
         self.stage()
         self.assertFalse(self.stage("z", key="second")["charged_at"])

@@ -74,23 +74,23 @@ class DatabaseGroups:
             raise PlatformError("Runtime closing")
         attempt = self._store.admit(grant, packet, retry_attempt, self._runtime.runtime_id)
         if self._runtime.is_closing():
-            return self._store.unsent(grant, attempt, "submission_gate_v1")
+            return self.close_unmarked(grant, attempt)
         try:
             marked = self._store.mark(grant, attempt, self._runtime.runtime_id)
         except TaskStorageError as error:
             if error.sqlstate != "23514":
                 raise
-            return self._store.unsent(grant, attempt, "submission_gate_v1")
+            return self.close_unmarked(grant, attempt)
         try:
             response = self._transport.request("POST", "/simulations", json=marked["payload"],
                                                        retry_stop=lambda: True)
         except PlatformNetworkError as exc:
             if isinstance(exc.__cause__, requests.ConnectTimeout):
                 return self._store.unsent(grant, marked, "connect_timeout_v1")
-            return self._store.receipt(marked, None, {})
+            return self._store.receipt(marked, unknown=True)
         except (PlatformError, AttributeError, ValueError):
-            return self._store.receipt(marked, None, {})
-        return self.collect(marked, response)
+            return self._store.receipt(marked, unknown=True)
+        return self.collect(grant, marked, response)
 
     def close_unmarked(self, grant, attempt):
         """The original lease holder may account for a crash before the committed send marker."""
@@ -99,7 +99,7 @@ class DatabaseGroups:
             raise PlatformError("Only an unmarked attempt can be closed locally")
         return self._store.unsent(grant, attempt, "submission_gate_v1")
 
-    def collect(self, attempt, response):
+    def collect(self, grant, attempt, response):
         """Attach a late acknowledgement to its original attempt without granting a POST."""
         self._check_account()
         try:
@@ -107,8 +107,9 @@ class DatabaseGroups:
         except (AttributeError, ValueError, PlatformError):
             location = None
         if not location or getattr(response, "status_code", None) not in (200, 201, 202):
-            return self._store.receipt(attempt, None, {})
-        return self._store.receipt(attempt, location, {"location": location, "http_status": response.status_code})
+            return self._store.receipt(attempt, unknown=True)
+        self._store.retain_ack(grant, attempt, location, response.status_code)
+        return self._store.receipt(attempt)
 
     def read(self, research_id, group_key):
         return self._store.read(research_id, group_key)
@@ -118,6 +119,10 @@ class DatabaseGroups:
         self._check_account()
         transport = self._transport
         packet = self.read(research_id, group_key)
+        if packet["marker_id"] and packet["attempt_status"] in ("SUBMITTING", "UNKNOWN") and not packet["location"]:
+            attached = self._store.receipt(packet)
+            if attached["location"]:
+                packet = self.read(research_id, group_key)
         if packet["attempt_status"] == "SUBMITTED" and packet["location"]:
             seen = observation(transport, packet)
             if seen is None:

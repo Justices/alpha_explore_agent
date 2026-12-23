@@ -4,6 +4,7 @@ from concurrent.futures import Future
 from contextlib import ExitStack
 import os
 from threading import Condition, Thread
+from time import monotonic
 from uuid import uuid4
 
 from alpha_research.domain.catalog_storage import CatalogStorageError
@@ -66,7 +67,7 @@ class DatabaseSupervisor:
                     self._epoch = None
                     self._resources.close()
             if task is not None:
-                return self.reader.inspect(task["task_id"])
+                return self.reader.observe(task["task_id"], task["launch_id"])
 
     def _claim_waiting(self):
         waiting = self.reader.waiting()
@@ -93,15 +94,35 @@ class DatabaseSupervisor:
             tid = row["task_id"]
             self._failures.pop(tid, None)
             thread = Thread(target=self._watch, args=(claimed, lease), name="db-supervisor-" + tid)
-            self._workers[tid] = thread
+            self._workers[tid] = claimed["launch_id"]
             thread.start()
 
-    def wait(self, task_id):
-        with self._condition:
-            self._condition.wait_for(lambda: task_id not in self._workers)
-            if task_id in self._failures:
-                raise TaskStorageError(self._failures[task_id])
-            return self.reader.inspect(task_id)
+    def wait(self, task_id, *, launch_id=None, external_timeout=None):
+        """Observe the accepted generation. Only its owner can dispatch or witness exit."""
+        if external_timeout is not None and (type(external_timeout) is not int or external_timeout < 0):
+            raise ValueError("等待秒数必须为非负整数")
+        if launch_id is None:
+            launch_id = self.reader.inspect(task_id)["launch_id"]
+        deadline = None if external_timeout is None else monotonic() + external_timeout
+        while True:
+            with self._condition:
+                if self._workers.get(task_id) == launch_id:
+                    self._condition.wait_for(lambda: self._workers.get(task_id) != launch_id)
+                row = self.reader.observe(task_id, launch_id)
+                if row.get("closed_at") or row.get("wait_status") in ("superseded", "owner_exit_unconfirmed"):
+                    return row
+                if row["contract_version"] != RESEARCH_CONTRACT_VERSION:
+                    return {**row, "wait_status": "contract_incompatible"}
+                if task_id in self._failures:
+                    raise TaskStorageError(self._failures[task_id])
+                if row["launch_status"] == "execution_unknown":
+                    return {**row, "wait_status": "execution_unknown"}
+                if row["launch_status"] == "queued" and self.reader.capacity()["stop_requested"]:
+                    return {**row, "wait_status": "queue_paused"}
+                remaining = None if deadline is None else deadline - monotonic()
+                if remaining is not None and remaining <= 0:
+                    return {**row, "wait_status": "timed_out"}
+                self._condition.wait(timeout=1 if remaining is None else min(1, remaining))
 
     def _watch(self, claimed, lease):
         tid = claimed["task_id"]

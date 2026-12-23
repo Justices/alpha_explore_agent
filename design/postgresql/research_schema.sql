@@ -3511,10 +3511,10 @@ BEGIN
         IF p_operation<>'bind' AND (p_operation NOT IN ('submit','reconcile')
             OR p_intent::text IS DISTINCT FROM l.target_ref OR p_batch IS NULL) THEN RETURN false; END IF;
     ELSIF l.command_kind IN ('batch','prestudy') THEN
-        IF r.workflow<>'regular' OR (r.mode='field_prestudy')<>(l.command_kind='prestudy')
+        IF (r.mode='field_prestudy')<>(l.command_kind='prestudy')
             OR (p_operation<>'bind' AND p_batch IS DISTINCT FROM l.target_ref)
-            OR (p_operation NOT IN ('bind','reconcile','dispatch')
-                AND NOT (l.command_kind='batch' AND p_operation IN ('attribution','postprocess'))) THEN RETURN false; END IF;
+            OR (p_operation NOT IN ('bind','reconcile','dispatch','settle','postprocess')
+                AND NOT (l.command_kind='batch' AND r.workflow='regular' AND p_operation='attribution')) THEN RETURN false; END IF;
     ELSE RETURN false;
     END IF;
     RETURN EXISTS (SELECT FROM simulation_intent i
@@ -3522,7 +3522,7 @@ BEGIN
           AND (p_batch IS NULL OR i.batch_id=p_batch) AND (p_intent IS NULL OR i.intent_id=p_intent)
           AND CASE l.command_kind WHEN 'intent' THEN i.intent_id::text=l.target_ref
               WHEN 'prestudy' THEN i.batch_id=l.target_ref AND i.kind='diagnostic'
-              ELSE i.batch_id=l.target_ref AND i.kind='regular' END
+              ELSE i.batch_id=l.target_ref AND i.kind=r.workflow END
           AND i.status IN ('POSTING','OUTCOME_UNKNOWN','RESPONSE_RECEIVED','READ_BACK')
           AND EXISTS (SELECT FROM submission_attempt a WHERE a.account_id=i.account_id AND a.intent_id=i.intent_id
                AND a.status<>'TERMINAL_FAILURE'));
@@ -3610,7 +3610,7 @@ DECLARE a platform_account%ROWTYPE;
         checking boolean:=p_operation='reconcile';
 BEGIN
     PERFORM require_read_committed();
-    IF p_operation IS NULL OR p_operation NOT IN ('model','postprocess','batch','publish','charge','submit','attribution','reconcile','probe','dispatch') THEN
+    IF p_operation IS NULL OR p_operation NOT IN ('model','postprocess','batch','publish','charge','submit','attribution','reconcile','probe','dispatch','settle') THEN
         RAISE EXCEPTION 'Unsupported execution permission' USING ERRCODE='23514';
     END IF;
     SELECT * INTO a FROM platform_account WHERE account_id=p_account FOR UPDATE;
@@ -4162,7 +4162,8 @@ BEGIN
           AND (l.command_kind NOT IN ('start','resume','continue') OR
               (l.session_stop_at IS NULL AND t.stop_requested_at IS NULL AND NOT a.stop_requested AND r.stop_code IS NULL
                AND t.status IN ('running','recovering') AND r.status IN ('running','recovering')))) THEN
-        PERFORM require_active_execution(r.account_id,r.research_id,NULL,'batch',b.batch_id);
+        PERFORM require_active_execution(r.account_id,r.research_id,NULL,
+            CASE WHEN b.status='completed' THEN 'settle' ELSE 'batch' END,b.batch_id);
         RETURN;
     END IF;
     SELECT e.evidence_id INTO proof FROM research_evidence e WHERE e.account_id=r.account_id AND e.project_id=r.project_id
@@ -4191,7 +4192,8 @@ BEGIN
        OR (NEW.generation_cursor IS DISTINCT FROM OLD.generation_cursor)
        OR (NEW.generation_outcome IS DISTINCT FROM OLD.generation_outcome AND NEW.settled_at IS NULL)
        OR (NEW.platform_batch_id IS NOT NULL AND NEW.platform_batch_id IS DISTINCT FROM OLD.platform_batch_id) THEN
-        PERFORM require_active_execution(NEW.account_id,NEW.research_id,NULL,'batch',NEW.batch_id);
+        PERFORM require_active_execution(NEW.account_id,NEW.research_id,NULL,
+            CASE WHEN NEW.status='completed' THEN 'settle' ELSE 'batch' END,NEW.batch_id);
     END IF;
     SELECT * INTO STRICT r FROM research_run WHERE account_id=NEW.account_id AND research_id=NEW.research_id FOR UPDATE;
     IF TG_OP='UPDATE' AND OLD.settled_at IS NULL THEN

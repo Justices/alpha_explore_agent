@@ -50,12 +50,18 @@ def run_application(args, arguments):
 
             row = app.supervisor.resume(**campaign_recovery(args))
         elif command.startswith("recover") or command == "resume":
-            row = app.supervisor.resume(args.task_id, command="resume" if command == "resume" else "reconcile",
+            action, target = next(((kind, getattr(args, option)) for kind, option in (
+                ("intent", "intent_id"), ("batch", "batch_id"), ("prestudy", "prestudy_batch_id"))
+                if getattr(args, option, None) is not None), ("resume" if command == "resume" else "reconcile", None))
+            row = app.supervisor.resume(args.task_id, command=action, target=target,
                                         workflow=getattr(args, "workflow", None))
         else:
             selection = None if command == "prestudy-fields" else app.selection(vars(args))
             row = app.start(args, selection, operation_id=getattr(args, "operation_id", None))
+        def wait(accepted):
+            return app.supervisor.wait(accepted["task_id"], launch_id=accepted["launch_id"],
+                                       external_timeout=getattr(args, "external_wait_timeout", None))
+
         if "tasks" in row:
-            return {**row, "tasks": [app.supervisor.wait(t["task_id"]) if t.get("task_id") else t
-                                     for t in row["tasks"]]}
-        return app.supervisor.wait(row["task_id"])
+            return {**row, "tasks": [wait(t) if t.get("task_id") else t for t in row["tasks"]]}
+        return wait(row)

@@ -114,8 +114,7 @@ BEGIN
         SELECT r.task_id,b.updated_at,b.batch_id,coalesce(k.dataset_id,b.native_run_id,b.batch_id),b.status,
             jsonb_build_object('batch_id',b.batch_id,'attempt_no',b.attempt_no,'round_no',b.round_no,
                 'generation_cursor',b.generation_cursor,'reason',b.reason_code,'region',coalesce(b.region,k.region),
-                'attribution',CASE WHEN b.attribution_status IS NULL THEN NULL WHEN batch_attribution_outstanding(a,b.batch_id)
-                    THEN b.attribution_status ELSE 'complete' END),b.generation_id
+                'attribution',effective_attribution(b),'attribution_snapshot',b.attribution_status),b.generation_id
             FROM research_batch b JOIN visible_run r USING(account_id,research_id)
             LEFT JOIN case_scope k USING(account_id,research_id,case_id)
             WHERE area='batches' AND b.account_id=a AND r.project_id=p

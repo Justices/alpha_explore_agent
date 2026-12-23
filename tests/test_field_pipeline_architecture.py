@@ -18,7 +18,7 @@ class FieldPipelineArchitectureTests(unittest.TestCase):
                 groups = Mock(spec=DatabaseGroups)
                 groups.publish.return_value = {"new_publication": True}
                 groups.charge.return_value = {"charged_at": "fixture", "attempt_id": None}
-                worker = DatabaseExecution(Mock(), Mock(), groups)
+                worker = DatabaseExecution(Mock(), groups)
                 worker.submit_new(Mock(), {}, group_key="one", settings={}, variants=[{}], diagnostic=diagnostic)
                 self.assertEqual([c[0] for c in groups.method_calls], ["publish", "prepare", "charge", "submit"])
                 self.assertIs(groups.publish.call_args.kwargs["diagnostic"], diagnostic)
@@ -26,7 +26,7 @@ class FieldPipelineArchitectureTests(unittest.TestCase):
     def test_pipeline_responsibilities_are_separate(self):
         groups = Mock(spec=DatabaseGroups)
         groups.publish.return_value = {"new_publication": False}
-        worker = DatabaseExecution(Mock(), Mock(), groups)
+        worker = DatabaseExecution(Mock(), groups)
         worker.submit_new(SimpleNamespace(research_id="r"), {}, group_key="one", settings={}, variants=[])
         groups.read.assert_called_once_with("r", "one")
         groups.submit.assert_not_called()

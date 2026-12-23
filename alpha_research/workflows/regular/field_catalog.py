@@ -29,7 +29,7 @@ def optional_field_metadata(context):
     return getattr(context, "field_metadata_policy", None) == OPTIONAL_METADATA_POLICY
 
 
-def _admissible_field_rows(rows, dataset_id, *, allow_missing_metadata=False):
+def _admissible_field_rows(rows, dataset_id, *, allow_missing_metadata=False, allow_empty=False):
     eligible = {}
     for row in rows:
         if not isinstance(row, dict) or not isinstance(row.get("id"), str) or not row["id"]:
@@ -41,7 +41,7 @@ def _admissible_field_rows(rows, dataset_id, *, allow_missing_metadata=False):
                     or not row["description"].strip()))):
             continue
         eligible[row["id"]] = row
-    if not eligible:
+    if not eligible and not allow_empty:
         raise ResearchError("selected Dataset has no readable fields")
     return eligible
 

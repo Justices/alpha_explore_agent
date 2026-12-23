@@ -45,6 +45,7 @@ class ContinuousExpressionQueueTests(CampaignCase):
         self.assertEqual(self.occupied(),2)
 
     def test_full_inventory_pauses_model_calls_until_consumer_takes_work(self):
+        self.additional_groups = {"next": "z"}
         self.blocked(slots=1)
         self.refuse(self.stage("z",key="next"))
         self.assertEqual(self.attempts(),1)

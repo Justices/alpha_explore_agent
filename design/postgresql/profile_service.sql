@@ -47,6 +47,9 @@ DECLARE doc jsonb:=convert_from(request_bytes,'UTF8')::jsonb; id text:=doc->>'pl
         target plan_target%ROWTYPE; req_sha text:=encode(sha256(request_bytes),'hex');
         cfg_sha text:=encode(sha256(config_bytes),'hex'); goal text:=doc->>'target_id';
 BEGIN
+    IF version_no IS DISTINCT FROM executable_contract() THEN
+        RAISE EXCEPTION 'Incompatible execution contract' USING ERRCODE='23514';
+    END IF;
     PERFORM FROM platform_account WHERE account_id=a FOR UPDATE;
     SELECT * INTO STRICT plan FROM research_plan WHERE account_id=a AND project_id=p AND plan_id=id
         AND plan_sha=doc->>'plan_sha256' FOR UPDATE;
@@ -299,7 +302,7 @@ END $$;
 
 CREATE FUNCTION ar.claim_probe(a uuid,p uuid,w jsonb,bid text,condition text,definition text,doc jsonb)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,ar,pg_temp AS $$
-DECLARE r research_run:=authorized_run(a,p,w,'probe',bid); b research_batch%ROWTYPE; plan uuid; cached uuid;
+DECLARE r research_run:=authorized_run(a,p,w,'postprocess',bid); b research_batch%ROWTYPE; plan uuid; cached uuid;
         obs probe_observation%ROWTYPE; field_sha text; ttl int:=(doc->>'ttl_days')::int;
 BEGIN
     SELECT * INTO STRICT b FROM research_batch WHERE account_id=a AND research_id=r.research_id AND batch_id=bid FOR UPDATE;
@@ -310,8 +313,13 @@ BEGIN
     IF FOUND THEN
         IF evidence_json(a,obs.plan_id) IS DISTINCT FROM doc OR obs.probe_definition_sha<>definition THEN
             RAISE EXCEPTION 'Probe definition changed' USING ERRCODE='23514'; END IF;
-        RETURN to_jsonb(obs)-'account_id';
+        RETURN to_jsonb(obs)-'account_id'||jsonb_build_object('group_key',(SELECT group_key FROM simulation_intent
+            WHERE account_id=a AND unit_id=obs.unit_id AND batch_id=bid));
     END IF;
+    IF EXISTS (SELECT FROM task_execution WHERE account_id=a AND launch_id=w->>'launch_id' AND command_kind='prestudy') THEN
+        RETURN jsonb_build_object('status','MISSING_ORIGINAL_CLAIM');
+    END IF;
+    PERFORM authorized_run(a,p,w,'probe',bid);
     IF EXISTS (SELECT FROM probe_observation WHERE account_id=a AND condition_sha=condition AND status='IN_FLIGHT') THEN
         RETURN jsonb_build_object('status','CLAIM_PENDING');
     END IF;

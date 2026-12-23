@@ -35,6 +35,7 @@ class CampaignCoverageTests(CampaignCase):
         self.assertEqual(self.reserve(2)["round_no"],2)
 
     def test_simulation_budget_stop_has_explicit_budget_reason(self):
+        self.additional_groups = {"excess": "z"}
         self.scenario(budget=1)
         self.stage()
         row=self.stage("z",key="excess")

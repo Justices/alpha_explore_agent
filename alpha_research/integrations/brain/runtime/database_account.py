@@ -72,6 +72,12 @@ class DatabaseAccount:
                 if local_self_correlation_state(local, limit) == "pass":
                     raw = reader.check_platform(args)
             else:
+                from alpha_research.qualification.comparators import native_comparator_ids
+
+                try:
+                    peers = sorted(set(peers) | set(native_comparator_ids(self.submitted(), details["id"], details)))
+                except (PlatformError, ValueError):
+                    return {"expected_pairwise_ids": peers, "external_pending": ["pairwise_universe_unavailable"]}
                 raw = reader.correlations(details["id"], peers)
         except PlatformError:
             evidence["unresolved"] = "CORRELATIONS_UNAVAILABLE"

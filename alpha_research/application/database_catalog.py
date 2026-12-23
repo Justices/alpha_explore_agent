@@ -1,5 +1,6 @@
 """Use a single PostgreSQL catalog for planning, browsing and execution."""
 
+from random import SystemRandom
 from threading import Lock
 from weakref import WeakValueDictionary
 
@@ -10,12 +11,13 @@ from alpha_research.workflows.regular.scope import discover_regular_scope
 
 
 class DatabaseCatalog:
-    def __init__(self, queries, maintenance, account):
+    def __init__(self, queries, maintenance, account, *, sample=None):
         self._queries = queries
         self._maintenance = maintenance
         self.account = account
         self._guard = Lock()
         self._preparing = WeakValueDictionary()
+        self._sample = SystemRandom().sample if sample is None else sample
 
     def refresh(self, key):
         with self._maintenance() as service:
@@ -86,11 +88,11 @@ class DatabaseCatalog:
 
     def pool(self, scope):
         version, fields = self.fields(scope)
-        rows = _admissible_field_rows(fields, scope["dataset_id"], allow_missing_metadata=True)
+        rows = _admissible_field_rows(fields, scope["dataset_id"], allow_missing_metadata=True, allow_empty=True)
         eligible = [name for name, row in rows.items() if _passes_field_prefilter(row, allow_missing_metadata=True)]
         if not eligible:
             raise CatalogStorageError("NO_ELIGIBLE_FIELDS")
-        return version, eligible[:100]  # A field pool is capped by the database contract.
+        return version, eligible if len(eligible) <= 100 else self._sample(sorted(eligible), 100)
 
     def source(self, alpha_id, region):
         details = self.account.alpha(alpha_id)

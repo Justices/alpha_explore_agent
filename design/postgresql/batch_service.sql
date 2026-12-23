@@ -16,7 +16,7 @@ BEGIN
           AND l.launch_id=worker->>'launch_id' AND l.execution_id IS NOT DISTINCT FROM worker->>'execution_id'
           AND l.research_id IN (x.research_id,x.parent_research_id)
           AND l.lease_token=(worker->>'lease')::uuid AND x.research_id=worker->>'research_id'
-          AND x.contract_version=(worker->>'contract_version')::int FOR UPDATE OF x;
+          AND x.contract_version=executable_contract() AND x.contract_version=(worker->>'contract_version')::int FOR UPDATE OF x;
     RETURN r;
 END $$;
 
@@ -94,15 +94,31 @@ BEGIN
     RETURN plan;
 END $$;
 
+CREATE FUNCTION ar.effective_attribution(b research_batch) RETURNS text
+LANGUAGE sql STABLE SET search_path=pg_catalog,ar,pg_temp AS $$
+    SELECT CASE WHEN b.attribution_status IS NULL THEN NULL
+        WHEN NOT batch_attribution_outstanding(b.account_id,b.batch_id) THEN 'complete'
+        WHEN b.attribution_status='unresolved' OR EXISTS (SELECT FROM model_call m WHERE m.account_id=b.account_id
+            AND m.batch_id=b.batch_id AND m.call_task='attribute_results' AND m.status IN ('UNKNOWN','ERROR')) THEN 'unresolved'
+        WHEN EXISTS (SELECT FROM research_event e WHERE e.account_id=b.account_id AND e.batch_id=b.batch_id
+            AND e.stream_kind='attribution') THEN 'partial' ELSE 'pending' END
+$$;
+
 CREATE FUNCTION ar.batch_view(b research_batch) RETURNS jsonb
 LANGUAGE sql STABLE SET search_path=pg_catalog,ar,pg_temp AS $$
     SELECT jsonb_build_object('batch_id',b.batch_id,'research_id',b.research_id,'case_id',b.case_id,
         'attempt_no',b.attempt_no,'round_no',b.round_no,'revision',b.revision,'status',b.status,
         'reason',b.reason_code,'started_at',b.started_at,'settled_at',b.settled_at,'pool_id',b.pool_id,
-        'combination_id',b.combination_id,'item_index',c.item_index,'dataset_id',coalesce(c.dataset_id,k.dataset_id),
+        'combination_id',b.combination_id,'frozen_pool_id',coalesce(b.pool_id,c.pool_id),
+        'case_key',k.case_key,'platform_run_id',k.platform_run_id,
+        'item_index',c.item_index,'dataset_id',coalesce(c.dataset_id,k.dataset_id),
         'universe',coalesce(c.universe,k.universe),'region',coalesce(c.region,k.region,b.region),'native_run_id',b.native_run_id,'platform_batch_id',b.platform_batch_id,'delay',coalesce(c.delay,k.delay),
         'dispatch_id',ev.dispatch_id,'launch_id',ev.launch_id,'execution_id',ev.execution_id,
-        'cursor',b.generation_cursor,'attribution',b.attribution_status,
+        'cursor',b.generation_cursor,'attribution',effective_attribution(b),'attribution_snapshot',b.attribution_status,
+        'case_closed',k.status='completed',
+        'regular_scope_ready',CASE WHEN b.status='completed' AND b.subtask_id IS NULL AND k.case_id IS NOT NULL
+            THEN EXISTS (SELECT FROM research_run r WHERE r.account_id=b.account_id AND r.research_id=b.research_id
+                AND r.mode IN ('case','batch') AND b.attempt_no>=r.campaign_batch_limit) END,
         'dataset_ready',CASE WHEN b.status='completed' AND b.subtask_id IS NOT NULL
             THEN dataset_positions_complete(b.account_id,b.research_id,b.subtask_id) END,
         'groups',ARRAY(SELECT i.group_key FROM simulation_intent i WHERE i.account_id=b.account_id
@@ -115,6 +131,30 @@ LANGUAGE sql STABLE SET search_path=pg_catalog,ar,pg_temp AS $$
         WHERE e.account_id=b.account_id AND e.batch_id=b.batch_id AND e.dispatch_id IS NOT NULL
         ORDER BY e.seq DESC LIMIT 1) ev ON true
 $$;
+
+CREATE FUNCTION ar.first_case_pool(b research_batch,business text,platform text) RETURNS research_batch
+LANGUAGE sql STABLE SET search_path=pg_catalog,ar,pg_temp AS $$
+    SELECT prior FROM research_case c JOIN research_batch prior USING(account_id,research_id,case_id)
+        WHERE b.combination_id IS NULL AND c.account_id=b.account_id AND c.research_id=b.research_id
+          AND c.combination_id IS NULL AND c.case_key=business AND c.platform_run_id=platform AND prior.pool_id IS NOT NULL
+        ORDER BY prior.attempt_no,prior.batch_id LIMIT 1
+$$;
+
+CREATE FUNCTION ar.dispatch_position(a uuid,p uuid,w jsonb,bid text,business text,platform text) RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,ar,pg_temp AS $$
+DECLARE r research_run:=authorized_run(a,p,w,'dispatch',bid); b research_batch%ROWTYPE; original research_batch%ROWTYPE;
+        snapshot jsonb;
+BEGIN
+    SELECT * INTO STRICT b FROM research_batch WHERE account_id=a AND research_id=r.research_id AND batch_id=bid FOR UPDATE;
+    snapshot:=batch_view(b);
+    IF r.mode='case' THEN
+        original:=first_case_pool(b,business,platform);
+        IF original.pool_id IS NOT NULL THEN
+            RETURN snapshot||jsonb_build_object('frozen_pool_id',original.pool_id,'pool_batch_id',original.batch_id);
+        END IF;
+    END IF;
+    RETURN snapshot;
+END $$;
 
 CREATE FUNCTION ar.task_batches(a uuid,p uuid,tid text,page_offset bigint,page_limit integer) RETURNS jsonb
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,ar,pg_temp AS $$
@@ -248,7 +288,7 @@ CREATE FUNCTION ar.dispatch_regular(a uuid,p uuid,worker jsonb,bid text,rev bigi
     pool uuid,business_case text,platform_run text) RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,ar,pg_temp AS $$
 DECLARE r research_run:=authorized_run(a,p,worker,'dispatch',bid); b research_batch%ROWTYPE;
-        e research_evidence%ROWTYPE; k research_case%ROWTYPE; label text; targeted boolean;
+        e research_evidence%ROWTYPE; k research_case%ROWTYPE; original research_batch%ROWTYPE; label text; targeted boolean;
 BEGIN
     SELECT * INTO STRICT b FROM research_batch WHERE account_id=a AND research_id=r.research_id AND batch_id=bid FOR UPDATE;
     IF r.workflow<>'regular' OR b.settled_at IS NOT NULL OR b.status NOT IN ('reserved','running','pending')
@@ -273,10 +313,12 @@ BEGIN
            OR nullif(btrim(platform_run),'') IS NULL THEN
             RAISE EXCEPTION 'Case already fixed or missing' USING ERRCODE='23514';
         END IF;
+        IF r.mode='case' THEN original:=first_case_pool(b,business_case,platform_run); END IF;
         SELECT * INTO STRICT e FROM research_evidence WHERE account_id=a AND project_id=p AND evidence_id=pool
             AND kind='fields' AND member_count BETWEEN 1 AND 100 AND usage_key='field-pool'
             AND owner_kind=CASE WHEN b.combination_id IS NULL THEN 'batch' ELSE 'combination' END
-            AND owner_id=coalesce(b.combination_id,bid);
+            AND owner_id=coalesce(b.combination_id,original.batch_id,bid)
+            AND (original.pool_id IS NULL OR original.pool_id=pool);
         IF NOT EXISTS (SELECT FROM jsonb_array_elements(evidence_json(a,b.context_id)->'items') x
             WHERE (x->>'dataset_id',x->>'universe',x->>'region',(x->>'delay')::int)=
                 (e.dataset_id,e.universe,e.region,e.delay)) THEN
@@ -342,13 +384,13 @@ END $$;
 
 CREATE FUNCTION ar.complete_position(a uuid,p uuid,w jsonb,bid text,rev bigint,cursor_no bigint,report jsonb)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,ar,pg_temp AS $$
-DECLARE r research_run:=authorized_run(a,p,w,'batch',bid); b research_batch%ROWTYPE; proof uuid;
+DECLARE r research_run:=authorized_run(a,p,w,'settle',bid); b research_batch%ROWTYPE; proof uuid;
         generation text; attribution text;
 BEGIN
     SELECT * INTO STRICT b FROM research_batch WHERE account_id=a AND research_id=r.research_id
         AND batch_id=bid FOR UPDATE;
     IF b.status='completed' AND b.generation_cursor=cursor_no AND report=b.outcome THEN RETURN batch_view(b); END IF;
-    IF b.revision<>rev OR b.status<>'running' OR report IS NULL OR report='{}' THEN
+    IF b.revision<>rev OR b.status NOT IN ('running','pending') OR report IS NULL OR report='{}' THEN
         RAISE EXCEPTION 'Stale or incomplete settlement' USING ERRCODE='23514';
     END IF;
     PERFORM require_batch_dispatch(a,r.research_id,bid,w->>'launch_id');
@@ -357,6 +399,12 @@ BEGIN
         RAISE EXCEPTION 'Provenance tags outstanding' USING ERRCODE='23514';
     END IF;
     IF r.mode IN ('case','campaign','batch') THEN
+        IF EXISTS (SELECT FROM research_evidence WHERE account_id=a AND project_id=p AND owner_kind='batch'
+              AND owner_id=bid AND kind='generation_input') AND NOT EXISTS (
+            SELECT FROM research_evidence WHERE account_id=a AND project_id=p AND owner_kind='batch'
+              AND owner_id=bid AND kind='generation_plan' AND parent_id=b.pool_id) THEN
+            RAISE EXCEPTION 'Generation has unexamined fields' USING ERRCODE='23514';
+        END IF;
         IF EXISTS (SELECT FROM research_evidence e
             CROSS JOIN LATERAL jsonb_array_elements(evidence_json(a,e.evidence_id)->'groups') g
             WHERE e.account_id=a AND e.project_id=p AND e.owner_id=bid AND e.owner_kind='batch'
@@ -386,7 +434,7 @@ END $$;
 
 CREATE FUNCTION ar.complete_scope(a uuid,p uuid,w jsonb,bid text) RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,ar,pg_temp AS $$
-DECLARE r research_run:=authorized_run(a,p,w,'batch',bid); b research_batch%ROWTYPE; manifest jsonb; proof uuid;
+DECLARE r research_run:=authorized_run(a,p,w,'settle',bid); b research_batch%ROWTYPE; manifest jsonb; proof uuid;
 BEGIN
     SELECT * INTO STRICT b FROM research_batch WHERE account_id=a AND research_id=r.research_id
         AND batch_id=bid AND status='completed';
@@ -489,13 +537,15 @@ END $$;
 
 CREATE FUNCTION ar.native_action(a uuid,p uuid,w jsonb,bid text,action text,doc jsonb) RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,ar,pg_temp AS $$
-DECLARE r research_run:=authorized_run(a,p,w,'batch',bid); b research_batch%ROWTYPE; branch text:=doc->>'branch_id';
+DECLARE r research_run:=authorized_run(a,p,w,CASE action WHEN 'resume' THEN 'dispatch' WHEN 'after' THEN 'postprocess'
+            ELSE 'batch' END,bid); b research_batch%ROWTYPE; branch text:=doc->>'branch_id';
         proof uuid; parent uuid; prop text; candidate text:=doc->>'candidate_sha'; ob optimization_branch%ROWTYPE;
 BEGIN
     SELECT * INTO STRICT b FROM research_batch WHERE account_id=a AND research_id=r.research_id AND batch_id=bid
         AND native_run_id IS NOT NULL AND status IN ('running','pending') FOR UPDATE;
     IF action='resume' THEN
-        IF b.status='pending' THEN
+        IF b.status='pending' AND NOT EXISTS (SELECT FROM task_execution WHERE account_id=a
+                AND launch_id=w->>'launch_id' AND command_kind='batch') THEN
             UPDATE research_batch SET status='running',reason_code=NULL,revision=revision+1,updated_at=clock_timestamp()
                 WHERE account_id=a AND batch_id=bid RETURNING * INTO b;
         END IF;
@@ -572,15 +622,16 @@ END $$;
 
 CREATE FUNCTION ar.batch_attributions(a uuid,p uuid,w jsonb,bid text) RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,ar,pg_temp AS $$
-DECLARE r research_run:=authorized_run(a,p,w,'batch',bid);
+DECLARE r research_run:=authorized_run(a,p,w,'attribution',bid);
 BEGIN
     IF r.mode NOT IN ('case','batch','campaign') THEN RETURN '[]'::jsonb; END IF;
-    PERFORM require_batch_dispatch(a,r.research_id,bid,w->>'launch_id');
     RETURN (SELECT coalesce(jsonb_agg(to_jsonb(parts) ORDER BY i.group_key,parts.part_no),'[]'::jsonb)
         FROM research_batch b JOIN simulation_intent i USING(account_id,research_id,batch_id)
         CROSS JOIN LATERAL attribution_parts(a,i.readback_id) parts
         WHERE b.account_id=a AND b.research_id=r.research_id AND b.batch_id=bid AND b.status='completed'
-        AND i.kind='regular' AND i.status='READ_BACK');
+        AND i.kind='regular' AND i.status='READ_BACK'
+        AND NOT EXISTS (SELECT FROM research_event e WHERE e.account_id=a AND e.stream_kind='attribution'
+            AND e.stream_id=i.readback_id::text AND e.operation_id=parts.position_key));
 END $$;
 
 CREATE FUNCTION ar.schedule_cursor(a uuid,p uuid,w jsonb) RETURNS jsonb
@@ -596,18 +647,102 @@ BEGIN
         more:=n<coalesce(r.campaign_batch_limit,r.max_iterations,1);
     END IF;
     RETURN jsonb_build_object('more',more,'number',n+1,'charged',(
-        SELECT coalesce(sum(member_count),0) FROM simulation_intent WHERE account_id=a
-            AND research_id=r.research_id AND charged_at IS NOT NULL));
+        SELECT coalesce(sum(i.member_count),0) FROM simulation_intent i JOIN research_run rr USING(account_id,research_id)
+            WHERE i.account_id=a AND rr.task_id=r.task_id AND i.charged_at IS NOT NULL));
 END $$;
 
--- A committed generation plan precedes the first POST. A receipt for a prefix cannot close a batch.
+-- A sealed segment authorizes its own groups. Only the full ordered plan can close a batch.
+-- Retain one immutable input and ordered field packets. The pool is their common parent.
+CREATE FUNCTION ar.generation_progress(a uuid,p uuid,w jsonb,bid text,pos integer,body bytea)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,ar,pg_temp AS $$
+DECLARE r research_run:=authorized_run(a,p,w,'model',bid); b research_batch%ROWTYPE; seed jsonb; parts jsonb;
+        doc jsonb:=convert_from(body,'UTF8')::jsonb; original jsonb; key text; expected jsonb;
+        cursor_no integer; field_count integer; quota bigint; planned integer;
+BEGIN
+    SELECT * INTO STRICT b FROM research_batch WHERE account_id=a AND research_id=r.research_id AND batch_id=bid
+        AND status='running' AND pool_id IS NOT NULL AND r.mode IN ('case','campaign','batch') FOR UPDATE;
+    PERFORM require_batch_dispatch(a,r.research_id,bid,w->>'launch_id');
+    SELECT evidence_json(a,evidence_id) INTO seed FROM research_evidence WHERE account_id=a AND project_id=p
+        AND owner_kind='batch' AND owner_id=bid AND usage_key='generation-input' AND parent_id=b.pool_id;
+    SELECT coalesce(jsonb_agg(part ORDER BY (part->>'offset')::int),'[]'::jsonb) INTO parts
+        FROM (SELECT evidence_json(a,evidence_id) part FROM research_evidence WHERE account_id=a AND project_id=p
+          AND owner_kind='batch' AND owner_id=bid AND kind='generation_segment' AND parent_id=b.pool_id) s;
+    IF body IS NULL THEN RETURN jsonb_build_object('input',seed,'segments',parts); END IF;
+    IF jsonb_typeof(doc) IS DISTINCT FROM 'object' OR pos IS NULL OR pos < -1 THEN
+        RAISE EXCEPTION 'Invalid generation checkpoint' USING ERRCODE='23514';
+    END IF;
+    key:=CASE WHEN pos=-1 THEN 'generation-input' ELSE 'fields:'||pos END;
+    SELECT evidence_json(a,evidence_id) INTO original FROM research_evidence WHERE account_id=a AND project_id=p
+        AND owner_kind='batch' AND owner_id=bid AND usage_key=key AND parent_id=b.pool_id;
+    IF original IS NOT NULL THEN
+        IF original IS DISTINCT FROM doc THEN RAISE EXCEPTION 'Generation position changed' USING ERRCODE='23514'; END IF;
+        RETURN original;
+    END IF;
+    IF EXISTS (SELECT FROM research_evidence WHERE account_id=a AND project_id=p AND owner_kind='batch'
+        AND owner_id=bid AND kind='generation_plan') THEN RAISE EXCEPTION 'Plan sealed' USING ERRCODE='23514'; END IF;
+    IF pos=-1 THEN
+        SELECT t.expression_limit-(SELECT coalesce(sum(i.member_count),0) FROM simulation_intent i
+            JOIN research_run rr USING(account_id,research_id) WHERE i.account_id=a AND rr.task_id=t.task_id
+              AND i.charged_at IS NOT NULL) INTO quota FROM research_task t WHERE t.account_id=a AND t.task_id=r.task_id;
+        IF (doc->>'budget')::bigint IS DISTINCT FROM quota OR doc->>'pool_id' IS DISTINCT FROM b.pool_id::text
+           OR doc->>'policy' IS DISTINCT FROM 'field_packets_10_v1' OR jsonb_typeof(doc->'evidence') IS DISTINCT FROM 'object'
+           OR EXISTS (SELECT FROM (VALUES ('operators'),('settings')) AS required(kind) WHERE NOT EXISTS (
+               SELECT FROM research_evidence e WHERE e.account_id=a AND e.project_id=p AND e.owner_kind='batch'
+                 AND e.owner_id=bid AND e.kind=required.kind AND e.usage_key=required.kind
+                 AND e.evidence_id::text=doc->>(required.kind||'_id')))
+           OR EXISTS (SELECT FROM model_call WHERE account_id=a AND batch_id=bid)
+           OR EXISTS (SELECT FROM simulation_intent WHERE account_id=a AND batch_id=bid) THEN
+            RAISE EXCEPTION 'Original generation inputs required' USING ERRCODE='23514';
+        END IF;
+    ELSE
+        cursor_no:=coalesce((parts->-1->>'next')::int,0);
+        SELECT member_count INTO STRICT field_count FROM research_evidence WHERE account_id=a AND evidence_id=b.pool_id;
+        SELECT jsonb_agg(member_key ORDER BY member_pos) INTO expected FROM evidence_member
+            WHERE account_id=a AND evidence_id=b.pool_id AND member_pos>pos AND member_pos<=pos+10;
+        IF seed IS NULL OR pos<>cursor_no OR pos>=field_count OR (doc->>'offset')::int IS DISTINCT FROM pos
+           OR (doc->>'next')::int IS DISTINCT FROM least(pos+10,field_count) OR doc->'fields' IS DISTINCT FROM expected
+           OR jsonb_typeof(doc->'settings') IS DISTINCT FROM 'object'
+           OR (pos>0 AND doc->'settings' IS DISTINCT FROM parts->0->'settings')
+           OR jsonb_typeof(doc->'groups') IS DISTINCT FROM 'array' OR jsonb_typeof(doc->'unselected') IS DISTINCT FROM 'array'
+           OR jsonb_typeof(doc->'calls') IS DISTINCT FROM 'array' OR jsonb_array_length(doc->'calls')=0
+           OR jsonb_array_length(doc->'calls')<>(SELECT count(DISTINCT id) FROM jsonb_array_elements_text(doc->'calls') ids(id))
+           OR EXISTS (SELECT FROM jsonb_array_elements_text(doc->'calls') callid WHERE NOT EXISTS
+              (SELECT FROM model_call c WHERE c.account_id=a AND c.batch_id=bid AND c.research_id=r.research_id
+                 AND c.status='OK' AND c.call_id=callid AND starts_with(c.position_key,bid||':fields:'||pos||':')))
+           OR NOT EXISTS (SELECT FROM model_call c WHERE c.account_id=a AND c.batch_id=bid AND c.research_id=r.research_id
+               AND doc->'calls' ? c.call_id AND c.call_task='construct_batch'
+               AND evidence_json(a,c.context_id)->'core_fields'=expected
+               AND evidence_json(a,c.context_id)->'scope'=doc->'settings')
+           OR EXISTS (SELECT FROM jsonb_array_elements(doc->'groups') g WHERE nullif(g->>'key','') IS NULL
+                OR jsonb_typeof(g->'variants') IS DISTINCT FROM 'array' OR jsonb_array_length(g->'variants') NOT BETWEEN 1 AND 8)
+           THEN RAISE EXCEPTION 'Incomplete generation segment' USING ERRCODE='23514'; END IF;
+        IF EXISTS (SELECT FROM jsonb_array_elements(doc->'groups') g CROSS JOIN LATERAL jsonb_array_elements(g->'variants') v
+            WHERE NOT EXISTS (SELECT FROM model_call c CROSS JOIN LATERAL
+                jsonb_array_elements(evidence_json(a,c.response_id)#>'{result,reviews}') review
+                WHERE c.account_id=a AND c.research_id=r.research_id AND c.batch_id=bid AND c.call_task='review_signal_expressions'
+                  AND c.call_id=v#>>'{research,signal_review,model_call_id}' AND doc->'calls' ? c.call_id
+                  AND review=v#>'{research,signal_review,decision}' AND review->>'expression'=v->>'expression'
+                  AND review->>'verdict'='PASS')) THEN
+            RAISE EXCEPTION 'Original expression review required' USING ERRCODE='23514';
+        END IF;
+        SELECT coalesce(sum(jsonb_array_length(g->'variants')),0) INTO planned
+            FROM jsonb_array_elements(parts||jsonb_build_array(doc)) s CROSS JOIN LATERAL jsonb_array_elements(s->'groups') g;
+        IF planned>(seed->>'budget')::bigint OR EXISTS (SELECT g->>'key' FROM jsonb_array_elements(parts||jsonb_build_array(doc)) s
+                CROSS JOIN LATERAL jsonb_array_elements(s->'groups') g GROUP BY g->>'key' HAVING count(*)>1) THEN
+            RAISE EXCEPTION 'Duplicate group or generation budget exceeded' USING ERRCODE='23514';
+        END IF;
+    END IF;
+    PERFORM task_proof(a,p,'batch',bid,key,CASE WHEN pos=-1 THEN 'generation_input' ELSE 'generation_segment' END,body,b.pool_id);
+    RETURN doc;
+END $$;
+
 CREATE FUNCTION ar.generation_plan(a uuid,p uuid,w jsonb,bid text,body bytea)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,ar,pg_temp AS $$
-DECLARE r research_run:=authorized_run(a,p,w,'batch',bid); b research_batch%ROWTYPE;
-        saved jsonb; doc jsonb:=convert_from(body,'UTF8')::jsonb;
+DECLARE r research_run:=authorized_run(a,p,w,CASE WHEN body IS NULL THEN 'postprocess' ELSE 'model' END,bid);
+        b research_batch%ROWTYPE; saved jsonb; doc jsonb:=convert_from(body,'UTF8')::jsonb;
 BEGIN
     SELECT * INTO STRICT b FROM research_batch WHERE account_id=a AND research_id=r.research_id
-        AND batch_id=bid AND status='running' AND pool_id IS NOT NULL FOR UPDATE;
+        AND batch_id=bid AND (status='running' OR (body IS NULL AND status='pending')) AND pool_id IS NOT NULL FOR UPDATE;
     PERFORM require_batch_dispatch(a,r.research_id,bid,w->>'launch_id');
     SELECT evidence_json(a,e.evidence_id) INTO saved FROM research_evidence e WHERE e.account_id=a AND e.project_id=p
         AND e.owner_kind='batch' AND e.owner_id=bid AND e.kind='generation_plan' AND e.usage_key='groups';
@@ -617,12 +752,28 @@ BEGIN
         END IF;
         RETURN coalesce(saved,'{}'::jsonb);
     END IF;
+    IF EXISTS (SELECT FROM research_evidence WHERE account_id=a AND project_id=p AND owner_kind='batch'
+          AND owner_id=bid AND kind='generation_input') THEN
+        IF NOT EXISTS (SELECT FROM research_evidence e WHERE e.account_id=a AND e.project_id=p AND e.owner_id=bid
+              AND e.owner_kind='batch' AND e.kind='generation_segment' AND e.parent_id=b.pool_id AND
+              (evidence_json(a,e.evidence_id)->>'next')::int=(SELECT member_count FROM research_evidence WHERE account_id=a AND evidence_id=b.pool_id))
+           OR doc->'groups' IS DISTINCT FROM (SELECT coalesce(jsonb_agg(g ORDER BY (s->>'offset')::int,n),'[]'::jsonb)
+              FROM research_evidence e CROSS JOIN LATERAL (SELECT evidence_json(a,e.evidence_id) s) part
+              CROSS JOIN LATERAL jsonb_array_elements(s->'groups') WITH ORDINALITY groups(g,n)
+              WHERE e.account_id=a AND e.project_id=p AND e.owner_kind='batch' AND e.owner_id=bid AND e.kind='generation_segment')
+           OR doc->'settings' IS DISTINCT FROM (SELECT evidence_json(a,evidence_id)->'settings' FROM research_evidence
+               WHERE account_id=a AND project_id=p AND owner_kind='batch' AND owner_id=bid AND usage_key='fields:0') THEN
+            RAISE EXCEPTION 'Full ordered generation required' USING ERRCODE='23514';
+        END IF;
+    ELSIF EXISTS (SELECT FROM simulation_intent WHERE account_id=a AND batch_id=bid AND kind='regular') THEN
+        RAISE EXCEPTION 'Missing original generation plan' USING ERRCODE='23514';
+    END IF;
     IF r.mode NOT IN ('case','campaign','batch') OR jsonb_typeof(doc->'groups') IS DISTINCT FROM 'array'
        OR jsonb_typeof(doc->'settings') IS DISTINCT FROM 'object'
        OR (SELECT count(DISTINCT g->>'key') FROM jsonb_array_elements(doc->'groups') g)<>jsonb_array_length(doc->'groups')
        OR EXISTS(SELECT FROM jsonb_array_elements(doc->'groups') g WHERE jsonb_typeof(g->'variants') IS DISTINCT FROM 'array'
                  OR jsonb_array_length(g->'variants') NOT BETWEEN 1 AND 8)
-       OR EXISTS(SELECT FROM simulation_intent WHERE account_id=a AND batch_id=bid AND kind='regular') THEN
+       THEN
         RAISE EXCEPTION 'Invalid generation manifest' USING ERRCODE='23514';
     END IF;
     PERFORM task_proof(a,p,'batch',bid,'groups','generation_plan',body,b.pool_id);

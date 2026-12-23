@@ -41,6 +41,7 @@ class SharedSchedulerTests(CampaignCase):
 
 class AsyncConsumerTests(CampaignCase):
     def test_publisher_does_not_wait_for_consumer_to_finish(self):
+        self.additional_groups = {"sibling": "z"}
         self.submit()
         next_group = self.publish("z", key="sibling")
         self.assertEqual(next_group["status"], "PUBLISHED")

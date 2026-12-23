@@ -137,11 +137,32 @@ class TestGlobalCandidatePool(AuditCase):
 
     def test_super_and_optimization_discover_pairwise_contenders(self):
         self.observed()
+        scoped = dict(status="ACTIVE", settings={"region": "USA", "delay": 1}, classifications=[])
+        active = [dict(scoped, id="CC"), dict(scoped, id="BB"), dict(scoped, id="AA"),
+                  dict(scoped, id="PPA", classifications=[{"name": "Power Pool Alpha"}]),
+                  dict(scoped, id="EU", settings={"region": "EUR", "delay": 1}),
+                  dict(scoped, id="D0", settings={"region": "USA", "delay": 0})]
         for workflow in ("super", "optimization"):
-            with patch.object(AlphaAuditReader, "correlations", return_value={}) as get:
+            with (patch.object(self.runtime, "submitted", return_value=active),
+                  patch.object(AlphaAuditReader, "correlations", return_value={}) as get):
                 result = self.runtime.qualification(dict(self.record, kind=workflow), 0, 0.7, ["BB"])
-                get.assert_called_once_with("AA", ["BB"])
-                self.assertEqual(result["expected_pairwise_ids"], ["BB"])
+                get.assert_called_once_with("AA", ["BB", "CC"])
+                self.assertEqual(result["expected_pairwise_ids"], ["BB", "CC"])
+
+    def test_incomplete_native_comparator_scope_stays_pending(self):
+        self.observed()
+        for rows in (None, [{"id": "BB"}], [{"id": "CC", "status": "ACTIVE", "settings": {"region": "USA"}}]):
+            with (self.subTest(rows=rows), patch.object(self.runtime, "submitted", return_value=rows),
+                  patch.object(AlphaAuditReader, "correlations") as get):
+                result = self.runtime.qualification(dict(self.record, kind="super"), 0, 0.7, [])
+                self.assertEqual(result["external_pending"], ["pairwise_universe_unavailable"])
+                get.assert_not_called()
+        with (patch.object(self.runtime, "submitted", return_value=[]),
+              patch.object(AlphaAuditReader, "correlations", return_value={}) as get):
+            result = self.runtime.qualification(dict(self.record, kind="super"), 0, 0.7, [])
+            self.assertEqual(result["expected_pairwise_ids"], [])
+            self.assertNotIn("external_pending", result)
+            get.assert_called_once_with("AA", [])
 
     def test_local_check_precedes_platform_correlation(self):
         self.observed()

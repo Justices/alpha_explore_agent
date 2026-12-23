@@ -36,7 +36,7 @@ class ModelCase(DatabaseCase):
                                              position=position or self.position)
 
     def invoke(self, provider, *, model=None, request=None, position=None):
-        worker = DatabaseExecution(self.schedule, model or self.model, None)
+        worker = DatabaseExecution(model or self.model, None)
         return worker.decision(self.grant, self.batch, request or self.request,
                                position=position or self.position, invoke=provider)
 

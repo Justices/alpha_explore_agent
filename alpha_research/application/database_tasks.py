@@ -33,6 +33,8 @@ def register_research(store: RegistrationPort, resolved: ResolvedResearch, *, op
     region, source_type = request.region, None
     policy = validate_policy(governance)
     if isinstance(request, RegularRequest):
+        if request.diagnosis_id is not None or request.remedy_id is not None or request.allow_remedy_round_overrun:
+            raise ValueError("新研究尚不支持绑定原研究的诊断、补救或超轮次授权")
         if request.mode == "field_prestudy":
             raise ValueError("Prestudy requires separate plan admission")
         if request.dataset_ids and len(set(request.dataset_ids)) != len(request.dataset_ids):

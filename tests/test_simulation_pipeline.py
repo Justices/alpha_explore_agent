@@ -68,6 +68,7 @@ class SimulationPoolTests(SimulationCase):
 
 class FieldPipelineTests(SimulationCase):
     def test_publisher_commits_groups_and_applies_backpressure(self):
+        self.additional_groups = {"two": "z"}
         self.scenario(slots=1)
         self.groups.submit(self.grant,self.stage())
         second=self.stage("z",key="two")

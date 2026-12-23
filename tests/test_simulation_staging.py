@@ -103,6 +103,7 @@ class StagingTests(SimulationCase):
         self.refuse(dict(unit, status="CHARGED", charged_at="now"))
 
     def test_reciprocal_index_corruption_rejects_any_task(self):
+        self.additional_groups = {"other": "z"}
         self.scenario()
         first = self.stage()
         other = self.stage("z", key="other")

@@ -4,7 +4,7 @@ SET LOCAL search_path = pg_catalog, ar, pg_temp;
 
 CREATE FUNCTION ar.dispatch_context(a uuid,p uuid,w jsonb,bid text,did text)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,ar,pg_temp AS $$
-DECLARE r research_run:=authorized_run(a,p,w,'publish',bid); b research_batch%ROWTYPE;
+DECLARE r research_run:=authorized_run(a,p,w,'postprocess',bid); b research_batch%ROWTYPE;
         field_rows jsonb; dataset text; operators uuid; settings uuid; s platform_account%ROWTYPE;
 BEGIN
     SELECT x.* INTO STRICT b FROM research_batch x JOIN research_event ev USING(account_id,research_id,batch_id)
@@ -13,8 +13,18 @@ BEGIN
         AND NOT EXISTS (SELECT FROM research_event later WHERE later.account_id=a AND later.batch_id=bid
             AND later.dispatch_id IS NOT NULL AND later.seq>ev.seq) FOR UPDATE OF x;
     SELECT * INTO STRICT s FROM platform_account WHERE account_id=a;
-    settings:=freeze_catalog_input(a,p,'settings',a,s.settings_at,'batch',bid,'settings','execution:'||p);
-    operators:=freeze_catalog_input(a,p,'operators',a,s.operators_at,'batch',bid,'operators','execution:'||p);
+    SELECT evidence_id INTO settings FROM research_evidence WHERE account_id=a AND project_id=p AND owner_kind='batch'
+        AND owner_id=bid AND kind='settings' AND usage_key='settings';
+    SELECT evidence_id INTO operators FROM research_evidence WHERE account_id=a AND project_id=p AND owner_kind='batch'
+        AND owner_id=bid AND kind='operators' AND usage_key='operators';
+    IF settings IS NULL THEN
+        PERFORM authorized_run(a,p,w,'publish',bid);
+        settings:=freeze_catalog_input(a,p,'settings',a,s.settings_at,'batch',bid,'settings','execution:'||p);
+    END IF;
+    IF operators IS NULL THEN
+        PERFORM authorized_run(a,p,w,'publish',bid);
+        operators:=freeze_catalog_input(a,p,'operators',a,s.operators_at,'batch',bid,'operators','execution:'||p);
+    END IF;
     IF b.native_run_id IS NOT NULL AND b.context_id IS NOT NULL THEN b.pool_id:=b.context_id; END IF;
     IF b.pool_id IS NOT NULL THEN
         SELECT evidence_json(a,e.evidence_id),e.dataset_id INTO STRICT field_rows,dataset FROM research_evidence e
@@ -56,6 +66,15 @@ BEGIN
     SELECT * INTO STRICT b FROM research_batch WHERE account_id=a AND research_id=r.research_id AND batch_id=bid FOR UPDATE;
     SELECT proof_id INTO STRICT parent FROM research_event WHERE account_id=a AND dispatch_id=did
         AND batch_id=bid AND execution_id=w->>'execution_id' AND launch_id=w->>'launch_id';
+    IF doc->>'kind'='regular' AND NOT EXISTS (
+        SELECT FROM research_evidence e CROSS JOIN LATERAL (SELECT evidence_json(a,e.evidence_id) part) value
+        CROSS JOIN LATERAL jsonb_array_elements(part->'groups') g WHERE e.account_id=a AND e.project_id=p
+        AND e.owner_kind='batch' AND e.owner_id=bid AND e.parent_id=b.pool_id
+        AND e.kind IN ('generation_segment','generation_plan') AND part->'settings'=s AND g->>'key'=doc->>'group_key'
+        AND g->'variants'=(SELECT jsonb_agg(member->'variant' ORDER BY ord)
+            FROM jsonb_array_elements(doc->'members') WITH ORDINALITY rows(member,ord))) THEN
+        RAISE EXCEPTION 'Group is outside its sealed plan' USING ERRCODE='23514';
+    END IF;
     IF b.native_run_id IS NOT NULL AND EXISTS (SELECT FROM research_evidence e
         WHERE e.account_id=a AND e.evidence_id=b.inputs_id AND e.universe IS NOT NULL
         AND (e.instrument_type,e.region,e.delay,e.universe) IS DISTINCT FROM
@@ -241,13 +260,19 @@ LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,ar,pg_temp AS $$
 DECLARE u simulation_intent:=owned_unit(a,p,ref); t submission_attempt:=original_attempt(a,u,ref);
         proof uuid:=gen_random_uuid(); doc jsonb;
 BEGIN
-    IF NOT EXISTS (SELECT FROM task_execution WHERE account_id=a AND launch_id=t.launch_id
-          AND launch_id=w->>'launch_id' AND task_id=t.task_id AND lease_token=(w->>'lease')::uuid
-          AND execution_id=w->>'execution_id') THEN
+    IF NOT EXISTS (SELECT FROM task_execution l JOIN platform_account ac USING(account_id)
+          WHERE l.account_id=a AND l.launch_id=t.launch_id AND l.launch_id=w->>'launch_id'
+          AND l.task_id=t.task_id AND l.task_id=w->>'task_id' AND u.research_id=w->>'research_id'
+          AND l.lease_token=(w->>'lease')::uuid AND l.execution_id=w->>'execution_id'
+          AND (proof_type<>'submission_gate_v1' OR (l.closed_at IS NULL
+               AND (l.runtime_epoch,l.runtime_id)=(ac.runtime_epoch,ac.runtime_id)))) THEN
         RAISE EXCEPTION 'Invalid receipt writer' USING ERRCODE='23514';
     END IF;
     IF proof_type IS DISTINCT FROM (CASE WHEN t.marker_id IS NULL THEN 'submission_gate_v1' ELSE 'connect_timeout_v1' END) THEN
         RAISE EXCEPTION 'Proof does not match send marker' USING ERRCODE='23514';
+    END IF;
+    IF t.status='PROVEN_UNSENT' AND verified_unsent(t,u.request_sha,t.settlement_id,t.settled_at) THEN
+        RETURN unit_packet(u);
     END IF;
     doc:=jsonb_build_object('proof',proof_type,'observed_at',clock_timestamp(),'outcome','NOT_SUBMITTED');
     IF t.marker_id IS NULL THEN
@@ -261,16 +286,45 @@ BEGIN
     RETURN unit_packet(u);
 END $$;
 
-CREATE FUNCTION ar.accept_group_receipt(a uuid,p uuid,ref jsonb,location text,receipt jsonb) RETURNS jsonb
+-- Only the transport that held the original lease may deposit an HTTP acknowledgement.
+-- Later generations can attach this exact record without supplying an address or gaining send authority.
+CREATE FUNCTION ar.retain_group_ack(a uuid,p uuid,w jsonb,ref jsonb,location text,http_status integer) RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,ar,pg_temp AS $$
 DECLARE u simulation_intent:=owned_unit(a,p,ref); t submission_attempt:=original_attempt(a,u,ref);
+        body jsonb; retained uuid;
 BEGIN
-    IF location IS NOT NULL THEN
-        PERFORM collect_receipt(a,u.intent_id,u.request_sha,t.attempt_id,'SUBMITTED',location,
-            coalesce(t.ack_at,clock_timestamp()),receipt);
-    ELSIF t.location_path IS NULL AND t.status='SUBMITTING' THEN
+    IF t.marker_id IS NULL OR location IS NULL OR location !~ '^/simulations/[A-Za-z0-9_-]+$'
+       OR http_status IS NULL OR http_status NOT IN (200,201,202) OR NOT EXISTS (
+        SELECT FROM task_execution l WHERE l.account_id=a AND l.task_id=t.task_id
+          AND l.launch_id=t.launch_id AND l.launch_id=w->>'launch_id' AND l.execution_id=w->>'execution_id'
+          AND l.lease_token=(w->>'lease')::uuid AND l.task_id=w->>'task_id' AND u.research_id=w->>'research_id')
+       OR t.status IN ('PROVEN_UNSENT','TERMINAL_FAILURE') THEN
+        RAISE EXCEPTION 'Acknowledgement requires the original marked attempt and lease' USING ERRCODE='23514';
+    END IF;
+    body:=jsonb_build_object('location',location,'http_status',http_status);
+    SELECT evidence_id INTO retained FROM research_evidence WHERE account_id=a AND project_id=p
+        AND owner_kind='submission_attempt' AND owner_id=t.attempt_id::text AND usage_key='ack' AND kind='transport_ack';
+    IF retained IS NULL THEN
+        retained:=task_proof(a,p,'submission_attempt',t.attempt_id::text,'ack','transport_ack',
+            convert_to(body::text,'UTF8'),t.marker_id,u.request_sha);
+    ELSIF evidence_json(a,retained) IS DISTINCT FROM body THEN
+        RAISE EXCEPTION 'Conflicting transport acknowledgement' USING ERRCODE='23514';
+    END IF;
+    RETURN to_jsonb(retained);
+END $$;
+
+CREATE FUNCTION ar.accept_group_receipt(a uuid,p uuid,ref jsonb,report_unknown boolean) RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,ar,pg_temp AS $$
+DECLARE u simulation_intent:=owned_unit(a,p,ref); t submission_attempt:=original_attempt(a,u,ref); ack jsonb;
+BEGIN
+    SELECT evidence_json(a,e.evidence_id) INTO ack FROM research_evidence e WHERE e.account_id=a AND e.project_id=p
+        AND e.owner_kind='submission_attempt' AND e.owner_id=t.attempt_id::text AND e.kind='transport_ack'
+        AND e.usage_key='ack' AND e.parent_id=t.marker_id AND e.source_sha=u.request_sha;
+    IF ack IS NOT NULL THEN
+        PERFORM collect_receipt(a,u.intent_id,u.request_sha,t.attempt_id,'SUBMITTED',ack->>'location',
+            coalesce(t.ack_at,clock_timestamp()),ack);
+    ELSIF report_unknown AND t.marker_id IS NOT NULL AND t.location_path IS NULL AND t.status='SUBMITTING' THEN
         PERFORM collect_receipt(a,u.intent_id,u.request_sha,t.attempt_id,'UNKNOWN');
-    ELSIF t.status<>'UNKNOWN' THEN RAISE EXCEPTION 'Conflicting unknown receipt' USING ERRCODE='23514';
     END IF;
     SELECT * INTO STRICT u FROM simulation_intent WHERE account_id=a AND unit_id=u.unit_id;
     RETURN unit_packet(u);
@@ -312,8 +366,18 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,ar,pg_temp AS $$
         'receipt_sha256',(SELECT bytes_sha FROM research_evidence WHERE account_id=a AND evidence_id=i.readback_id),
         'readback',CASE WHEN i.readback_id IS NOT NULL THEN evidence_json(a,i.readback_id) END,
         'parts',coalesce((SELECT jsonb_agg(to_jsonb(parts) ORDER BY part_no) FROM attribution_parts(a,i.readback_id) parts),'[]'::jsonb),
+        'source_checked',EXISTS(SELECT FROM optimization_branch ob WHERE ob.account_id=a AND ob.batch_id=i.batch_id
+            AND ob.branch_id=i.branch_id AND ob.aftercheck_id IS NOT NULL),
+        'case_peers',CASE WHEN i.kind='regular' THEN (SELECT ARRAY(
+            SELECT DISTINCT x.alpha_id FROM research_batch peer JOIN simulation_intent j USING(account_id,research_id,batch_id)
+            JOIN alpha_result x USING(account_id,research_id,unit_id,readback_id) WHERE peer.account_id=a AND x.project_id=p
+              AND peer.research_id=i.research_id AND peer.case_id=b.case_id AND j.kind='regular' AND j.status='READ_BACK'
+            ORDER BY x.alpha_id) FROM research_batch b WHERE b.account_id=a AND b.batch_id=i.batch_id AND b.case_id IS NOT NULL) END,
         'results',coalesce((SELECT jsonb_agg(jsonb_build_object('result_id',x.result_id,'alpha_id',x.alpha_id,
-            'tag_receipt_id',x.tag_receipt_id) ORDER BY x.member_no) FROM alpha_result x WHERE x.account_id=a
+            'tag_receipt_id',x.tag_receipt_id,'review',(SELECT jsonb_build_object('review_id',h.review_id,
+            'candidate_status',h.candidate_status,'preferred_status',h.preferred_status) FROM alpha_review h
+            WHERE h.account_id=x.account_id AND h.result_id=x.result_id ORDER BY h.review_no DESC LIMIT 1))
+            ORDER BY x.member_no) FROM alpha_result x WHERE x.account_id=a
             AND x.unit_id=i.unit_id),'[]'::jsonb))
     FROM simulation_intent i JOIN visible_run r USING(account_id,research_id)
     WHERE i.account_id=a AND r.project_id=p AND r.research_id=rid AND i.group_key=gkey

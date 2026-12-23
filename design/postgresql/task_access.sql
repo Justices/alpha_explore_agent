@@ -1,6 +1,8 @@
 -- psql -v task_reader=... -v task_supervisor=... -v task_dispatcher=... -v task_model=...
 -- Trusted service identities only. None may change Runtime reconciliation or write tables directly.
 BEGIN;
+GRANT EXECUTE ON FUNCTION ar.observe_launch(uuid,uuid,text,text) TO :"task_reader";
+GRANT EXECUTE ON FUNCTION ar.dispatch_position(uuid,uuid,jsonb,text,text,text) TO :"task_dispatcher";
 GRANT USAGE ON SCHEMA ar TO :"task_reader", :"task_supervisor", :"task_dispatcher", :"task_model";
 GRANT SELECT(project_key,project_id) ON ar.project TO :"task_reader", :"task_supervisor", :"task_dispatcher", :"task_model";
 GRANT SELECT(account_id,account_namespace,source_type,origin) ON ar.platform_account
@@ -32,7 +34,8 @@ GRANT SELECT(account_id,account_namespace,source_type,origin) ON ar.platform_acc
 GRANT EXECUTE ON FUNCTION ar.dispatch_context(uuid,uuid,jsonb,text,text),
     ar.publish_unit(uuid,uuid,jsonb,bytea), ar.prepare_group(uuid,uuid,jsonb,jsonb,text,text,text),
     ar.admit_group(uuid,uuid,jsonb,jsonb,uuid), ar.mark_group(uuid,uuid,jsonb,jsonb),
-    ar.unsent_group(uuid,uuid,jsonb,jsonb,text), ar.accept_group_receipt(uuid,uuid,jsonb,text,jsonb),
+    ar.unsent_group(uuid,uuid,jsonb,jsonb,text), ar.retain_group_ack(uuid,uuid,jsonb,jsonb,text,integer),
+    ar.accept_group_receipt(uuid,uuid,jsonb,boolean),
     ar.settle_group(uuid,uuid,jsonb,bytea), ar.commit_group_results(uuid,uuid,jsonb,bytea),
     ar.record_group_tags(uuid,uuid,jsonb,bytea) TO :"task_runtime";
 GRANT EXECUTE ON FUNCTION ar.read_group(uuid,uuid,text,text) TO :"task_runtime";
@@ -85,6 +88,7 @@ GRANT EXECUTE ON FUNCTION ar.rename_task(uuid,uuid,jsonb,text), ar.bind_runtime(
     ar.pause_runtime(uuid,uuid,boolean), ar.worker_input(uuid,uuid,jsonb) TO :"task_supervisor";
 GRANT EXECUTE ON FUNCTION ar.schedule_cursor(uuid,uuid,jsonb) TO :"task_dispatcher";
 GRANT EXECUTE ON FUNCTION ar.generation_plan(uuid,uuid,jsonb,text,bytea) TO :"task_dispatcher";
+GRANT EXECUTE ON FUNCTION ar.generation_progress(uuid,uuid,jsonb,text,integer,bytea) TO :"task_dispatcher";
 GRANT EXECUTE ON FUNCTION ar.feedback_page(uuid,uuid,uuid,integer), ar.feedback_decision(uuid,uuid,uuid,jsonb)
     TO :"task_review";
 GRANT EXECUTE ON FUNCTION ar.visible_assessments(uuid,uuid,text,bigint,integer) TO :"task_reader";

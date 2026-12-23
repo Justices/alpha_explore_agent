@@ -17,9 +17,18 @@ def _path_argument(value):
     return expand_path(value)
 
 
+def _wait_seconds(value):
+    seconds = int(value)
+    if seconds < 0:
+        raise argparse.ArgumentTypeError("等待秒数必须为非负整数")
+    return seconds
+
+
 def build_parser():
     parser = argparse.ArgumentParser(prog="alpha_research")
     parser.add_argument("--config", type=_path_argument)
+    parser.add_argument("--external-wait-timeout", type=_wait_seconds, metavar="SECONDS",
+                        help="观察其他宿主的任务最多等待多少秒；超时返回原代次的状态")
     parser.add_argument("--registry", type=_path_argument,
                         help="model/agent registration JSON; defaults to bundled preset when selecting")
     parser.add_argument("--lead", metavar="ID",

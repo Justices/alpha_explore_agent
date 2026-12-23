@@ -42,6 +42,7 @@ class SimulationBudgetTests(SimulationCase):
         self.assertEqual(self.reader.waiting(), [])
 
     def test_reopening_cannot_reset_spent_simulation_budget(self):
+        self.additional_groups = {"two": "z"}
         self.scenario(budget=1)
         self.stage()
         self.reopen()

@@ -1,6 +1,6 @@
 # 集中离线验收计划
 
-本文件保留架构迁移后的验收顺序与各阶段实际结果。2026-12-02 的迁移阶段只做静态核对；2026-12-04 先完成诊断专项，随后用户授权整体功能评估、闭环修复及 EUR / acquisition_model、最多 24 条表达式的真实验收。各阶段证据和限制分开记录，最新状态见文末。
+本文件保留架构迁移后的验收顺序与各阶段实际结果。2026-12-02 的迁移阶段只做静态核对；2026-12-04 先完成诊断专项，随后用户授权整体功能评估、闭环修复及 EUR / acquisition_model、最多 24 条表达式的真实验收。各阶段证据和限制分开记录，数据库迁移的最新缺口见[2026-12-23 审查记录](#db-gap-audit)。
 
 ## 2026-12-10 Dataset 关系结构与增量对照
 
@@ -2561,3 +2561,122 @@ Python 以方法为单位，文件数从 233 降至 189。具名子用例单列�
 ### 验收范围
 
 本轮确认 Windows 下现行离线回归的可执行性。1,690 项中 1,688 项通过。仅 [POSIX 凭据文件权限及符号链接](../tests/test_authority_deployment.py)和 [POSIX nvm 可执行文件选择](../tests/test_workbench_runtime_environment.py)在 Windows 跳过，仍保留原有平台限制。未验证 Linux、macOS、远程 CI、真实平台、模型服务或生产负载。未操作真实账户、提交 Alpha 或迁移历史数据。
+
+<a id="db-gap-audit"></a>
+
+## 2026-12-23 · DB-01 至 DB-10 迁移缺口审查与复现基线
+
+基线 `feature/refactor_db` / `299c470f`。本次交付为[执行计划](CURRENT_DESIGN.md#db-gap-plan)、[缺口与端口清单](validation/postgresql_gap_review_20261223.md)和[逐文件表](validation/postgresql_cleanup_inventory_20261223.md)。**尚未修改运行实现、DDL、测试和部署，也未清理运行文件。** 以下为故障现状和对照组，不能据此关闭整改项。此前的整体回归只证明当时已有用例的结果。
+
+### 源码检查
+
+| 方法 | 基线结果 | 适用边界 |
+| --- | --- | --- |
+| [存储边界检查](../scripts/check_database_storage.py) | 473 个运行模块，0 条违规。 | 未发现检查器覆盖的业务文件读写回退。检查器禁止导入某些旧模块，不能据此断言旧文件已删除或已入库的数据可恢复。 |
+| [架构检查](../scripts/check_architecture.py) | 687 个 Python 文件，473 个运行模块，1,015 条依赖边，0 个依赖环、0 个错误、0 处动态导入调用。 | 另有 118 个无引用顶层定义和 100 个仅支持代码引用的顶层定义。定义数、文件数、业务缺口数互不相加。 |
+| 模块可达性 | 从 7 个显式 Python 入口可达 270 个模块。剩余 203 个中，87 个可由测试、脚本、部署或打包触达，116 个从两侧均未触达。两组共含 12 个包入口。 | 业务代码能导入某个模块，不代表每个方法都接到正式入口。反向无引用也不能排除外部用户或按名称调用。 |
+| 工作台 | `frontend/src` 下 95 个 JS、TS、Vue 文件，从 `main.js` 的本地导入可达 93 个。另两个分别是仅测试使用的候选筛选和未见调用的旧汇总。 | 审读了 HTTP 分发、请求构造、查询投影和按钮条件。本次未运行浏览器，不推断用户一定能点击旧控件。 |
+
+**复查口径。** 用 AST 遍历普通、相对、函数内及条件导入，解析包前缀、子模块和 `__init__.py`，从 `alpha_research.__main__`、`alpha_research.cli`、`alpha_research.application.brain_driver`、`alpha_research.expressions.__main__`、`alpha_research.research_cycle.__main__`、`alpha_research.orchestration.authority.server`、`workbench.serve` 取传递闭包。另从 `tests/`、`scripts/`、`deploy/` 和 `setup.py` 取支持闭包。前端从 `workbench/frontend/src/main.js` 跟踪相对静态、重导出和字面量动态导入，另查测试引用。排除依赖和构建产物。清单取正式入口未达集合，列出直接反向引用及支持闭包状态。
+
+**端口复核。** 将 CLI 和工作台调用追到存储适配器、授权 SQL 与相关测试。G04 的迟到回执测试直接调用适配器。G10 的 `open_child` 有存储实现和测试，未见正式选源调用。G16 的两个固定读取上限没有大样本运行证据。G19 的接续、删除和反馈重试按请求字段与服务端动作比对。G13 只确认调用传入的对手范围，是否发生错误资格仍待构造跨批反例。候选池未核验时降级是应保留的保护。
+
+### 针对性实测
+
+Windows 本机。使用[数据库夹具](../tests/database_case.py)、[审核夹具](../tests/audit_case.py)和[正式应用装配](../alpha_research/application/task_composition.py#L126)。数据库场景用一次性 PostgreSQL，外部传输与模型使用合成响应。字段抽样直接注入合成目录。各中断点在目标方法进入时模拟 `DATABASE_UNAVAILABLE`，撤掉故障后走监督器命令。以 `inspect`、`batches`、`report`、反馈和工作台查询复读，以合成传输计数核 POST。未使用真实平台、真实模型、生产库、历史研究文件或用户凭据。
+
+| 关联 | 输入、注入点或对照 | 实际观察 |
+| --- | --- | --- |
+| G01 | 131 个合格字段 `f000` 至 `f130`，正序和倒序分别调用 `DatabaseCatalog.pool` | 两次都取输入前 100 项，首尾分别为 `f000/f099` 与 `f130/f031`。结合 `eligible[:100]` 确认顺序截断。 |
+| G02 | 单 Dataset、单批 Campaign，在 `RegularBatchStore.generation` 保存时中断，随后 `resume` | 已记录 2 个模型调用，0 个组、0 次 POST。恢复仍为 `INCOMPLETE_GENERATION`。 |
+| G03 | 分别在 `DatabaseGroups.charge`、`submit` 入口中断，随后 `resume` | 两次均读到 `PREPARED` 且 `attempt_id` 为空，0 次 POST。均停在 `SIMULATION_RECONCILIATION_REQUIRED`。 |
+| G05 | 使用 `drive_native(True/False)` 两种工作流，在 `RecordedReviews.assess` 中断 | 每个任务各 1 次 POST、0 份审核、待轮询组为 0。`reconcile` 后仍未决，`resume` 被拒绝。 |
+| G06 | `batch`、`case` 在同一审核入口中断。先用原 `batch_id` 定向核对，再普通核对 | 两类均仍为运行中批次，1 次 POST、0 份审核，普通续跑被拒绝。**对照**为 Campaign 同点中断，普通核对后再 `resume` 可完成，仍为 1 次 POST，审核恢复到 1 份。 |
+| G07 | 参照[预研主流程](../tests/test_postgresql_tasks.py#L1563)，单字段、预算 1，在 `DatabaseGroups.close_probe` 前中断 | 用原批次执行 `prestudy`，再执行 `reconcile`，仍为 `unresolved`，批次 `running`，1 次 POST、0 个待轮询组。 |
+| G08 | 在 `RegularBatchStore.complete_scope` 入口中断 | 已有 `attribution.complete` 事件，1 次 POST 和 1 份审核。`reconcile`、`resume` 后仍为 `unresolved`，原批次 `completed`。 |
+| G09 | 独立空库跑完一批，核同一 `batch_id` 的任务批次和报表 | `batches` 返回 `pending`，`report("batches")` 返回 `complete`。普通单批与独立 Campaign 均出现差异。 |
+| G11 | `run-once` 解析不存在的诊断号、补救号并设置超轮次选项，按解析结果装配任务 | 三项参数均入库。构造、审核、归因三次合成模型请求均未带两个编号，任务完成并发生 1 次合成 POST。未验证实际突破预算。 |
+| G12 | 同一历史审核分别交给可信测试检查和工作台查询 | 历史为 `CANDIDATE`，测试核验返回 1 条，工作台共 1 项、当前候选 0 项，结果为 `EVIDENCE_PENDING`。测试核验不代表真实资格。 |
+| G14、G15 | 一条独立完成的 `USA / TOP / demo` Campaign。按批次和收件箱读反馈，按三个视图和归属查详情 | 反馈分别为 1 和 0 条。已选、未选、未解决各返回同一条 `completed` 批次。`owner=unassigned` 还返回 1 个已有任务的 Campaign。 |
+| G17、G18 | 两次历史审核的生产相关性为 0.6 和 0.1。另按任务号查 Agent Alpha | 查询 `sort=prod&direction=desc` 得 0.1、0.6。`/api/alpha-results` 传 `task_id` 时查询层抛出 `ValueError`，提示“Alpha 筛选参数无效”。 |
+| G20 | 另一数据库连接持有同账号 Runtime，在应用侧受理、派发并 `wait` | 返回 `queued`，0 次 POST。释放持有者并明确派发后返回 `completed`，1 次 POST。这是同进程独立连接对照，未证明跨进程唤醒行为。 |
+
+**实测限制。** 以上为临时探测，复现步骤已记录，尚未固化为自动化回归。中断模拟针对方法边界，不等同于强杀进程、事务提交后丢失确认、数据库崩溃或宿主切换。探测没有证明生产发生数据丢失、重复回测或资格误授。
+
+### 整改后集中验收安排（待执行）
+
+| 关联 | 优先扩展的现有位置 | 必须记录的反例和成功对照 |
+| --- | --- | --- |
+| G01–G04、G20 | [排程与恢复](../tests/test_postgresql_tasks.py)、[队列](../tests/test_continuous_expression_queue.py)、[预算](../tests/test_simulation_budget.py) | 不同目录顺序和冻结版本，逐段断点，抢占、停止、提交标记前后、迟到回执、未知占用、双宿主等待。核模型次数、扣记、组号、实际 POST 和剩余容量。 |
+| G05–G10 | [恢复](../tests/test_campaign_pending_recovery.py)、[正式装配](../tests/test_postgresql_tasks.py)、[诊断补测](../tests/test_diagnostic_fill.py) | 六类入口每步写前及写后丢失确认。新进程按原号恢复两次。核来源、标签、审核、诊断、归因分片、复盘和选源决定，含无授权与来源已变化。 |
+| G11–G14 | [诊断](../tests/test_research_diagnostics.py)、[资格池](../tests/test_candidate_pool.py)、[反馈](../tests/test_intelligence_feedback.py) | 指定有效、缺失和错范围补救。核缺凭证、策略变化、跨批对手、待裁决、不同来源反馈翻页及冲突。所有读请求核无平台调用和写入。 |
+| G15–G19 | [报表](../tests/test_workbench_read_views.py)、[详情分页](../tests/test_campaign_detail_pagination.py)、[前端请求](../workbench/frontend/tests/requests.test.mjs)、[真实 HTTP 后端](../workbench/frontend/e2e-backend/workbench-http.spec.js) | 501 批、视图差异、升降序、空值、任务归属、过期操作和反馈裁决。对照页面与 API 身份、条数、按钮、提示和禁用状态。禁止用模拟接口成功替代真实路由验证。 |
+| C1–C7 | [存储边界](../tests/test_database_storage.py)、[架构](../tests/test_architecture_audit.py)、[部署与构建](../pyproject.toml) | 检查包发现、命令入口、依赖、只读资源、旧入口拒绝、独立授权和离线检查点。被清理文件不再用于正式调用，原业务规则的反例仍在。 |
+
+全部实施和集成结束后，在仅含测试部署变量的隔离环境配置 `ALPHA_RESEARCH_TEST_PG_BIN`。从仓库根目录执行 `python scripts/check_database_storage.py`、`python scripts/check_architecture.py`、`python -m scripts.offline_acceptance_matrix`、`python -m unittest discover -s tests -v`。在 `workbench/frontend` 使用与 CI 相同的 Node、锁文件和浏览器依赖，执行 `npm run test:contracts`、`npm run build`、`npm run test:e2e` 和 `npm run test:e2e:backend`。核对[离线矩阵](../scripts/offline_acceptance_matrix.py)实际覆盖的命令，不能把既有十个场景全部通过推断成二十项整改已关闭。
+
+每个 G 编号回填提交号、平台、入口、故障点、原业务身份核对结果、执行次数与前后状态、通过或未通过以及剩余风险。每个清理项回填替代调用方、删除或保留依据与验证位置。未验证与跳过单列。以上为基线审查时的状态。整改实施与复测记录在下节。完整回归、真实平台、真实模型、跨系统、生产升级和容灾均未在基线审查中执行。
+
+<a id="db-gap-recovery"></a>
+
+## PostgreSQL 整改实施与定向验证（2026-12-23）
+
+工作树基于 `299c470f`。本轮将发送许可、字段分段、原批次恢复与任务等待接入当前应用，并退役已核对的 12 个文件。缺口和后续验收条件保留在[实施进度](validation/postgresql_gap_review_20261223.md#implementation)。
+
+### 运行环境与断点
+
+Windows、Python 3.12、一次性 PostgreSQL 集群和分权数据库账号。研究走应用装配、真实事务与提交边界，BRAIN 传输和模型响应由本地夹具提供。文中 POST 次数均指夹具收到的模拟请求。[定向断点用例](../tests/test_postgresql_gap_recovery.py) · [数据库集成用例](../tests/test_postgresql_tasks.py)
+
+| 定位 | 在隔离环境观察到的结果 |
+| --- | --- |
+| G01 | 对 0、1、100、101、131 个字段及重复目录行进行选择。0 项报无合格字段。超过 100 项对去重总体抽取。两个并发首次派发返回同一字段池和派发号，调换目录顺序后再次派发未调用抽样器。 |
+| G02 | 构造和独立审核各调用一次、段写入前中断时有 2 次模型调用、0 次 POST。续跑复用两份回执，完成归因后累计 3 次模型调用、1 次 POST。篡改通过审核的表达式被拒绝，未产生意图。跨两段时，前段可独立读回，但结批被拒绝。恢复只补下一段和归因。预算只剩 1 个或中间成员未通过审核时，三成员对照整组不入选。独立信号仍可使用最后一个名额。 |
+| G03、G04 | 分别在发布后、准备后、扣记后中断并恢复，均只有 1 次 POST、1 次扣记、1 份审核，结束占用为 0。原发送标记已有、确认尚未持久化时保留未知。确认已保存而结算失败时，后续代次从原确认补回。错误租约不能提供确认。 |
+| G05–G09 | 在 Regular 单批、Case、Super、Optimization 的审核前中断，通过原批次结清。字段预研在读回后、观察结算前中断，定向恢复保存 `PARTIAL`，保持 1 次 POST、0 次模型调用和 0 份 Alpha 审核。Dataset 在归因完成后中断，复跑补做收尾，未重复审核、扣记或回测。已完成批次在批次查询和工作台报表中均显示有效归因为 `complete`。 |
+| G11 | 分别指定无效诊断、补救和超轮次选项，三次均在受理前被拒绝。无排队任务、无模型调用、无 POST。 |
+| G13 | 独立 Case 的两批共用字段池及 Case 身份，能查询两批实际读回的对手。相同研究范围下另建任务，仅看到本任务的读回。Super 和 Optimization 纳入同 Region、同 Delay 的适用 Active OS 对手，排除自身、Power Pool 及其他范围。对手缺少必要范围时标记待核，未触发相关性查询。[对手用例](../tests/test_candidate_pool.py) |
+| G20 | 只读子进程按受理代次等待。覆盖超时、排队暂停、另一宿主完成、宿主失联未确认和代次替换。等待者未发请求、未接管任务。宿主未证明退出时保留占用。 |
+
+已有发送标记、尚无确认时，新代次不能代替原发送者登记迟到确认。原尝试已被证明未发时，普通核对仍保持原尝试。指定原意图才生成第二次尝试，最终读回，保留原意图号及扣记时间。字段预研完全没有原意图时，定向命令在受理前即被拒绝。已有一份读回、下一项缺少认领时，可以受理核对，保留已有 `PARTIAL` 及未决批次，累计仍为 1 次 POST。原生对手清单为空和对手材料不可读也分别验证，只有前者可继续查相关性。
+
+### 定向回归
+
+主集合 190/190 通过，用时 462.685 秒。补充集合验证了对手清单为空、清单不可读及指定原意图重试，2/2 通过，用时 34.850 秒。其中对手用例与主集合重叠，合计 191 个不同测试，没有跳过用例。源码变更保留在当前工作树。
+
+中间执行曾遇到一次测试连接池暂时不可用，影响 `test_database_driver_reconcile` 的预期断点。该用例在单独的隔离库复跑通过，随后也进入下列组合。隔离库拒绝了完全没有原意图的定向预研，夹具已按实际受理边界断言。跨任务的 Case 对照必须提供不同的回测请求，否则账号历史去重会先拒绝发送。修正保留了两个数据库拒绝条件。
+
+在隔离环境配置 `ALPHA_RESEARCH_TEST_PG_BIN` 后，可从仓库根目录复跑当前定向集合。新增的原意图重试用例由第一项测试模块自动发现。
+
+```powershell
+$gapModules = @(
+    'test_postgresql_gap_recovery', 'test_current_research_contract', 'test_field_pipeline_architecture',
+    'test_recovery_architecture', 'test_async_simulation_recovery', 'test_campaign_continuous',
+    'test_campaign_coverage', 'test_campaign_pending_recovery', 'test_continuous_expression_queue',
+    'test_field_group_isolation', 'test_shared_research_scheduler', 'test_signal_family_grouping',
+    'test_simulation_budget', 'test_simulation_pipeline', 'test_simulation_staging',
+    'test_candidate_pool'
+)
+$pgMethods = @(
+    'test_database_driver_reconcile', 'test_interrupted_admission', 'test_stop_before_marker',
+    'test_lost_receipt', 'test_last_group_slot', 'test_execution_service',
+    'test_database_cli_launch', 'test_database_driver_stop', 'test_database_driver_prestudy',
+    'test_profile_admission_versions', 'test_attributed_scope', 'test_group_unsent',
+    'test_dispatch_and_cross_generation_preserve_pool_and_journal', 'test_standalone_case_batch_limit_and_unresolved_receipt', 'test_failed_dispatch_rolls_back_pool_case_and_event'
+)
+$gapTargets = @($gapModules | ForEach-Object { "tests.$_" })
+$gapTargets += @($pgMethods | ForEach-Object { "tests.test_postgresql_tasks.PostgreSQLTasks.$_" })
+python -m unittest -v @gapTargets
+```
+
+### 清理与构建
+
+- 清单 C1 的 11 个路径及 C2 的 `orchestration/recovery/contracts.py` 已退役。逐项核对仓库内调用、测试、打包和启动脚本，历史导航指向原提交。删除范围为程序文件。[逐文件处置](validation/postgresql_cleanup_inventory_20261223.md)
+- Node 24.14.1 下运行 `node --test tests/research.test.mjs tests/requests.test.mjs tests/research-evidence.test.mjs`，17 项通过。Vite 在临时输出目录成功构建，生成 94 个资源文件。用当前工作树构建 wheel，经标准安装后从临时安装目录导入 CLI 和 Workbench 查询入口，核对两个项目规则文件、模型注册表、角色配置和前端资源，12 个退役路径均不在包中。
+- 首次把 wheel 直接加入 Python 导入路径时，角色配置读取失败。项目资源加载需要解包后的安装目录。以上打包结论来自 `pip install --no-index --no-deps --target` 安装后的复测。
+- `python scripts/check_database_storage.py` 检查 462 个运行模块，违规数为 0。`python scripts/check_architecture.py` 解析 677 个文件、462 个模块和 1,010 条依赖边，依赖环和错误均为 0。已核对本次整改导航和退役路径引用。
+
+### 架构与验收边界
+
+SRP 与 DIP 核对了研究编排、模型账本、Runtime 发送和存储事务的职责及装配。OCP 复用已有受理命令及证据类型。LSP 使用首次执行、恢复和错误租约的相同原意图、次数与占用进行比对。ISP 和 LoD 核对只读等待、受限补证和组发布的权限，核对浏览器无签发接口。架构与存储静态检查单列，运行结论限于上述断点。
+
+整体测试须等全部整改和必要集成完成。仍待验证的范围包括四类归因在所有入口的一致性、当前资格与反馈、工作台分页与操作的真实 HTTP 和浏览器流程，以及部署升级、生产负载与容灾。本轮使用全新隔离库，没有对已有数据库执行升级或启动真实 BRAIN、模型及 Alpha 提交。

@@ -53,9 +53,12 @@ class SimulationStore:
         return self._commit("SELECT ar.unsent_group(%s,%s,%s::jsonb,%s::jsonb,%s) AS result",
                             worker_identity(grant), _ref(ref), proof)
 
-    def receipt(self, ref, location, acknowledgement):
-        return self._commit("SELECT ar.accept_group_receipt(%s,%s,%s::jsonb,%s,%s::jsonb) AS result",
-                            _ref(ref), location, document(acknowledgement))
+    def retain_ack(self, grant, ref, location, status):
+        return self._commit("SELECT ar.retain_group_ack(%s,%s,%s::jsonb,%s::jsonb,%s,%s::integer) AS result",
+                            worker_identity(grant), _ref(ref), location, status)
+
+    def receipt(self, ref, *, unknown=False):
+        return self._commit("SELECT ar.accept_group_receipt(%s,%s,%s::jsonb,%s) AS result", _ref(ref), unknown)
 
     def settle(self, ref, terminal):
         return self._commit("SELECT ar.settle_group(%s,%s,%s::jsonb,%s) AS result", _ref(ref), encode(terminal))

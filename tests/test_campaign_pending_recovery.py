@@ -18,6 +18,7 @@ class CampaignPendingRecoveryTests(CampaignCase):
         self.assertEqual(len(self.page()["rows"]), 1)
 
     def test_no_new_model_batch_when_unknowns_use_all_capacity(self):
+        self.additional_groups = {"extra": "z"}
         self.scenario(slots=1)
         self.groups.submit(self.grant, self.stage())
         self.refuse(self.stage("z", key="extra"))

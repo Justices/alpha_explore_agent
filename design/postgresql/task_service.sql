@@ -3,6 +3,9 @@
 BEGIN;
 SET LOCAL search_path = pg_catalog, ar, pg_temp;
 
+-- The application and deployment must agree before either may start executable work.
+CREATE FUNCTION ar.executable_contract() RETURNS integer LANGUAGE sql IMMUTABLE AS $$ SELECT 4 $$;
+
 -- Only the owner can issue structured records. Callers cannot choose an issuer or retention key.
 CREATE FUNCTION ar.task_proof(a uuid,p uuid,owner_type text,ref text,purpose text,
     proof_kind text,body_bytes bytea,parent uuid DEFAULT NULL,source_digest text DEFAULT NULL,
@@ -42,6 +45,23 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,ar,pg_temp AS $$
     JOIN task_execution l ON l.account_id=s.account_id AND l.launch_id=s.launch_id
     LEFT JOIN pending_capacity o ON o.account_id=s.account_id AND o.task_id=s.task_id
     WHERE s.account_id=a AND s.project_id=p AND s.task_id=tid AND r.parent_research_id IS NULL
+$$;
+
+-- A waiter must never follow a later generation of the same task.
+CREATE FUNCTION ar.observe_launch(a uuid,p uuid,tid text,lid text) RETURNS jsonb
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,ar,pg_temp AS $$
+    SELECT CASE WHEN s.launch_id=lid THEN task_snapshot(a,p,tid) || CASE
+        WHEN l.status IN ('starting','running') AND NOT EXISTS (
+            SELECT FROM pg_locks lk WHERE lk.locktype='advisory' AND lk.granted AND lk.objsubid=1
+              AND lk.database=(SELECT oid FROM pg_database WHERE datname=current_database())
+              AND lk.classid::bigint=((hashtextextended(a::text,0)>>32) & 4294967295)
+              AND lk.objid::bigint=(hashtextextended(a::text,0) & 4294967295))
+        THEN '{"wait_status":"owner_exit_unconfirmed"}'::jsonb ELSE '{}'::jsonb END
+        ELSE jsonb_build_object('task_id',tid,'launch_id',lid,'generation',l.generation,
+            'launch_status',l.status,'session_status',l.session_status,'closed_at',l.closed_at,
+            'wait_status','superseded','current_launch_id',s.launch_id) END
+    FROM task_summary s JOIN task_execution l ON l.account_id=s.account_id AND l.task_id=s.task_id
+    WHERE s.account_id=a AND s.project_id=p AND s.task_id=tid AND l.launch_id=lid
 $$;
 
 -- All generation-changing writes compare the last published task revision as well as the launch.
@@ -112,7 +132,7 @@ BEGIN
     PERFORM require_read_committed();
     PERFORM FROM platform_account WHERE account_id=a FOR UPDATE;
     IF NOT FOUND OR nullif(btrim(spec->>'operation_id'),'') IS NULL OR mode_name='field_prestudy'
-       OR flow NOT IN ('regular','super','optimization') OR (spec->>'contract_version')::int<=0
+       OR flow NOT IN ('regular','super','optimization') OR (spec->>'contract_version')::int IS DISTINCT FROM executable_contract()
        OR nullif(btrim(req->>'objective'),'') IS NULL THEN
         RAISE EXCEPTION 'Invalid admission' USING ERRCODE='23514';
     END IF;
@@ -131,6 +151,10 @@ BEGIN
             RAISE EXCEPTION 'Operation identity changed' USING ERRCODE='23514';
         END IF;
         RETURN task_snapshot(a,p,t.task_id);
+    END IF;
+    IF flow='regular' AND (req->>'diagnosis_id' IS NOT NULL OR req->>'remedy_id' IS NOT NULL
+        OR coalesce(req->'allow_remedy_round_overrun','false'::jsonb)<>'false'::jsonb) THEN
+        RAISE EXCEPTION 'Original diagnosis and remedy binding not supported for new research' USING ERRCODE='23514';
     END IF;
     req_id:=task_proof(a,p,'task',tid,'request','task_request',request_bytes);
     cfg_id:=task_proof(a,p,'task',tid,'configuration','task_configuration',config_bytes,req_id,req_sha);
@@ -160,7 +184,7 @@ CREATE FUNCTION ar.requeue_task(a uuid,p uuid,expected jsonb,cmd text,target tex
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,ar,pg_temp AS $$
 DECLARE t research_task:=checked_task(a,p,expected); r research_run%ROWTYPE;
 BEGIN
-    IF t.status='completed' OR EXISTS (SELECT FROM task_execution WHERE account_id=a
+    IF t.contract_version<>executable_contract() OR t.status='completed' OR EXISTS (SELECT FROM task_execution WHERE account_id=a
             AND task_id=t.task_id AND closed_at IS NULL) THEN
         RAISE EXCEPTION 'Task not closed or already complete' USING ERRCODE='23514';
     END IF;
@@ -175,7 +199,7 @@ CREATE FUNCTION ar.claim_launch(a uuid,p uuid,expected jsonb,runtime text,epoch 
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,ar,pg_temp AS $$
 DECLARE t research_task:=checked_task(a,p,expected);
 BEGIN
-    IF lease IS NULL OR nullif(btrim(runtime),'') IS NULL OR epoch IS NULL OR t.status<>'queued' THEN
+    IF t.contract_version<>executable_contract() OR lease IS NULL OR nullif(btrim(runtime),'') IS NULL OR epoch IS NULL OR t.status<>'queued' THEN
         RAISE EXCEPTION 'Invalid claim' USING ERRCODE='23514';
     END IF;
     -- A recovery reclaiming its own unresolved occupancy may bypass an earlier blocked task.

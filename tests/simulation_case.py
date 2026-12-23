@@ -46,6 +46,8 @@ class SimulationCase(DatabaseCase):
                     )
                     self.assertEqual(claim["status"], "IN_FLIGHT")
                     variant["observation_id"] = claim["observation_id"]
+        if not diagnostic:
+            self.seal_transport_plan(self.grant, self.batch, settings or self.settings, key, variants)
         return self.groups.publish(
             self.grant,
             self.batch,
@@ -119,7 +121,9 @@ class SimulationCase(DatabaseCase):
 
     def crash(self, phase):
         self.charge()
-        with patch.object(SimulationStore, phase, side_effect=TaskStorageError("DATABASE_UNAVAILABLE")):
+        # "receipt" simulates loss before the transport acknowledgement becomes durable.
+        with patch.object(SimulationStore, "retain_ack" if phase == "receipt" else phase,
+                          side_effect=TaskStorageError("DATABASE_UNAVAILABLE")):
             with self.assertRaisesRegex(TaskStorageError, "DATABASE_UNAVAILABLE"):
                 self.groups.submit(self.grant, self.packet)
         self.reopen()
@@ -131,7 +135,7 @@ class SimulationCase(DatabaseCase):
 
     def late(self, row, path="/simulations/one"):
         ack = SimpleNamespace(status_code=201, headers={"Location": path})
-        return self.groups.collect(row, ack)
+        return self.groups.collect(self.grant, row, ack)
 
     def complete(self, **changes):
         self.reads["/simulations/one"] = {"status": "COMPLETE", "alpha": "AA"}

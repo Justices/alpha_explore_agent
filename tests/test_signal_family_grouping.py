@@ -70,6 +70,7 @@ class SignalFamilyGroupingTests(CampaignCase):
                 pack_signal_families(variants)
 
     def test_first_packet_published_before_final(self):
+        self.additional_groups = {"last": "rank(z)"}
         self.scenario()
         first = self.publish("z")
         self.assertEqual(first["status"], "PUBLISHED")
@@ -86,6 +87,7 @@ class IncrementalQualificationTests(CampaignCase):
         self.assertEqual(self.results(), 1)
 
     def test_budget_skipped_prefix_does_not_block_readback(self):
+        self.additional_groups = {"skipped": "z"}
         self.scenario(budget=1)
         self.groups.submit(self.grant, self.stage())
         self.assertIsNone(self.stage("z", key="skipped")["charged_at"])

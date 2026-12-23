@@ -11,10 +11,13 @@
 | [AGENTS.md](AGENTS.md) | 项目行为、安全及代理契约 |
 | [研究范围与产品边界](design/RESEARCH_SCOPE.md) | 用户批准的研究语义及资格规则 |
 | [系统设计](design/CURRENT_DESIGN.md) | 当前架构、接口职责、调度、缓存、状态、恢复及验证边界 |
+| [数据库迁移缺口](design/validation/postgresql_gap_review_20261223.md) | [整改执行计划](design/CURRENT_DESIGN.md#db-gap-plan)、[实施进度](design/validation/postgresql_gap_review_20261223.md#implementation)、[文件处置](design/validation/postgresql_cleanup_inventory_20261223.md)、[断点验证](design/OFFLINE_VALIDATION.md#db-gap-recovery) |
 | [工作台功能归属与重构](design/WORKBENCH_REFACTOR_DESIGN.md) | F01–F43、专项施工与验收范围 |
 | [功能评估与验收记录](design/OFFLINE_VALIDATION.md) | 验收范围、执行证据、当前能力及未决项 |
 
 配置字段以 [config.example.json](config.example.json)、[模型注册中心](alpha_research/agents/model_registry.json) 与 [pyproject.toml](pyproject.toml) 为准。历史设计、阶段报告和操作指南保留在 Git 历史中，不是当前规范。
+
+当前工作树的研究执行契约为 **v4**。Regular 可以逐段发送已审核且已封存的回测组，整批完成仍须核对全部字段。旧版任务保留原意图、回执和占用。本轮仅在新建隔离库安装验证。[执行与恢复设计](design/CURRENT_DESIGN.md#db-gap-plan)
 
 日常运行的数据存储、恢复与部署契约见[当前设计的 PostgreSQL 章节](design/CURRENT_DESIGN.md#db-runtime)。使用新建的研究库，历史文件不参与启动、查询和恢复。
 

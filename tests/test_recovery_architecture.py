@@ -22,12 +22,11 @@ class RecoveryArchitectureTests(unittest.TestCase):
         self.assertTrue(callable(TaskSupervisorStore.load))
 
     def test_recovery_capabilities_are_separated(self):
-        schedule, calls, groups = Mock(), Mock(), Mock()
+        calls, groups = Mock(), Mock()
         groups.reconcile.return_value = {"status": "UNKNOWN"}
-        worker = DatabaseExecution(schedule, calls, groups)
+        worker = DatabaseExecution(calls, groups)
         result = worker.reconcile("research-id", "group-key")
         self.assertEqual(result, groups.reconcile.return_value)
         groups.reconcile.assert_called_once_with("research-id", "group-key")
         self.assertEqual(len(groups.method_calls), 1)
-        self.assertEqual(schedule.mock_calls, [])
         self.assertEqual(calls.mock_calls, [])

@@ -59,7 +59,7 @@ class AdmissionContracts(unittest.TestCase):
         store.register.assert_not_called()
 
     def test_version_is_never_assumed(self):
-        for value in (None, 2, True):
+        for value in (None, 2, 3, True):
             with self.assertRaises(IncompatibleResearchTaskError):
                 current_revision({"contract_version": value})
 
@@ -875,7 +875,7 @@ class PostgreSQLTasks(DatabaseCase):
         self.assertEqual(self.posts, [])
         self.assertEqual(self.sql("SELECT count(*) FROM ar.submission_attempt WHERE account_id=%s"), 0)
         self.runtime.runtime_id = "test-runtime"
-        with patch.object(SimulationStore, "receipt", side_effect=TaskStorageError("DATABASE_UNAVAILABLE")):
+        with patch.object(SimulationStore, "retain_ack", side_effect=TaskStorageError("DATABASE_UNAVAILABLE")):
             with self.assertRaises(TaskStorageError):
                 self.groups.submit(grant, charged)
         lost = self.groups.reconcile(grant.research_id, "one")
@@ -885,10 +885,12 @@ class PostgreSQLTasks(DatabaseCase):
         with self.assertRaises(TaskStorageError):
             self.groups.submit(grant, lost)
         self.assertEqual(len(self.posts), 1)
-        unknown = self.groups.collect(lost, SimpleNamespace(status_code=201, headers={}))
+        unknown = self.groups.collect(grant, lost, SimpleNamespace(status_code=201, headers={}))
         self.assertEqual(unknown["attempt_status"], "UNKNOWN")
         self.assertEqual(self.task_progress(self.task)["expression_queue"]["unresolved"], 1)
         late = SimpleNamespace(status_code=201, headers={"Location": "/simulations/one"})
+        with self.assertRaises(TaskStorageError):
+            self.groups.collect(replace(grant, lease=uuid4()), lost, late)
         from workbench.application.database import DatabaseWorkbench
 
         self.env.update(ALPHA_RESEARCH_DB_CLEANUP_DSN=self.dsn + " user=task_cleanup")
@@ -900,7 +902,7 @@ class PostgreSQLTasks(DatabaseCase):
 
         def receive():
             ready.wait(timeout=10)
-            return self.groups.collect(lost, late)
+            return self.groups.collect(grant, lost, late)
 
         with ThreadPoolExecutor(max_workers=1) as thread:
             receipt = thread.submit(receive)
@@ -991,17 +993,19 @@ class PostgreSQLTasks(DatabaseCase):
         ) as worker:
             selection = Mock(return_value=(fields, ["z"]))
             options = dict(
-                batch_id="batch-1",
                 dispatch_id="d1",
                 case_key="case",
                 platform_run_id="p1",
                 select_fields=selection,
             )
-            batch = worker.regular(grant, **options)
-            self.assertEqual(batch, worker.regular(grant, **options))
+            self.schedule.freeze_scope(grant)
+            position = self.schedule.reserve(grant, batch_id="batch-1")
+            batch = self.schedule.dispatch_selected(grant, position, **options)
+            self.assertEqual(batch, self.schedule.dispatch_selected(grant, batch, **options))
             selection.assert_called_once()
             self.client.request = self.network
             group = dict(group_key="g1", settings=self.settings, variants=[self.variant()])
+            self.seal_transport_plan(grant, batch, self.settings, "g1", group["variants"])
             first = worker.submit_new(grant, batch, **group)
             self.assertEqual(first["attempt_status"], "SUBMITTED")
             other = worker.submit_new(grant, batch, **group)
@@ -1022,16 +1026,16 @@ class PostgreSQLTasks(DatabaseCase):
             def attribute(part):
                 return DecisionRequest.create("attribute_results", {"part": part}, identity=identity)
 
-            args = dict(
-                cursor=1,
-                report={"generation_complete": True, "generation_outcome": "admitted_families"},
-                attribute=attribute,
-                invoke=invoke,
-            )
-            closed = worker.finish_batch(grant, batch, **args)
-            self.assertEqual(worker.finish_batch(grant, batch, **args), closed)
+            args = dict(cursor=1, report={"generation_complete": True, "generation_outcome": "admitted_families"})
+            closed = self.schedule.complete(grant, batch, **args)
+            for part in self.schedule.attributions(grant, closed):
+                worker.decide(grant, closed, attribute(part["manifest"]), position=part["position_key"], invoke=invoke)
+            replay = self.schedule.complete(grant, batch, **args)
+            self.assertEqual(replay["attribution_snapshot"], closed["attribution_snapshot"])
+            self.assertEqual(replay["attribution"], "complete")
+            self.assertEqual(self.schedule.attributions(grant, replay), [])
             invoke.assert_called_once()
-            self.assertEqual(worker.finish_scope(grant, closed)["manifest"]["dataset_id"], "demo")
+            self.assertEqual(self.schedule.complete_scope(grant, closed)["manifest"]["dataset_id"], "demo")
         self.assertEqual(self.finish(task, "completed")["status"], "completed")
 
     def test_recovery_snapshot(self):
@@ -1170,6 +1174,8 @@ class PostgreSQLTasks(DatabaseCase):
         self.client.request = self.network
         ready = Barrier(2)
         charged = []
+        self.additional_groups = {"g1": "z"}
+        self.seal_transport_plan(grant, batch, self.settings, "g0", [self.variant()])
         for index, name in enumerate(("rank(z)", "z")):
             unit = self.groups.publish(
                 grant, batch, group_key=f"g{index}", settings=self.settings, variants=[self.variant(name)]
@@ -1492,16 +1498,14 @@ class PostgreSQLTasks(DatabaseCase):
             self.assertEqual(interrupted["status"], "unresolved")
             self.assertEqual(len(self.posts), 1)
             self.assertEqual(self.occupied(), 1)
-            app.supervisor.resume(queued["task_id"], command="resume")
-            unknown = app.supervisor.wait(queued["task_id"])
-            self.assertEqual(unknown["status"], "unresolved")
-            self.assertEqual(len(self.posts), 1)
-            self.assertEqual(self.occupied(), 1)
             key = self.reader.batches(queued["task_id"])["rows"][0]["groups"][0]
             original = self.groups.read(queued["research_id"], key)
-            self.groups.collect(
-                original, SimpleNamespace(status_code=201, headers={"Location": "/simulations/one"})
-            )
+            self.assertIsNone(original["location"])
+            app.supervisor.resume(queued["task_id"], command="reconcile")
+            app.supervisor.wait(queued["task_id"])
+            attached = self.groups.read(queued["research_id"], key)
+            self.assertEqual(attached["attempt_id"], original["attempt_id"])
+            self.assertEqual(attached["location"], "/simulations/one")
             app.supervisor.resume(queued["task_id"], command="resume")
             final = app.supervisor.wait(queued["task_id"])
             self.assertEqual(final["status"], "completed", final)

@@ -76,20 +76,36 @@ class RegularBatchStore:
 
     def dispatch(self, grant, position, *, dispatch_id, field_version, fields, case_key, platform_run_id):
         bid, revision = _position(grant, position)
-        if (field_version.key.kind != "fields" or not isinstance(fields, (list, tuple))
-                or not 1 <= len(fields) <= 100):
-            raise ValueError("Dispatch requires an ordered selection of 1–100 fields")
         worker = worker_identity(grant)
         with task_transaction(self._database) as session:
             # Lock account -> task -> launch -> research before taking catalog locks.
-            result(session, "SELECT ar.regular_scope_input(%s,%s,%s::jsonb) AS result", worker)
-            combination = position.get("combination_id")
-            owner = EvidenceOwner("combination" if combination else "batch",
-                                  combination or bid, "execution:" + str(session.project_id))
-            pool = CatalogEvidence(session).freeze_catalog_input(
-                owner, CatalogUse(field_version, "field-pool", tuple(fields)))
-            return _dispatch(session, worker, bid, revision, dispatch_id, pool.evidence_id,
+            current = _dispatch_position(session, worker, bid, case_key, platform_run_id)
+            pool = _freeze_pool(session, current, field_version, fields)
+            return _dispatch(session, worker, bid, revision, dispatch_id, pool,
                              required_id(case_key), required_id(platform_run_id))
+
+    def dispatch_selected(self, grant, position, *, select_fields, dispatch_id, case_key, platform_run_id):
+        """Select outside a transaction, then adopt the pool that won the first dispatch."""
+        bid, revision = _position(grant, position)
+        worker = worker_identity(grant)
+        choice = None
+        if not position.get("frozen_pool_id"):
+            with task_transaction(self._database) as session:
+                original = _dispatch_position(session, worker, bid, case_key, platform_run_id)
+            if not original["frozen_pool_id"]:
+                choice = select_fields()
+        with task_transaction(self._database) as session:
+            current = _dispatch_position(session, worker, bid, case_key, platform_run_id)
+            if current["status"] == "running" and current["launch_id"] == grant.launch_id:
+                if (current["case_key"], current["platform_run_id"]) != (case_key, platform_run_id):
+                    raise TaskStorageError("DISPATCH_SCOPE_CHANGED")
+                return current
+            pool_id = current["frozen_pool_id"]
+            if pool_id is None:
+                if choice is None:
+                    raise TaskStorageError("FROZEN_POOL_MISSING")
+                pool_id = _freeze_pool(session, current, *choice)
+            return _dispatch(session, worker, bid, revision, dispatch_id, pool_id, case_key, platform_run_id)
 
     def prestudy(self, grant, *, batch_id, dispatch_id, platform_run_id):
         with task_transaction(self._database) as session:
@@ -153,6 +169,13 @@ class RegularBatchStore:
             return result(session, "SELECT ar.generation_plan(%s,%s,%s::jsonb,%s,%s::bytea) AS result",
                           worker_identity(grant), bid, canonical_json_bytes(plan) if plan is not None else None)
 
+    def generation_progress(self, grant, position, *, offset=None, checkpoint=None):
+        bid, _ = _position(grant, position)
+        refuse_inline_secrets(checkpoint)
+        with task_transaction(self._database, readonly=False) as session:
+            return result(session, "SELECT ar.generation_progress(%s,%s,%s::jsonb,%s,%s::integer,%s::bytea) AS result",
+                          worker_identity(grant), bid, offset, canonical_json_bytes(checkpoint) if checkpoint is not None else None)
+
     def complete(self, grant, position, *, cursor, report):
         bid, revision = _position(grant, position)
         if type(cursor) is not int or cursor < 0 or not isinstance(report, dict) or not report:
@@ -178,6 +201,20 @@ class RegularBatchStore:
         with task_transaction(self._database) as session:
             return result(session, "SELECT ar.change_position(%s,%s,%s::jsonb,%s,%s::bigint,%s,%s) AS result",
                           worker_identity(grant), bid, revision, status, reason)
+
+
+def _dispatch_position(session, worker, bid, case_key, platform_run_id):
+    return result(session, "SELECT ar.dispatch_position(%s,%s,%s::jsonb,%s,%s,%s) AS result",
+                  worker, bid, required_id(case_key), required_id(platform_run_id))
+
+
+def _freeze_pool(session, position, version, fields):
+    if version.key.kind != "fields" or not isinstance(fields, (list, tuple)) or not 1 <= len(fields) <= 100:
+        raise ValueError("Dispatch requires an ordered selection of 1–100 fields")
+    combination = position.get("combination_id")
+    owner = EvidenceOwner("combination" if combination else "batch", combination or position.get("pool_batch_id") or position["batch_id"],
+                          "execution:" + str(session.project_id))
+    return CatalogEvidence(session).freeze_catalog_input(owner, CatalogUse(version, "field-pool", tuple(fields))).evidence_id
 
 
 def _dispatch(session, worker, bid, revision, dispatch_id, pool_id, case_key, platform_run_id):

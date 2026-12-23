@@ -242,12 +242,22 @@ class DatabaseCase(unittest.TestCase):
             ),
         }
 
+    def seal_transport_plan(self, grant, batch, settings, key, variants):
+        """Provide the frozen upstream input for tests that exercise only the transport."""
+        if not 1 <= len(variants) <= 8 or self.schedule.generation(grant, batch):
+            return
+        groups = [{"key": key, "variants": variants}]
+        groups.extend({"key": name, "variants": [self.variant(expression)]}
+                      for name, expression in getattr(self, "additional_groups", {}).items())
+        self.schedule.generation(grant, batch, {"groups": groups, "settings": settings})
+
     def charged(self, *, count=1):
         self.setup_groups()
         self.model, self.decision, self.task, grant, batch = self.model_session()
         self.client.request = self.network
         self.batch = batch
         variants = [self.variant(), self.variant("z")][:count]
+        self.seal_transport_plan(grant, batch, self.settings, "one", variants)
         packet = self.groups.publish(
             grant, batch, group_key="one", settings=self.settings, variants=variants
         )
@@ -372,7 +382,7 @@ class DatabaseCase(unittest.TestCase):
             raise AssertionError(invocation.task)
         return ProviderResponse.create(proposal)
 
-    def drive_native(self, super_alpha):
+    def drive_native(self, super_alpha, *, interrupt_review=False):
         from alpha_research.application.task_composition import database_application
         from alpha_research.simulation.settings import to_platform_settings
         from alpha_research.integrations.brain.runtime.history import SimulationHistory
@@ -450,8 +460,19 @@ class DatabaseCase(unittest.TestCase):
                     resolved(OptimizationRequest("opt", "SRC")), configuration=config, source_details=source
                 )
             )
-            app.supervisor.dispatch()
-            receipt = app.supervisor.wait(queued["task_id"])
+            tid = queued["task_id"]
+            if interrupt_review:
+                from unittest.mock import patch
+                from alpha_research.application.database_reviews import RecordedReviews
+                with patch.object(RecordedReviews, "assess", side_effect=RuntimeError("interrupted before review")):
+                    app.supervisor.dispatch()
+                    self.assertEqual(app.supervisor.wait(tid)["status"], "unresolved")
+                self.assertEqual(len(self.posts), 1)
+                bid = self.reader.batches(tid)["rows"][0]["batch_id"]
+                app.supervisor.resume(tid, command="batch", target=bid)
+            else:
+                app.supervisor.dispatch()
+            receipt = app.supervisor.wait(tid)
             self.assertEqual(receipt["status"], "completed", receipt)
             self.assertEqual(len(self.posts), 1)
             self.assertTrue(self.reader.report("reviews")["rows"])

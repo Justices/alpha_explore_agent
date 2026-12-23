@@ -64,6 +64,11 @@ class TaskQueries:
         with task_transaction(self._database, readonly=True) as session:
             return result(session, "SELECT ar.task_snapshot(%s,%s,%s) AS result", required_id(task_id))
 
+    def observe(self, task_id, launch_id):
+        with task_transaction(self._database, readonly=True) as session:
+            return result(session, "SELECT ar.observe_launch(%s,%s,%s,%s) AS result",
+                          required_id(task_id), required_id(launch_id))
+
     def model_totals(self, task_id):
         with task_transaction(self._database, readonly=True) as session:
             return result(session, "SELECT ar.task_model_totals(%s,%s,%s) AS result", required_id(task_id))

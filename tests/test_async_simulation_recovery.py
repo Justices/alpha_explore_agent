@@ -68,6 +68,7 @@ class AsyncSimulationRecoveryTests(SimulationCase):
         self.assertEqual(self.again()["status"],"READ_BACK")
 
     def test_real_group_recovery_preserves_unknown_and_charges_only_queued_sibling(self):
+        self.additional_groups = {"next": "z"}
         original=self.loss()
         sibling=self.stage("z",key="next")
         self.assertNotEqual(original["intent_id"],sibling["intent_id"])

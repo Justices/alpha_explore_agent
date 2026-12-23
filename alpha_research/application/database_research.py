@@ -1,9 +1,9 @@
 """Drive the database-backed workflows within the current launch capability."""
 
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from types import SimpleNamespace
 import time
-from uuid import uuid4
+from uuid import UUID, uuid4, uuid5
 
 from alpha_research.agents.decisions import DecisionIdentity, DecisionRequest
 from alpha_research.agents.model_contracts import ProviderRequest
@@ -14,6 +14,7 @@ from alpha_research.domain.catalog_storage import CatalogKey
 from alpha_research.domain.task_execution import TaskStorageError
 from alpha_research.qualification.contracts import QualificationEvidence
 from alpha_research.simulation.settings import to_platform_settings
+from alpha_research.state.fingerprint import fingerprint_json
 from alpha_research.workflows.regular.field_probe_plan import candidates, _fill_selection
 
 
@@ -77,12 +78,9 @@ class ResearchRun:
     def start(self):
         self.check_stop()
         mode = self.inputs["mode"]
-        self.catalog.document(CatalogKey("settings"), prepare=True)
-        self.catalog.document(CatalogKey("operators"), prepare=True)
-        if mode == "field_prestudy":
-            return self.prestudy()
-        if mode in ("super", "optimization"):
-            return self.native()
+        if mode in ("field_prestudy", "super", "optimization"):
+            self.prepare_catalogs()
+            return self.prestudy() if mode == "field_prestudy" else self.native()
         if self.inputs["command"] == "start":
             self.catalog.regular(self.request)
         scope = self.schedule.freeze_scope(self.grant)
@@ -100,44 +98,90 @@ class ResearchRun:
             batch = self.schedule.reserve(self.grant, batch_id=_id())
             self.regular(batch, scope, remaining)
 
+    def prepare_catalogs(self):
+        for kind in ("settings", "operators"):
+            self.catalog.document(CatalogKey(kind), prepare=True)
+
     def regular(self, position, scope, remaining):
         grant = self.grant
+        self.prepare_catalogs()
         item = position if position["combination_id"] else scope["items"][(position["attempt_no"] - 1) % len(scope["items"])]
-        version, fields = self.catalog.pool(item)
         case_key = position["combination_id"] or position["batch_id"]
-        batch = self.schedule.dispatch(grant, position, dispatch_id=_id(), field_version=version, fields=fields,
-                                       case_key=case_key, platform_run_id=case_key)
+        if self.inputs["mode"] == "case":
+            case_key = fingerprint_json([grant.research_id, *(item[k] for k in ("region", "delay", "universe", "dataset_id", "category"))])
+        batch = self.schedule.dispatch_selected(grant, position, dispatch_id=_id(), select_fields=lambda: self.catalog.pool(item),
+                                                case_key=case_key, platform_run_id=case_key)
+        self.execute_plan(batch, remaining)
+
+    def sealed_groups(self, batch, remaining):
+        grant = self.grant
+        plan = self.schedule.generation(grant, batch)
+        if plan:
+            for group in plan["groups"]:
+                yield plan["settings"], group
+            return
+        progress = self.schedule.generation_progress(grant, batch)
         facts = self.groups.context(grant, batch)
-        decisions = BatchDecisions(self.worker, grant, batch, self.business, self.invoke)
-        settings = regular_settings(self.config, self.request["objective"], decisions, batch, facts)
-        evidence = self.schedule.consume_fields(grant, batch)
-        selected = []
-        for index in range(0, len(facts["fields"]), 10):
+        seed = progress["input"]
+        if seed is None:
+            seed = self.schedule.generation_progress(grant, batch, offset=-1, checkpoint={
+                "policy": "field_packets_10_v1", "pool_id": facts["pool_id"], "budget": remaining,
+                "settings_id": facts["settings_id"], "operators_id": facts["operators_id"],
+                "evidence": self.schedule.consume_fields(grant, batch)})
+        if any(seed[k] != facts[k] for k in ("pool_id", "settings_id", "operators_id")):
+            raise TaskStorageError("GENERATION_INPUTS_CHANGED")
+        remaining = seed["budget"]
+        segments = {s["offset"]: s for s in progress["segments"]}
+        groups = []
+        choices = BatchDecisions(self.worker, grant, batch, self.business, self.invoke, position="settings")
+        settings = (segments[0]["settings"] if segments else
+                    regular_settings(self.config, self.request["objective"], choices, batch, facts))
+        for offset in range(0, len(facts["fields"]), 10):
             self.check_stop()
-            if remaining is not None and len(selected) >= remaining:
-                break
-            selected.extend(regular_proposal(
-                decisions, self.request, facts, settings, fields=facts["fields"][index:index + 10], evidence=evidence,
-                remaining=None if remaining is None else remaining - len(selected)))
-        groups = [{"key": _id(), "variants": selected[i:i + 8]} for i in range(0, len(selected), 8)]
-        plan = self.schedule.generation(grant, batch, {"settings": settings, "groups": groups})
-        self.execute_plan(batch, plan)
+            part = segments.get(offset)
+            if part is None:
+                fields = facts["fields"][offset:offset + 10]
+                decisions = BatchDecisions(self.worker, grant, batch, self.business, self.invoke, position=f"fields:{offset}")
+                families, rejected = regular_proposal(decisions, self.request, facts, settings, fields=fields,
+                                                      evidence=seed["evidence"], remaining=remaining)
+                part = self.schedule.generation_progress(grant, batch, offset=offset, checkpoint={
+                    "offset": offset, "next": offset + len(fields), "fields": [f["id"] for f in fields],
+                    "settings": settings, "calls": decisions.calls, "unselected": rejected,
+                    "groups": [{"key": _id(), "variants": rows} for rows in families]})
+            for group in part["groups"]:
+                groups.append(group)
+                if remaining is not None:
+                    remaining -= len(group["variants"])
+                yield settings, group
+        self.schedule.generation(grant, batch, {"settings": settings, "groups": groups})
 
-    def execute_plan(self, batch, plan):
-        if not plan:
-            raise TaskStorageError("INCOMPLETE_GENERATION")
+    def execute_plan(self, batch, remaining):
         existing = set(batch["groups"])
-        if existing - {g["key"] for g in plan["groups"]}:
-            raise TaskStorageError("UNEXPECTED_GROUP")
 
-        def process(group):
+        def process(settings, group):
             key = group["key"]
             if key in existing:
+                packet = self.groups.read(self.grant.research_id, key)
+                self.worker.resume_unsent(self.grant, batch, packet)
                 return self.collect(key)
-            return self.simulate(batch, plan["settings"], group["variants"], group_key=key)
+            return self.simulate(batch, settings, group["variants"], group_key=key)
 
+        pending, order, results = set(), [], {}
         with ThreadPoolExecutor(max_workers=self.inputs["slots"]) as pool:
-            packets = list(pool.map(process, plan["groups"]))
+            for settings, group in self.sealed_groups(batch, remaining):
+                if len(pending) >= self.inputs["slots"]:
+                    done, pending = wait(pending, return_when=FIRST_COMPLETED)
+                    for job in done:
+                        packet = job.result()
+                        results[packet["group_key"]] = packet
+                order.append(group["key"])
+                pending.add(pool.submit(process, settings, group))
+            for job in pending:
+                packet = job.result()
+                results[packet["group_key"]] = packet
+        if existing.difference(order):
+            raise TaskStorageError("UNEXPECTED_GROUP")
+        packets = [results[key] for key in order]
         peers = [row["alpha_id"] for packet in packets for row in packet["results"]]
         for packet in packets:
             self.assess(packet, peers)
@@ -154,9 +198,13 @@ class ResearchRun:
         report = {"generation_complete": True,
                   "generation_outcome": "admitted_families" if count else "no_selected_hypothesis"}
         closed = self.schedule.complete(self.grant, batch, cursor=count, report=report)
-        self.attribute(closed)
-        if closed["dataset_ready"] or (not closed["combination_id"] and not self.schedule.cursor(self.grant)["more"]):
-            self.worker.finish_scope(self.grant, closed)
+        self.finish_regular(closed)
+
+    def finish_regular(self, closed):
+        if closed["attribution"] in ("pending", "partial", "unresolved"):
+            self.attribute(closed)
+        if not closed["case_closed"] and (closed["dataset_ready"] or closed["regular_scope_ready"]):
+            self.schedule.complete_scope(self.grant, closed)
 
     def simulate(self, batch, settings, variants, **options):
         self.check_stop()
@@ -170,6 +218,9 @@ class ResearchRun:
             packet = self.worker.reconcile(self.grant.research_id, key)
             if packet["status"] == "READ_BACK":
                 return packet
+            if packet["attempt_status"] in ("SUBMITTING", "UNKNOWN") and not packet["location"]:
+                reason = "ORIGINAL_SENDER_PROOF_REQUIRED" if not packet["marker_id"] else "PLATFORM_ACK_REQUIRED"
+                raise TaskStorageError(reason)
             if packet["attempt_status"] != "SUBMITTED" or time.monotonic() >= deadline:
                 raise TaskStorageError("SIMULATION_RECONCILIATION_REQUIRED")
             self.check_stop()
@@ -178,12 +229,20 @@ class ResearchRun:
     def assess(self, packet, contenders=()):
         results = []
         for i, row in enumerate(packet["results"], 1):
-            peers = [identity for identity in contenders if identity != row["alpha_id"]]
+            if row["review"]:
+                results.append(row["review"])
+                continue
+            peers = set(contenders)
+            if packet["kind"] == "regular":
+                if packet["case_peers"] is None:
+                    raise TaskStorageError("CASE_PEER_EVIDENCE_REQUIRED")
+                peers.update(packet["case_peers"])
+            peers = sorted(peers - {row["alpha_id"]})
             facts = self.catalog.account.qualification(packet, i - 1, self.config["gate"]["self_corr_max"], peers)
             evidence = QualificationEvidence.collect(
                 workflow=packet["kind"], alpha_id=row["alpha_id"], candidate_ref=row["result_id"],
                 source_ref=packet["readback_id"], details=packet["readback"]["details"][i - 1], **facts)
-            results.append(self.reviews.assess(packet, i, evidence, review_id=uuid4()))
+            results.append(self.reviews.assess(packet, i, evidence, review_id=uuid5(UUID(row["result_id"]), "initial-review")))
         return results
 
     def source(self):
@@ -222,17 +281,24 @@ class ResearchRun:
                 self.schedule.native_action(grant, batch, action="before", branch_id=branch, source=self.source(),
                                             proposal={**proposal, "payload": payload})
             packet = self.simulate(batch, settings, [variant], branch_id=branch)
-            if source:
-                self.schedule.native_action(grant, batch, action="after", branch_id=branch, source=self.source())
-            assessment = self.assess(packet)[0]
-            self.schedule.complete(grant, batch, cursor=0, report={"review": assessment["review_id"]})
+            assessment = self.finish_native(batch, packet)
             if (assessment["preferred_status"] == "PREFERRED" or "PENDING" in assessment["candidate_status"]
                     or "PENDING" in assessment["preferred_status"]):
                 return
 
-    def prestudy(self):
+    def finish_native(self, batch, packet):
+        if packet["kind"] == "optimization" and not packet["source_checked"]:
+            self.schedule.native_action(self.grant, batch, action="after", branch_id=packet["group"]["branch_id"],
+                                        source=self.source())
+        assessment = self.assess(packet)[0]
+        self.schedule.complete(self.grant, batch, cursor=0, report={"review": assessment["review_id"]})
+        return assessment
+
+    def prestudy(self, batch=None):
         grant = self.grant
-        batch = self.schedule.prestudy(grant, batch_id=_id(), dispatch_id=_id(), platform_run_id=_id())
+        recovering = batch is not None
+        if not recovering:
+            batch = self.schedule.prestudy(grant, batch_id=_id(), dispatch_id=_id(), platform_run_id=_id())
         facts = self.groups.context(grant, batch)
         settings = regular_settings(self.config, "Field diagnostic preparation", SimpleNamespace(identity=None),
                                     batch, facts, diagnostic=True)
@@ -244,7 +310,7 @@ class ResearchRun:
                                   field_diagnostic_policy={"max_probes": self.inputs["expression_limit"]})
         entries = candidates(context)
         allowed = _fill_selection(context, entries)
-        count = 0
+        count, missing, observations = 0, False, []
         for probe, supported in entries:
             if not supported or (allowed is not None and probe["probe_key"] not in allowed):
                 continue
@@ -252,15 +318,41 @@ class ResearchRun:
                 break
             self.check_stop()
             claim = self.groups.claim_probe(grant, batch, field_id=probe["field_id"], probe=probe, settings=settings)
+            if claim["status"] in ("CLAIM_PENDING", "MISSING_ORIGINAL_CLAIM", "FAILED"):
+                missing = True
+                continue
             if claim["status"] == "IN_FLIGHT":
                 identity = claim["observation_id"]
-                variant = dict(probe, name=probe["probe_key"], observation_id=identity)
-                self.simulate(batch, settings, [variant], diagnostic=True)
-                self.groups.close_probe(identity)
+                if recovering:
+                    if not claim["group_key"]:
+                        missing = True
+                        continue
+                    try:
+                        packet = self.collect(claim["group_key"])
+                    except TaskStorageError as error:
+                        if error.code not in {"PLATFORM_ACK_REQUIRED", "ORIGINAL_SENDER_PROOF_REQUIRED",
+                                              "SIMULATION_RECONCILIATION_REQUIRED"}:
+                            raise
+                        count += 1
+                        missing = True
+                        continue
+                    member = packet["group"]["members"][claim["member_no"] - 1]["variant"]
+                    if packet["kind"] != "diagnostic" or member["observation_id"] != identity or member["name"] != probe["probe_key"]:
+                        raise TaskStorageError("DIAGNOSTIC_RECEIPT_MISMATCH")
+                else:
+                    variant = dict(probe, name=probe["probe_key"], observation_id=identity)
+                    self.simulate(batch, settings, [variant], diagnostic=True)
+                claim = self.groups.close_probe(identity)
+            observations.append({"observation_id": claim["observation_id"], "status": claim["status"],
+                                 "field_id": probe["field_id"], "probe_key": probe["probe_key"],
+                                 "reused_id": claim.get("reused_id")})
+            if claim.get("unit_id"):
                 count += 1
+        if missing:
+            raise TaskStorageError("DIAGNOSTIC_PLAN_INCOMPLETE")
         if not entries or not any(supported for _, supported in entries):
             raise TaskStorageError("NO_SUPPORTED_DIAGNOSTICS")
-        self.schedule.complete(grant, batch, cursor=0, report={"observations": count})
+        self.schedule.complete(grant, batch, cursor=0, report={"observations": count, "probe_results": observations})
 
     def recover(self, batch):
         command, target = self.inputs["command"], self.inputs["target"]
@@ -269,14 +361,37 @@ class ResearchRun:
         if command == "attribution" and batch["status"] != "completed":
             return
         if batch["status"] == "completed":
-            if batch["attribution"] in ("pending", "unresolved"):
-                self.attribute(batch)
+            if command == "attribution":
+                if batch["attribution"] in ("pending", "partial", "unresolved"):
+                    self.attribute(batch)
+            elif command in ("batch", "resume", "continue") and self.inputs["mode"] in ("campaign", "case", "batch"):
+                self.finish_regular(batch)
             return
+        if command in ("batch", "prestudy"):
+            if self.inputs["mode"] in ("super", "optimization"):
+                if len(batch["groups"]) != 1:
+                    raise TaskStorageError("NATIVE_READBACK_REQUIRED")
+                current = self.schedule.native_action(self.grant, batch, action="resume", dispatch_id=_id())
+                return self.finish_native(current, self.collect(batch["groups"][0]))
+            current = self.schedule.redispatch(self.grant, batch, dispatch_id=_id())
+            if command == "prestudy":
+                return self.prestudy(current)
+            plan = self.schedule.generation(self.grant, current)
+            if not plan or set(current["groups"]) != {g["key"] for g in plan["groups"]}:
+                raise TaskStorageError("INCOMPLETE_GENERATION")
+            packets = [self.collect(g["key"]) for g in plan["groups"]]
+            peers = [row["alpha_id"] for packet in packets for row in packet["results"]]
+            for packet in packets:
+                self.assess(packet, peers)
+            return self.close_regular(current, len(peers))
         if command not in ("resume", "continue"):
             for key in batch["groups"]:
                 original = self.groups.read(self.grant.research_id, key)
                 if command == "intent" and target != str(original["intent_id"]):
                     continue
+                if command == "intent" and original["attempt_status"] == "PROVEN_UNSENT":
+                    self.check_stop()
+                    self.groups.submit(self.grant, original, retry_attempt=original["attempt_id"])
                 self.collect(key)
             return
         if batch["status"] == "reserved":
@@ -287,4 +402,10 @@ class ResearchRun:
             return
         if self.inputs["mode"] == "campaign":
             current = self.schedule.redispatch(self.grant, batch, dispatch_id=_id())
-            self.execute_plan(current, self.schedule.generation(self.grant, current))
+            for key in current["groups"]:
+                packet = self.groups.read(self.grant.research_id, key)
+                if packet["attempt_id"] is not None:
+                    self.collect(key)
+            limit = self.inputs["expression_limit"]
+            remaining = None if limit is None else max(0, limit - self.schedule.cursor(self.grant)["charged"])
+            self.execute_plan(current, remaining)

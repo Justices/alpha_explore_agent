@@ -84,10 +84,9 @@ def open_database_simulations(*, runtime, environment=None):
 def open_database_execution(*, runtime, configuration, environment=None):
     """Compose a worker without supervision, manual write, export or deletion privileges."""
     with ExitStack() as resources:
-        batches = resources.enter_context(open_database_batches(environment=environment))
         calls = resources.enter_context(open_database_calls(configuration=configuration, environment=environment))
         groups = resources.enter_context(open_database_simulations(runtime=runtime, environment=environment))
-        yield DatabaseExecution(batches, calls, groups)
+        yield DatabaseExecution(calls, groups)
 
 
 @contextmanager
@@ -142,7 +141,7 @@ def database_application(arguments=(), *, runtime=None, environment=None, model_
                 calls = (resources.enter_context(open_database_calls(configuration=config, environment=environment))
                          if config.get("model") else None)
                 reviews = resources.enter_context(open_database_reviews(configuration=config, environment=environment))
-                yield batches, groups, DatabaseExecution(batches, calls, groups), reviews
+                yield batches, groups, DatabaseExecution(calls, groups), reviews
 
         worker = ResearchWorker(catalog, reader, configuration, profiles, execution, model_factory or build_model_runtime)
         supervisor = stack.enter_context(closing(DatabaseSupervisor(reader, writer, runtime.runtime_id, worker.run)))
