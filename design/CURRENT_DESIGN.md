@@ -10,13 +10,13 @@
 flowchart TD
     W["工作台 / CLI"] --> A["应用层"]
     A -->|查询| Q["状态与结果投影"]
-    A -->|受管请求| T["任务队列与容量准入"]
-    T -->|完整配额| R["ResearchAgent 与研究会话"]
+    A -->|受管请求| T["DatabaseSupervisor 与数据库容量准入"]
+    T -->|完整配额| R["ResearchWorker / ResearchRun"]
     R --> F{"研究类型"}
     F --> C["Regular Campaign / Case"]
     F --> S["Super Run"]
     F --> O["Optimization Run"]
-    C --> E["预登记与 SimulationCoordinator"]
+    C --> E["数据库预登记与 DatabaseGroups"]
     S --> E
     O --> E
     E -->|固定请求| B["账号 Runtime 与 BRAIN"]
@@ -30,12 +30,12 @@ flowchart TD
 
 | 阶段 | 谁把什么交给谁 | 能进入下一步的依据 |
 | --- | --- | --- |
-| 接收 | CLI 或 Workbench 将研究类型、硬约束、预算、角色选择交给 Application | 请求与配置相容。只读查询直接读取投影，计划命令由 ResearchPlanner 处理 |
-| 准入 | ResearchApplication 固定请求，TaskSupervisor 将受管任务排队、预留配额并跟踪启动 | 完整配额和工作区绑定均有效。等待期间不开始模型工作 |
-| 装配 | ResearchCompositionRoot 打开本次运行资源，ResearchWorkflowFactory 按请求类型装配工作流，ResearchCommandExecutor 调用 Agent 的 run 或 resume | Session、配置、运行身份与恢复目标相符 |
+| 接收 | CLI 或 Workbench 将研究类型、硬约束、预算、角色选择交给 Application | 请求与配置相容。只读查询通过数据库 reader，计划命令由 DatabaseApplication.plan 读取目录证据 |
+| 准入 | DatabaseApplication 固定请求，DatabaseSupervisor 通过 TaskSupervisorStore 排队、预留配额并跟踪启动 | 完整配额和工作区绑定均有效。等待期间不开始模型工作 |
+| 装配 | task_composition 打开分权数据库服务，DatabaseSupervisor 派发 WorkerGrant，ResearchWorker.run 创建 ResearchRun 并处理新运行或恢复 | Session、配置、运行身份与恢复目标相符 |
 | 研究 | 工作流准备范围和知识，向角色模型索取决策，校验定义并保存预登记 | 有效设置、字段或原生输入、经济假设、失败条件及来源可以回查 |
-| 实验 | 工作流将固定请求交给 SimulationCoordinator，经 Gateway 调用账号 Runtime，收集器取回各子结果 | Intent、响应、子结果数量及身份能够相互核对 |
-| 评价与结束 | 工作流调用资格服务，保存归因及后续决策。Agent 排空在途操作，将 WorkflowOutcome 交回入口 | 已测失败可成为有效研究结果。尚有未知副作用时保留恢复引用，任务退出和候选资格分别记录 |
+| 实验 | ResearchRun 将固定请求交给 DatabaseGroups，由 SimulationStore 固化意图，经账号 Runtime 发送和读回 | Intent、响应、子结果数量及身份能够相互核对 |
+| 评价与结束 | ResearchRun 调用数据库审核服务，保存归因及后续决策；DatabaseSupervisor 收集执行结果并保留未决占用 | 已测失败可成为有效研究结果。尚有未知副作用时保留恢复引用，任务退出和候选资格分别记录 |
 
 入口源码见 [CLI](../alpha_research/cli.py)、[受管任务应用](../alpha_research/application/database_application.py)、[运行入口](../alpha_research/application/database_research.py)、[服务装配](../alpha_research/application/task_composition.py)和[研究会话](../alpha_research/application/database_supervisor.py)。
 
@@ -44,8 +44,8 @@ flowchart TD
 | 工作流 | 范围与执行单元 | 特有处理 | 下游交接 |
 | --- | --- | --- | --- |
 | Regular / PPA | Region 必填，Delay 固定为 1。Campaign → Dataset → 有效范围组合 → Batch → 表达式组。单次和 Case 入口也可使用批次服务 | 发现所有符合硬约束且有平台证据的组合，每轮每个 Dataset 访问一个组合，按 Dataset 结算批次。在同一 Dataset 和有效范围内保留最多 100 个字段，超出时均匀抽样并固化 | 批次读回和审核后按 Dataset 复盘，保存已探索、未探索及预算跳过的范围。经核验的来源可进入独立优化分支 |
-| Super | Region 和平台原生设置 → 可用 Alpha 输入池 → selection 与 combo 定义 → 原生 Run | SuperScopeResolver 固定原生输入，提案服务校验两段定义，由 SuperRunRunner 执行。当前单槽串行 | SuperCompletion 管理读回及审核，继续迭代时引用相同 Region 和目标的历史 |
-| 指定 Alpha 优化 | 源 Alpha ID → 不可变来源快照 → 按原家族生成独立分支 | 读取源定义、Region 与设置，拒绝相冲突的请求。Regular 来源核对 Dataset，Super 来源使用原生定义。OptimizationPlanner 引用诊断与同源历史，BranchFactory 固定分支 | 分支读回后复核源定义，独立审核、比较并记录来源。当前单槽串行 |
+| Super | Region 和平台原生设置 → 可用 Alpha 输入池 → selection 与 combo 定义 → 原生 Run | 数据库目录和批次服务固定原生输入，native_proposal 校验两段定义，ResearchRun 执行原生批次 | ResearchRun.finish_native 管理读回、审核和收尾，consume_advisories 按账号、项目和范围读取已发布建议 |
+| 指定 Alpha 优化 | 源 Alpha ID → 不可变来源快照 → 按原家族生成独立分支 | 读取源定义、Region 与设置，拒绝相冲突的请求。Regular 来源核对 Dataset，Super 来源使用原生定义。ResearchRun.native 读取诊断与同源建议，native_action 固定分支并核对来源 | 分支读回后再次通过 native_action 复核源定义，独立审核、比较并记录来源 |
 
 普通 Regular 的诊断探针回答预先声明的字段问题，生产表达式另行预登记。显式 PPA Profile 才启用最多 8 个算子、3 个不同数据字段以及 Sharpe 至少 1.0 的局部判定。平台 PPA 分类、Candidate 和 Preferred 各自有独立证据。优化流程可以提出成对的窗口扰动计划，计划本身的已执行回测数为零。
 
@@ -53,11 +53,11 @@ flowchart TD
 
 ## 3. 模型决策、研究知识与确定性执行
 
-ResearchAgent 拥有一次研究会话。Lead 和 Executor 是会话中按任务选择的模型角色。默认路由把范围选择、探针规划、表达式构造、优化提案及 Dataset 复盘交给 Lead，把执行准备、失败诊断和结果归因交给 Executor。两者可以绑定同一后端，也可以分别绑定注册的 CLI Agent 或模型 API。平台调用由工作流通过 Gateway 发起。
+ResearchWorker 持有本次 WorkerGrant，ResearchRun 协调研究步骤。Lead 和 Executor 是会话中按任务选择的模型角色。默认路由把范围选择、探针规划、表达式构造、优化提案及 Dataset 复盘交给 Lead，把执行准备、失败诊断和结果归因交给 Executor。两者可以绑定同一后端，也可以分别绑定注册的 CLI Agent 或模型 API。平台调用由工作流通过 Gateway 发起。
 
 | 模块 | 收到的输入 | 拥有的规则与输出 |
 | --- | --- | --- |
-| application、agents | 用户选择、角色配置、后端注册、研究身份 | 应用层装配角色客户端。RoleRouter 按任务选后端，ModelInvocationService 固定上下文、调用意图、响应和用量。调用结果未知时保留原调用记录 |
+| application、agents | 用户选择、角色配置、后端注册、研究身份 | 应用层装配角色客户端。RoleRouter 按任务选后端，RecordedDecisions 与 ModelDecisionStore 固定上下文、调用意图、响应和用量。调用结果未知时保留原调用记录 |
 | integrations/model | 已路由的模型调用 | 负责 CLI、SDK 等传输和响应适配。模型输出回到原工作流接受契约校验 |
 | knowledge | 项目规则、已核验平台范围、限定范围内的历史反馈 | 保存带摘要的知识包。Regular 按 Dataset 和有效范围取历史，优化按来源身份和定义摘要取历史 |
 | expressions 与工作流提案服务 | 模型定义、已锁定设置、字段或原生 schema | 确定性校验，并由工作流保存预登记。诊断缺口、定义不合法或证据对不上时，批次保留原因 |
@@ -3313,4 +3313,16 @@ UX-02 并发复核补充。字段决策的并发窗口同时适用于独立字�
 
 六项原则复核覆盖如下事项。SRP 由现行所有者维护任务、预算与证据。OCP 保留在用装配及扩展契约。LSP 通过现行入口的正向及拒绝场景验证外部行为，本轮无替换实现。DIP 核对完整导入图，消除孤立旧流程。ISP 保留现行查询、授权和发送的独立权限。LoD 删除无消费者的旧控制绑定，现行服务通过公开契约访问数据。
 
-全部删除、引用和清单更新完成后，统一执行 Python 回归、存储与架构检查、离线流程矩阵、真实 HTTP 浏览器及标准 wheel 安装检查。运行结果写入[验收记录](OFFLINE_VALIDATION.md#c5-final-validation)，源码审查阶段的运行验收保持待执行。
+全部删除、引用和清单更新完成后，已统一执行 Python 回归、存储与架构检查、离线流程矩阵、真实 HTTP 浏览器及标准 wheel 安装检查。本地验收通过，初次异常、复测结果及平台边界见[验收记录](OFFLINE_VALIDATION.md#c5-final-validation)。
+
+
+### 清理后复核四项实施契约
+
+本轮沿用 G/C 工作包，按复核记录四项完成清理后统一验收，不新增产品行为。产品要求：正式查询、手工录入、独立 Canary 解释、模型用量纠正、原生建议的原有证据与权限语义保持可验证。
+
+1. Canary 的 assessment 是独立离线解释 owner，保留其测试与 distribution/service 的在用契约；四个无消费者的函数副本退役。
+2. Agent Alpha 查询唯一由 DatabaseViews.alpha_report → TaskReader.alphas → ar.alpha_browser 提供。重复审核通过数据库身份和证据约束、最新审核与来源隔离处理；不再维护 CandidatePool 的旧内存拼接。alpha_filters 为两种来源共享参数校验，manual_items/alpha_page 专用于手工数据浏览，继续保留。
+3. 用量纠正唯一由 RecordedDecisions.correct_usage → ModelDecisionStore → ar.correct_usage 和账本约束持有，原调用证据不可改写。删除旧字典状态计数器。原生建议唯一由 ar.consume_advisories 读取受审核发布的 HISTORICAL 画像，限同账号、项目、范围、工作流及来源 Alpha，最多八项，记录 consumed_by 且无资格权威。缺少建议返回空列表，不成为研究准入门槛；删除无人使用的 NativeResearchKnowledge/NativeFeedbackHints 旧链。旧适配器的 12 KB 投影限制不是当前接口契约；现行发布大小约束与模型上下文限制继续由各自 owner 执行，不恢复旧存储读取。
+4. 第 1–3 节更新现行责任摘要。本文此前迁移前的评审叙述仅记录当时实现，其旧类名不构成现行调用接口；执行以第 6.1 节、整改执行计划和本轮契约为准。
+
+六原则：SRP 删除重复规则 owner；OCP 不改变既有扩展点；LSP 以正式数据库读写和失败路径测试核对契约；DIP 保持业务依赖消费方接口、装配处注入；ISP 保留手工只读投影和分权数据库能力；LoD 删除旧数据布局的额外读取路径。集中验收覆盖全量 Python、离线矩阵、前端契约与构建、数据库浏览器流程及打包，执行证据另记 OFFLINE_VALIDATION。

@@ -104,6 +104,21 @@
 | 旧启动协议 | [state/launch_lifecycle.py](https://github.com/Justices/alpha_explore_agent/blob/299c470fefc87f8a7e34619363ccebdd08a6417f/alpha_research/state/launch_lifecycle.py) 仅剩旧环境变量和版本。保留[禁止旧依赖的检查](https://github.com/Justices/alpha_explore_agent/blob/299c470fefc87f8a7e34619363ccebdd08a6417f/scripts/check_database_storage.py#L23)及[子进程环境过滤](https://github.com/Justices/alpha_explore_agent/blob/299c470fefc87f8a7e34619363ccebdd08a6417f/alpha_research/integrations/process/transport.py#L23)。 |
 | 孤立的前端汇总 | [workbench/frontend/src/features/research/research.js](https://github.com/Justices/alpha_explore_agent/blob/299c470fefc87f8a7e34619363ccebdd08a6417f/workbench/frontend/src/features/research/research.js) 只有 `taskGroups`。同名的 [shared/api/research.js](../../workbench/frontend/src/shared/api/research.js) 仍在使用。 |
 
+## 清理后全仓复核（2026-12-23）
+
+基线为 `609b8e84` 及工作区验收文档更新。本次只审查和记录。C5 已退役不代表全仓已无旧代码，以下四项尚待处理。
+
+| 优先级 | 确认的问题 | 处置要求 |
+| --- | --- | --- |
+| P2 | [现行设计](../CURRENT_DESIGN.md)第 1 节仍把 ResearchApplication、TaskSupervisor、ResearchCompositionRoot、ResearchWorkflowFactory、ResearchCommandExecutor 写作入口；第 2 节仍引用 SuperScopeResolver、SuperRunRunner、SuperCompletion、OptimizationPlanner。正文责任归属未随链接更新。 | 按 database_application、database_supervisor、task_composition、database_research 的实际调用链更新现行摘要。历史验收文字保留历史语义。 |
+| P2 | Canary 下 field_decision.py、field_review.py、recordsets_review.py、shortlist.py 无源码、测试或脚本导入；其 `_semantic_group`、`_semantic_facts`、`_schema_rows`、`_numeric_series`、`_coverage` 与 [assessment.py](../../alpha_research/workflows/regular/canary/assessment.py) 对应函数体 AST 完全相同。清单仍笼统写“保留领域规则”。 | 保留 assessment 的独立离线证据用途，清理无人使用的副本和孤立常量，补足逐文件依据，避免规则漂移。 |
+| P2 | [alpha_results.py](../../alpha_research/application/queries/alpha_results.py) 的 merge_pool_entries、agent_items 及后者证据索引辅助函数仅被旧单元测试使用。正式 Agent 查询走 [DatabaseViews.alpha_report](../../workbench/application/database_views.py) 与 PostgreSQL reader。旧投影测试不能约束正式查询。 | 将唯一证据、mock 排除、最新 assessment 的行为断言核对并迁到正式查询，再退役旧投影。保留正式使用的 alpha_filters 和手工来源使用的 manual_items/alpha_page，不可整文件删除。 |
+| P2 | [usage_accounting.py](https://github.com/Justices/alpha_explore_agent/blob/609b8e84/alpha_research/agents/usage_accounting.py) 的 ModelUsageAccounting、[native_research_knowledge.py](https://github.com/Justices/alpha_explore_agent/blob/609b8e84/alpha_research/application/native_research_knowledge.py) 的 NativeResearchKnowledge 无程序、测试或脚本消费者。清单“核对用量结算与纠正”“比对历史建议消费”仍是待办描述。 | 对照现行数据库用量纠正和原生知识消费；缺失规则迁到现行 owner，重复规则退役。同步核定仅由旧适配器引用的 native_feedback_hints。原始历史数据与证据保留。 |
+
+本次证据：架构扫描解析 609 个 Python 文件、393 个运行模块、950 条依赖边，0 错误、0 环；存储边界检查 393 个模块、0 违规；93 个前端源码文件静态相对 import 无缺失目标；文档链接检查 2 项通过。扫描得到的 21 组同体函数、62 个未引用定义、99 个仅支持代码引用定义只是候选，不自动认定为缺陷。相同构造函数和独立契约不能仅因形式相同而合并。
+
+六原则：规则和投影副本涉及 SRP/单一规则 owner，旧责任描述影响 DIP/LoD 的核对；本次无接口或扩展点修改，不新增 OCP/ISP 实现结论；未执行替换实现，LSP 运行契约待后续清理完成后统一验收。本次未重跑整体回归、浏览器流程或真实平台操作。静态检查通过不证明运行行为没有缺陷。
+
 ## 需要反例的边界
 
 - **对照实验与断点。** [方案筛选](https://github.com/Justices/alpha_explore_agent/blob/299c470fefc87f8a7e34619363ccebdd08a6417f/alpha_research/application/database_proposals.py#L50)逐条接纳并截到剩余预算，可能拆开有依赖的对照。G02 用剩余 1 个名额、3 个计划成员和中间成员审核失败验证整组要求。不要把所有独立变体都误作必须成组的实验。

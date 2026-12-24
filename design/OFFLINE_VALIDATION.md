@@ -2723,4 +2723,16 @@ SRP 与 DIP 核对了研究编排、模型账本、Runtime 发送和存储事务
 
 审查包括 Python 静态导入、符号引用、动态加载、CLI 和 Workbench 装配、仓库测试、脚本、部署、setuptools 发现与资源规则。历史验收源码链接指向删除前版本。独立 Authority、现行授权消费与 release/rehearsal 的测试入口继续保留。
 
-全部清理及文档更新完成后统一测试。运行验收待执行。
+全部清理及文档更新完成后统一测试。本轮源码清理已包含在 `609b8e84`，后续复测沿用相同源码。
+
+### 集中验收结果
+
+- Python 全量回归执行 1,569 项。初次有 3 项错误，其中两项为 `DATABASE_UNAVAILABLE`，一项为跨进程只读观察测试等待子进程超过 20 秒。三个完整用例随后在隔离 PostgreSQL 中集中复测，3/3 通过，用时 21.718 秒。按不同用例合并结果，1,567 项通过，2 项因 Windows 不支持原生 POSIX 权限或 nvm 可执行文件夹具而跳过。数据库浏览器和查询耗时检查均已启用。
+- `python -m scripts.offline_acceptance_matrix` 初次运行的 Super 场景因 `DATABASE_UNAVAILABLE` 未决。Super 在全量回归中通过，随后串行重跑完整矩阵，10/10 通过，用时 35.571 秒，结果为 `ACCEPTED`。覆盖 Regular 单批、多批、Super、Optimization、未知回执、续跑、画像、预研、模型回执和知识读取。
+- 前端契约运行 `npm run test:contracts`，82/82 通过，生产构建通过。`python -m tests.e2e_workbench_server` 使用真实 Python HTTP 服务与临时 PostgreSQL，6/6 浏览器用例通过，覆盖页面资源、并发修订、原操作号查询和任务删除。
+- `scripts/check_database_storage.py` 检查 393 个运行模块，违规数为 0。`scripts/check_architecture.py` 解析 609 个文件、393 个模块及 950 条依赖边，缺失导入、依赖环和错误均为 0。逐路径检查确认 205 个不同条目对应 81 个退役、1 个迁入测试和 123 个保留路径，本轮新增删除 31 个，包含全部 27 个 C5 文件。
+- 标准 wheel 构建及临时目录安装通过。安装后核对 CLI、Workbench、项目规则、模型资源和 93 个前端资源。累计 82 个已退役或迁出的旧路径均不在包内。
+
+### 验收结论及边界
+
+C5 待核项为零，本轮剩余清理通过本地统一验收。各文件的删除理由、现行负责人和相邻在用契约的保留依据已回填清单。验收使用合成平台与模型响应及隔离 PostgreSQL，真实 BRAIN、真实模型、生产数据库升级和多宿主容灾未验证。上述初次失败与后续复测分别保留，复测没有修改业务实现或放宽断言。

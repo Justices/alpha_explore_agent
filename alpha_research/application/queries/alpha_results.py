@@ -1,33 +1,15 @@
-"""Read-only Alpha inventory and exact-evidence projection.
+"""Shared Alpha browser filters and independent manual-record projection.
 
-Pool verdicts remain owned by CandidatePool. Filtering is for browsing only,
-and cannot change Candidate or Preferred eligibility. Full history is used to
-detect ambiguous evidence before pagination.
+Agent results are projected by the PostgreSQL alpha_browser query.
 """
 import math
-import re
-from collections import defaultdict
 
 from alpha_research.application.queries.pagination import page_rows, validate_page, validate_search
 
-DIGEST = re.compile(r"[0-9a-f]{64}\Z")
 FILTERS = {"q", "region", "workflow", "status", "qualification", "minSharpe", "minFitness",
            "maxTurnover", "maxDrawdown", "metric", "minMetric", "maxMetric"}
 RULES = (("minSharpe", "sharpe", True), ("minFitness", "fitness", True),
          ("maxTurnover", "turnover", False), ("maxDrawdown", "drawdown", False))
-
-
-def merge_pool_entries(pool):
-    """Retain the latest assessment across results, never the latest passing one."""
-    grouped = defaultdict(list)
-    for item in pool.get("entries", []):
-        grouped[item["alpha_id"]].append(item)
-    entries = [max(rows, key=lambda row: (row["latest_updated_at"], row["candidate_id"]))
-               for rows in grouped.values()]
-    return {**pool, "entries": entries, "alpha_count": len(entries),
-            "candidate_count": sum(row["candidate_status"] == "CANDIDATE" for row in entries),
-            "preferred_count": sum(row["candidate_status"] == "CANDIDATE" and
-                                   row["preferred_status"] == "PREFERRED" for row in entries)}
 
 
 def _numeric(value):
@@ -112,59 +94,3 @@ def alpha_page(rows, *, page=1, page_size=20, direction="asc", filters=None, ids
 
     selected = sorted((row for row in rows if matches(row)), key=lambda row: row["id"], reverse=direction == "desc")
     return {**page_rows(selected, page=page, page_size=page_size), "options": _filter_options(rows)}
-
-
-def _metrics(evidence):
-    if evidence is None:
-        return {}
-    correlations = evidence.get("correlations") or {}
-    metrics = evidence.get("metrics") or {}
-    if not isinstance(correlations, dict) or not isinstance(metrics, dict):
-        return {}
-    pairwise = correlations.get("pairwise")
-    pair = [abs(value) for value in pairwise.values() if _numeric(value)] if isinstance(pairwise, dict) else []
-    return {**metrics, "prod": correlations.get("prod"), "self": correlations.get("self"),
-            "pairwise": max(pair, default=None)}
-
-def _identity(row, *, pool=False):
-    values = (row.get("alpha_id"), row.get("candidate_id"),
-              row.get("latest_policy_sha256" if pool else "policy_sha256"),
-              row.get("latest_evidence_sha256" if pool else "evidence_sha256"))
-    if (not all(isinstance(value, str) and value for value in values)
-            or not all(DIGEST.fullmatch(value) for value in values[2:])):
-        return None
-    return values
-
-def _evidence_index(rows):
-    index = defaultdict(list)
-    for row in rows:
-        if row.get("evidence_origin") == "OFFLINE_DOMAIN_MOCK":
-            continue
-        identity = _identity(row)
-        if identity:
-            index[identity].append(row)
-    return index
-
-def _unique(index, identity):
-    matches = index.get(identity, [])
-    return matches[0] if len(matches) == 1 else None
-
-def agent_items(pool, candidates, preferred):
-    if pool.get("status") != "available":
-        return []
-    evidence, selection = _evidence_index(candidates), _evidence_index(preferred)
-    rows = []
-    for entry in pool.get("entries", []):
-        if not all(isinstance(entry.get(key), str) and entry[key] for key in ("alpha_id", "candidate_id")):
-            continue
-        identity = _identity(entry, pool=True)
-        candidate = _unique(evidence, identity)
-        pref = _unique(selection, identity)
-        source = next((row for row in entry.get("sources", [])
-                       if row.get("candidate_id") == entry["candidate_id"]), {})
-        rows.append({"id": entry["alpha_id"], "name": entry["alpha_id"], "alphaId": entry["alpha_id"],
-                     "candidateId": entry["candidate_id"], "region": (candidate or {}).get("region") or source.get("region"),
-                     "workflow": (candidate or {}).get("workflow") or source.get("workflow"),
-                     "status": entry.get("candidate_status"), "metrics": _metrics(candidate),
-                     "entry": entry, "candidate_evidence": candidate, "preferred_evidence": pref})
-    return rows

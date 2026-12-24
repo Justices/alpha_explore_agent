@@ -110,9 +110,9 @@
 
 | 程序文件 | 行数 | 支持链 | 直接引用模块 | 直接引用的测试或脚本 | 关联 | 处置依据 |
 | --- | ---: | --- | --- | --- | --- | --- |
-| [alpha_research/agents/usage_accounting.py](../../alpha_research/agents/usage_accounting.py) | 53 | — | — | — | G02 | 保留领域规则。核对 model_service.sql 的用量结算与纠正 |
+| [alpha_research/agents/usage_accounting.py](https://github.com/Justices/alpha_explore_agent/blob/609b8e84/alpha_research/agents/usage_accounting.py) | 53 | — | — | — | G02 | 保留领域规则。核对 model_service.sql 的用量结算与纠正 |
 | [alpha_research/application/data_cognition.py](../../alpha_research/application/data_cognition.py) | 167 | 有 | — | `tests.test_cognition_discovery` | G14 | 保留领域规则。核对 DatabaseProfiles 的画像构建与消费 |
-| [alpha_research/application/native_research_knowledge.py](../../alpha_research/application/native_research_knowledge.py) | 18 | — | — | — | G14 | 保留领域规则。比对历史建议消费的来源、范围和发布凭据 |
+| [alpha_research/application/native_research_knowledge.py](https://github.com/Justices/alpha_explore_agent/blob/609b8e84/alpha_research/application/native_research_knowledge.py) | 18 | — | — | — | G14 | 保留领域规则。比对历史建议消费的来源、范围和发布凭据 |
 | [alpha_research/application/research_knowledge.py](../../alpha_research/application/research_knowledge.py) | 62 | 有 | — | `tests.test_cognition_discovery` | G14 | 保留领域规则。比对 consume_fields 的固定版本与可选知识 |
 | [alpha_research/domain/outcomes.py](../../alpha_research/domain/outcomes.py) | 118 | — | `ar.application.research_execution`、`ar.workflows.outcomes` | — | G20 | 保留领域规则。核对任务状态、错误和停止语义，保留独立领域规则 |
 | [alpha_research/domain/super_run.py](../../alpha_research/domain/super_run.py) | 82 | 有 | `ar.state.native_codec`、`ar.workflows.super_alpha.aggregate` | `tests.test_native_aggregate_ownership` | G05 | 保留领域规则。核对原生运行与分支不变量 |
@@ -128,7 +128,7 @@
 | [alpha_research/knowledge/field_semantic_discovery.py](../../alpha_research/knowledge/field_semantic_discovery.py) | 59 | 有 | — | `tests.test_cognition_discovery` | G14 | 保留领域规则。核对可选建议、画像、知识版本与发布约束 |
 | [alpha_research/knowledge/history.py](../../alpha_research/knowledge/history.py) | 188 | 有 | — | `tests.test_optimization_feedback`、`tests.test_super_feedback` | G14 | 保留领域规则。核对可选建议、画像、知识版本与发布约束 |
 | [alpha_research/knowledge/mechanisms.py](../../alpha_research/knowledge/mechanisms.py) | 96 | 有 | `ar.workflows.regular.mechanism_memory` | `tests.test_mechanism_memory` | G14 | 保留领域规则。核对可选建议、画像、知识版本与发布约束 |
-| [alpha_research/knowledge/native_feedback_hints.py](../../alpha_research/knowledge/native_feedback_hints.py) | 49 | — | `ar.application.native_research_knowledge` | — | G14 | 保留领域规则。核对可选建议、画像、知识版本与发布约束 |
+| [alpha_research/knowledge/native_feedback_hints.py](https://github.com/Justices/alpha_explore_agent/blob/609b8e84/alpha_research/knowledge/native_feedback_hints.py) | 49 | — | `ar.application.native_research_knowledge` | — | G14 | 保留领域规则。核对可选建议、画像、知识版本与发布约束 |
 | [alpha_research/knowledge/research_asset_hints.py](../../alpha_research/knowledge/research_asset_hints.py) | 48 | 有 | `ar.application.research_knowledge`、`ar.knowledge.cognition_hints` | `tests.test_cognition_discovery` | G14 | 保留领域规则。核对可选建议、画像、知识版本与发布约束 |
 | [alpha_research/knowledge/research_hint_projection.py](../../alpha_research/knowledge/research_hint_projection.py) | 45 | 有 | `ar.application.research_knowledge` | `tests.test_m3_feedback_closure` | G14 | 保留领域规则。核对可选建议、画像、知识版本与发布约束 |
 | [alpha_research/knowledge/rules.py](../../alpha_research/knowledge/rules.py) | 42 | — | — | — | G14 | 保留领域规则。核对可选建议、画像、知识版本与发布约束 |
@@ -150,13 +150,13 @@
 | [alpha_research/workflows/regular/campaign/parallel.py](../../alpha_research/workflows/regular/campaign/parallel.py) | 54 | — | — | — | G08 G15 | 保留领域规则。比对覆盖、复盘、漏斗和恢复语义 |
 | [alpha_research/workflows/regular/canary/assessment.py](../../alpha_research/workflows/regular/canary/assessment.py) | 385 | 有 | — | `tests.canary_case`、`tests.test_canary_field_decision`、`tests.test_canary_recordsets`、`tests.test_canary_recordsets_review`、`tests.test_canary_review`、`tests.test_canary_shortlist` | G07 | 保留领域规则。保留独立诊断证据和分布规则，禁止提升为回测绩效 |
 | [alpha_research/workflows/regular/canary/distribution.py](../../alpha_research/workflows/regular/canary/distribution.py) | 311 | 有 | — | `tests.distribution_case`、`tests.test_canary_distribution`、`tests.test_canary_distribution_package` | G07 | 保留领域规则。保留独立诊断证据和分布规则，禁止提升为回测绩效 |
-| [alpha_research/workflows/regular/canary/field_decision.py](../../alpha_research/workflows/regular/canary/field_decision.py) | 15 | — | — | — | G07 | 保留领域规则。保留独立诊断证据和分布规则，禁止提升为回测绩效 |
-| [alpha_research/workflows/regular/canary/field_review.py](../../alpha_research/workflows/regular/canary/field_review.py) | 28 | — | — | — | G07 | 保留领域规则。保留独立诊断证据和分布规则，禁止提升为回测绩效 |
+| [alpha_research/workflows/regular/canary/field_decision.py](https://github.com/Justices/alpha_explore_agent/blob/609b8e84/alpha_research/workflows/regular/canary/field_decision.py) | 15 | — | — | — | G07 | 保留领域规则。保留独立诊断证据和分布规则，禁止提升为回测绩效 |
+| [alpha_research/workflows/regular/canary/field_review.py](https://github.com/Justices/alpha_explore_agent/blob/609b8e84/alpha_research/workflows/regular/canary/field_review.py) | 28 | — | — | — | G07 | 保留领域规则。保留独立诊断证据和分布规则，禁止提升为回测绩效 |
 | [alpha_research/workflows/regular/canary/recordsets.py](../../alpha_research/workflows/regular/canary/recordsets.py) | 8 | — | — | — | G07 | 保留领域规则。保留独立诊断证据和分布规则，禁止提升为回测绩效 |
-| [alpha_research/workflows/regular/canary/recordsets_review.py](../../alpha_research/workflows/regular/canary/recordsets_review.py) | 76 | — | — | — | G07 | 保留领域规则。保留独立诊断证据和分布规则，禁止提升为回测绩效 |
+| [alpha_research/workflows/regular/canary/recordsets_review.py](https://github.com/Justices/alpha_explore_agent/blob/609b8e84/alpha_research/workflows/regular/canary/recordsets_review.py) | 76 | — | — | — | G07 | 保留领域规则。保留独立诊断证据和分布规则，禁止提升为回测绩效 |
 | [alpha_research/workflows/regular/canary/review.py](../../alpha_research/workflows/regular/canary/review.py) | 6 | — | — | — | G07 | 保留领域规则。保留独立诊断证据和分布规则，禁止提升为回测绩效 |
 | [alpha_research/workflows/regular/canary/service.py](../../alpha_research/workflows/regular/canary/service.py) | 87 | 有 | `ar.workflows.regular.canary.assessment`、`ar.workflows.regular.canary.distribution` | `tests.canary_case`、`tests.test_canary_distribution`、`tests.test_canary_distribution_package`、`tests.test_canary_field_decision`、`tests.test_canary_recordsets`、`tests.test_canary_recordsets_review`、`tests.test_canary_review` | G07 | 保留领域规则。保留独立诊断证据和分布规则，禁止提升为回测绩效 |
-| [alpha_research/workflows/regular/canary/shortlist.py](../../alpha_research/workflows/regular/canary/shortlist.py) | 14 | — | — | — | G07 | 保留领域规则。保留独立诊断证据和分布规则，禁止提升为回测绩效 |
+| [alpha_research/workflows/regular/canary/shortlist.py](https://github.com/Justices/alpha_explore_agent/blob/609b8e84/alpha_research/workflows/regular/canary/shortlist.py) | 14 | — | — | — | G07 | 保留领域规则。保留独立诊断证据和分布规则，禁止提升为回测绩效 |
 | [alpha_research/workflows/regular/case_state.py](../../alpha_research/workflows/regular/case_state.py) | 139 | — | — | — | G01 G02 | 保留领域规则。比对字段池、信号证据、组完整性与生成进度 |
 | [alpha_research/workflows/regular/diagnosis.py](../../alpha_research/workflows/regular/diagnosis.py) | 96 | 有 | — | `tests.test_research_diagnostics` | G11 | 保留领域规则。保留诊断证据和失败原因的判别 |
 | [alpha_research/workflows/regular/explicit_field_selection.py](../../alpha_research/workflows/regular/explicit_field_selection.py) | 19 | 有 | — | `tests.test_explicit_field_selection` | G01 G02 | 保留领域规则。比对字段池、信号证据、组完整性与生成进度 |
