@@ -1,6 +1,6 @@
 # PostgreSQL 迁移逐文件清单
 
-2026-12-23 · 基线 `299c470f` · 205 个静态入口未达文件 · 累计退役 81 个，1 个移入测试，123 个保留原路径。
+2026-12-23 · 基线 `299c470f` · 205 个静态入口未达文件 · 累计退役 88 个，1 个移入测试，116 个保留原路径。
 
 [缺口及仍在使用的旧端口](postgresql_gap_review_20261223.md) · [执行计划](../CURRENT_DESIGN.md#db-gap-plan) · [检查方法](../OFFLINE_VALIDATION.md#db-gap-audit)
 
@@ -11,7 +11,7 @@
 | C1 | 11 个全部退役 | 移除了七个仅初始化日志的模块、两个失效接口、旧启动常量和孤立的 `taskGroups`。现行 CLI、Runtime、共享前端 API 及禁止旧依赖的检查仍有明确负责人。 |
 | C2 | 退役 32 个，保留 3 个 | `orchestration/recovery/contracts.py` 的最后一个调用方是已退役的 Pilot。其余按实际消费者逐项归并，保留控制、事件及追踪契约。 |
 | C3 | 退役 7 个，保留 3 个 | 排序规则接入正式查询，独立画像证据与槽位映射继续保留。 |
-| C4–C7 | C4 删 1 留 67，C5 退役 27 个，C6 迁 1 留 41，C7 删 3 留 9 | C4 保留现行资格、诊断、对手与独立授权规则，孤立的 proposal 随 C5 退役。C5 逐项核定结果见下表。C6、C7 保留测试用途及包边界。 |
+| C4–C7 | C4 删 8 留 60，C5 退役 27 个，C6 迁 1 留 41，C7 删 3 留 9 | C4 保留现行资格、诊断、对手与独立授权规则，孤立的 proposal 随 C5 退役。C5 逐项核定结果见下表。C6、C7 保留测试用途及包边界。 |
 
 仓库内引用、离线架构边界、安装包和测试的核对结果见[C5 清理验收](../OFFLINE_VALIDATION.md#c5-final-validation)。仓库外的私有脚本没有可供枚举的清单。
 
@@ -110,9 +110,9 @@
 
 | 程序文件 | 行数 | 支持链 | 直接引用模块 | 直接引用的测试或脚本 | 关联 | 处置依据 |
 | --- | ---: | --- | --- | --- | --- | --- |
-| [alpha_research/agents/usage_accounting.py](https://github.com/Justices/alpha_explore_agent/blob/609b8e84/alpha_research/agents/usage_accounting.py) | 53 | — | — | — | G02 | 保留领域规则。核对 model_service.sql 的用量结算与纠正 |
+| [alpha_research/agents/usage_accounting.py](https://github.com/Justices/alpha_explore_agent/blob/609b8e84/alpha_research/agents/usage_accounting.py) | 53 | — | — | — | G02 | 已退役。无消费者；RecordedDecisions.correct_usage → ar.correct_usage/guard_correction 持有不可变回执、原线程、顺序、差分和幂等规则；test_codex_usage 与 test_codex_usage_correction 覆盖。 |
 | [alpha_research/application/data_cognition.py](../../alpha_research/application/data_cognition.py) | 167 | 有 | — | `tests.test_cognition_discovery` | G14 | 保留领域规则。核对 DatabaseProfiles 的画像构建与消费 |
-| [alpha_research/application/native_research_knowledge.py](https://github.com/Justices/alpha_explore_agent/blob/609b8e84/alpha_research/application/native_research_knowledge.py) | 18 | — | — | — | G14 | 保留领域规则。比对历史建议消费的来源、范围和发布凭据 |
+| [alpha_research/application/native_research_knowledge.py](https://github.com/Justices/alpha_explore_agent/blob/609b8e84/alpha_research/application/native_research_knowledge.py) | 18 | — | — | — | G14 | 已退役。无消费者；ResearchRun.native 调用 consume_advisories，按项目、账号、范围、来源及已发布状态筛选，空建议不阻断研究。 |
 | [alpha_research/application/research_knowledge.py](../../alpha_research/application/research_knowledge.py) | 62 | 有 | — | `tests.test_cognition_discovery` | G14 | 保留领域规则。比对 consume_fields 的固定版本与可选知识 |
 | [alpha_research/domain/outcomes.py](../../alpha_research/domain/outcomes.py) | 118 | — | `ar.application.research_execution`、`ar.workflows.outcomes` | — | G20 | 保留领域规则。核对任务状态、错误和停止语义，保留独立领域规则 |
 | [alpha_research/domain/super_run.py](../../alpha_research/domain/super_run.py) | 82 | 有 | `ar.state.native_codec`、`ar.workflows.super_alpha.aggregate` | `tests.test_native_aggregate_ownership` | G05 | 保留领域规则。核对原生运行与分支不变量 |
@@ -128,7 +128,7 @@
 | [alpha_research/knowledge/field_semantic_discovery.py](../../alpha_research/knowledge/field_semantic_discovery.py) | 59 | 有 | — | `tests.test_cognition_discovery` | G14 | 保留领域规则。核对可选建议、画像、知识版本与发布约束 |
 | [alpha_research/knowledge/history.py](../../alpha_research/knowledge/history.py) | 188 | 有 | — | `tests.test_optimization_feedback`、`tests.test_super_feedback` | G14 | 保留领域规则。核对可选建议、画像、知识版本与发布约束 |
 | [alpha_research/knowledge/mechanisms.py](../../alpha_research/knowledge/mechanisms.py) | 96 | 有 | `ar.workflows.regular.mechanism_memory` | `tests.test_mechanism_memory` | G14 | 保留领域规则。核对可选建议、画像、知识版本与发布约束 |
-| [alpha_research/knowledge/native_feedback_hints.py](https://github.com/Justices/alpha_explore_agent/blob/609b8e84/alpha_research/knowledge/native_feedback_hints.py) | 49 | — | `ar.application.native_research_knowledge` | — | G14 | 保留领域规则。核对可选建议、画像、知识版本与发布约束 |
+| [alpha_research/knowledge/native_feedback_hints.py](https://github.com/Justices/alpha_explore_agent/blob/609b8e84/alpha_research/knowledge/native_feedback_hints.py) | 49 | — | `ar.application.native_research_knowledge` | — | G14 | 已退役。仅由已退役 NativeResearchKnowledge 引用；现行数据库发布凭据、画像范围和 consumed_by 关系持有历史建议证据，最多八项且无资格权威。旧 12 KB 投影不是现行契约。 |
 | [alpha_research/knowledge/research_asset_hints.py](../../alpha_research/knowledge/research_asset_hints.py) | 48 | 有 | `ar.application.research_knowledge`、`ar.knowledge.cognition_hints` | `tests.test_cognition_discovery` | G14 | 保留领域规则。核对可选建议、画像、知识版本与发布约束 |
 | [alpha_research/knowledge/research_hint_projection.py](../../alpha_research/knowledge/research_hint_projection.py) | 45 | 有 | `ar.application.research_knowledge` | `tests.test_m3_feedback_closure` | G14 | 保留领域规则。核对可选建议、画像、知识版本与发布约束 |
 | [alpha_research/knowledge/rules.py](../../alpha_research/knowledge/rules.py) | 42 | — | — | — | G14 | 保留领域规则。核对可选建议、画像、知识版本与发布约束 |
@@ -150,13 +150,13 @@
 | [alpha_research/workflows/regular/campaign/parallel.py](../../alpha_research/workflows/regular/campaign/parallel.py) | 54 | — | — | — | G08 G15 | 保留领域规则。比对覆盖、复盘、漏斗和恢复语义 |
 | [alpha_research/workflows/regular/canary/assessment.py](../../alpha_research/workflows/regular/canary/assessment.py) | 385 | 有 | — | `tests.canary_case`、`tests.test_canary_field_decision`、`tests.test_canary_recordsets`、`tests.test_canary_recordsets_review`、`tests.test_canary_review`、`tests.test_canary_shortlist` | G07 | 保留领域规则。保留独立诊断证据和分布规则，禁止提升为回测绩效 |
 | [alpha_research/workflows/regular/canary/distribution.py](../../alpha_research/workflows/regular/canary/distribution.py) | 311 | 有 | — | `tests.distribution_case`、`tests.test_canary_distribution`、`tests.test_canary_distribution_package` | G07 | 保留领域规则。保留独立诊断证据和分布规则，禁止提升为回测绩效 |
-| [alpha_research/workflows/regular/canary/field_decision.py](https://github.com/Justices/alpha_explore_agent/blob/609b8e84/alpha_research/workflows/regular/canary/field_decision.py) | 15 | — | — | — | G07 | 保留领域规则。保留独立诊断证据和分布规则，禁止提升为回测绩效 |
-| [alpha_research/workflows/regular/canary/field_review.py](https://github.com/Justices/alpha_explore_agent/blob/609b8e84/alpha_research/workflows/regular/canary/field_review.py) | 28 | — | — | — | G07 | 保留领域规则。保留独立诊断证据和分布规则，禁止提升为回测绩效 |
+| [alpha_research/workflows/regular/canary/field_decision.py](https://github.com/Justices/alpha_explore_agent/blob/609b8e84/alpha_research/workflows/regular/canary/field_decision.py) | 15 | — | — | — | G07 | 已退役。无源码、测试、脚本消费者；同体函数及常量已由 assessment.py 持有，其独立离线解释和 Canary 行为测试保留。 |
+| [alpha_research/workflows/regular/canary/field_review.py](https://github.com/Justices/alpha_explore_agent/blob/609b8e84/alpha_research/workflows/regular/canary/field_review.py) | 28 | — | — | — | G07 | 已退役。无源码、测试、脚本消费者；同体函数及常量已由 assessment.py 持有，其独立离线解释和 Canary 行为测试保留。 |
 | [alpha_research/workflows/regular/canary/recordsets.py](../../alpha_research/workflows/regular/canary/recordsets.py) | 8 | — | — | — | G07 | 保留领域规则。保留独立诊断证据和分布规则，禁止提升为回测绩效 |
-| [alpha_research/workflows/regular/canary/recordsets_review.py](https://github.com/Justices/alpha_explore_agent/blob/609b8e84/alpha_research/workflows/regular/canary/recordsets_review.py) | 76 | — | — | — | G07 | 保留领域规则。保留独立诊断证据和分布规则，禁止提升为回测绩效 |
+| [alpha_research/workflows/regular/canary/recordsets_review.py](https://github.com/Justices/alpha_explore_agent/blob/609b8e84/alpha_research/workflows/regular/canary/recordsets_review.py) | 76 | — | — | — | G07 | 已退役。无源码、测试、脚本消费者；同体函数及常量已由 assessment.py 持有，其独立离线解释和 Canary 行为测试保留。 |
 | [alpha_research/workflows/regular/canary/review.py](../../alpha_research/workflows/regular/canary/review.py) | 6 | — | — | — | G07 | 保留领域规则。保留独立诊断证据和分布规则，禁止提升为回测绩效 |
 | [alpha_research/workflows/regular/canary/service.py](../../alpha_research/workflows/regular/canary/service.py) | 87 | 有 | `ar.workflows.regular.canary.assessment`、`ar.workflows.regular.canary.distribution` | `tests.canary_case`、`tests.test_canary_distribution`、`tests.test_canary_distribution_package`、`tests.test_canary_field_decision`、`tests.test_canary_recordsets`、`tests.test_canary_recordsets_review`、`tests.test_canary_review` | G07 | 保留领域规则。保留独立诊断证据和分布规则，禁止提升为回测绩效 |
-| [alpha_research/workflows/regular/canary/shortlist.py](https://github.com/Justices/alpha_explore_agent/blob/609b8e84/alpha_research/workflows/regular/canary/shortlist.py) | 14 | — | — | — | G07 | 保留领域规则。保留独立诊断证据和分布规则，禁止提升为回测绩效 |
+| [alpha_research/workflows/regular/canary/shortlist.py](https://github.com/Justices/alpha_explore_agent/blob/609b8e84/alpha_research/workflows/regular/canary/shortlist.py) | 14 | — | — | — | G07 | 已退役。无源码、测试、脚本消费者；同体函数及常量已由 assessment.py 持有，其独立离线解释和 Canary 行为测试保留。 |
 | [alpha_research/workflows/regular/case_state.py](../../alpha_research/workflows/regular/case_state.py) | 139 | — | — | — | G01 G02 | 保留领域规则。比对字段池、信号证据、组完整性与生成进度 |
 | [alpha_research/workflows/regular/diagnosis.py](../../alpha_research/workflows/regular/diagnosis.py) | 96 | 有 | — | `tests.test_research_diagnostics` | G11 | 保留领域规则。保留诊断证据和失败原因的判别 |
 | [alpha_research/workflows/regular/explicit_field_selection.py](../../alpha_research/workflows/regular/explicit_field_selection.py) | 19 | 有 | — | `tests.test_explicit_field_selection` | G01 G02 | 保留领域规则。比对字段池、信号证据、组完整性与生成进度 |
@@ -298,3 +298,8 @@
 | [alpha_research/workflows/regular/field_pipeline/__init__.py](../../alpha_research/workflows/regular/field_pipeline/__init__.py) | 1 | 有 | `ar.workflows.regular.signal_research` | `tests.test_field_generation_packets`、`tests.test_research_funnel`、`tests.test_signal_family_grouping`、`tests.test_signal_feedback` | 包 | 保留现有子模块的包边界。仅表示包边界，跟随子模块和打包清单判断 |
 | [alpha_research/workflows/super_alpha/__init__.py](../../alpha_research/workflows/super_alpha/__init__.py) | 1 | 有 | — | `tests.test_native_aggregate_ownership` | 包 | 保留现有子模块的包边界。仅表示包边界，跟随子模块和打包清单判断 |
 | [workbench/platform/__init__.py](https://github.com/Justices/alpha_explore_agent/blob/299c470fefc87f8a7e34619363ccebdd08a6417f/workbench/platform/__init__.py) | 1 | — | — | — | 包 | 已删除空包，子目录已无可打包模块。仅表示包边界，跟随子模块和打包清单判断 |
+
+
+### 四项复核清理的保留依据
+
+本轮新增退役上述七个 C4 文件。assessment.py 保留独立离线诊断及证据解释，distribution/service 的在用调用不变。alpha_results.py 局部清理：删除仅旧测试使用的 merge_pool_entries、agent_items 和辅助索引；保留 alpha_filters 供正式数据库与手工查询共享，manual_items/alpha_page 服务手工来源。数据库 Agent 回归覆盖筛选后分页、跨页对比、来源隔离、重复及冲突审核、过期证据和最新失败优先。用量纠正和原生建议沿用现行数据库测试，不保留旧执行入口来维持测试。

@@ -10,7 +10,7 @@ from uuid import uuid4
 
 from alpha_research.agents.model_contracts import ProviderResponse
 from alpha_research.application.database_research import ResearchRun
-from alpha_research.application.task_composition import database_application, open_database_reviews
+from alpha_research.application.task_composition import database_application, open_database_reviews, open_database_tasks
 from alpha_research.domain.requests import RegularRequest, SuperRequest
 from alpha_research.domain.task_execution import TaskStorageError
 from tests.audit_case import AuditCase
@@ -201,6 +201,61 @@ class AttributionQueryTests(DatabaseCase):
 class AssessmentBrowserTests(AuditCase):
     def views(self):
         return DatabaseViews(SimpleNamespace(reader=self.reader, cleanup_enabled=False))
+
+    def test_alpha_filter_and_comparison_use_the_full_database_inventory(self):
+        self.children(first="COMPLETE", second="COMPLETE")
+        for alpha, sharpe in (("A", 1.0), ("Z", 2.1)):
+            self.alphas["/alphas/" + alpha]["is"] = dict(
+                sharpe=sharpe, fitness=1.4, sharpe_2y=2.0, turnover=.25,
+                margin=.001, checks=[{"name": "LOW_SHARPE", "result": "PASS"}])
+        self.again()
+        record = self.groups.verify_tags(self.grant.research_id, "one")
+        self.env["ALPHA_RESEARCH_DB_REVIEW_DSN"] = self.dsn + " user=task_review"
+        self.review = self.open_review()
+        for ordinal, detail in enumerate(record["readback"]["details"], 1):
+            self.detail = detail
+            evidence = self.evidence(alpha_id=detail["id"], evidence_refs={
+                "checked_at": datetime.now(timezone.utc).isoformat(),
+                "local_self_correlation": self.local()})
+            self.review.assess(record, ordinal, evidence, review_id=uuid4())
+        views = self.views()
+        first = views.alpha_report({"page_size": 1})
+        second = views.alpha_report({"page_size": 1, "page": 2})
+        self.assertEqual(first["total"], 2)
+        self.assertEqual([r["alpha_id"] for r in first["items"] + second["items"]], ["A", "Z"])
+        filtered = views.alpha_report({"page_size": 1, "minSharpe": "2"})
+        self.assertEqual((filtered["total"], filtered["items"][0]["alpha_id"]), (1, "Z"))
+        self.assertEqual(filtered["options"]["regions"], ["USA"])
+        self.assertEqual([r["alpha_id"] for r in views.alpha_report({}, ["A", "Z"])["items"]], ["A", "Z"])
+
+    def test_browser_excludes_mock_sources_and_rejects_conflicting_review_identity(self):
+        from psycopg.errors import CheckViolation
+
+        self.observed()
+        checked = {"checked_at": datetime.now(timezone.utc).isoformat(), "local_self_correlation": self.local()}
+        rid = uuid4()
+        first = self.assess(review_id=rid, evidence_refs=checked)
+        self.assertEqual(self.assess(review_id=rid, evidence_refs=checked), first)
+        with self.assertRaises(TaskStorageError):
+            self.assess(review_id=rid, correlations={"prod": .98, "self": .3}, evidence_refs=checked)
+        with self.assertRaises(TaskStorageError):
+            self.assess(source_ref="unrelated", evidence_refs=checked)
+        views = self.views()
+        self.assertEqual(views.alpha_report({})["total"], 1)
+        self.assertEqual(views.alpha_report({})["items"][0]["review_id"], first["review_id"])
+        for source in ("OFFLINE_DOMAIN_MOCK", "SYNTHETIC"):
+            with self.assertRaisesRegex(CheckViolation, "Immutable account identity"):
+                self.admin.execute("UPDATE ar.platform_account SET source_type=%s WHERE account_id=%s",
+                                   (source, self.account))
+            self.admin.execute("""INSERT INTO ar.platform_account(account_id,origin,account_namespace,source_type)
+                VALUES(%s,%s,%s,%s)""", (uuid4(), self.client.base_url, self.namespace, source))
+            with open_database_tasks(environment=dict(self.env, ALPHA_RESEARCH_DB_SOURCE=source)) as reader:
+                isolated = DatabaseViews(SimpleNamespace(reader=reader, cleanup_enabled=False))
+                self.assertEqual(isolated.alpha_report({})["total"], 0)
+                self.assertEqual(isolated.alpha_report({"task_id": self.task["task_id"]}, ["AA"])["total"], 0)
+                with self.assertRaises(TaskStorageError):
+                    reader.inspect(self.task["task_id"])
+        self.assertEqual(views.alpha_report({})["total"], 1)
 
     def test_saved_checks_in_worker_and_browser_follow_policy_and_latest_audit(self):
         self.observed()

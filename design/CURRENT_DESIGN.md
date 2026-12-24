@@ -1,6 +1,6 @@
 # Alpha Research 应用架构设计
 
-本文描述 Alpha Research 的应用架构。运行数据、存储接口和恢复行为以[第 6.1 节的全仓持久化边界](#db-runtime)为准，数据库角色与安装步骤见[部署说明](../README.md)，迁移缺口与后续施工见[整改执行计划](#db-gap-plan)。历史文件路径和旧任务仓库不再是可调用的接口。系统在单机上为同一 BRAIN 账号运行多个研究任务。一次请求最终产生可追溯的实验结果、资格评估以及尚待核实的事项。业务范围见[研究范围](RESEARCH_SCOPE.md)，账号操作和证据保留规则见[项目契约](../AGENTS.md)，实际运行记录见[验收记录](OFFLINE_VALIDATION.md)。
+本文描述 Alpha Research 的应用架构。第 1–6 节为现行摘要；后续带日期的迁移前评审记录描述当时的实现，不构成旧入口的继续执行授权。运行数据、存储接口和恢复行为以[第 6.1 节的全仓持久化边界](#db-runtime)为准，数据库角色与安装步骤见[部署说明](../README.md)，迁移缺口与后续施工见[整改执行计划](#db-gap-plan)。历史文件路径和旧任务仓库不再是可调用的接口。系统在单机上为同一 BRAIN 账号运行多个研究任务。一次请求最终产生可追溯的实验结果、资格评估以及尚待核实的事项。业务范围见[研究范围](RESEARCH_SCOPE.md)，账号操作和证据保留规则见[项目契约](../AGENTS.md)，实际运行记录见[验收记录](OFFLINE_VALIDATION.md)。
 
 ## 1. 沿一条研究请求看全局
 
@@ -65,55 +65,31 @@ ResearchWorker 持有本次 WorkerGrant，ResearchRun 协调研究步骤。Lead 
 
 模型调用次数和累计 token 仅作统计，不设执行上限；普通研究不会因达到 80 次或历史 token 阈值暂停。`ModelCallPolicy` 的有效次数与 token 上限均为 null，模式为 observe。旧配置与账本中的 `max_calls`、`max_reported_tokens` 和可选 enforcement 标记只保留原证据身份，不再执行额度拦截；恢复原任务沿用原调用记录，继续累计。调用结果未明、记录摘要不符或用量修正未完成仍先对账，不重复发起未知调用。单次请求输出长度和独立受控执行的签名授权仍按各自契约校验。
 
-模型输入和决策可沿[角色路由配置](../alpha_research/agents/role_profile.json)、[调用服务](../alpha_research/agents/invocation.py)、[知识域](../alpha_research/knowledge/service.py)和[batches.py](../alpha_research/state/postgresql/batches.py)追踪。
+模型输入和决策可沿[角色路由配置](../alpha_research/agents/role_profile.json)、[调用服务](../alpha_research/application/database_model.py)、[知识服务装配](../alpha_research/application/task_composition.py)和[batches.py](../alpha_research/state/postgresql/batches.py)追踪。
 
 ## 4. 一组回测如何占用和释放容量
 
-账号共用最多 8 个 Simulation 槽位。受管 Regular 任务申请 1–8 个槽位，Super 和 Optimization 当前各申请 1 个。调度器按 FIFO 等待完整配额。任务内某组完成可以立刻补入下一组，任务配额则要等任务退出、连接排空并核对未决占用后才能归还。
+账号最多八个 Simulation 槽位。DatabaseApplication 校验请求配额，DatabaseSupervisor 通过数据库监督契约在模型工作开始前预留完整配额。未决平台占用继续计入账号容量，不能因任务退出或进程消失当作已释放。
 
-例如，Regular 已获得 2 个槽位并产生 A、B、C 三组。A、B 可以先在途，B 先完成时即可消费 C，无须等待 A。若 B 的 POST 响应丢失，该位置仍有远端占用的可能，不能作为空闲槽位。受管 Regular Campaign 可以将受影响批次加入待恢复队列；只有账号账本确认任务仍有容量时，才启动原计划内的后续独立批次。三种计量单位需分别核对。
-
-| 计量单位 | 权威记录 | 扣记或释放时机 |
+| 计量单位 | 权威记录 | 核对时机 |
 | --- | --- | --- |
-| 并发槽位，按组 | 任务容量预留与账号提交占用账本 | 有效占用 = 无法归属的未决占用 + 各任务 max(预留数，未决数) 之和。账号可用容量最低为零 |
-| Campaign 批次，按 Dataset | Campaign 活动项、待恢复队列与批次账本 | 调度时预留，待恢复批次继续占用原预留。已结算的尝试才影响已用额度，恢复不新增尝试。技术故障或用户停止后的未访问组合记为 unexamined |
-| 回测预算，按表达式 | 可选任务上限 max_simulations 与 SimulationBudget 的 Intent 记录 | 可能 POST 前扣记，同一 Intent 恢复不重复计数。下一完整组超预算时保留未提交组并收集在途结果 |
+| 任务槽位与平台占用 | PostgreSQL 任务预留、提交意图及尝试记录 | 准入、发送、读回、停止和恢复均核对；未知请求不重发 |
+| Dataset 批次与范围 | RegularBatchStore 的范围、批次和 Dataset 复盘记录 | 恢复复用原批次，未检查组合和预算跳过单独报告 |
+| 表达式预算 | 数据库意图和任务 max_simulations | 完整实验组准入前核对，恢复不重复消耗；不截断相互依赖的实验 |
 
-Regular 每次进入一个 Dataset 的有效范围后固定字段池、目录证据和回测设置；字段不超过 100 个时全部使用，超过时随机抽取 100 个并保存。逐字段研究直接遍历整个已获准字段池，不再让 `plan_probes` 二次缩减字段。选择设置只读取平台设置证据，字段和算子由准备阶段读取一次，生产期间复用捕获的输入。
+ResearchRun.sealed_groups 固定字段池、设置、算子和可选知识证据，按十个字段一段生成提案并保存 generation_progress。已保存片段按原身份恢复，最后封存完整 generation。每个持久化表达式组最多八条；普通研究没有额外 PPA 算子或字段数量限制，只有显式 PPA 使用其专属规则。字段关系、经济假设、失败条件和结构对照沿用现行提案校验，不将样本内改善解释为稳健性证明。
 
-新建逐字段批次使用 `field_research_version=2`：先向 Lead 提供完整固定字段池、算子与历史对比，形成 Dataset 关系计划。计划声明字段配对、经济机制、单位与时间口径、标准化、分母风险、预期行为、失败条件及对照问题，并绑定原输入、模型调用与文件摘要。每项关系指定一个代表字段，依次生成单字段基线、关系机制、结构对照；其余字段仍保留基线覆盖。更换窗口、常数或单纯翻转方向不算新的结构对照。不规定普通 Alpha 的算子数量目标，PPA 限制仅适用于显式 PPA。
+ResearchRun.execute_plan 使用任务已预留的槽位数作为线程池上限，某组完成后才补入下一组。DatabaseGroups 经 SimulationStore 发布、准备、记账并发送原组，平台网络调用在数据库事务之外。收集完成后按原组次序审核，再由 finish_regular 处理分段归因、范围完成和 Dataset 复盘。模型调用不由回测传输层发起。
 
-有完整声明的字段差值、比值及标准化分支之差按精确表达式、Dataset 和实际字段集合准入。预登记、平台 Runtime 与后续 Optimization 使用同一声明校验；修改表达式后必须重新绑定声明。声明是待验证的假设，不是已测数据结论。加法/乘法拼接、信号与常数相减相除、跨 Dataset、未知字段与未适配 VECTOR 仍拒绝。关系组三项一起修复，修复失败时保留合法单字段基线，明确记录未生成的机制和对照。
+ResearchWorker 恢复时先分页读取原批次并交给 ResearchRun.recover。已知回执沿原地址读回；只有证明未发送的尝试才允许受限恢复发送。无法证明结果的提交保留 UNKNOWN、原 Intent 和占用。停止检查核对当前 launch、任务与账号停止标志；旧执行代次不能继续写入。终态失败与完整读回由数据库状态机分别结算，缺少子结果或身份不一致时保持未决。源 Alpha 优化在发送前后核对冻结来源，不迁移旧执行版本。
 
-每条表达式保存比较阶段、父表达式、增量组件及结构指纹。回测组可以拆分同一关系族，父批次按精确表达式连接已核验读回，保存指标差值、检查、年度观测与相关性原始证据。缺少对照仍为 pending，样本内改善不证明有效性或样本外稳健性，不改变 Candidate 门控。比较进入分组归因、Dataset 复盘和下一轮计划。仅当前执行契约的批次允许恢复，恢复前校验关系计划、比较链与已发布组。旧批次保留冻结证据，不能改写既有 Intent 或重投未知请求。
-
-ExpressionProducer 与 SimulationDispatcher 并行运行。模型每次处理最多 16 个字段，独立于平台每组最多 8 条表达式的限制；每组先校验、去重、持久化，再放入回测队列。首次派发前预填充两轮槽位所需的组数，Dataset 的表达式不足时在生成结束后派发全部已备组。队列最多容纳槽位数的两倍，库存降到槽位数时生产器继续补货，队列充足时暂停新增模型调用。槽位完成就直接领取已发布组；模型调用不以单个槽位完成为前提。当前 Dataset 的字段处理完、队列回测完成并核验后才切换下一个 Dataset。未生成、未通过校验和未决组分别保存，不当作成功回测。
-
-生产游标和字段池在首次模型调用前落盘，每次发布更新游标。恢复先核验所有已发布组和原 Intent，启动原 reader，接着从原字段池的未处理位置继续生产；不重新选择 Dataset、字段或设置，不改写已发布组。尚未完成生产的模型中断也保留 Campaign 原预约。新生产队列遇到未决组时，在同一 Dataset 的剩余可用槽位继续工作；无法完成当前队列时保留原 Dataset 与预约等待恢复，不提前切换范围。已有旧 Campaign 的待恢复批次仍按原记录协调。
-
-SimulationCoordinator 负责本地 Intent 和预算；账号 Runtime 负责平台准入、提交占用、HTTP 会话与异步收集。一个槽位对应一个在途组，组内表达式仍要逐条核对。读回后的 Regular 溯源标签是单独的受限写操作，诊断探针使用独立标签。
-
-普通受管 Regular 在提交组层隔离 `SIMULATION_OUTCOME_UNKNOWN` 和 `SIMULATION_READBACK_PENDING`。恢复先校验全部已保存组、child context、预登记与 Intent，再启动原地址的异步 reader；这些 reader 已有平台占用，不要求新增空闲槽位。`enqueue_simulation_resume` 默认只恢复读取，核验为未提交时返回 `UNSUBMITTED`；原 reader 启动后，调度器才按实际剩余容量恢复原未提交请求或提交已发布的新组。异步恢复沿用原 Intent 和表达式预算，handle 不充当最终响应，未知状态不能回退成 PREPARED。重复 job 在 POST 和 reader 创建前拒绝，同步恢复的互斥保护保留。
-
-回测派发与结果收集不调用诊断模型。全部可执行组读回或隔离后，再处理已读回组的审核、诊断与归因。同轮已尝试的失败组不立即重试；无活跃 reader、槽位全部被未决请求占用时保存待恢复状态，不持续空等或无限生成。父批次结果同时保存已完成 child 和 `pending_groups`，只要存在未决组，就保留 Campaign 原预约而不进入最终 Dataset 复盘。持续连接/查询故障、认证失败、未知错误和证据不一致仍停止新增提交；收集器包装“待读”状态时保留固定根因码，不能把全局网络故障降格成单组故障。
-
-Regular Campaign 可显式开启 `continuous`（CLI `--continuous`，工作台启动或恢复时选择持续研究）。它属于可持久恢复的执行策略，不改变 Campaign 身份、原范围、字段池、模型选择、表达式预算或槽位配额。同一当前执行契约的 Campaign 可原地启用，之前计划的尝试序号、预约、未决组和读回凭据全部保留。未指定 `max_batches` 时总批次上限为 null；已经排好的 schedule 是生产窗口，不是总预算。当前窗口全部开始后按 Dataset 补排下一轮，每个 Dataset 轮转到下一个有效组合；只预排一轮，表达式组仍受原有有界队列与账号容量约束。显式批次或表达式预算继续生效。未开启持续模式的当前任务保留一次范围计划语义。
-
-下一轮模型输入带入同一有效范围最近三个批次的读回指标、失败检查和归因状态；父批次未决时只纳入已读回 child 的证据，并明确标记 partial_readback 和未决组数量。新一轮保留增量证据 checkpoint，不把它宣称为最终 Dataset 复盘；持续运行期间最终 Dataset 复盘与其优化不抢占主循环。原有表达式校验、去重和未知 POST 禁止重发规则仍然适用。用户停止、显式预算耗尽、全局平台/模型故障或安全证据阻塞会保存状态；完整范围轮次没有新增已核验结果时记为 no_verified_progress，避免失败空转，不宣称研究耗尽。
-
-关键实现见[持续轮次策略](../alpha_research/workflows/regular/campaign/continuation.py)、[分组生产与消费](../alpha_research/workflows/regular/field_pipeline/__init__.py)、[database_supervisor.py](../alpha_research/application/database_supervisor.py)、[回测协调器](../design/postgresql/simulation_service.sql)、[表达式预算](../design/postgresql/simulation_service.sql)及[database_account.py](../alpha_research/integrations/brain/runtime/database_account.py)。
-
-HTTP 传输仅对类型明确的 `requests.ConnectTimeout` 自动重试写请求，默认额外重试三次，间隔 2、5、15 秒。重试复用同一请求、Intent 和预算；若中途发生响应超时或其他可能已提交的异常，立即停止重发。每次进入提交阶段生成独立尝试标识；连接重试全部失败时，Runtime 在提交锁内按该标识归档未提交证明及原占用标记，写入进度和证明摘要后再释放标记。恢复必须核验原请求、准入记录、尝试标识及证明；证明已落盘但进度尚未写入的崩溃窗口也须匹配当前占用标记，不能借用上一尝试的证明。旧的 `UNKNOWN` 记录不会仅凭历史异常名称改成未提交。只读查询可对连接/响应超时及 429、502、503、504 做有限重试；已提交回测始终沿原地址读取。
-
-Campaign 的 `pending_batches` 保存原尝试序号、组合、批次路径、开始时间和固定恢复原因。新批次与待恢复批次共用原总预算，Dataset 的全部计划尝试结算前不进入最终复盘或优化。每次续跑只协调每个未决批次一次，无法恢复的批次继续保留证据；提交结果或平台执行状态未明时继续占槽。容量耗尽、持续连接故障或证据校验失败时暂停新增工作。多个在途组同时失败时，完整性错误优先于网络故障，持续连接故障优先于单组结果待读，不得用先发生的网络错误掩盖后续校验失败。同一组合有已完成轮次和未决轮次时仍列为未完成；恢复绑定原批次，也包括仅有诊断探针的批次。此隔离适用于普通受管 Campaign，受控执行仍保留原检查点边界。界面日志使用固定错误码对应的提示，不传递远端错误正文。
-
-平台明确返回 `ERROR` 等终止状态时，Runtime 保存绑定原请求摘要的失败回执；父回测失败或某个子回测失败时，只读核对原父回测的完整子集合并保留各自状态和错误正文。资源消耗过高与一般平台执行失败使用独立固定错误码，穿过异步收集和驱动边界到达 Campaign 日志。诊断记录不结算成功回执、不清除研究未决状态，也不触发重发。只有原请求、准入回执及诊断摘要均匹配，且完整且唯一的全部子回测已观测到终态，才释放平台容量；单条回测同样须核对原地址的失败终态。缺失、未终止或损坏的证据继续占槽。已核验的终态观察以独立引用保留，后续读取失败不会使容量重新占用；每次使用该引用仍校验原始证据。已释放容量的失败提交继续参与重复请求拦截，每次恢复另存诊断记录，保留此前观察。
+源码见[研究执行](../alpha_research/application/database_research.py)、[组传输](../alpha_research/integrations/brain/runtime/database_groups.py)、[回测存储契约](../alpha_research/state/postgresql/simulations.py)和[任务监督](../alpha_research/application/database_supervisor.py)。
 
 ## 5. 回执、资格和反馈如何闭环
 
 1. **核实实验身份。** 将平台响应绑定到已保存的 Intent，核对摘要、预登记、子结果数量和 Alpha 身份。读回错配时保存原始证据，暂停该实验的资格和归因。
 2. **按顺序取证。** RA 完整且失败数为零才进入相关性。Regular 先用同 Region、非 Power Pool 的 OS Alpha 最近四年数据做本地自相关预筛，通过后再取平台 PC、SC。缺数据记为待核实，超限保留实测失败，pairwise 冲突按用户裁决处理。
-3. **分别评估与发布。** 平台 PC、SC 按严格小于 0.70 判定，其他适用指标和检查取有效策略。CandidatePolicy 汇总失败项和未决项，PreferredPolicy 仅对 Candidate 评估优选条件。发布器在锁内暂存 Candidate、写 Preferred、完成 Candidate 发布并更新池索引，部分写入可接续。
+3. **分别评估与发布。** 平台 PC、SC 按严格小于 0.70 判定，其他适用指标和检查取有效策略。CandidatePolicy 汇总失败项和未决项，PreferredPolicy 仅对 Candidate 评估优选条件。RecordedReviews 通过 ReviewStore 原子记录审核与证据；ar.alpha_browser 和 assessed_alphas 按当前策略、核验时效及最新审核投影资格。
 4. **形成下一轮输入。** 批次归因使用已核验的指标、定义和失败类别，Dataset 最终复盘保留来源引用与摘要。优化历史只比较足以匹配的来源与设置。池索引可从工作区内的评估记录重建，跨任务工作区的池各自独立。
 
 例如，RA 已返回 LOW_SHARPE 失败，这次回测仍可进入失败诊断，平台相关性请求到此为止。如果 POST 后始终没有可核对的回执，就连“低 Sharpe”也无法成立，流程转入提交恢复。
@@ -3321,7 +3297,7 @@ UX-02 并发复核补充。字段决策的并发窗口同时适用于独立字�
 本轮沿用 G/C 工作包，按复核记录四项完成清理后统一验收，不新增产品行为。产品要求：正式查询、手工录入、独立 Canary 解释、模型用量纠正、原生建议的原有证据与权限语义保持可验证。
 
 1. Canary 的 assessment 是独立离线解释 owner，保留其测试与 distribution/service 的在用契约；四个无消费者的函数副本退役。
-2. Agent Alpha 查询唯一由 DatabaseViews.alpha_report → TaskReader.alphas → ar.alpha_browser 提供。重复审核通过数据库身份和证据约束、最新审核与来源隔离处理；不再维护 CandidatePool 的旧内存拼接。alpha_filters 为两种来源共享参数校验，manual_items/alpha_page 专用于手工数据浏览，继续保留。
+2. Agent Alpha 查询唯一由 DatabaseViews.alpha_report → TaskQueries.alphas → ar.alpha_browser 提供。重复审核通过数据库身份和证据约束、最新审核与来源隔离处理；不再维护 CandidatePool 的旧内存拼接。alpha_filters 为两种来源共享参数校验，manual_items/alpha_page 专用于手工数据浏览，继续保留。
 3. 用量纠正唯一由 RecordedDecisions.correct_usage → ModelDecisionStore → ar.correct_usage 和账本约束持有，原调用证据不可改写。删除旧字典状态计数器。原生建议唯一由 ar.consume_advisories 读取受审核发布的 HISTORICAL 画像，限同账号、项目、范围、工作流及来源 Alpha，最多八项，记录 consumed_by 且无资格权威。缺少建议返回空列表，不成为研究准入门槛；删除无人使用的 NativeResearchKnowledge/NativeFeedbackHints 旧链。旧适配器的 12 KB 投影限制不是当前接口契约；现行发布大小约束与模型上下文限制继续由各自 owner 执行，不恢复旧存储读取。
 4. 第 1–3 节更新现行责任摘要。本文此前迁移前的评审叙述仅记录当时实现，其旧类名不构成现行调用接口；执行以第 6.1 节、整改执行计划和本轮契约为准。
 
