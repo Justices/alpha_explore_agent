@@ -42,21 +42,3 @@ def prepare_registered_model_runtime(config, assignments, registry_path):
     result["model"] = profile
     result["model_governance"] = policy
     return result
-
-
-def load_preparation_config(config_path, *, explicit=False):
-    """Load the same canonical config used by preflight and live runs.
-
-    Missing deployment defaults are resolved in memory. An
-    explicitly requested missing path still fails closed. Only Scope survives
-    loading; all policy sections come from application defaults.
-    """
-    from pathlib import Path
-
-    path = Path(config_path)
-    missing = not path.is_file()
-    if missing and explicit:
-        raise FileNotFoundError(
-            f"research configuration file not found: {path}")
-    cfg = load_config(path, initialize=not explicit)
-    return cfg, "system_defaults" if missing else "state_config"

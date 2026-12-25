@@ -89,24 +89,3 @@ def _fields(rows, sources):
         except ResearchError as exc:
             # All messages above are application-authored, not model text.
             raise ResearchError(f"field row {index}: {exc}") from exc
-
-
-def _ordered_fields(answer, sources):
-    """Canonicalize order only after checking the exact set of identities."""
-    rows = answer.get("fields") if isinstance(answer, dict) else None
-    if not isinstance(rows, list) or len(rows) != len(sources):
-        raise ResearchError("semantic analysis must cover the exact field packet")
-    by_id = {}
-    for row in rows:
-        if not isinstance(row, dict) or not _text(row.get("field_id")):
-            raise ResearchError("semantic field identity is missing")
-        field = row["field_id"]
-        if field in by_id:
-            raise ResearchError("semantic field identity is duplicated")
-        by_id[field] = row
-    ids = [source["id"] for source in sources]
-    if set(by_id) != set(ids):
-        raise ResearchError("semantic field identities differ from the captured packet")
-    ordered = [by_id[field] for field in ids]
-    _fields(ordered, sources)
-    return ordered

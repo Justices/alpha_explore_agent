@@ -8,14 +8,6 @@ from datetime import datetime
 
 _ACTIVE_EVIDENCE_ORIGIN = ContextVar("active_research_evidence_origin", default=None)
 
-@contextmanager
-def offline_mock_record_scope():
-    token = _ACTIVE_EVIDENCE_ORIGIN.set("OFFLINE_DOMAIN_MOCK")
-    try:
-        yield
-    finally:
-        _ACTIVE_EVIDENCE_ORIGIN.reset(token)
-
 SCHEMA_VERSIONS = {
     "campaign": 2,
     "dataset_subtask": 1,

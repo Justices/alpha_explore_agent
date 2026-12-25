@@ -109,14 +109,4 @@ def field_generation_progress(saved, field_count, *, fixed=False):
     return dict(saved)
 
 
-def research_slots(value=None):
-    raw = os.environ.get("ALPHA_SIMULATION_SLOTS", str(MAX_SLOTS)) if value is None else str(value)
-    try:
-        if not raw.isascii() or not raw.isdecimal() or str(int(raw)) != raw:
-            raise ValueError
-        return simulation_slots(int(raw))
-    except ValueError as exc:
-        raise ResearchError(f"ALPHA_SIMULATION_SLOTS must be an integer from 1 to {MAX_SLOTS}") from exc
-
-
 

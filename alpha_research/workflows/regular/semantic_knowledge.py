@@ -57,26 +57,6 @@ def validate_environment(environment, ids):
         _check_pack(stage["knowledge_pack"], task, ids if task == FIELD else [])
     return environment
 
-
-def capture_environment(decisions, dataset_request, field_request):
-    capture = _method(decisions, "capture_semantic_environment")
-    if capture is None:
-        return {"contract": DIRECT}
-    if _method(decisions, "decide_frozen_semantics") is None:
-        raise ResearchError("semantic adapter cannot execute frozen knowledge")
-    environment = {"contract": BOUND, DATASET: capture(DATASET, dataset_request),
-                   FIELD: capture(FIELD, field_request)}
-    return validate_environment(environment, field_request["target_field_ids"])
-
-
-def check_adapter(decisions, environment):
-    managed = _method(decisions, "capture_semantic_environment") is not None
-    if managed != (environment.get("contract") == BOUND):
-        raise BatchRecoveryRequired("semantic decision adapter differs from frozen environment")
-    if managed and _method(decisions, "decide_frozen_semantics") is None:
-        raise BatchRecoveryRequired("frozen semantic decision adapter unavailable")
-
-
 def project_pack(pack, ids):
     return {**pack, "l2_field_notes": [row for row in pack["l2_field_notes"] if row["field_id"] in ids],
             "l2_lookup_gaps": {**pack["l2_lookup_gaps"],

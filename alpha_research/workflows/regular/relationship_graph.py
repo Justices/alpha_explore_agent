@@ -18,16 +18,6 @@ RELATION_TYPES = (
 
 ALIGNMENT = ("compatible", "requires_normalization", "unknown", "incompatible")
 
-def compact_profile(profile):
-    """Keep known attributes and explicit unknown keys without duplicating nulls."""
-    def compact(row):
-        attrs = row["attributes"]
-        return {**{k: v for k, v in row.items() if k != "attributes"},
-                "attributes": {k: v for k, v in attrs.items() if v is not None},
-                "unknown_attributes": [k for k, v in attrs.items() if v is None]}
-    return {"dataset": compact(profile["dataset"]),
-            "fields": [compact(row) for row in profile["fields"]]}
-
 def _edge_id(left, right, kind):
     return "rel-" + fingerprint_json([left, right, kind])[:24]
 
@@ -66,22 +56,6 @@ def validate_graph(proposed, profile, *, assigned_ids=False):
         edges.append({**row, "edge_id": edge_id})
     return {"contract": GRAPH_CONTRACT, "nodes": list(fields), "edges": edges,
             "unresolved": list(unresolved)}
-
-def _validate_graph_record(record, source_sha, profile, profile_sha):
-    if (not isinstance(record, dict) or record.get("contract") != GRAPH_CONTRACT
-            or record.get("source_sha256") != source_sha
-            or record.get("semantic_profile_sha256") != profile_sha
-            or not _text(record.get("research_id"))
-            or not _text(record.get("model_call_id"))
-            or not _text(record.get("model_session_id"))):
-        raise BatchRecoveryRequired("relationship graph source binding changed")
-    try:
-        graph = validate_graph(record.get("graph"), profile, assigned_ids=True)
-        if graph != record["graph"]:
-            raise ResearchError("relationship graph node coverage changed")
-    except ResearchError as exc:
-        raise BatchRecoveryRequired("saved relationship graph is invalid") from exc
-    return graph
 
 def validate_hypothesis_graph(plan, graph):
     """Every multi-field hypothesis must cite a connected, usable subgraph."""

@@ -1,7 +1,5 @@
 import json
 
-class DiagnosisError(RuntimeError):
-    pass
 
 CHECK_SIGNATURES = {
     "LOW_SHARPE": "S_SHARPE",

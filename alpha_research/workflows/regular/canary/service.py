@@ -58,30 +58,3 @@ def _effective_settings(options):
             "unit_handling": "VERIFY", "nan_handling": "OFF",
             "language": "FASTEXPR", "visualization": False,
             "test_period": "P0Y0M", "max_trade": "OFF"}
-
-def _verify_catalogs(fields, operators):
-    if not isinstance(fields, list) or not isinstance(operators, list):
-        raise CanaryError("complete field/operator catalogs are missing")
-    catalog = {}
-    for row in fields:
-        if not isinstance(row, dict) or not isinstance(row.get("id"), str):
-            raise CanaryError("field catalog contains invalid records")
-        owner = row.get("dataset")
-        owner = owner.get("id") if isinstance(owner, dict) else owner
-        if (owner == DATASET and row.get("type") in {"MATRIX", "VECTOR"}
-                and isinstance(row.get("description"), str) and row["description"]):
-            catalog[row["id"]] = {"type": row["type"], "dataset": owner}
-    regular = regular_operator_names(operators)
-    result = validate(EXPRESSION, DATASET, catalog, regular,
-                      operator_definitions=operators)
-    if (FIELD not in catalog or catalog[FIELD]["type"] != "MATRIX"
-            or result.get("verdict") != "PASS" or result.get("errors")
-            or result.get("warnings") or result.get("operator_count") != 1
-            or result.get("fields") != [FIELD]):
-        raise CanaryError("expression is not supported by the full live catalogs")
-    return {"field_count": len(fields), "regular_operator_count": len(regular)}
-
-def _variant():
-    return {"name": "canary_analyst_revision_ebitda_q1",
-            "expression": EXPRESSION, "dataset": DATASET,
-            "research": dict(RESEARCH)}

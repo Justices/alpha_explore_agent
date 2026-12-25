@@ -57,22 +57,3 @@ def project_incremental_experiments(record):
 
 _DYNAMIC_FIELD_KEYS = frozenset(("coverage", "dateCoverage", "userCount", "alphaCount", "valueScore"))
 
-def _compatible_field_definitions(current, prior, field_ids):
-    """Compare only stable, captured source definitions for the experiment's fields.
-
-    A changed sample pool or refreshed screening statistics must not erase
-    a historical observation. Missing or changed semantic metadata is not
-    silently treated as equivalent. This is advisory compatibility, not proof
-    that distributions or the data vintage are unchanged.
-    """
-    if (current["dataset_id"] != prior["dataset_id"]
-            or current["scope"] != prior["scope"]
-            or current["dataset_description"] != prior["dataset_description"]):
-        return False
-    def definitions(source):
-        return {row["id"]: {key: value for key, value in row.items() if key not in _DYNAMIC_FIELD_KEYS}
-                for row in source["fields"]}
-    left, right = definitions(current), definitions(prior)
-    return bool(field_ids) and all(
-        field in left and field in right and left[field] == right[field]
-        for field in field_ids)

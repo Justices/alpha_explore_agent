@@ -38,13 +38,3 @@ def compare_structures(variants, observations):
             "structure_counts": dict(shapes), "comparisons": comparisons,
             "out_of_sample": "unverified", "effectiveness_proven": False,
             "interpretation": "In-sample observations only; compare gates, costs, period stability and correlations before retaining a component."}
-
-def comparison_feedback(report):
-    """Keep next-round context compact without converting missing controls to success."""
-    if not isinstance(report, dict):
-        return None
-    return {"effectiveness_proven": False, "out_of_sample": "unverified",
-            "stage_counts": report.get("stage_counts", {}),
-            "comparisons": [{k: row.get(k) for k in (
-                "relationship_id", "stage", "expression", "parent_expression", "status", "metric_deltas")}
-                for row in report.get("comparisons", [])]}
