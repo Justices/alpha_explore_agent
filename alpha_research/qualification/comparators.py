@@ -1,28 +1,5 @@
 """Complete platform comparator discovery; never interprets gaps as an empty pool."""
 
-def discover_pairwise_contenders(gateway, alpha_id, details):
-    """Build a complete same-region OS comparator set for single-Alpha runs."""
-    rows, offset, page_size = [], 0, 100
-    while True:
-        page = gateway.call("get_user_alphas", stage="OS", limit=page_size, offset=offset)
-        if not isinstance(page, dict) or not isinstance(page.get("results"), list):
-            raise ValueError("pairwise comparator pool is unreadable")
-        batch = page["results"]
-        rows.extend(batch)
-        offset += len(batch)
-        count = page.get("count")
-        if isinstance(count, int) and offset >= count:
-            break
-        if not batch:
-            if isinstance(count, int) and offset < count:
-                raise ValueError("pairwise comparator pool is incomplete")
-            break
-        if len(batch) < page_size and count is None:
-            break
-        if offset >= 100000:
-            raise ValueError("pairwise comparator pool exceeds safety limit")
-    return native_comparator_ids(rows, alpha_id, details)
-
 
 def native_comparator_ids(rows, alpha_id, details):
     if not isinstance(rows, list):

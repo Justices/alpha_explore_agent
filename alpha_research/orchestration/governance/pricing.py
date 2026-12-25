@@ -8,7 +8,6 @@ import re
 from alpha_research.errors import ResearchControlError
 from alpha_research.orchestration.evidence.attestation import inspect_signed_research_evidence
 from alpha_research.orchestration.governance.provider import build_research_sdk_request_plan
-from alpha_research.orchestration.governance.provider import inspect_research_sdk_usage
 from alpha_research.state.fingerprint import fingerprint_json
 
 _FIELDS = frozenset({
@@ -73,16 +72,4 @@ def inspect_research_price_provenance(
         "global_spend_reserved": False,
         "sdk_output_hard_cap_enforced": False,
         "provider_usage_reconciled": False,
-    }
-
-
-def inspect_untrusted_provider_metering(plan, usage):
-    """Preserve uncertainty; a declared token count cannot settle billing."""
-    report = inspect_research_sdk_usage(plan, usage)
-    return {
-        **report,
-        "billing_reconciled": False,
-        "global_spend_reserved": False,
-        "automatic_retry_allowed": False,
-        "permission_to_dispatch": False,
     }

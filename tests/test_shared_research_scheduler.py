@@ -1,36 +1,45 @@
 """Regression contracts for shared research scheduler."""
 
-from alpha_research.state.capacity import (
-    SlotAdmissionError,
-    SlotAllocator,
-    can_allocate,
-    effective_capacity,
-)
+from alpha_research.domain.task_execution import TaskStorageError
 from tests.campaign_case import CampaignCase
 
 
 class SharedSchedulerTests(CampaignCase):
     def test_full_reservations_only(self):
-        pool = SlotAllocator()
-        pool.acquire("a", 3, timeout=0)
-        pool.acquire("b", 4, timeout=0)
-        with self.assertRaises(SlotAdmissionError):
-            pool.acquire("c", 2, timeout=0)
-        self.assertEqual(pool.snapshot()["reserved"], 7)
-        pool.release("a")
-        pool.acquire("c", 2, timeout=0)
-        self.assertEqual(pool.snapshot()["allocations"], {"b": 4, "c": 2})
-        pool.close()
-        with self.assertRaises(SlotAdmissionError):
-            pool.acquire("d", 1, timeout=0)
+        first, _ = self.start(self.register(slots=3))
+        second, _ = self.start(self.register(slots=4))
+        waiting = self.register(slots=2)
+        with self.assertRaises(TaskStorageError):
+            self.claim(waiting)
+        self.assertEqual(self.occupied(), 7)
+        unchanged = self.reader.inspect(waiting["task_id"])
+        self.assertEqual(unchanged["status"], "queued")
+        self.assertIsNone(unchanged["reserved_slots"])
+        self.finish(first, "partial")
+        admitted = self.claim(waiting)
+        self.assertEqual(admitted["reserved_slots"], 2)
+        self.assertEqual(self.occupied(), 6)
+        self.assertEqual(self.reader.inspect(second["task_id"])["reserved_slots"], 4)
+        self.writer.pause(True)
+        with self.assertRaises(TaskStorageError):
+            self.claim(self.register(slots=1))
+        self.assertEqual(self.occupied(), 6)
 
     def test_unknown_slots_are_not_reallocated(self):
-        platform = {"pending": 5, "by_task": {"orphan": 3, "a": 2}}
-        allocations = {"a": 4}
-        self.assertEqual(effective_capacity(allocations, platform), 1)
-        self.assertFalse(can_allocate("new", 2, allocations, platform))
-        self.assertTrue(can_allocate("orphan", 3, allocations, platform))
-        self.assertFalse(can_allocate("orphan", 5, allocations, platform))
+        original = self.blocked(slots=2)
+        closed = self.finish(self.task, "unresolved")
+        self.assertEqual(self.occupied(), 1)
+        self.start(self.register(slots=6))
+        self.assertEqual(self.occupied(), 7)
+        waiting = self.register(slots=2)
+        with self.assertRaises(TaskStorageError):
+            self.claim(waiting)
+        recovered = self.claim(self.writer.requeue(closed, command="reconcile"))
+        self.assertEqual(recovered["reserved_slots"], 2)
+        self.assertEqual(self.occupied(), 8)
+        self.assertEqual(self.current()["attempt_id"], original["attempt_id"])
+        self.assertEqual(self.current()["attempt_status"], "UNKNOWN")
+        self.assertEqual(self.attempts(), 1)
 
     def test_registered_tasks_have_distinct_ids_and_no_initial_occupancy(self):
         first = self.register()

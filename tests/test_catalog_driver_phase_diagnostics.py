@@ -11,7 +11,7 @@ from alpha_research.application import brain_driver as driver
 from alpha_research.integrations.brain.catalog_error_codes import (
     safe_catalog_error_source,
 )
-from alpha_research.integrations.brain.gateway import GatewayError
+from alpha_research.domain.platform_failures import GatewayError
 from alpha_research.workflows.regular.scope import discover_regular_scope
 
 

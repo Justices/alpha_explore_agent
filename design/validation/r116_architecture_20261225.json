@@ -1,0 +1,2839 @@
+{
+  "mode": "static_only",
+  "parsed_files": 568,
+  "modules": 352,
+  "dependency_edges": 909,
+  "dependency_graph": {
+    "alpha_research": [],
+    "alpha_research.__main__": [
+      "alpha_research.cli"
+    ],
+    "alpha_research.agents": [
+      "alpha_research.agents.router"
+    ],
+    "alpha_research.agents.backend_validation": [],
+    "alpha_research.agents.configuration": [
+      "alpha_research.agents.backend_validation"
+    ],
+    "alpha_research.agents.decisions": [],
+    "alpha_research.agents.doctor": [
+      "alpha_research.agents.configuration",
+      "alpha_research.integrations.model.providers.cli_environment",
+      "alpha_research.integrations.model.providers.executable"
+    ],
+    "alpha_research.agents.governance": [],
+    "alpha_research.agents.inspect": [
+      "alpha_research.agents.configuration"
+    ],
+    "alpha_research.agents.invocation": [
+      "alpha_research.agents.model_contracts",
+      "alpha_research.integrations.model.prompt_layout",
+      "alpha_research.integrations.model.prompts",
+      "alpha_research.state.fingerprint"
+    ],
+    "alpha_research.agents.model_contracts": [],
+    "alpha_research.agents.parallel_calls": [],
+    "alpha_research.agents.readiness": [
+      "alpha_research.agents.doctor",
+      "alpha_research.agents.registry",
+      "alpha_research.state.fingerprint"
+    ],
+    "alpha_research.agents.registry": [
+      "alpha_research.agents.configuration"
+    ],
+    "alpha_research.agents.router": [
+      "alpha_research.agents.configuration",
+      "alpha_research.agents.model_contracts"
+    ],
+    "alpha_research.application": [],
+    "alpha_research.application.brain_driver": [
+      "alpha_research.application.platform_query",
+      "alpha_research.integrations.brain.catalog_error_codes",
+      "alpha_research.integrations.brain.common",
+      "alpha_research.integrations.brain.guarded_protocol"
+    ],
+    "alpha_research.application.catalog_composition": [
+      "alpha_research.application.catalog_operations",
+      "alpha_research.application.database",
+      "alpha_research.domain.catalog_storage",
+      "alpha_research.integrations.brain.runtime.database_account",
+      "alpha_research.state.postgresql.catalog",
+      "alpha_research.state.postgresql.catalog_evidence"
+    ],
+    "alpha_research.application.catalog_operations": [
+      "alpha_research.domain.catalog_storage"
+    ],
+    "alpha_research.application.cli": [
+      "alpha_research.application.knowledge_composition",
+      "alpha_research.application.research_requests",
+      "alpha_research.application.task_composition",
+      "alpha_research.application.task_configuration",
+      "alpha_research.domain.catalog_storage"
+    ],
+    "alpha_research.application.cognition_execution": [
+      "alpha_research.observability"
+    ],
+    "alpha_research.application.data_cognition": [
+      "alpha_research.knowledge.dataset_semantic_query",
+      "alpha_research.knowledge.field_semantic_query",
+      "alpha_research.knowledge.intelligence_contracts",
+      "alpha_research.knowledge.semantic_inputs",
+      "alpha_research.knowledge.semantic_rebinding",
+      "alpha_research.knowledge.taxonomy",
+      "alpha_research.knowledge.taxonomy_discovery",
+      "alpha_research.knowledge.taxonomy_publication",
+      "alpha_research.knowledge.taxonomy_query",
+      "alpha_research.state.fingerprint"
+    ],
+    "alpha_research.application.database": [
+      "alpha_research.domain.catalog_storage",
+      "alpha_research.state.postgresql.transactions"
+    ],
+    "alpha_research.application.database_application": [
+      "alpha_research.agents.registry",
+      "alpha_research.application.database_tasks",
+      "alpha_research.application.research_requests",
+      "alpha_research.application.task_configuration",
+      "alpha_research.domain.requests",
+      "alpha_research.domain.simulation_limits",
+      "alpha_research.domain.task_execution",
+      "alpha_research.state.fingerprint"
+    ],
+    "alpha_research.application.database_catalog": [
+      "alpha_research.domain.catalog",
+      "alpha_research.domain.catalog_storage",
+      "alpha_research.domain.profile_build",
+      "alpha_research.simulation.matching",
+      "alpha_research.state.fingerprint",
+      "alpha_research.workflows.optimization.source",
+      "alpha_research.workflows.regular.field_catalog",
+      "alpha_research.workflows.regular.scope"
+    ],
+    "alpha_research.application.database_discovery": [
+      "alpha_research.agents.governance",
+      "alpha_research.agents.registry",
+      "alpha_research.application.database_profile_steps",
+      "alpha_research.application.research_cognition",
+      "alpha_research.domain.inline_secrets",
+      "alpha_research.domain.profile_build",
+      "alpha_research.integrations.model.prompt_layout",
+      "alpha_research.integrations.model.prompts",
+      "alpha_research.knowledge.cognition_discovery",
+      "alpha_research.knowledge.direction_discovery",
+      "alpha_research.knowledge.intelligence_contracts",
+      "alpha_research.knowledge.research_pattern_discovery",
+      "alpha_research.state.fingerprint"
+    ],
+    "alpha_research.application.database_execution": [
+      "alpha_research.domain.task_execution"
+    ],
+    "alpha_research.application.database_model": [
+      "alpha_research.agents.configuration",
+      "alpha_research.agents.decisions",
+      "alpha_research.agents.invocation",
+      "alpha_research.agents.model_contracts",
+      "alpha_research.agents.parallel_calls",
+      "alpha_research.domain.inline_secrets",
+      "alpha_research.domain.task_execution",
+      "alpha_research.state.fingerprint"
+    ],
+    "alpha_research.application.database_profile_steps": [
+      "alpha_research.agents.decisions",
+      "alpha_research.agents.registry",
+      "alpha_research.domain.profile_build",
+      "alpha_research.state.fingerprint"
+    ],
+    "alpha_research.application.database_profiles": [
+      "alpha_research.application.database_discovery",
+      "alpha_research.application.database_profile_steps",
+      "alpha_research.application.profile_build",
+      "alpha_research.application.profile_planning",
+      "alpha_research.domain.inline_secrets",
+      "alpha_research.domain.prestudy",
+      "alpha_research.domain.profile_build",
+      "alpha_research.domain.task_execution",
+      "alpha_research.state.fingerprint"
+    ],
+    "alpha_research.application.database_proposals": [
+      "alpha_research.agents.decisions",
+      "alpha_research.expressions.economic_review",
+      "alpha_research.expressions.super_alpha",
+      "alpha_research.expressions.validator",
+      "alpha_research.simulation.matching",
+      "alpha_research.workflows.native_review",
+      "alpha_research.workflows.regular.contracts",
+      "alpha_research.workflows.regular.field_pipeline.common",
+      "alpha_research.workflows.regular.scope_resolver"
+    ],
+    "alpha_research.application.database_research": [
+      "alpha_research.agents.decisions",
+      "alpha_research.agents.model_contracts",
+      "alpha_research.application.database_proposals",
+      "alpha_research.domain.catalog_storage",
+      "alpha_research.domain.task_execution",
+      "alpha_research.qualification.contracts",
+      "alpha_research.simulation.settings",
+      "alpha_research.state.fingerprint",
+      "alpha_research.workflows.regular.field_probe_plan"
+    ],
+    "alpha_research.application.database_reviews": [
+      "alpha_research.domain.inline_secrets",
+      "alpha_research.domain.optimization",
+      "alpha_research.domain.policy",
+      "alpha_research.knowledge.intelligence_contracts",
+      "alpha_research.knowledge.research_feedback",
+      "alpha_research.qualification.contracts",
+      "alpha_research.qualification.gates",
+      "alpha_research.qualification.policy",
+      "alpha_research.qualification.pool",
+      "alpha_research.state.fingerprint"
+    ],
+    "alpha_research.application.database_schedule": [
+      "alpha_research.domain.catalog_storage",
+      "alpha_research.domain.requests",
+      "alpha_research.domain.task_execution",
+      "alpha_research.workflows.regular.campaign.continuation",
+      "alpha_research.workflows.regular.campaign.contracts",
+      "alpha_research.workflows.regular.scope"
+    ],
+    "alpha_research.application.database_supervisor": [
+      "alpha_research.domain.catalog_storage",
+      "alpha_research.domain.research_contract",
+      "alpha_research.domain.task_execution",
+      "alpha_research.domain.tasks"
+    ],
+    "alpha_research.application.database_tasks": [
+      "alpha_research.agents.governance",
+      "alpha_research.application.research_requests",
+      "alpha_research.domain.inline_secrets",
+      "alpha_research.domain.optimization",
+      "alpha_research.domain.requests",
+      "alpha_research.domain.research_contract",
+      "alpha_research.domain.task_execution",
+      "alpha_research.domain.tasks",
+      "alpha_research.state.fingerprint",
+      "alpha_research.workflows.optimization.source"
+    ],
+    "alpha_research.application.knowledge_composition": [
+      "alpha_research.application.task_composition",
+      "alpha_research.knowledge.administration",
+      "alpha_research.knowledge.notes",
+      "alpha_research.knowledge.remedies",
+      "alpha_research.knowledge.retrieval",
+      "alpha_research.knowledge.validity"
+    ],
+    "alpha_research.application.model_factory": [
+      "alpha_research.agents.router",
+      "alpha_research.integrations.model.errors",
+      "alpha_research.integrations.model.providers.antigravity",
+      "alpha_research.integrations.model.providers.cli",
+      "alpha_research.integrations.model.providers.mock",
+      "alpha_research.integrations.model.providers.openai",
+      "alpha_research.state.deployment_environment"
+    ],
+    "alpha_research.application.model_probe": [
+      "alpha_research.agents.configuration",
+      "alpha_research.agents.model_contracts",
+      "alpha_research.state.sealed"
+    ],
+    "alpha_research.application.model_setup": [
+      "alpha_research.agents.governance",
+      "alpha_research.agents.registry",
+      "alpha_research.config"
+    ],
+    "alpha_research.application.platform_query": [
+      "alpha_research.application.catalog_composition",
+      "alpha_research.domain.catalog_storage",
+      "alpha_research.integrations.brain.catalog_error_codes",
+      "alpha_research.integrations.brain.runtime.database_account",
+      "alpha_research.integrations.brain.runtime.settings"
+    ],
+    "alpha_research.application.profile_build": [
+      "alpha_research.agents.model_contracts",
+      "alpha_research.application.profile_items",
+      "alpha_research.application.profile_proposals",
+      "alpha_research.domain.profile_build",
+      "alpha_research.knowledge.intelligence_contracts",
+      "alpha_research.state.fingerprint"
+    ],
+    "alpha_research.application.profile_build_state": [
+      "alpha_research.domain.profile_build",
+      "alpha_research.knowledge.intelligence_contracts",
+      "alpha_research.state.sealed"
+    ],
+    "alpha_research.application.profile_items": [
+      "alpha_research.domain.profile_build",
+      "alpha_research.knowledge.cognition_discovery",
+      "alpha_research.knowledge.intelligence_contracts",
+      "alpha_research.knowledge.profile_semantics",
+      "alpha_research.knowledge.taxonomy",
+      "alpha_research.knowledge.taxonomy_query",
+      "alpha_research.state.fingerprint"
+    ],
+    "alpha_research.application.profile_planning": [
+      "alpha_research.agents.governance",
+      "alpha_research.agents.registry",
+      "alpha_research.application.profile_build_state",
+      "alpha_research.application.profile_items",
+      "alpha_research.domain.catalog",
+      "alpha_research.domain.profile_build",
+      "alpha_research.domain.profile_semantic_schema",
+      "alpha_research.domain.research_contract",
+      "alpha_research.integrations.model.prompt_layout",
+      "alpha_research.integrations.model.prompts",
+      "alpha_research.knowledge.intelligence_contracts",
+      "alpha_research.knowledge.taxonomy_query",
+      "alpha_research.state.fingerprint"
+    ],
+    "alpha_research.application.profile_proposals": [
+      "alpha_research.application.profile_items",
+      "alpha_research.domain.profile_build",
+      "alpha_research.knowledge.intelligence_contracts",
+      "alpha_research.knowledge.profile_semantic_discovery",
+      "alpha_research.knowledge.profile_semantics",
+      "alpha_research.knowledge.taxonomy",
+      "alpha_research.knowledge.taxonomy_discovery",
+      "alpha_research.knowledge.taxonomy_publication",
+      "alpha_research.state.fingerprint"
+    ],
+    "alpha_research.application.queries": [],
+    "alpha_research.application.queries.alpha_results": [
+      "alpha_research.application.queries.pagination"
+    ],
+    "alpha_research.application.queries.dataset_profiles": [
+      "alpha_research.domain.catalog",
+      "alpha_research.knowledge.intelligence_contracts",
+      "alpha_research.knowledge.profile_query",
+      "alpha_research.knowledge.taxonomy_query"
+    ],
+    "alpha_research.application.queries.evaluations": [],
+    "alpha_research.application.queries.pagination": [],
+    "alpha_research.application.queries.profile_members": [
+      "alpha_research.application.queries.pagination",
+      "alpha_research.domain.catalog",
+      "alpha_research.knowledge.field_semantic_query",
+      "alpha_research.knowledge.intelligence_contracts",
+      "alpha_research.knowledge.profile_diagnostics",
+      "alpha_research.knowledge.profile_query",
+      "alpha_research.knowledge.taxonomy_query",
+      "alpha_research.state.fingerprint"
+    ],
+    "alpha_research.application.queries.progress": [
+      "alpha_research.progress"
+    ],
+    "alpha_research.application.queries.research": [],
+    "alpha_research.application.queries.research.service": [
+      "alpha_research.qualification.pool"
+    ],
+    "alpha_research.application.research_arguments": [
+      "alpha_research.domain.simulation_limits"
+    ],
+    "alpha_research.application.research_cognition": [
+      "alpha_research.knowledge.direction_discovery",
+      "alpha_research.knowledge.intelligence_contracts",
+      "alpha_research.research_intelligence"
+    ],
+    "alpha_research.application.research_knowledge": [
+      "alpha_research.knowledge.cognition_hints",
+      "alpha_research.knowledge.feedback_hints",
+      "alpha_research.knowledge.field_semantic_query",
+      "alpha_research.knowledge.research_asset_hints",
+      "alpha_research.knowledge.research_hint_projection",
+      "alpha_research.state.fingerprint"
+    ],
+    "alpha_research.application.research_requests": [
+      "alpha_research.domain.requests",
+      "alpha_research.qualification.ppa",
+      "alpha_research.workflows.regular.campaign.contracts",
+      "alpha_research.workflows.regular.field_probe_plan"
+    ],
+    "alpha_research.application.runtime_host": [
+      "alpha_research.application.task_composition",
+      "alpha_research.integrations.brain.runtime.database_account"
+    ],
+    "alpha_research.application.task_composition": [
+      "alpha_research.application.catalog_composition",
+      "alpha_research.application.database",
+      "alpha_research.application.database_application",
+      "alpha_research.application.database_catalog",
+      "alpha_research.application.database_execution",
+      "alpha_research.application.database_model",
+      "alpha_research.application.database_profiles",
+      "alpha_research.application.database_research",
+      "alpha_research.application.database_reviews",
+      "alpha_research.application.database_schedule",
+      "alpha_research.application.database_supervisor",
+      "alpha_research.application.model_factory",
+      "alpha_research.application.task_configuration",
+      "alpha_research.domain.catalog_storage",
+      "alpha_research.integrations.brain.runtime.database_account",
+      "alpha_research.integrations.brain.runtime.database_groups",
+      "alpha_research.knowledge.remedies",
+      "alpha_research.knowledge.research_feedback",
+      "alpha_research.state.postgresql.batches",
+      "alpha_research.state.postgresql.knowledge_journal",
+      "alpha_research.state.postgresql.model_calls",
+      "alpha_research.state.postgresql.offline",
+      "alpha_research.state.postgresql.profiles",
+      "alpha_research.state.postgresql.reviews",
+      "alpha_research.state.postgresql.simulations",
+      "alpha_research.state.postgresql.tasks"
+    ],
+    "alpha_research.application.task_configuration": [
+      "alpha_research.agents.governance",
+      "alpha_research.agents.readiness",
+      "alpha_research.agents.registry",
+      "alpha_research.config",
+      "alpha_research.state.fingerprint",
+      "alpha_research.state.paths"
+    ],
+    "alpha_research.cli": [
+      "alpha_research.application.cli",
+      "alpha_research.application.database_supervisor",
+      "alpha_research.cli_commands.database_catalog",
+      "alpha_research.cli_commands.database_tasks",
+      "alpha_research.cli_commands.models",
+      "alpha_research.cli_commands.parser",
+      "alpha_research.domain.task_execution"
+    ],
+    "alpha_research.cli_commands": [],
+    "alpha_research.cli_commands.database_catalog": [
+      "alpha_research.application.catalog_composition",
+      "alpha_research.domain.catalog_storage",
+      "alpha_research.domain.platform_failures",
+      "alpha_research.integrations.brain.catalog_error_codes"
+    ],
+    "alpha_research.cli_commands.database_tasks": [
+      "alpha_research.application.task_composition",
+      "alpha_research.domain.catalog_storage",
+      "alpha_research.domain.task_execution"
+    ],
+    "alpha_research.cli_commands.models": [
+      "alpha_research.agents.doctor",
+      "alpha_research.agents.inspect",
+      "alpha_research.agents.registry",
+      "alpha_research.application.database",
+      "alpha_research.application.task_composition",
+      "alpha_research.application.task_configuration",
+      "alpha_research.domain.inline_secrets",
+      "alpha_research.domain.task_execution",
+      "alpha_research.state.postgresql.model_calls"
+    ],
+    "alpha_research.cli_commands.parser": [
+      "alpha_research.cli_commands.parser_sections",
+      "alpha_research.cli_commands.parser_sections.knowledge",
+      "alpha_research.domain.cognition_tasks",
+      "alpha_research.state.paths"
+    ],
+    "alpha_research.cli_commands.parser_sections": [
+      "alpha_research.cli_commands.parser_sections.maintenance",
+      "alpha_research.cli_commands.parser_sections.models",
+      "alpha_research.cli_commands.parser_sections.research"
+    ],
+    "alpha_research.cli_commands.parser_sections.knowledge": [],
+    "alpha_research.cli_commands.parser_sections.maintenance": [
+      "alpha_research.domain.catalog_storage",
+      "alpha_research.domain.task_execution"
+    ],
+    "alpha_research.cli_commands.parser_sections.models": [],
+    "alpha_research.cli_commands.parser_sections.research": [
+      "alpha_research.application.research_arguments",
+      "alpha_research.domain.simulation_limits"
+    ],
+    "alpha_research.clock": [],
+    "alpha_research.config": [
+      "alpha_research.agents.registry",
+      "alpha_research.workflows.regular.field_probe_plan"
+    ],
+    "alpha_research.data_intelligence": [
+      "alpha_research.domain.catalog",
+      "alpha_research.knowledge.intelligence_contracts",
+      "alpha_research.knowledge.taxonomy",
+      "alpha_research.knowledge.taxonomy_query",
+      "alpha_research.state.fingerprint"
+    ],
+    "alpha_research.domain": [],
+    "alpha_research.domain.catalog": [],
+    "alpha_research.domain.catalog_storage": [],
+    "alpha_research.domain.cognition_tasks": [
+      "alpha_research.domain.profile_build",
+      "alpha_research.knowledge.intelligence_contracts"
+    ],
+    "alpha_research.domain.field_diagnostics": [
+      "alpha_research.state.fingerprint"
+    ],
+    "alpha_research.domain.field_filters": [],
+    "alpha_research.domain.field_probe_policy": [],
+    "alpha_research.domain.field_selection": [
+      "alpha_research.domain.field_probe_policy"
+    ],
+    "alpha_research.domain.inline_secrets": [
+      "alpha_research.errors"
+    ],
+    "alpha_research.domain.native_execution": [
+      "alpha_research.domain.time"
+    ],
+    "alpha_research.domain.optimization": [
+      "alpha_research.domain.native_execution",
+      "alpha_research.domain.time"
+    ],
+    "alpha_research.domain.platform_failures": [],
+    "alpha_research.domain.policy": [],
+    "alpha_research.domain.prestudy": [
+      "alpha_research.domain.field_probe_policy",
+      "alpha_research.domain.field_selection",
+      "alpha_research.domain.requests",
+      "alpha_research.domain.simulation_limits"
+    ],
+    "alpha_research.domain.profile_build": [
+      "alpha_research.domain.catalog",
+      "alpha_research.knowledge.intelligence_contracts",
+      "alpha_research.state.fingerprint"
+    ],
+    "alpha_research.domain.profile_semantic_schema": [
+      "alpha_research.state.fingerprint"
+    ],
+    "alpha_research.domain.requests": [
+      "alpha_research.domain.field_selection"
+    ],
+    "alpha_research.domain.research_contract": [],
+    "alpha_research.domain.signal_variants": [],
+    "alpha_research.domain.simulation_limits": [],
+    "alpha_research.domain.task_execution": [
+      "alpha_research.domain.research_contract"
+    ],
+    "alpha_research.domain.tasks": [],
+    "alpha_research.domain.text": [],
+    "alpha_research.domain.time": [],
+    "alpha_research.errors": [],
+    "alpha_research.expressions": [],
+    "alpha_research.expressions.__main__": [
+      "alpha_research.application.catalog_composition",
+      "alpha_research.domain.catalog_storage",
+      "alpha_research.expressions.validator"
+    ],
+    "alpha_research.expressions.economic_review": [
+      "alpha_research.domain.text",
+      "alpha_research.expressions.validator"
+    ],
+    "alpha_research.expressions.relationships": [],
+    "alpha_research.expressions.robustness": [
+      "alpha_research.expressions.validator"
+    ],
+    "alpha_research.expressions.structure": [
+      "alpha_research.expressions.validator",
+      "alpha_research.state.fingerprint"
+    ],
+    "alpha_research.expressions.super_alpha": [
+      "alpha_research.expressions.validator"
+    ],
+    "alpha_research.expressions.validator": [
+      "alpha_research.expressions.relationships",
+      "alpha_research.qualification.ppa"
+    ],
+    "alpha_research.integrations": [],
+    "alpha_research.integrations.brain": [],
+    "alpha_research.integrations.brain.catalog_contract": [
+      "alpha_research.errors"
+    ],
+    "alpha_research.integrations.brain.catalog_discovery": [
+      "alpha_research.domain.catalog",
+      "alpha_research.domain.field_filters",
+      "alpha_research.integrations.brain.common",
+      "alpha_research.integrations.brain.runtime.settings",
+      "alpha_research.state.fingerprint"
+    ],
+    "alpha_research.integrations.brain.catalog_error_codes": [
+      "alpha_research.domain.catalog_storage",
+      "alpha_research.domain.platform_failures",
+      "alpha_research.integrations.brain.common"
+    ],
+    "alpha_research.integrations.brain.catalog_evidence": [
+      "alpha_research.integrations.brain.common"
+    ],
+    "alpha_research.integrations.brain.client": [
+      "alpha_research.integrations.brain.common",
+      "alpha_research.integrations.brain.runtime.observations",
+      "alpha_research.integrations.brain.session_view",
+      "alpha_research.state.paths"
+    ],
+    "alpha_research.integrations.brain.common": [
+      "alpha_research.domain.platform_failures"
+    ],
+    "alpha_research.integrations.brain.guarded_protocol": [],
+    "alpha_research.integrations.brain.pagination": [],
+    "alpha_research.integrations.brain.runtime": [],
+    "alpha_research.integrations.brain.runtime.admission": [
+      "alpha_research.expressions.validator",
+      "alpha_research.integrations.brain.common",
+      "alpha_research.integrations.brain.runtime.settings"
+    ],
+    "alpha_research.integrations.brain.runtime.audit": [
+      "alpha_research.integrations.brain.common",
+      "alpha_research.qualification.correlation",
+      "alpha_research.qualification.gates"
+    ],
+    "alpha_research.integrations.brain.runtime.catalog": [
+      "alpha_research.integrations.brain.common"
+    ],
+    "alpha_research.integrations.brain.runtime.catalog_document": [
+      "alpha_research.domain.catalog_storage",
+      "alpha_research.domain.field_filters",
+      "alpha_research.integrations.brain.common",
+      "alpha_research.state.fingerprint"
+    ],
+    "alpha_research.integrations.brain.runtime.catalog_fetch": [
+      "alpha_research.integrations.brain.catalog_error_codes",
+      "alpha_research.integrations.brain.common"
+    ],
+    "alpha_research.integrations.brain.runtime.catalog_maintenance": [
+      "alpha_research.integrations.brain.common",
+      "alpha_research.integrations.brain.runtime.catalog_document",
+      "alpha_research.integrations.brain.runtime.catalog_fetch",
+      "alpha_research.integrations.brain.runtime.catalog_requests"
+    ],
+    "alpha_research.integrations.brain.runtime.catalog_requests": [
+      "alpha_research.integrations.brain.common",
+      "alpha_research.integrations.brain.runtime.settings"
+    ],
+    "alpha_research.integrations.brain.runtime.database_account": [
+      "alpha_research.domain.optimization",
+      "alpha_research.integrations.brain.client",
+      "alpha_research.integrations.brain.common",
+      "alpha_research.integrations.brain.runtime.audit",
+      "alpha_research.integrations.brain.runtime.catalog",
+      "alpha_research.integrations.brain.runtime.catalog_maintenance",
+      "alpha_research.integrations.brain.runtime.transport",
+      "alpha_research.qualification.comparators",
+      "alpha_research.qualification.gates"
+    ],
+    "alpha_research.integrations.brain.runtime.database_groups": [
+      "alpha_research.domain.inline_secrets",
+      "alpha_research.domain.task_execution",
+      "alpha_research.integrations.brain.common",
+      "alpha_research.integrations.brain.runtime.evidence",
+      "alpha_research.integrations.brain.runtime.group_receipts",
+      "alpha_research.integrations.brain.runtime.group_validation",
+      "alpha_research.knowledge.field_probe_cache",
+      "alpha_research.state.fingerprint"
+    ],
+    "alpha_research.integrations.brain.runtime.evidence": [
+      "alpha_research.integrations.brain.common"
+    ],
+    "alpha_research.integrations.brain.runtime.group_receipts": [
+      "alpha_research.integrations.brain.common",
+      "alpha_research.integrations.brain.runtime.evidence",
+      "alpha_research.simulation.platform_cache",
+      "alpha_research.simulation.tags"
+    ],
+    "alpha_research.integrations.brain.runtime.group_validation": [
+      "alpha_research.domain.inline_secrets",
+      "alpha_research.domain.task_execution",
+      "alpha_research.integrations.brain.common",
+      "alpha_research.integrations.brain.runtime.admission",
+      "alpha_research.integrations.brain.runtime.history",
+      "alpha_research.integrations.brain.runtime.settings",
+      "alpha_research.simulation.cache",
+      "alpha_research.simulation.platform_cache",
+      "alpha_research.state.fingerprint"
+    ],
+    "alpha_research.integrations.brain.runtime.history": [
+      "alpha_research.integrations.brain.runtime.settings"
+    ],
+    "alpha_research.integrations.brain.runtime.observations": [],
+    "alpha_research.integrations.brain.runtime.qualification_jobs": [
+      "alpha_research.integrations.brain.common",
+      "alpha_research.simulation.ports"
+    ],
+    "alpha_research.integrations.brain.runtime.settings": [
+      "alpha_research.integrations.brain.common",
+      "alpha_research.simulation.settings"
+    ],
+    "alpha_research.integrations.brain.runtime.transport": [
+      "alpha_research.domain.platform_failures",
+      "alpha_research.integrations.brain.common",
+      "alpha_research.integrations.brain.runtime.observations",
+      "alpha_research.observability",
+      "alpha_research.progress"
+    ],
+    "alpha_research.integrations.brain.session_view": [],
+    "alpha_research.integrations.model": [],
+    "alpha_research.integrations.model.errors": [
+      "alpha_research.agents.model_contracts"
+    ],
+    "alpha_research.integrations.model.json": [],
+    "alpha_research.integrations.model.prompt_layout": [
+      "alpha_research.integrations.model.prompts"
+    ],
+    "alpha_research.integrations.model.prompts": [
+      "alpha_research.domain.field_probe_policy",
+      "alpha_research.domain.profile_semantic_schema",
+      "alpha_research.domain.signal_variants",
+      "alpha_research.integrations.model.errors"
+    ],
+    "alpha_research.integrations.model.providers": [],
+    "alpha_research.integrations.model.providers.antigravity": [
+      "alpha_research.agents.model_contracts",
+      "alpha_research.integrations.model.errors",
+      "alpha_research.integrations.model.json",
+      "alpha_research.integrations.model.prompt_layout"
+    ],
+    "alpha_research.integrations.model.providers.cli": [
+      "alpha_research.agents.model_contracts",
+      "alpha_research.integrations.model.errors",
+      "alpha_research.integrations.model.json",
+      "alpha_research.integrations.model.prompt_layout",
+      "alpha_research.integrations.model.providers.cli_environment",
+      "alpha_research.integrations.model.providers.executable",
+      "alpha_research.observability"
+    ],
+    "alpha_research.integrations.model.providers.cli_environment": [
+      "alpha_research.integrations.model.providers.executable"
+    ],
+    "alpha_research.integrations.model.providers.executable": [],
+    "alpha_research.integrations.model.providers.mock": [
+      "alpha_research.agents.configuration",
+      "alpha_research.agents.model_contracts"
+    ],
+    "alpha_research.integrations.model.providers.openai": [
+      "alpha_research.agents.backend_validation",
+      "alpha_research.agents.model_contracts",
+      "alpha_research.integrations.model.errors",
+      "alpha_research.integrations.model.json",
+      "alpha_research.integrations.model.prompt_layout",
+      "alpha_research.integrations.model.usage_metrics"
+    ],
+    "alpha_research.integrations.model.usage_metrics": [],
+    "alpha_research.integrations.process": [],
+    "alpha_research.integrations.process.log_stream": [
+      "alpha_research.observability"
+    ],
+    "alpha_research.integrations.process.transport": [
+      "alpha_research.observability",
+      "alpha_research.state.deployment_environment"
+    ],
+    "alpha_research.knowledge": [],
+    "alpha_research.knowledge.administration": [
+      "alpha_research.knowledge.common"
+    ],
+    "alpha_research.knowledge.classification_graph": [
+      "alpha_research.knowledge.intelligence_contracts",
+      "alpha_research.knowledge.taxonomy_query",
+      "alpha_research.state.fingerprint"
+    ],
+    "alpha_research.knowledge.classified_profiles": [
+      "alpha_research.knowledge.taxonomy_vocabulary",
+      "alpha_research.state.fingerprint"
+    ],
+    "alpha_research.knowledge.cognition_discovery": [
+      "alpha_research.knowledge.intelligence_contracts",
+      "alpha_research.state.fingerprint"
+    ],
+    "alpha_research.knowledge.cognition_hints": [
+      "alpha_research.knowledge.field_semantic_query",
+      "alpha_research.knowledge.intelligence_contracts",
+      "alpha_research.knowledge.profile_query",
+      "alpha_research.knowledge.research_asset_hints",
+      "alpha_research.knowledge.taxonomy_query",
+      "alpha_research.state.fingerprint"
+    ],
+    "alpha_research.knowledge.common": [],
+    "alpha_research.knowledge.dataset_semantic_discovery": [
+      "alpha_research.knowledge.cognition_discovery",
+      "alpha_research.knowledge.intelligence_contracts",
+      "alpha_research.knowledge.semantic_inputs",
+      "alpha_research.state.fingerprint"
+    ],
+    "alpha_research.knowledge.dataset_semantic_query": [
+      "alpha_research.knowledge.intelligence_contracts",
+      "alpha_research.knowledge.profile_query",
+      "alpha_research.knowledge.semantic_inputs",
+      "alpha_research.state.fingerprint"
+    ],
+    "alpha_research.knowledge.direction_discovery": [
+      "alpha_research.knowledge.cognition_discovery",
+      "alpha_research.knowledge.intelligence_contracts",
+      "alpha_research.research_intelligence"
+    ],
+    "alpha_research.knowledge.distillation": [
+      "alpha_research.state.fingerprint"
+    ],
+    "alpha_research.knowledge.feedback_hints": [
+      "alpha_research.knowledge.intelligence_contracts",
+      "alpha_research.state.fingerprint"
+    ],
+    "alpha_research.knowledge.field_probe_cache": [
+      "alpha_research.state.fingerprint"
+    ],
+    "alpha_research.knowledge.field_profiles": [
+      "alpha_research.domain.text"
+    ],
+    "alpha_research.knowledge.field_semantic_discovery": [
+      "alpha_research.knowledge.cognition_discovery",
+      "alpha_research.knowledge.intelligence_contracts",
+      "alpha_research.knowledge.semantic_claims",
+      "alpha_research.knowledge.semantic_inputs",
+      "alpha_research.state.fingerprint"
+    ],
+    "alpha_research.knowledge.field_semantic_query": [
+      "alpha_research.domain.profile_semantic_schema",
+      "alpha_research.knowledge.intelligence_contracts",
+      "alpha_research.knowledge.profile_query",
+      "alpha_research.state.fingerprint"
+    ],
+    "alpha_research.knowledge.history": [
+      "alpha_research.knowledge.common"
+    ],
+    "alpha_research.knowledge.intelligence_contracts": [
+      "alpha_research.domain.profile_semantic_schema",
+      "alpha_research.state.fingerprint"
+    ],
+    "alpha_research.knowledge.mechanisms": [
+      "alpha_research.state.fingerprint"
+    ],
+    "alpha_research.knowledge.notes": [
+      "alpha_research.knowledge.common"
+    ],
+    "alpha_research.knowledge.profile_diagnostics": [
+      "alpha_research.knowledge.field_profiles",
+      "alpha_research.state.fingerprint"
+    ],
+    "alpha_research.knowledge.profile_query": [
+      "alpha_research.knowledge.intelligence_contracts",
+      "alpha_research.knowledge.profile_semantics"
+    ],
+    "alpha_research.knowledge.profile_semantic_discovery": [
+      "alpha_research.domain.profile_semantic_schema",
+      "alpha_research.knowledge.cognition_discovery",
+      "alpha_research.knowledge.profile_semantics"
+    ],
+    "alpha_research.knowledge.profile_semantics": [
+      "alpha_research.domain.profile_semantic_schema",
+      "alpha_research.state.fingerprint"
+    ],
+    "alpha_research.knowledge.remedies": [
+      "alpha_research.knowledge.common"
+    ],
+    "alpha_research.knowledge.research_asset_hints": [
+      "alpha_research.state.fingerprint"
+    ],
+    "alpha_research.knowledge.research_feedback": [
+      "alpha_research.knowledge.intelligence_contracts",
+      "alpha_research.state.fingerprint"
+    ],
+    "alpha_research.knowledge.research_hint_projection": [],
+    "alpha_research.knowledge.research_pattern_discovery": [
+      "alpha_research.knowledge.cognition_discovery",
+      "alpha_research.knowledge.intelligence_contracts",
+      "alpha_research.state.fingerprint"
+    ],
+    "alpha_research.knowledge.retrieval": [
+      "alpha_research.knowledge.common"
+    ],
+    "alpha_research.knowledge.semantic_claims": [
+      "alpha_research.knowledge.intelligence_contracts"
+    ],
+    "alpha_research.knowledge.semantic_inputs": [
+      "alpha_research.state.fingerprint"
+    ],
+    "alpha_research.knowledge.semantic_rebinding": [
+      "alpha_research.knowledge.cognition_discovery",
+      "alpha_research.knowledge.semantic_inputs",
+      "alpha_research.state.fingerprint"
+    ],
+    "alpha_research.knowledge.taxonomy": [
+      "alpha_research.knowledge.taxonomy_vocabulary",
+      "alpha_research.state.fingerprint"
+    ],
+    "alpha_research.knowledge.taxonomy_discovery": [
+      "alpha_research.knowledge.cognition_discovery",
+      "alpha_research.knowledge.intelligence_contracts",
+      "alpha_research.knowledge.semantic_claims",
+      "alpha_research.knowledge.taxonomy"
+    ],
+    "alpha_research.knowledge.taxonomy_publication": [
+      "alpha_research.knowledge.classified_profiles",
+      "alpha_research.knowledge.intelligence_contracts",
+      "alpha_research.knowledge.taxonomy"
+    ],
+    "alpha_research.knowledge.taxonomy_query": [
+      "alpha_research.knowledge.classified_profiles",
+      "alpha_research.knowledge.intelligence_contracts",
+      "alpha_research.knowledge.taxonomy"
+    ],
+    "alpha_research.knowledge.taxonomy_refresh": [
+      "alpha_research.knowledge.classified_profiles",
+      "alpha_research.knowledge.intelligence_contracts",
+      "alpha_research.knowledge.taxonomy",
+      "alpha_research.knowledge.taxonomy_query"
+    ],
+    "alpha_research.knowledge.taxonomy_revision": [
+      "alpha_research.domain.catalog",
+      "alpha_research.knowledge.intelligence_contracts",
+      "alpha_research.knowledge.taxonomy",
+      "alpha_research.knowledge.taxonomy_publication",
+      "alpha_research.state.fingerprint"
+    ],
+    "alpha_research.knowledge.taxonomy_vocabulary": [
+      "alpha_research.knowledge.intelligence_contracts",
+      "alpha_research.state.fingerprint"
+    ],
+    "alpha_research.knowledge.validity": [
+      "alpha_research.knowledge.common"
+    ],
+    "alpha_research.observability": [],
+    "alpha_research.orchestration": [],
+    "alpha_research.orchestration.admission": [],
+    "alpha_research.orchestration.admission.research": [
+      "alpha_research.agents.governance",
+      "alpha_research.errors",
+      "alpha_research.state.fingerprint"
+    ],
+    "alpha_research.orchestration.authority": [],
+    "alpha_research.orchestration.authority.application": [
+      "alpha_research.errors",
+      "alpha_research.orchestration.admission.research",
+      "alpha_research.orchestration.authority.canary",
+      "alpha_research.orchestration.authority.grants",
+      "alpha_research.orchestration.authority.model_recovery",
+      "alpha_research.orchestration.authority.postgresql",
+      "alpha_research.orchestration.authority.spend",
+      "alpha_research.orchestration.governance.cost",
+      "alpha_research.state.fingerprint"
+    ],
+    "alpha_research.orchestration.authority.canary": [
+      "alpha_research.errors",
+      "alpha_research.orchestration.authority.postgresql"
+    ],
+    "alpha_research.orchestration.authority.client": [
+      "alpha_research.errors",
+      "alpha_research.state.fingerprint"
+    ],
+    "alpha_research.orchestration.authority.deployment": [
+      "alpha_research.errors",
+      "alpha_research.orchestration.authority.mtls",
+      "alpha_research.orchestration.authority.postgresql"
+    ],
+    "alpha_research.orchestration.authority.grants": [
+      "alpha_research.errors",
+      "alpha_research.orchestration.admission.research",
+      "alpha_research.orchestration.authority.canary",
+      "alpha_research.orchestration.authority.postgresql",
+      "alpha_research.orchestration.authorization.consumption",
+      "alpha_research.state.fingerprint"
+    ],
+    "alpha_research.orchestration.authority.http": [
+      "alpha_research.errors",
+      "alpha_research.orchestration.authority.application",
+      "alpha_research.state.fingerprint"
+    ],
+    "alpha_research.orchestration.authority.model_recovery": [
+      "alpha_research.errors",
+      "alpha_research.orchestration.authority.postgresql",
+      "alpha_research.orchestration.recovery.remote",
+      "alpha_research.state.fingerprint"
+    ],
+    "alpha_research.orchestration.authority.mtls": [
+      "alpha_research.errors"
+    ],
+    "alpha_research.orchestration.authority.postgresql": [
+      "alpha_research.errors"
+    ],
+    "alpha_research.orchestration.authority.server": [
+      "alpha_research.errors",
+      "alpha_research.orchestration.authority.application",
+      "alpha_research.orchestration.authority.deployment",
+      "alpha_research.orchestration.authority.http",
+      "alpha_research.orchestration.authority.mtls",
+      "alpha_research.orchestration.authority.postgresql"
+    ],
+    "alpha_research.orchestration.authority.spend": [
+      "alpha_research.errors",
+      "alpha_research.orchestration.admission.research",
+      "alpha_research.orchestration.authority.canary",
+      "alpha_research.orchestration.authority.postgresql",
+      "alpha_research.state.fingerprint"
+    ],
+    "alpha_research.orchestration.authorization": [],
+    "alpha_research.orchestration.authorization.consumption": [
+      "alpha_research.errors",
+      "alpha_research.orchestration.admission.research",
+      "alpha_research.state.fingerprint"
+    ],
+    "alpha_research.orchestration.authorization.grant_ledger": [
+      "alpha_research.errors",
+      "alpha_research.orchestration.authorization.consumption",
+      "alpha_research.orchestration.evidence.attestation",
+      "alpha_research.state.fingerprint"
+    ],
+    "alpha_research.orchestration.evidence": [],
+    "alpha_research.orchestration.evidence.attestation": [
+      "alpha_research.errors",
+      "alpha_research.orchestration.admission.research",
+      "alpha_research.state.fingerprint"
+    ],
+    "alpha_research.orchestration.evidence.catalog_audit": [
+      "alpha_research.errors",
+      "alpha_research.integrations.brain.catalog_contract"
+    ],
+    "alpha_research.orchestration.evidence.driver_gate": [
+      "alpha_research.errors",
+      "alpha_research.orchestration.authorization.grant_ledger",
+      "alpha_research.orchestration.evidence.driver_session",
+      "alpha_research.state.fingerprint"
+    ],
+    "alpha_research.orchestration.evidence.driver_session": [
+      "alpha_research.errors",
+      "alpha_research.integrations.brain.catalog_contract",
+      "alpha_research.orchestration.evidence.attestation",
+      "alpha_research.state.fingerprint"
+    ],
+    "alpha_research.orchestration.evidence.gateway": [
+      "alpha_research.state.fingerprint"
+    ],
+    "alpha_research.orchestration.evidence.platform_read": [],
+    "alpha_research.orchestration.evidence.probe": [],
+    "alpha_research.orchestration.evidence.provider_audit": [
+      "alpha_research.agents.configuration",
+      "alpha_research.errors",
+      "alpha_research.orchestration.governance.cost",
+      "alpha_research.orchestration.governance.provider",
+      "alpha_research.orchestration.recovery.remote",
+      "alpha_research.state.fingerprint"
+    ],
+    "alpha_research.orchestration.evidence.read_session": [
+      "alpha_research.errors",
+      "alpha_research.orchestration.evidence.driver_session",
+      "alpha_research.orchestration.release.canary",
+      "alpha_research.orchestration.release.contracts",
+      "alpha_research.state.fingerprint"
+    ],
+    "alpha_research.orchestration.execution": [],
+    "alpha_research.orchestration.execution.mock": [],
+    "alpha_research.orchestration.execution.model_rehearsal": [
+      "alpha_research.errors",
+      "alpha_research.orchestration.authorization.grant_ledger",
+      "alpha_research.orchestration.governance.cost",
+      "alpha_research.orchestration.governance.pricing",
+      "alpha_research.orchestration.governance.provider",
+      "alpha_research.state.fingerprint"
+    ],
+    "alpha_research.orchestration.governance": [],
+    "alpha_research.orchestration.governance.billing": [
+      "alpha_research.errors",
+      "alpha_research.orchestration.governance.cost",
+      "alpha_research.orchestration.release.contracts",
+      "alpha_research.state.fingerprint"
+    ],
+    "alpha_research.orchestration.governance.cost": [
+      "alpha_research.errors",
+      "alpha_research.orchestration.admission.research"
+    ],
+    "alpha_research.orchestration.governance.pricing": [
+      "alpha_research.errors",
+      "alpha_research.orchestration.evidence.attestation",
+      "alpha_research.orchestration.governance.provider",
+      "alpha_research.state.fingerprint"
+    ],
+    "alpha_research.orchestration.governance.provider": [
+      "alpha_research.agents.configuration",
+      "alpha_research.errors",
+      "alpha_research.orchestration.governance.cost"
+    ],
+    "alpha_research.orchestration.recovery": [],
+    "alpha_research.orchestration.recovery.remote": [
+      "alpha_research.errors",
+      "alpha_research.orchestration.evidence.attestation",
+      "alpha_research.state.fingerprint"
+    ],
+    "alpha_research.orchestration.release": [],
+    "alpha_research.orchestration.release.canary": [
+      "alpha_research.errors",
+      "alpha_research.orchestration.release.research"
+    ],
+    "alpha_research.orchestration.release.contracts": [],
+    "alpha_research.orchestration.release.evidence": [
+      "alpha_research.errors",
+      "alpha_research.orchestration.release.contracts"
+    ],
+    "alpha_research.orchestration.release.gate": [
+      "alpha_research.errors",
+      "alpha_research.orchestration.release.canary",
+      "alpha_research.orchestration.release.matrix",
+      "alpha_research.orchestration.release.readiness",
+      "alpha_research.orchestration.release.research"
+    ],
+    "alpha_research.orchestration.release.matrix": [
+      "alpha_research.errors",
+      "alpha_research.orchestration.release.evidence",
+      "alpha_research.orchestration.release.readiness",
+      "alpha_research.state.fingerprint"
+    ],
+    "alpha_research.orchestration.release.readiness": [
+      "alpha_research.errors",
+      "alpha_research.orchestration.release.canary"
+    ],
+    "alpha_research.orchestration.release.rehearsal": [
+      "alpha_research.errors",
+      "alpha_research.orchestration.evidence.catalog_audit",
+      "alpha_research.orchestration.evidence.provider_audit",
+      "alpha_research.orchestration.execution.model_rehearsal",
+      "alpha_research.orchestration.governance.provider",
+      "alpha_research.orchestration.release.readiness"
+    ],
+    "alpha_research.orchestration.release.research": [
+      "alpha_research.errors",
+      "alpha_research.orchestration.evidence.attestation",
+      "alpha_research.state.fingerprint"
+    ],
+    "alpha_research.orchestration.release.supervision": [
+      "alpha_research.errors",
+      "alpha_research.orchestration.release.canary",
+      "alpha_research.orchestration.release.contracts",
+      "alpha_research.state.fingerprint"
+    ],
+    "alpha_research.progress": [
+      "alpha_research.observability"
+    ],
+    "alpha_research.qualification": [],
+    "alpha_research.qualification.audit_policy": [
+      "alpha_research.domain.policy",
+      "alpha_research.qualification.gates",
+      "alpha_research.qualification.policy",
+      "alpha_research.qualification.ppa",
+      "alpha_research.simulation.matching"
+    ],
+    "alpha_research.qualification.comparators": [],
+    "alpha_research.qualification.contracts": [],
+    "alpha_research.qualification.correlation": [],
+    "alpha_research.qualification.diagnostic_evidence": [],
+    "alpha_research.qualification.diagnostics": [],
+    "alpha_research.qualification.gates": [
+      "alpha_research.config",
+      "alpha_research.qualification.numeric",
+      "alpha_research.qualification.ppa"
+    ],
+    "alpha_research.qualification.numeric": [],
+    "alpha_research.qualification.policy": [
+      "alpha_research.qualification.gates",
+      "alpha_research.qualification.pool",
+      "alpha_research.qualification.preferred"
+    ],
+    "alpha_research.qualification.pool": [],
+    "alpha_research.qualification.ppa": [],
+    "alpha_research.qualification.preferred": [
+      "alpha_research.qualification.numeric"
+    ],
+    "alpha_research.research_cycle": [
+      "alpha_research.research_cycle.durable",
+      "alpha_research.research_cycle.engine"
+    ],
+    "alpha_research.research_cycle.__main__": [
+      "alpha_research.application.model_factory",
+      "alpha_research.application.task_composition",
+      "alpha_research.research_cycle.durable",
+      "alpha_research.research_cycle.engine"
+    ],
+    "alpha_research.research_cycle.contracts": [],
+    "alpha_research.research_cycle.durable": [
+      "alpha_research.agents.model_contracts",
+      "alpha_research.domain.text",
+      "alpha_research.research_cycle.contracts",
+      "alpha_research.research_cycle.engine",
+      "alpha_research.state.fingerprint",
+      "alpha_research.state.sealed"
+    ],
+    "alpha_research.research_cycle.engine": [
+      "alpha_research.agents.model_contracts",
+      "alpha_research.research_cycle.contracts",
+      "alpha_research.state.fingerprint"
+    ],
+    "alpha_research.research_intelligence": [
+      "alpha_research.knowledge.intelligence_contracts"
+    ],
+    "alpha_research.simulation": [],
+    "alpha_research.simulation.cache": [],
+    "alpha_research.simulation.matching": [],
+    "alpha_research.simulation.platform_cache": [],
+    "alpha_research.simulation.ports": [],
+    "alpha_research.simulation.receipts": [],
+    "alpha_research.simulation.settings": [
+      "alpha_research.simulation.matching"
+    ],
+    "alpha_research.simulation.tags": [
+      "alpha_research.qualification.gates"
+    ],
+    "alpha_research.state": [],
+    "alpha_research.state.deployment_environment": [],
+    "alpha_research.state.fingerprint": [],
+    "alpha_research.state.json_contract": [],
+    "alpha_research.state.metering": [],
+    "alpha_research.state.paths": [],
+    "alpha_research.state.postgresql": [],
+    "alpha_research.state.postgresql.batches": [
+      "alpha_research.domain.catalog_storage",
+      "alpha_research.domain.inline_secrets",
+      "alpha_research.domain.optimization",
+      "alpha_research.domain.task_execution",
+      "alpha_research.state.fingerprint",
+      "alpha_research.state.postgresql.catalog",
+      "alpha_research.state.postgresql.catalog_evidence",
+      "alpha_research.state.postgresql.tasks"
+    ],
+    "alpha_research.state.postgresql.catalog": [
+      "alpha_research.domain.catalog_storage"
+    ],
+    "alpha_research.state.postgresql.catalog_evidence": [
+      "alpha_research.domain.catalog_storage",
+      "alpha_research.state.fingerprint"
+    ],
+    "alpha_research.state.postgresql.knowledge": [
+      "alpha_research.domain.catalog",
+      "alpha_research.domain.task_execution",
+      "alpha_research.knowledge.intelligence_contracts",
+      "alpha_research.state.fingerprint",
+      "alpha_research.state.postgresql.profiles",
+      "alpha_research.state.postgresql.tasks"
+    ],
+    "alpha_research.state.postgresql.knowledge_journal": [
+      "alpha_research.state.fingerprint",
+      "alpha_research.state.postgresql.tasks"
+    ],
+    "alpha_research.state.postgresql.model_calls": [
+      "alpha_research.state.fingerprint",
+      "alpha_research.state.postgresql.tasks"
+    ],
+    "alpha_research.state.postgresql.offline": [
+      "alpha_research.state.fingerprint",
+      "alpha_research.state.postgresql.tasks",
+      "alpha_research.state.sealed"
+    ],
+    "alpha_research.state.postgresql.profiles": [
+      "alpha_research.domain.catalog_storage",
+      "alpha_research.domain.research_contract",
+      "alpha_research.domain.task_execution",
+      "alpha_research.state.fingerprint",
+      "alpha_research.state.postgresql.catalog",
+      "alpha_research.state.postgresql.catalog_evidence",
+      "alpha_research.state.postgresql.tasks"
+    ],
+    "alpha_research.state.postgresql.reviews": [
+      "alpha_research.state.fingerprint",
+      "alpha_research.state.postgresql.tasks"
+    ],
+    "alpha_research.state.postgresql.simulations": [
+      "alpha_research.domain.task_execution",
+      "alpha_research.state.fingerprint",
+      "alpha_research.state.postgresql.tasks"
+    ],
+    "alpha_research.state.postgresql.tasks": [
+      "alpha_research.domain.catalog_storage",
+      "alpha_research.domain.research_contract",
+      "alpha_research.domain.task_execution",
+      "alpha_research.state.fingerprint"
+    ],
+    "alpha_research.state.postgresql.transactions": [
+      "alpha_research.domain.catalog_storage"
+    ],
+    "alpha_research.state.postgresql.workbench": [
+      "alpha_research.domain.task_execution",
+      "alpha_research.state.fingerprint",
+      "alpha_research.state.postgresql.tasks"
+    ],
+    "alpha_research.state.records": [],
+    "alpha_research.state.sealed": [
+      "alpha_research.state.fingerprint"
+    ],
+    "alpha_research.workflows": [],
+    "alpha_research.workflows.native_review": [
+      "alpha_research.agents.decisions",
+      "alpha_research.expressions.economic_review",
+      "alpha_research.state.fingerprint"
+    ],
+    "alpha_research.workflows.optimization": [],
+    "alpha_research.workflows.optimization.contracts": [
+      "alpha_research.clock",
+      "alpha_research.domain.optimization",
+      "alpha_research.expressions.validator",
+      "alpha_research.simulation.matching"
+    ],
+    "alpha_research.workflows.optimization.source": [
+      "alpha_research.workflows.optimization.contracts"
+    ],
+    "alpha_research.workflows.regular": [],
+    "alpha_research.workflows.regular.campaign": [
+      "alpha_research.workflows.regular.campaign.contracts"
+    ],
+    "alpha_research.workflows.regular.campaign.continuation": [
+      "alpha_research.workflows.regular.campaign.contracts"
+    ],
+    "alpha_research.workflows.regular.campaign.contracts": [
+      "alpha_research.clock"
+    ],
+    "alpha_research.workflows.regular.canary": [],
+    "alpha_research.workflows.regular.canary.assessment": [
+      "alpha_research.expressions.validator",
+      "alpha_research.workflows.regular.canary.service"
+    ],
+    "alpha_research.workflows.regular.canary.distribution": [
+      "alpha_research.state.fingerprint",
+      "alpha_research.state.sealed",
+      "alpha_research.workflows.regular.canary.service"
+    ],
+    "alpha_research.workflows.regular.canary.service": [
+      "alpha_research.expressions.validator",
+      "alpha_research.workflows.regular.settings_validation"
+    ],
+    "alpha_research.workflows.regular.contracts": [
+      "alpha_research.workflows.regular.errors"
+    ],
+    "alpha_research.workflows.regular.diagnosis": [],
+    "alpha_research.workflows.regular.errors": [
+      "alpha_research.agents.model_contracts",
+      "alpha_research.domain.platform_failures",
+      "alpha_research.errors"
+    ],
+    "alpha_research.workflows.regular.explicit_field_selection": [
+      "alpha_research.domain.field_selection",
+      "alpha_research.state.fingerprint",
+      "alpha_research.workflows.regular.errors"
+    ],
+    "alpha_research.workflows.regular.field_catalog": [
+      "alpha_research.workflows.regular.errors"
+    ],
+    "alpha_research.workflows.regular.field_diagnostics": [],
+    "alpha_research.workflows.regular.field_pipeline": [],
+    "alpha_research.workflows.regular.field_pipeline.common": [
+      "alpha_research.domain.signal_variants",
+      "alpha_research.domain.simulation_limits",
+      "alpha_research.workflows.regular.contracts",
+      "alpha_research.workflows.regular.errors"
+    ],
+    "alpha_research.workflows.regular.field_pipeline.feedback": [
+      "alpha_research.simulation.matching"
+    ],
+    "alpha_research.workflows.regular.field_pipeline.funnel": [],
+    "alpha_research.workflows.regular.field_probe_plan": [
+      "alpha_research.domain.field_diagnostics",
+      "alpha_research.domain.field_probe_policy",
+      "alpha_research.expressions.validator",
+      "alpha_research.knowledge.field_probe_cache",
+      "alpha_research.state.fingerprint",
+      "alpha_research.workflows.regular.contracts",
+      "alpha_research.workflows.regular.errors"
+    ],
+    "alpha_research.workflows.regular.mechanism_memory": [
+      "alpha_research.knowledge.mechanisms",
+      "alpha_research.state.fingerprint"
+    ],
+    "alpha_research.workflows.regular.relationship_graph": [
+      "alpha_research.state.fingerprint",
+      "alpha_research.workflows.regular.errors",
+      "alpha_research.workflows.regular.semantic_evidence"
+    ],
+    "alpha_research.workflows.regular.scope": [
+      "alpha_research.domain.catalog",
+      "alpha_research.domain.platform_failures"
+    ],
+    "alpha_research.workflows.regular.scope_resolver": [
+      "alpha_research.config",
+      "alpha_research.workflows.regular.errors",
+      "alpha_research.workflows.regular.scope",
+      "alpha_research.workflows.regular.settings_validation"
+    ],
+    "alpha_research.workflows.regular.semantic_contracts": [
+      "alpha_research.workflows.regular.errors",
+      "alpha_research.workflows.regular.semantic_evidence"
+    ],
+    "alpha_research.workflows.regular.semantic_evidence": [
+      "alpha_research.domain.text",
+      "alpha_research.workflows.regular.errors"
+    ],
+    "alpha_research.workflows.regular.semantic_field_plan": [
+      "alpha_research.agents.model_contracts",
+      "alpha_research.agents.parallel_calls",
+      "alpha_research.progress",
+      "alpha_research.state.fingerprint",
+      "alpha_research.workflows.regular.contracts",
+      "alpha_research.workflows.regular.errors",
+      "alpha_research.workflows.regular.semantic_contracts",
+      "alpha_research.workflows.regular.semantic_evidence",
+      "alpha_research.workflows.regular.semantic_knowledge"
+    ],
+    "alpha_research.workflows.regular.semantic_knowledge": [
+      "alpha_research.state.fingerprint",
+      "alpha_research.workflows.regular.errors"
+    ],
+    "alpha_research.workflows.regular.settings_validation": [
+      "alpha_research.workflows.regular.errors"
+    ],
+    "alpha_research.workflows.regular.signal_context": [
+      "alpha_research.expressions.validator"
+    ],
+    "alpha_research.workflows.regular.signal_research": [
+      "alpha_research.domain.signal_variants",
+      "alpha_research.expressions.relationships",
+      "alpha_research.expressions.structure",
+      "alpha_research.expressions.validator",
+      "alpha_research.workflows.regular.contracts",
+      "alpha_research.workflows.regular.errors",
+      "alpha_research.workflows.regular.field_pipeline.common",
+      "alpha_research.workflows.regular.relationship_graph",
+      "alpha_research.workflows.regular.semantic_evidence",
+      "alpha_research.workflows.regular.signal_review"
+    ],
+    "alpha_research.workflows.regular.signal_review": [
+      "alpha_research.domain.signal_variants",
+      "alpha_research.expressions.economic_review",
+      "alpha_research.state.fingerprint",
+      "alpha_research.workflows.regular.errors",
+      "alpha_research.workflows.regular.field_diagnostics",
+      "alpha_research.workflows.regular.semantic_evidence"
+    ],
+    "alpha_research.workflows.regular.structure_comparison": [],
+    "alpha_research.workflows.regular.structure_research": [
+      "alpha_research.domain.signal_variants",
+      "alpha_research.expressions.relationships",
+      "alpha_research.expressions.structure",
+      "alpha_research.expressions.validator",
+      "alpha_research.qualification.ppa",
+      "alpha_research.workflows.regular.contracts",
+      "alpha_research.workflows.regular.errors",
+      "alpha_research.workflows.regular.signal_research"
+    ],
+    "workbench": [],
+    "workbench.api": [],
+    "workbench.api.requests": [],
+    "workbench.application": [],
+    "workbench.application.commands": [
+      "alpha_research.application.research_arguments",
+      "alpha_research.application.task_composition",
+      "alpha_research.application.task_configuration",
+      "alpha_research.domain.catalog_storage",
+      "alpha_research.domain.inline_secrets",
+      "alpha_research.domain.task_execution",
+      "alpha_research.knowledge.intelligence_contracts",
+      "workbench.api.requests",
+      "workbench.application.database_directory",
+      "workbench.application.prestudy_group"
+    ],
+    "workbench.application.database": [
+      "alpha_research.application.database",
+      "alpha_research.domain.task_execution",
+      "alpha_research.state.postgresql",
+      "alpha_research.state.postgresql.catalog",
+      "alpha_research.state.postgresql.knowledge",
+      "alpha_research.state.postgresql.tasks",
+      "alpha_research.state.postgresql.workbench",
+      "workbench.persistence.records"
+    ],
+    "workbench.application.database_diagnostics": [
+      "alpha_research.application.queries.profile_members",
+      "alpha_research.domain.catalog",
+      "alpha_research.domain.field_diagnostics",
+      "alpha_research.domain.field_filters",
+      "alpha_research.domain.field_selection",
+      "alpha_research.knowledge.field_profiles",
+      "alpha_research.state.fingerprint",
+      "workbench.application.database_views"
+    ],
+    "workbench.application.database_directory": [
+      "alpha_research.application.queries.dataset_profiles",
+      "alpha_research.domain.catalog",
+      "alpha_research.domain.catalog_storage",
+      "alpha_research.domain.field_filters",
+      "alpha_research.integrations.brain.catalog_discovery",
+      "alpha_research.integrations.brain.catalog_evidence",
+      "alpha_research.state.fingerprint",
+      "workbench.application.database_diagnostics",
+      "workbench.application.database_views",
+      "workbench.application.intelligence"
+    ],
+    "workbench.application.database_views": [
+      "alpha_research.application.queries.alpha_results",
+      "alpha_research.application.queries.evaluations",
+      "alpha_research.application.queries.pagination",
+      "alpha_research.application.queries.research.service",
+      "alpha_research.application.task_configuration",
+      "alpha_research.domain.research_contract",
+      "alpha_research.domain.task_execution",
+      "alpha_research.qualification.pool"
+    ],
+    "workbench.application.intelligence": [
+      "alpha_research.application.queries.pagination",
+      "alpha_research.data_intelligence",
+      "alpha_research.domain.catalog",
+      "alpha_research.knowledge.classification_graph",
+      "alpha_research.knowledge.dataset_semantic_query",
+      "alpha_research.knowledge.field_semantic_query",
+      "alpha_research.knowledge.intelligence_contracts",
+      "alpha_research.knowledge.taxonomy_publication",
+      "alpha_research.knowledge.taxonomy_query",
+      "alpha_research.knowledge.taxonomy_refresh",
+      "alpha_research.knowledge.taxonomy_revision",
+      "alpha_research.research_intelligence",
+      "alpha_research.state.fingerprint"
+    ],
+    "workbench.application.prestudy_group": [],
+    "workbench.application.record_queries": [
+      "alpha_research.application.queries.pagination"
+    ],
+    "workbench.application.workspace": [
+      "alpha_research.application.runtime_host",
+      "alpha_research.state.paths",
+      "workbench.application.database"
+    ],
+    "workbench.http": [],
+    "workbench.http.handler": [
+      "alpha_research.application.task_configuration",
+      "alpha_research.domain.catalog",
+      "alpha_research.domain.catalog_storage",
+      "alpha_research.domain.platform_failures",
+      "alpha_research.domain.profile_build",
+      "alpha_research.domain.task_execution",
+      "alpha_research.observability",
+      "workbench.application.commands",
+      "workbench.application.database_directory",
+      "workbench.application.database_views",
+      "workbench.application.record_queries",
+      "workbench.application.workspace",
+      "workbench.http.vue_assets",
+      "workbench.persistence.records"
+    ],
+    "workbench.http.vue_assets": [],
+    "workbench.persistence": [],
+    "workbench.persistence.records": [
+      "alpha_research.application.database",
+      "alpha_research.state.postgresql.workbench"
+    ],
+    "workbench.runtime_environment": [],
+    "workbench.serve": [
+      "alpha_research.application.task_configuration",
+      "alpha_research.observability",
+      "alpha_research.state.paths",
+      "workbench.http.handler",
+      "workbench.runtime_environment"
+    ]
+  },
+  "dependency_fan_in_top_30": [
+    {
+      "module": "alpha_research.state.fingerprint",
+      "count": 99
+    },
+    {
+      "module": "alpha_research.errors",
+      "count": 37
+    },
+    {
+      "module": "alpha_research.knowledge.intelligence_contracts",
+      "count": 37
+    },
+    {
+      "module": "alpha_research.domain.catalog_storage",
+      "count": 25
+    },
+    {
+      "module": "alpha_research.domain.task_execution",
+      "count": 24
+    },
+    {
+      "module": "alpha_research.integrations.brain.common",
+      "count": 20
+    },
+    {
+      "module": "alpha_research.agents.model_contracts",
+      "count": 15
+    },
+    {
+      "module": "alpha_research.workflows.regular.errors",
+      "count": 15
+    },
+    {
+      "module": "alpha_research.domain.catalog",
+      "count": 14
+    },
+    {
+      "module": "alpha_research.expressions.validator",
+      "count": 14
+    },
+    {
+      "module": "alpha_research.domain.profile_build",
+      "count": 11
+    },
+    {
+      "module": "alpha_research.state.postgresql.tasks",
+      "count": 11
+    },
+    {
+      "module": "alpha_research.domain.inline_secrets",
+      "count": 10
+    },
+    {
+      "module": "alpha_research.knowledge.taxonomy_query",
+      "count": 10
+    },
+    {
+      "module": "alpha_research.agents.configuration",
+      "count": 9
+    },
+    {
+      "module": "alpha_research.agents.registry",
+      "count": 9
+    },
+    {
+      "module": "alpha_research.knowledge.cognition_discovery",
+      "count": 9
+    },
+    {
+      "module": "alpha_research.knowledge.taxonomy",
+      "count": 9
+    },
+    {
+      "module": "alpha_research.application.task_configuration",
+      "count": 8
+    },
+    {
+      "module": "alpha_research.observability",
+      "count": 8
+    },
+    {
+      "module": "alpha_research.application.task_composition",
+      "count": 7
+    },
+    {
+      "module": "alpha_research.domain.platform_failures",
+      "count": 7
+    },
+    {
+      "module": "alpha_research.domain.research_contract",
+      "count": 7
+    },
+    {
+      "module": "alpha_research.orchestration.authority.postgresql",
+      "count": 7
+    },
+    {
+      "module": "alpha_research.agents.governance",
+      "count": 6
+    },
+    {
+      "module": "alpha_research.domain.profile_semantic_schema",
+      "count": 6
+    },
+    {
+      "module": "alpha_research.integrations.brain.runtime.settings",
+      "count": 6
+    },
+    {
+      "module": "alpha_research.integrations.model.prompt_layout",
+      "count": 6
+    },
+    {
+      "module": "alpha_research.knowledge.common",
+      "count": 6
+    },
+    {
+      "module": "alpha_research.orchestration.admission.research",
+      "count": 6
+    }
+  ],
+  "dependency_fan_out_top_30": [
+    {
+      "module": "alpha_research.application.task_composition",
+      "count": 26
+    },
+    {
+      "module": "workbench.http.handler",
+      "count": 14
+    },
+    {
+      "module": "alpha_research.application.database_discovery",
+      "count": 13
+    },
+    {
+      "module": "alpha_research.application.profile_planning",
+      "count": 13
+    },
+    {
+      "module": "workbench.application.intelligence",
+      "count": 13
+    },
+    {
+      "module": "alpha_research.application.data_cognition",
+      "count": 10
+    },
+    {
+      "module": "alpha_research.application.database_reviews",
+      "count": 10
+    },
+    {
+      "module": "alpha_research.application.database_tasks",
+      "count": 10
+    },
+    {
+      "module": "alpha_research.workflows.regular.signal_research",
+      "count": 10
+    },
+    {
+      "module": "workbench.application.commands",
+      "count": 10
+    },
+    {
+      "module": "workbench.application.database_directory",
+      "count": 10
+    },
+    {
+      "module": "alpha_research.application.database_profiles",
+      "count": 9
+    },
+    {
+      "module": "alpha_research.application.database_proposals",
+      "count": 9
+    },
+    {
+      "module": "alpha_research.application.database_research",
+      "count": 9
+    },
+    {
+      "module": "alpha_research.application.profile_proposals",
+      "count": 9
+    },
+    {
+      "module": "alpha_research.cli_commands.models",
+      "count": 9
+    },
+    {
+      "module": "alpha_research.integrations.brain.runtime.database_account",
+      "count": 9
+    },
+    {
+      "module": "alpha_research.integrations.brain.runtime.group_validation",
+      "count": 9
+    },
+    {
+      "module": "alpha_research.orchestration.authority.application",
+      "count": 9
+    },
+    {
+      "module": "alpha_research.workflows.regular.semantic_field_plan",
+      "count": 9
+    },
+    {
+      "module": "alpha_research.application.database_application",
+      "count": 8
+    },
+    {
+      "module": "alpha_research.application.database_catalog",
+      "count": 8
+    },
+    {
+      "module": "alpha_research.application.database_model",
+      "count": 8
+    },
+    {
+      "module": "alpha_research.application.queries.profile_members",
+      "count": 8
+    },
+    {
+      "module": "alpha_research.integrations.brain.runtime.database_groups",
+      "count": 8
+    },
+    {
+      "module": "alpha_research.state.postgresql.batches",
+      "count": 8
+    },
+    {
+      "module": "alpha_research.workflows.regular.structure_research",
+      "count": 8
+    },
+    {
+      "module": "workbench.application.database",
+      "count": 8
+    },
+    {
+      "module": "workbench.application.database_diagnostics",
+      "count": 8
+    },
+    {
+      "module": "workbench.application.database_views",
+      "count": 8
+    }
+  ],
+  "dependency_cycles": [],
+  "errors": [],
+  "diagnostics": {
+    "duplicate_definitions_in_scope": [],
+    "identical_function_body_groups": [
+      [
+        {
+          "module": "alpha_research.state.postgresql.knowledge_journal",
+          "function": "__init__",
+          "line": 8
+        },
+        {
+          "module": "alpha_research.state.postgresql.model_calls",
+          "function": "__init__",
+          "line": 8
+        },
+        {
+          "module": "alpha_research.state.postgresql.reviews",
+          "function": "__init__",
+          "line": 8
+        },
+        {
+          "module": "alpha_research.state.postgresql.simulations",
+          "function": "__init__",
+          "line": 14
+        },
+        {
+          "module": "alpha_research.state.postgresql.tasks",
+          "function": "__init__",
+          "line": 40
+        },
+        {
+          "module": "alpha_research.state.postgresql.tasks",
+          "function": "__init__",
+          "line": 111
+        }
+      ],
+      [
+        {
+          "module": "alpha_research.knowledge.dataset_semantic_discovery",
+          "function": "__init__",
+          "line": 16
+        },
+        {
+          "module": "alpha_research.knowledge.direction_discovery",
+          "function": "__init__",
+          "line": 8
+        },
+        {
+          "module": "alpha_research.knowledge.field_semantic_discovery",
+          "function": "__init__",
+          "line": 14
+        },
+        {
+          "module": "alpha_research.knowledge.research_pattern_discovery",
+          "function": "__init__",
+          "line": 12
+        },
+        {
+          "module": "alpha_research.knowledge.taxonomy_discovery",
+          "function": "__init__",
+          "line": 9
+        }
+      ],
+      [
+        {
+          "module": "alpha_research.knowledge.dataset_semantic_query",
+          "function": "__init__",
+          "line": 9
+        },
+        {
+          "module": "alpha_research.knowledge.field_semantic_query",
+          "function": "__init__",
+          "line": 9
+        },
+        {
+          "module": "alpha_research.knowledge.taxonomy_query",
+          "function": "__init__",
+          "line": 8
+        }
+      ],
+      [
+        {
+          "module": "alpha_research.knowledge.notes",
+          "function": "__init__",
+          "line": 8
+        },
+        {
+          "module": "alpha_research.knowledge.remedies",
+          "function": "__init__",
+          "line": 9
+        },
+        {
+          "module": "alpha_research.knowledge.retrieval",
+          "function": "__init__",
+          "line": 8
+        }
+      ],
+      [
+        {
+          "module": "alpha_research.state.postgresql.catalog",
+          "function": "__init__",
+          "line": 60
+        },
+        {
+          "module": "alpha_research.state.postgresql.catalog",
+          "function": "__init__",
+          "line": 150
+        },
+        {
+          "module": "alpha_research.state.postgresql.catalog_evidence",
+          "function": "__init__",
+          "line": 58
+        }
+      ],
+      [
+        {
+          "module": "alpha_research.agents.decisions",
+          "function": "context",
+          "line": 91
+        },
+        {
+          "module": "alpha_research.agents.model_contracts",
+          "function": "context",
+          "line": 63
+        }
+      ],
+      [
+        {
+          "module": "alpha_research.agents.decisions",
+          "function": "decision",
+          "line": 112
+        },
+        {
+          "module": "alpha_research.agents.model_contracts",
+          "function": "decision",
+          "line": 111
+        }
+      ],
+      [
+        {
+          "module": "alpha_research.agents.governance",
+          "function": "reported_token_limit",
+          "line": 54
+        },
+        {
+          "module": "alpha_research.agents.governance",
+          "function": "model_call_limit",
+          "line": 58
+        }
+      ],
+      [
+        {
+          "module": "alpha_research.agents.governance",
+          "function": "call_usage_mode",
+          "line": 62
+        },
+        {
+          "module": "alpha_research.agents.governance",
+          "function": "token_usage_mode",
+          "line": 66
+        }
+      ],
+      [
+        {
+          "module": "alpha_research.application.queries.alpha_results",
+          "function": "_numeric",
+          "line": 15
+        },
+        {
+          "module": "alpha_research.workflows.regular.structure_comparison",
+          "function": "_finite",
+          "line": 5
+        }
+      ],
+      [
+        {
+          "module": "alpha_research.domain.catalog_storage",
+          "function": "__init__",
+          "line": 15
+        },
+        {
+          "module": "alpha_research.domain.task_execution",
+          "function": "__init__",
+          "line": 16
+        }
+      ],
+      [
+        {
+          "module": "alpha_research.domain.cognition_tasks",
+          "function": "scope",
+          "line": 104
+        },
+        {
+          "module": "alpha_research.knowledge.intelligence_contracts",
+          "function": "scope",
+          "line": 66
+        }
+      ],
+      [
+        {
+          "module": "alpha_research.domain.field_filters",
+          "function": "_count",
+          "line": 100
+        },
+        {
+          "module": "alpha_research.integrations.model.usage_metrics",
+          "function": "_count",
+          "line": 4
+        }
+      ],
+      [
+        {
+          "module": "alpha_research.knowledge.taxonomy_publication",
+          "function": "__init__",
+          "line": 10
+        },
+        {
+          "module": "alpha_research.research_intelligence",
+          "function": "__init__",
+          "line": 44
+        }
+      ],
+      [
+        {
+          "module": "alpha_research.orchestration.authority.http",
+          "function": "_forbid_nan",
+          "line": 27
+        },
+        {
+          "module": "alpha_research.state.json_contract",
+          "function": "_forbid_nonfinite",
+          "line": 9
+        }
+      ],
+      [
+        {
+          "module": "alpha_research.research_cycle.durable",
+          "function": "__init__",
+          "line": 55
+        },
+        {
+          "module": "alpha_research.research_cycle.durable",
+          "function": "__init__",
+          "line": 89
+        }
+      ]
+    ],
+    "duplicate_module_constants": [],
+    "unreferenced_top_level_definitions": [
+      {
+        "module": "alpha_research.agents.backend_validation",
+        "name": "uses_codex_research_thread",
+        "line": 33
+      },
+      {
+        "module": "alpha_research.application.profile_planning",
+        "name": "admit_profile_plan",
+        "line": 254
+      },
+      {
+        "module": "alpha_research.application.task_composition",
+        "name": "open_database_remedies",
+        "line": 33
+      },
+      {
+        "module": "alpha_research.config",
+        "name": "backtest_settings",
+        "line": 130
+      },
+      {
+        "module": "alpha_research.domain.cognition_tasks",
+        "name": "validate_cognition_admission",
+        "line": 114
+      },
+      {
+        "module": "alpha_research.domain.optimization",
+        "name": "CandidateBranch",
+        "line": 36
+      },
+      {
+        "module": "alpha_research.domain.optimization",
+        "name": "OptimizationRun",
+        "line": 111
+      },
+      {
+        "module": "alpha_research.knowledge.common",
+        "name": "_heading_sections",
+        "line": 107
+      },
+      {
+        "module": "alpha_research.qualification.contracts",
+        "name": "QualificationResult",
+        "line": 84
+      },
+      {
+        "module": "alpha_research.qualification.gates",
+        "name": "prefilter_ra_details",
+        "line": 162
+      },
+      {
+        "module": "alpha_research.qualification.gates",
+        "name": "sharpe_gate",
+        "line": 60
+      },
+      {
+        "module": "alpha_research.qualification.gates",
+        "name": "transition",
+        "line": 43
+      },
+      {
+        "module": "alpha_research.qualification.pool",
+        "name": "_latest",
+        "line": 33
+      },
+      {
+        "module": "alpha_research.simulation.ports",
+        "name": "PlatformCasePort",
+        "line": 30
+      },
+      {
+        "module": "alpha_research.simulation.tags",
+        "name": "diagnostic_properties",
+        "line": 14
+      },
+      {
+        "module": "alpha_research.workflows.optimization.contracts",
+        "name": "_source_dataset",
+        "line": 53
+      },
+      {
+        "module": "alpha_research.workflows.regular.contracts",
+        "name": "normalize_runner_result",
+        "line": 59
+      },
+      {
+        "module": "alpha_research.workflows.regular.contracts",
+        "name": "saved_research_id",
+        "line": 78
+      },
+      {
+        "module": "alpha_research.workflows.regular.contracts",
+        "name": "use_fixed_field_packets",
+        "line": 9
+      },
+      {
+        "module": "alpha_research.workflows.regular.field_catalog",
+        "name": "_catalog",
+        "line": 49
+      },
+      {
+        "module": "alpha_research.workflows.regular.field_catalog",
+        "name": "_field_summaries",
+        "line": 16
+      },
+      {
+        "module": "alpha_research.workflows.regular.field_catalog",
+        "name": "optional_field_metadata",
+        "line": 28
+      },
+      {
+        "module": "alpha_research.workflows.regular.semantic_field_plan",
+        "name": "validate_field_record",
+        "line": 145
+      },
+      {
+        "module": "workbench.persistence.records",
+        "name": "load_workbench_records",
+        "line": 166
+      },
+      {
+        "module": "workbench.persistence.records",
+        "name": "save_workbench_records",
+        "line": 177
+      },
+      {
+        "module": "workbench.persistence.records",
+        "name": "workbench_revision",
+        "line": 160
+      }
+    ],
+    "support_only_top_level_definitions": [
+      {
+        "module": "alpha_research.application.catalog_composition",
+        "name": "open_catalog_inputs",
+        "line": 39
+      },
+      {
+        "module": "alpha_research.application.catalog_operations",
+        "name": "freeze_catalog_inputs",
+        "line": 47
+      },
+      {
+        "module": "alpha_research.application.cognition_execution",
+        "name": "StoppablePublisher",
+        "line": 8
+      },
+      {
+        "module": "alpha_research.application.data_cognition",
+        "name": "DataCognition",
+        "line": 20
+      },
+      {
+        "module": "alpha_research.application.model_factory",
+        "name": "build_model_provider",
+        "line": 47
+      },
+      {
+        "module": "alpha_research.application.model_probe",
+        "name": "offline_probe",
+        "line": 37
+      },
+      {
+        "module": "alpha_research.application.model_probe",
+        "name": "prepare_probe",
+        "line": 10
+      },
+      {
+        "module": "alpha_research.application.model_setup",
+        "name": "prepare_registered_model_runtime",
+        "line": 24
+      },
+      {
+        "module": "alpha_research.application.queries.progress",
+        "name": "latest_pipeline_stages",
+        "line": 5
+      },
+      {
+        "module": "alpha_research.application.queries.progress",
+        "name": "observed_pipeline_metrics",
+        "line": 60
+      },
+      {
+        "module": "alpha_research.application.research_knowledge",
+        "name": "ResearchKnowledge",
+        "line": 19
+      },
+      {
+        "module": "alpha_research.application.task_composition",
+        "name": "open_database_execution",
+        "line": 84
+      },
+      {
+        "module": "alpha_research.expressions.robustness",
+        "name": "WindowPerturbationPlanner",
+        "line": 24
+      },
+      {
+        "module": "alpha_research.integrations.brain.catalog_contract",
+        "name": "research_catalog_frame_allowed",
+        "line": 120
+      },
+      {
+        "module": "alpha_research.integrations.brain.pagination",
+        "name": "collect_pages",
+        "line": 9
+      },
+      {
+        "module": "alpha_research.integrations.brain.runtime.observations",
+        "name": "RuntimeObservations",
+        "line": 49
+      },
+      {
+        "module": "alpha_research.integrations.brain.runtime.observations",
+        "name": "bind_observations",
+        "line": 86
+      },
+      {
+        "module": "alpha_research.integrations.brain.runtime.qualification_jobs",
+        "name": "QualificationReadJobs",
+        "line": 27
+      },
+      {
+        "module": "alpha_research.integrations.model.usage_metrics",
+        "name": "receipt_cache_metrics",
+        "line": 35
+      },
+      {
+        "module": "alpha_research.integrations.process.log_stream",
+        "name": "child_log_stream",
+        "line": 45
+      },
+      {
+        "module": "alpha_research.integrations.process.transport",
+        "name": "agent_env",
+        "line": 10
+      },
+      {
+        "module": "alpha_research.knowledge.common",
+        "name": "_document_date",
+        "line": 85
+      },
+      {
+        "module": "alpha_research.knowledge.dataset_semantic_discovery",
+        "name": "DatasetSemanticDiscovery",
+        "line": 15
+      },
+      {
+        "module": "alpha_research.knowledge.distillation",
+        "name": "ResearchLogDistiller",
+        "line": 16
+      },
+      {
+        "module": "alpha_research.knowledge.field_probe_cache",
+        "name": "make_observation",
+        "line": 75
+      },
+      {
+        "module": "alpha_research.knowledge.field_semantic_discovery",
+        "name": "FieldSemanticDiscovery",
+        "line": 13
+      },
+      {
+        "module": "alpha_research.knowledge.history",
+        "name": "ResearchHistoryReader",
+        "line": 7
+      },
+      {
+        "module": "alpha_research.knowledge.mechanisms",
+        "name": "mechanism_key",
+        "line": 34
+      },
+      {
+        "module": "alpha_research.knowledge.taxonomy_publication",
+        "name": "ScopeDatasetTaxonomyPublication",
+        "line": 59
+      },
+      {
+        "module": "alpha_research.observability",
+        "name": "bind_log_context",
+        "line": 83
+      },
+      {
+        "module": "alpha_research.orchestration.admission.research",
+        "name": "build_research_issuer_request",
+        "line": 95
+      },
+      {
+        "module": "alpha_research.orchestration.admission.research",
+        "name": "inspect_research_live_readiness",
+        "line": 272
+      },
+      {
+        "module": "alpha_research.orchestration.authority.client",
+        "name": "LoopbackAuthorityClient",
+        "line": 31
+      },
+      {
+        "module": "alpha_research.orchestration.authority.mtls",
+        "name": "inspect_authority_transport_identity",
+        "line": 61
+      },
+      {
+        "module": "alpha_research.orchestration.authority.mtls",
+        "name": "make_authority_mtls_client_context",
+        "line": 48
+      },
+      {
+        "module": "alpha_research.orchestration.authority.server",
+        "name": "load_pilot_application",
+        "line": 134
+      },
+      {
+        "module": "alpha_research.orchestration.authorization.consumption",
+        "name": "consume_global_research_grant",
+        "line": 159
+      },
+      {
+        "module": "alpha_research.orchestration.evidence.driver_gate",
+        "name": "inspect_evidence_bound_driver_frame",
+        "line": 15
+      },
+      {
+        "module": "alpha_research.orchestration.evidence.platform_read",
+        "name": "_check_probe",
+        "line": 12
+      },
+      {
+        "module": "alpha_research.orchestration.evidence.probe",
+        "name": "run_readonly_probe",
+        "line": 5
+      },
+      {
+        "module": "alpha_research.orchestration.evidence.provider_audit",
+        "name": "inspect_signed_provider_readback",
+        "line": 147
+      },
+      {
+        "module": "alpha_research.orchestration.evidence.read_session",
+        "name": "inspect_brain_read_session",
+        "line": 20
+      },
+      {
+        "module": "alpha_research.orchestration.evidence.read_session",
+        "name": "inspect_brain_readback_observation",
+        "line": 85
+      },
+      {
+        "module": "alpha_research.orchestration.execution.mock",
+        "name": "native_review_fixture",
+        "line": 1
+      },
+      {
+        "module": "alpha_research.orchestration.governance.billing",
+        "name": "inspect_provider_invoice_batch",
+        "line": 18
+      },
+      {
+        "module": "alpha_research.orchestration.governance.provider",
+        "name": "dispatch_paid_research_model",
+        "line": 106
+      },
+      {
+        "module": "alpha_research.orchestration.release.gate",
+        "name": "inspect_production_release_gate",
+        "line": 29
+      },
+      {
+        "module": "alpha_research.orchestration.release.rehearsal",
+        "name": "run_offline_canary",
+        "line": 12
+      },
+      {
+        "module": "alpha_research.orchestration.release.supervision",
+        "name": "inspect_canary_supervision",
+        "line": 35
+      },
+      {
+        "module": "alpha_research.progress",
+        "name": "elapsed_since_intent_state",
+        "line": 63
+      },
+      {
+        "module": "alpha_research.progress",
+        "name": "progress_destination",
+        "line": 42
+      },
+      {
+        "module": "alpha_research.qualification.audit_policy",
+        "name": "reconcile_audit_rows",
+        "line": 214
+      },
+      {
+        "module": "alpha_research.qualification.correlation",
+        "name": "pairwise_pnl_correlation",
+        "line": 59
+      },
+      {
+        "module": "alpha_research.qualification.diagnostic_evidence",
+        "name": "DiagnosticEvidenceReader",
+        "line": 5
+      },
+      {
+        "module": "alpha_research.qualification.diagnostics",
+        "name": "ResearchDiagnostics",
+        "line": 41
+      },
+      {
+        "module": "alpha_research.qualification.gates",
+        "name": "assert_correlation_allowed",
+        "line": 51
+      },
+      {
+        "module": "alpha_research.qualification.gates",
+        "name": "correlation_verdict",
+        "line": 69
+      },
+      {
+        "module": "alpha_research.qualification.gates",
+        "name": "ra_gate",
+        "line": 64
+      },
+      {
+        "module": "alpha_research.simulation.matching",
+        "name": "match_alphas",
+        "line": 39
+      },
+      {
+        "module": "alpha_research.simulation.platform_cache",
+        "name": "history_payload",
+        "line": 50
+      },
+      {
+        "module": "alpha_research.simulation.receipts",
+        "name": "valid_single_readback",
+        "line": 4
+      },
+      {
+        "module": "alpha_research.state.json_contract",
+        "name": "_forbid_nonfinite",
+        "line": 9
+      },
+      {
+        "module": "alpha_research.state.json_contract",
+        "name": "_no_duplicate_fields",
+        "line": 1
+      },
+      {
+        "module": "alpha_research.state.records",
+        "name": "validate_record",
+        "line": 147
+      },
+      {
+        "module": "alpha_research.workflows.optimization.contracts",
+        "name": "_effective_settings",
+        "line": 48
+      },
+      {
+        "module": "alpha_research.workflows.regular.campaign.contracts",
+        "name": "completed_item_indexes",
+        "line": 29
+      },
+      {
+        "module": "alpha_research.workflows.regular.canary.assessment",
+        "name": "_compare_alpha_settings",
+        "line": 276
+      },
+      {
+        "module": "alpha_research.workflows.regular.canary.assessment",
+        "name": "_numeric_series",
+        "line": 227
+      },
+      {
+        "module": "alpha_research.workflows.regular.canary.assessment",
+        "name": "_related_ebitda_revision_fields",
+        "line": 329
+      },
+      {
+        "module": "alpha_research.workflows.regular.canary.assessment",
+        "name": "_semantic_facts",
+        "line": 64
+      },
+      {
+        "module": "alpha_research.workflows.regular.canary.assessment",
+        "name": "_static_expression",
+        "line": 94
+      },
+      {
+        "module": "alpha_research.workflows.regular.canary.assessment",
+        "name": "review_alternative",
+        "line": 369
+      },
+      {
+        "module": "alpha_research.workflows.regular.canary.distribution",
+        "name": "audit_distribution",
+        "line": 272
+      },
+      {
+        "module": "alpha_research.workflows.regular.canary.service",
+        "name": "_effective_settings",
+        "line": 26
+      },
+      {
+        "module": "alpha_research.workflows.regular.diagnosis",
+        "name": "_signature_set",
+        "line": 31
+      },
+      {
+        "module": "alpha_research.workflows.regular.explicit_field_selection",
+        "name": "select_explicit_fields",
+        "line": 7
+      },
+      {
+        "module": "alpha_research.workflows.regular.field_pipeline.feedback",
+        "name": "observed_signal_rows",
+        "line": 13
+      },
+      {
+        "module": "alpha_research.workflows.regular.field_pipeline.feedback",
+        "name": "qualified_feedback_rows",
+        "line": 65
+      },
+      {
+        "module": "alpha_research.workflows.regular.field_pipeline.funnel",
+        "name": "project_research_funnel",
+        "line": 27
+      },
+      {
+        "module": "alpha_research.workflows.regular.field_probe_plan",
+        "name": "build_plan",
+        "line": 108
+      },
+      {
+        "module": "alpha_research.workflows.regular.field_probe_plan",
+        "name": "validate_plan",
+        "line": 159
+      },
+      {
+        "module": "alpha_research.workflows.regular.mechanism_memory",
+        "name": "measured_experiments",
+        "line": 21
+      },
+      {
+        "module": "alpha_research.workflows.regular.mechanism_memory",
+        "name": "project_incremental_experiments",
+        "line": 36
+      },
+      {
+        "module": "alpha_research.workflows.regular.relationship_graph",
+        "name": "validate_graph",
+        "line": 24
+      },
+      {
+        "module": "alpha_research.workflows.regular.relationship_graph",
+        "name": "validate_hypothesis_graph",
+        "line": 60
+      },
+      {
+        "module": "alpha_research.workflows.regular.semantic_evidence",
+        "name": "validate_semantic_profile",
+        "line": 71
+      },
+      {
+        "module": "alpha_research.workflows.regular.semantic_field_plan",
+        "name": "run_field_packets",
+        "line": 217
+      },
+      {
+        "module": "alpha_research.workflows.regular.signal_context",
+        "name": "project_signal_request",
+        "line": 22
+      },
+      {
+        "module": "alpha_research.workflows.regular.signal_research",
+        "name": "validate_signal_progress",
+        "line": 21
+      },
+      {
+        "module": "alpha_research.workflows.regular.signal_review",
+        "name": "review_families",
+        "line": 42
+      },
+      {
+        "module": "alpha_research.workflows.regular.signal_review",
+        "name": "verify_saved_review",
+        "line": 28
+      },
+      {
+        "module": "alpha_research.workflows.regular.structure_comparison",
+        "name": "compare_structures",
+        "line": 8
+      },
+      {
+        "module": "alpha_research.workflows.regular.structure_research",
+        "name": "prepare_variants",
+        "line": 50
+      },
+      {
+        "module": "alpha_research.workflows.regular.structure_research",
+        "name": "validate_plan",
+        "line": 15
+      }
+    ],
+    "unused_import_candidates": [
+      {
+        "module": "alpha_research.agents.configuration",
+        "line": 6,
+        "name": "PROVIDERS_BY_KIND",
+        "target": "alpha_research.agents.backend_validation.PROVIDERS_BY_KIND"
+      },
+      {
+        "module": "alpha_research.agents.configuration",
+        "line": 6,
+        "name": "SUPPORTED_PROVIDERS",
+        "target": "alpha_research.agents.backend_validation.SUPPORTED_PROVIDERS"
+      },
+      {
+        "module": "alpha_research.agents.configuration",
+        "line": 6,
+        "name": "backend_kind",
+        "target": "alpha_research.agents.backend_validation.backend_kind"
+      },
+      {
+        "module": "alpha_research.application.brain_driver",
+        "line": 12,
+        "name": "GUARDED_FORBIDDEN_CLAIMS",
+        "target": "alpha_research.integrations.brain.guarded_protocol.GUARDED_FORBIDDEN_CLAIMS"
+      },
+      {
+        "module": "alpha_research.application.model_setup",
+        "line": 12,
+        "name": "load_config",
+        "target": "alpha_research.config.load_config"
+      },
+      {
+        "module": "alpha_research.data_intelligence",
+        "line": 5,
+        "name": "Taxonomy",
+        "target": "alpha_research.knowledge.taxonomy.Taxonomy"
+      },
+      {
+        "module": "alpha_research.integrations.brain.catalog_discovery",
+        "line": 15,
+        "name": "category_matches",
+        "target": "alpha_research.domain.catalog.category_matches"
+      },
+      {
+        "module": "alpha_research.integrations.brain.catalog_discovery",
+        "line": 15,
+        "name": "dataset_category",
+        "target": "alpha_research.domain.catalog.dataset_category"
+      },
+      {
+        "module": "alpha_research.integrations.brain.catalog_error_codes",
+        "line": 9,
+        "name": "CATALOG_DRIVER_PHASES",
+        "target": "alpha_research.domain.platform_failures.CATALOG_DRIVER_PHASES"
+      },
+      {
+        "module": "alpha_research.integrations.brain.catalog_error_codes",
+        "line": 9,
+        "name": "CATALOG_FAILURE_CODES",
+        "target": "alpha_research.domain.platform_failures.CATALOG_FAILURE_CODES"
+      },
+      {
+        "module": "alpha_research.integrations.brain.common",
+        "line": 4,
+        "name": "ManualCatalogRequired",
+        "target": "alpha_research.domain.platform_failures.ManualCatalogRequired"
+      },
+      {
+        "module": "alpha_research.integrations.model.prompts",
+        "line": 3,
+        "name": "REQUIRED_FIELD_DIMENSIONS",
+        "target": "alpha_research.domain.field_probe_policy.REQUIRED_FIELD_DIMENSIONS"
+      },
+      {
+        "module": "alpha_research.orchestration.execution.model_rehearsal",
+        "line": 21,
+        "name": "_NativeSdkClient",
+        "target": "openai.DefaultHttpx2Client"
+      },
+      {
+        "module": "alpha_research.state.records",
+        "line": 3,
+        "name": "contextmanager",
+        "target": "contextlib.contextmanager"
+      },
+      {
+        "module": "alpha_research.workflows.optimization.contracts",
+        "line": 7,
+        "name": "_now",
+        "target": "alpha_research.clock.utc_now_iso"
+      },
+      {
+        "module": "alpha_research.workflows.optimization.contracts",
+        "line": 16,
+        "name": "_code",
+        "target": "alpha_research.domain.optimization.expression_code"
+      },
+      {
+        "module": "alpha_research.workflows.optimization.contracts",
+        "line": 16,
+        "name": "_source_properties_digest",
+        "target": "alpha_research.domain.optimization.source_properties_digest"
+      },
+      {
+        "module": "alpha_research.workflows.regular.canary.service",
+        "line": 1,
+        "name": "regular_operator_names",
+        "target": "alpha_research.expressions.validator.regular_operator_names"
+      },
+      {
+        "module": "alpha_research.workflows.regular.canary.service",
+        "line": 1,
+        "name": "validate",
+        "target": "alpha_research.expressions.validator.validate"
+      },
+      {
+        "module": "alpha_research.workflows.regular.field_pipeline.common",
+        "line": 2,
+        "name": "os",
+        "target": "os"
+      },
+      {
+        "module": "alpha_research.workflows.regular.field_pipeline.common",
+        "line": 4,
+        "name": "MAX_SLOTS",
+        "target": "alpha_research.domain.simulation_limits.MAX_SLOTS"
+      },
+      {
+        "module": "alpha_research.workflows.regular.field_pipeline.common",
+        "line": 4,
+        "name": "simulation_slots",
+        "target": "alpha_research.domain.simulation_limits.simulation_slots"
+      },
+      {
+        "module": "alpha_research.workflows.regular.field_pipeline.common",
+        "line": 7,
+        "name": "ResearchError",
+        "target": "alpha_research.workflows.regular.errors.ResearchError"
+      },
+      {
+        "module": "alpha_research.workflows.regular.relationship_graph",
+        "line": 5,
+        "name": "BatchRecoveryRequired",
+        "target": "alpha_research.workflows.regular.errors.BatchRecoveryRequired"
+      },
+      {
+        "module": "alpha_research.workflows.regular.scope",
+        "line": 10,
+        "name": "CATALOG_DRIVER_PHASES",
+        "target": "alpha_research.domain.platform_failures.CATALOG_DRIVER_PHASES"
+      }
+    ],
+    "long_modules_over_1000_lines": [],
+    "long_functions_over_150_lines": [
+      {
+        "module": "alpha_research.expressions.validator",
+        "function": "validate",
+        "line": 286,
+        "lines": 173
+      },
+      {
+        "module": "alpha_research.orchestration.execution.model_rehearsal",
+        "function": "run_research_sdk_offline_pilot",
+        "line": 99,
+        "lines": 188
+      },
+      {
+        "module": "alpha_research.qualification.audit_policy",
+        "function": "reconcile_audit_evidence",
+        "line": 31,
+        "lines": 181
+      },
+      {
+        "module": "alpha_research.research_cycle.engine",
+        "function": "run_once",
+        "line": 73,
+        "lines": 211
+      },
+      {
+        "module": "workbench.http.handler",
+        "function": "handler_for",
+        "line": 48,
+        "lines": 382
+      }
+    ],
+    "deep_or_private_attribute_chains": [
+      {
+        "module": "alpha_research.application.database_reviews",
+        "line": 119,
+        "depth": 3,
+        "private_members": [
+          "_candidate"
+        ],
+        "expression": "self._candidate.gate_thresholds.get"
+      },
+      {
+        "module": "workbench.runtime_environment",
+        "line": 27,
+        "depth": 4,
+        "private_members": [],
+        "expression": "candidate.parent.parent.parent.name"
+      },
+      {
+        "module": "workbench.runtime_environment",
+        "line": 28,
+        "depth": 4,
+        "private_members": [],
+        "expression": "candidate.parent.parent.parent.parent"
+      }
+    ],
+    "dynamic_import_calls": []
+  },
+  "diagnostic_counts": {
+    "duplicate_definitions_in_scope": 0,
+    "identical_function_body_groups": 16,
+    "duplicate_module_constants": 0,
+    "unreferenced_top_level_definitions": 26,
+    "support_only_top_level_definitions": 94,
+    "unused_import_candidates": 25,
+    "long_modules_over_1000_lines": 0,
+    "long_functions_over_150_lines": 5,
+    "deep_or_private_attribute_chains": 3,
+    "dynamic_import_calls": 0
+  }
+}

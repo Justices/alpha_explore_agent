@@ -9,33 +9,34 @@ from alpha_research.application.cognition_execution import (
     StoppablePublisher,
 )
 from alpha_research.domain.task_execution import TaskStorageError
-from alpha_research.state.capacity import (
-    SlotAdmissionError,
-    SlotAllocator,
-    can_allocate,
-)
 from tests.catalog_case import FIELDS
 from tests.profile_case import ProfileCase
 
 
 class CognitionAdmissionTests(ProfileCase):
     def test_zero_slot_cognition_does_not_consume_remote_capacity(self):
-        slots = SlotAllocator(8)
-        slots.acquire("regular", 8, timeout=0)
-        platform = {"pending": 8, "by_task": {"regular": 8}}
-        self.assertTrue(can_allocate("data", 0, slots.snapshot()["allocations"], platform))
-        slots.acquire("data", 0, cognition=True, timeout=0)
-        slots.acquire("research", 0, cognition=True, timeout=0)
-        self.assertEqual(slots.snapshot()["reserved"], 8)
-        self.assertEqual(slots.snapshot()["allocations"]["data"], 0)
-        self.assertFalse(can_allocate("third", 0, slots.snapshot()["allocations"], platform))
-        with self.assertRaises(SlotAdmissionError):
-            slots.acquire("third", 0, cognition=True, timeout=0)
-        slots.release("data")
-        slots.acquire("third", 0, cognition=True, timeout=0)
-        with self.assertRaises(SlotAdmissionError):
-            slots.acquire("illegal", 0, timeout=0)
-        self.assertFalse(can_allocate("other", 1, slots.snapshot()["allocations"], platform))
+        self.start(self.register(slots=8))
+        running = []
+        for _ in range(2):
+            self.preview(operation_id=uuid4().hex)
+            task = self.writer.prepare(self.claim(self.accept()), self.lease, process_id=101)
+            running.append(task)
+            self.assertEqual(task["reserved_slots"], 0)
+        self.assertEqual(self.occupied(), 8)
+        self.assertEqual(self.sql("SELECT zero_slot_tasks FROM ar.account_capacity WHERE account_id=%s"), 2)
+        self.preview(operation_id=uuid4().hex)
+        third = self.accept()
+        with self.assertRaises(TaskStorageError):
+            self.claim(third)
+        self.writer.close(running[0], self.lease, receipt=self.receipt(running[0]))
+        self.assertEqual(self.claim(third)["reserved_slots"], 0)
+        self.assertEqual(self.occupied(), 8)
+        with self.assertRaises((TaskStorageError, ValueError)):
+            self.register(slots=0)
+        with self.assertRaises(TaskStorageError):
+            self.claim(self.register(slots=1))
+        self.assertFalse(self.invocations)
+        self.assertEqual(self.sql("SELECT count(*) FROM ar.submission_attempt WHERE account_id=%s"), 0)
 
     def test_explicit_authorization_and_workflow_boundary(self):
         self.preview()

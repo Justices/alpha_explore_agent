@@ -140,10 +140,17 @@
 | --- | --- | --- |
 | R116-1 / P2 | 24 个非包模块没有正式入口或测试/脚本可达性，另有 3 个空包仍被写作“保留子模块边界”。旧资格编排、优化分支、结果状态和知识服务继续作为第二套不可用实现存在。 | 例如 qualification/service.py:11、correlation_coordinator.py:16、workflows/optimization/branch.py:11、application/queries/data_profiles.py:25、dataset_progress.py:7。domain/outcomes 只有无入口 workflows/outcomes 引用。application/control、orchestration/contracts、orchestration/control 只有文档型 __init__.py。无配置/部署注册证据；逐项对照现行 owner，缺失规则先迁移，不能重新接通旧执行链。 |
 | R116-2 / P2 | 15 个有消费者的模块只使用了一部分；整文件保留掩盖闲置函数和类。 | [mock.py](../../alpha_research/orchestration/execution/mock.py) 唯一使用项是 native_review_fixture，三个 DomainMock 类没有消费者；[common.py](../../alpha_research/workflows/regular/field_pipeline/common.py) 的 research_slots 没有消费者；[comparators.py](../../alpha_research/qualification/comparators.py) 的 native_comparator_ids 正式在用，但 discover_pairwise_contenders 仅由旧孤立 Coordinator 调用。清单列明 19 个未引用定义及该旧链函数；保留实际被消费契约，按符号清理，不整文件删除。 |
-| R116-3 / P2 | 6 项的现有测试只能证明旧实现或别名，不能作为保留生产模块的充分依据。存在重复调度；相关常量断言不能验证实际权限边界。 | [capacity.py](../../alpha_research/state/capacity.py) 的 SlotAllocator 只被测试使用，正式配额由数据库处理；[jobs.py](../../alpha_research/integrations/brain/runtime/jobs.py) 仅由 Mock collector.workspace 测试消费；[gateway.py](../../alpha_research/integrations/brain/gateway.py) 的 READ_ONLY_COMMANDS 不进入实际权限判断，test_async_simulation_recovery:47 只检查这个常量。其余为两处 aggregate 兼容导出和 domain/super_run；test_native_aggregate_ownership:25 只验证别名身份。把有业务价值的反例迁到正式 SQL/driver/收集边界，随后退役无用兼容路径；保留当前仍用的 domain.optimization 来源规则。 |
-| R116-4 / P2 | Canary 仍有同一规则的残留副本。此前删掉五组同体函数后，不能据此认定整个目录已经清净。 | [recordsets.py](../../alpha_research/workflows/regular/canary/recordsets.py):3/6 与 assessment.py:124/128 重复声明 RECORDSETS/MAX_BYTES，整个 recordsets 模块没有消费者；review.py 只余无调用的私有 _number。它们已计入 R116-1，不重复计算文件数。assessment 的独立证据解释及测试继续保留。 |
+| R116-3 / P2 | 6 项的现有测试只能证明旧实现或别名，不能作为保留生产模块的充分依据。存在重复调度；相关常量断言不能验证实际权限边界。 | [capacity.py](https://github.com/Justices/alpha_explore_agent/blob/cad8ab93/alpha_research/state/capacity.py) 的 SlotAllocator 只被测试使用，正式配额由数据库处理；[jobs.py](https://github.com/Justices/alpha_explore_agent/blob/cad8ab93/alpha_research/integrations/brain/runtime/jobs.py) 仅由 Mock collector.workspace 测试消费；[gateway.py](https://github.com/Justices/alpha_explore_agent/blob/cad8ab93/alpha_research/integrations/brain/gateway.py) 的 READ_ONLY_COMMANDS 不进入实际权限判断，test_async_simulation_recovery:47 只检查这个常量。其余为两处 aggregate 兼容导出和 domain/super_run；test_native_aggregate_ownership:25 只验证别名身份。把有业务价值的反例迁到正式 SQL/driver/收集边界，随后退役无用兼容路径；保留当前仍用的 domain.optimization 来源规则。 |
+| R116-4 / P2 | Canary 仍有同一规则的残留副本。此前删掉五组同体函数后，不能据此认定整个目录已经清净。 | [recordsets.py](https://github.com/Justices/alpha_explore_agent/blob/cad8ab93/alpha_research/workflows/regular/canary/recordsets.py):3/6 与 assessment.py:124/128 重复声明 RECORDSETS/MAX_BYTES，整个 recordsets 模块没有消费者；review.py 只余无调用的私有 _number。它们已计入 R116-1，不重复计算文件数。assessment 的独立证据解释及测试继续保留。 |
 | R116-5 / P2 | 唯一现行设计中的当前状态说明互相矛盾。 | [CURRENT_DESIGN.md](../CURRENT_DESIGN.md) 第 6.1 节第 141 行仍称“当前正式研究仍按文件版契约执行”，而第 139 行及实际 DatabaseApplication/DatabaseSupervisor 已为 PostgreSQL。应删除这句失效现状；历史事实放在明确的历史记录中。文档链接测试只验证文件存在，不会发现正文责任或状态失效。 |
 
 保留的 68 项有可定位的消费者/独立契约或仍存在的包子模块。独立诊断、分布解释、语义证据、分页拒绝和 Authority 审核反例具有独立用途，不因 CLI 未引用而删除；但这些测试不是其已接入正式研究的证明。现行入口可达的清单模块只有 evaluations、comparators 和 field_pipeline/common，其中后两项有局部残留，因此完整“保留”项中只有一个正式入口模块。
 
 静态核验：602 个 Python 文件、386 个运行模块、947 条运行依赖边，0 缺失导入、0 环；存储边界检查和文档引用检查另记本轮 review 证据。没有查到 24 个孤立模块的配置/部署注册字符串。外部私有脚本不在可枚举范围；本轮未运行真实平台、模型或生产数据库。按 SRP/单一规则 owner 标记重复编排，按 DIP/LoD 追踪当前边界；测试迁移需保留 LSP 的身份、权限、占用、失败和恢复行为，不能以删断言换取通过。OCP/ISP 本轮无接口变更。
+
+
+### R116 实施与验收状态
+
+上述五项已完成源码和测试迁移，基线 cad8ab93。34 个旧文件退役，15 个局部文件核定后保留有效定义；其中 receipts.py 在基线被误删，本轮按 R116-2 恢复在用 valid_single_readback 和原用例，未恢复无人使用的异常。配额、零槽认知、恢复权限、网络失败及原生定义的反例已接入实际数据库边界。当前设计已移除文件版现状。原 116 项现有 82 项在原路径保留，205 项合计退役 122、迁入夹具 1、保留 82。
+
+实施完成后进入统一验收，实际结果见 OFFLINE_VALIDATION 的 R116 条目；本段不将基线静态审查或上轮运行结果当作本轮通过证据。

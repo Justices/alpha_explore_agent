@@ -1,0 +1,267 @@
+{
+  "baseline": "cad8ab93",
+  "removed": 34,
+  "partial_files": 15,
+  "inventory_counts": {
+    "C1": {
+      "retired": 11
+    },
+    "C2": {
+      "retired": 35
+    },
+    "C3": {
+      "retired": 9,
+      "retained": 1
+    },
+    "C4": {
+      "retired": 28,
+      "retained": 40
+    },
+    "C5": {
+      "retired": 27
+    },
+    "C6": {
+      "retained": 36,
+      "retired": 5,
+      "fixture": 1
+    },
+    "C7": {
+      "retired": 7,
+      "retained": 5
+    }
+  },
+  "changes": [
+    {
+      "path": "alpha_research/domain/events.py",
+      "decision": "retired",
+      "owner_and_evidence": "任务事件由 task_service.sql / research_event 事务保存；无 emit_execution_event 消费者。"
+    },
+    {
+      "path": "alpha_research/orchestration/evidence/trace_records.py",
+      "decision": "retired",
+      "owner_and_evidence": "原件引用由 PostgreSQL evidence 关系及各领域明确身份保存；两个递归收集函数无消费者。"
+    },
+    {
+      "path": "alpha_research/orchestration/execution/context.py",
+      "decision": "retired",
+      "owner_and_evidence": "当前数据库执行显式传递 grant；离线上下文绑定无消费者。"
+    },
+    {
+      "path": "alpha_research/application/queries/data_profiles.py",
+      "decision": "retired",
+      "owner_and_evidence": "画像读端由 ProfileStore 和 DatabaseViews 提供；旧字典投影无消费者。"
+    },
+    {
+      "path": "alpha_research/application/queries/dataset_progress.py",
+      "decision": "retired",
+      "owner_and_evidence": "槽位和进度由 account_capacity、runtime_status、workbench_page 提供；旧手工补齐投影无消费者。"
+    },
+    {
+      "path": "alpha_research/domain/outcomes.py",
+      "decision": "retired",
+      "owner_and_evidence": "结果身份、终态和未决证据由 research_run/task_execution 及查询提供；仅孤立 workflows/outcomes 引用。"
+    },
+    {
+      "path": "alpha_research/domain/super_run.py",
+      "decision": "retired",
+      "owner_and_evidence": "Super 定义冻结由 DatabaseGroups、SimulationStore 和原生批次契约提供；原别名断言迁为实际原生组不变性反例。"
+    },
+    {
+      "path": "alpha_research/knowledge/experiment_interpretation.py",
+      "decision": "retired",
+      "owner_and_evidence": "实测观察、待审核建议由 RecordedReviews 和 knowledge_service.sql 提供；旧解释函数无消费者，无因果或资格权威。"
+    },
+    {
+      "path": "alpha_research/knowledge/rules.py",
+      "decision": "retired",
+      "owner_and_evidence": "模型指令与策略指纹由 integrations/model/prompts.py 和 agents/invocation.py 提供；旧 RuleCatalog 无消费者。"
+    },
+    {
+      "path": "alpha_research/knowledge/service.py",
+      "decision": "retired",
+      "owner_and_evidence": "现行研究从冻结批次、模型账本和受限历史建议取得输入；画像由 KnowledgeStore 提供。旧 L1/L2/L3 pack 无消费者，未重新接通其可选知识准入。"
+    },
+    {
+      "path": "alpha_research/qualification/comparators.py",
+      "decision": "partial_cleanup"
+    },
+    {
+      "path": "alpha_research/qualification/correlation_coordinator.py",
+      "decision": "retired",
+      "owner_and_evidence": "现场证据由 Runtime AlphaAuditReader 和应用数据库审核采集，维持 RA、本地 SC、平台相关性顺序；旧 Coordinator 无入口。"
+    },
+    {
+      "path": "alpha_research/qualification/pending_audit.py",
+      "decision": "retired",
+      "owner_and_evidence": "READ_BACK 与正式审核分开持久化；RecordedReviews 及当前资格投影保留 pending 语义。旧摘要无消费者。"
+    },
+    {
+      "path": "alpha_research/qualification/service.py",
+      "decision": "retired",
+      "owner_and_evidence": "RecordedReviews、CandidatePolicy、PreferredPolicy 及 review_service.sql 是现行审核与资格所有者；旧 publisher/pool 编排无入口。"
+    },
+    {
+      "path": "alpha_research/workflows/iteration.py",
+      "decision": "retired",
+      "owner_and_evidence": "迭代预算和续跑由 ResearchRun、批次与任务事务维护；仅残留旧异常与校验辅助函数。"
+    },
+    {
+      "path": "alpha_research/workflows/optimization/branch.py",
+      "decision": "retired",
+      "owner_and_evidence": "优化来源及独立分支由 database_research、database_review_plan 和 batch_service.sql 提供；保留 domain.optimization 来源规则。"
+    },
+    {
+      "path": "alpha_research/workflows/outcomes.py",
+      "decision": "retired",
+      "owner_and_evidence": "正式研究终态、缺失范围和预算从 SQL 事实查询；旧结果字典到 WorkflowOutcome 转换无入口。"
+    },
+    {
+      "path": "alpha_research/workflows/regular/batch_context.py",
+      "decision": "retired",
+      "owner_and_evidence": "原授权、预算和派发身份由 ExecutionGrant、批次及 evidence FK 保持；BatchOrigin 无消费者。"
+    },
+    {
+      "path": "alpha_research/workflows/regular/campaign/funnel_report.py",
+      "decision": "retired",
+      "owner_and_evidence": "冻结范围、组、读回及未决状态由 workbench_service.sql 和批次投影提供；旧字典漏斗无消费者。"
+    },
+    {
+      "path": "alpha_research/workflows/regular/campaign/parallel.py",
+      "decision": "retired",
+      "owner_and_evidence": "Dataset 派发由数据库批次事务和现行执行队列负责；旧线程池与 Campaign 对象无消费者。"
+    },
+    {
+      "path": "alpha_research/workflows/regular/canary/recordsets.py",
+      "decision": "retired",
+      "owner_and_evidence": "保留 assessment.py 的独立证据解释及常量；退役无消费者的重复常量。"
+    },
+    {
+      "path": "alpha_research/workflows/regular/canary/review.py",
+      "decision": "retired",
+      "owner_and_evidence": "保留 assessment.py 的独立解释测试；删除仅含未调用 _number 的模块。"
+    },
+    {
+      "path": "alpha_research/workflows/regular/canary/service.py",
+      "decision": "partial_cleanup"
+    },
+    {
+      "path": "alpha_research/workflows/regular/case_state.py",
+      "decision": "retired",
+      "owner_and_evidence": "Case 身份与冻结范围由 research_run、research_scope 及批次查询提供；旧可变视图没有读写消费者。"
+    },
+    {
+      "path": "alpha_research/workflows/regular/diagnosis.py",
+      "decision": "partial_cleanup"
+    },
+    {
+      "path": "alpha_research/workflows/regular/field_pipeline/common.py",
+      "decision": "partial_cleanup"
+    },
+    {
+      "path": "alpha_research/workflows/regular/mechanism_memory.py",
+      "decision": "partial_cleanup"
+    },
+    {
+      "path": "alpha_research/workflows/regular/mechanism_sharing.py",
+      "decision": "retired",
+      "owner_and_evidence": "现行知识边界使用 KnowledgeKey 和账号范围绑定；两个旧 namespace/scope 辅助函数无消费者。"
+    },
+    {
+      "path": "alpha_research/workflows/regular/probe_groups.py",
+      "decision": "retired",
+      "owner_and_evidence": "诊断由 claim_probe、publish、SimulationStore 原观察身份处理；旧 ProbeGroup 无消费者。"
+    },
+    {
+      "path": "alpha_research/workflows/regular/relationship_graph.py",
+      "decision": "partial_cleanup"
+    },
+    {
+      "path": "alpha_research/workflows/regular/semantic_analysis.py",
+      "decision": "retired",
+      "owner_and_evidence": "保留 semantic_contracts、semantic_field_plan 和 ProfileStore 的现行画像证据契约及测试；旧完整语义检查点组装无入口。"
+    },
+    {
+      "path": "alpha_research/workflows/regular/semantic_contracts.py",
+      "decision": "partial_cleanup"
+    },
+    {
+      "path": "alpha_research/workflows/regular/semantic_knowledge.py",
+      "decision": "partial_cleanup"
+    },
+    {
+      "path": "alpha_research/workflows/regular/structure_comparison.py",
+      "decision": "partial_cleanup"
+    },
+    {
+      "path": "alpha_research/application/model_setup.py",
+      "decision": "partial_cleanup"
+    },
+    {
+      "path": "alpha_research/integrations/brain/gateway.py",
+      "decision": "retired",
+      "owner_and_evidence": "权限测试改为 task_reader 对实际 Runtime 操作的 SQL 42501 拒绝；错误类型测试直接引用 domain.platform_failures，架构测试的合成反例保留。"
+    },
+    {
+      "path": "alpha_research/integrations/brain/runtime/jobs.py",
+      "decision": "retired",
+      "owner_and_evidence": "异常码测试改为 DatabaseGroups.reconcile 失败、重开与原意图读回，检查不重发；退役旧 workspace collector。"
+    },
+    {
+      "path": "alpha_research/integrations/process/transport.py",
+      "decision": "partial_cleanup"
+    },
+    {
+      "path": "alpha_research/orchestration/execution/mock.py",
+      "decision": "partial_cleanup"
+    },
+    {
+      "path": "alpha_research/orchestration/governance/pricing.py",
+      "decision": "partial_cleanup"
+    },
+    {
+      "path": "alpha_research/simulation/receipts.py",
+      "decision": "partial_cleanup"
+    },
+    {
+      "path": "alpha_research/state/capacity.py",
+      "decision": "retired",
+      "owner_and_evidence": "完整预约、未知占用恢复和零槽认知测试改用 TaskSupervisorStore 与 account_capacity 的真实事务；删除内存调度副本。"
+    },
+    {
+      "path": "alpha_research/state/records.py",
+      "decision": "partial_cleanup"
+    },
+    {
+      "path": "alpha_research/workflows/optimization/aggregate.py",
+      "decision": "retired",
+      "owner_and_evidence": "删除只供旧 BranchFactory/别名测试使用的导出；保留 domain.optimization 现行来源摘要与契约测试。"
+    },
+    {
+      "path": "alpha_research/workflows/super_alpha/aggregate.py",
+      "decision": "retired",
+      "owner_and_evidence": "别名测试迁为正式 Super 组身份、定义、范围及无 POST 拒绝断言；无需兼容转发。"
+    },
+    {
+      "path": "alpha_research/application/control/__init__.py",
+      "decision": "retired",
+      "owner_and_evidence": "无子模块、注册或消费者，退役空包。"
+    },
+    {
+      "path": "alpha_research/orchestration/contracts/__init__.py",
+      "decision": "retired",
+      "owner_and_evidence": "无子模块、注册或消费者，退役空包。"
+    },
+    {
+      "path": "alpha_research/orchestration/control/__init__.py",
+      "decision": "retired",
+      "owner_and_evidence": "无子模块、注册或消费者，退役空包。"
+    },
+    {
+      "path": "alpha_research/workflows/super_alpha/__init__.py",
+      "decision": "retired",
+      "owner_and_evidence": "唯一子模块 aggregate 退役后无子模块或消费者，随链退役空包。"
+    }
+  ],
+  "runtime_validation": "pending",
+  "restored_used_validator": "alpha_research/simulation/receipts.py:valid_single_readback"
+}

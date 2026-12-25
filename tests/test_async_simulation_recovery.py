@@ -45,12 +45,26 @@ class AsyncSimulationRecoveryTests(SimulationCase):
         self.assertEqual(self.results(),0)
 
     def test_async_resume_remains_forbidden_for_read_only_and_guarded_gateways(self):
-        from alpha_research.integrations.brain.gateway import READ_ONLY_COMMANDS
-        from alpha_research.integrations.brain.guarded_protocol import (
-            GUARDED_ORCHESTRATION_READS,
-        )
-        for allowed in (GUARDED_ORCHESTRATION_READS,READ_ONLY_COMMANDS):
-            self.assertNotIn("enqueue_simulation_resume",allowed)
+        from unittest.mock import patch
+        from alpha_research.application.task_composition import open_database_simulations
+        from alpha_research.integrations.brain.guarded_protocol import guarded_request_allowed
+
+        packet = self.submit()
+        environment = {**self.env, "ALPHA_RESEARCH_DB_RUNTIME_DSN": self.dsn + " user=task_reader"}
+        with open_database_simulations(runtime=self.runtime, environment=environment) as readonly:
+            with patch.object(self.client, "request") as network:
+                for operation in (
+                    lambda: readonly.submit(self.grant, packet),
+                    lambda: readonly.reconcile(self.grant.research_id, "one"),
+                ):
+                    with self.assertRaises(TaskStorageError) as denied:
+                        operation()
+                    self.assertEqual(denied.exception.sqlstate, "42501")
+                network.assert_not_called()
+        self.assertFalse(guarded_request_allowed("enqueue_simulation_resume", {}))
+        self.assertFalse(guarded_request_allowed("get_alpha_details", {"allow": True}))
+        self.assertEqual(self.current()["attempt_id"], packet["attempt_id"])
+        self.assertEqual(self.attempts(), 1)
 
     def test_zero_allocation_cannot_start_a_recovery_reader(self):
         self.charge()

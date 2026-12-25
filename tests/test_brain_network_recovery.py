@@ -2,7 +2,6 @@
 
 
 import json
-from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import Mock, patch
 
 import requests
@@ -10,7 +9,6 @@ import requests
 from alpha_research.domain.platform_failures import CatalogRateLimitError
 from alpha_research.integrations.brain.client import BrainHttpClient
 from alpha_research.integrations.brain.common import PlatformError, PlatformNetworkError
-from alpha_research.integrations.brain.runtime.jobs import SimulationJobs
 from alpha_research.integrations.brain.runtime.transport import BrainTransport
 from tests.simulation_case import SimulationCase
 
@@ -190,14 +188,19 @@ class NetworkRecoveryTests(SimulationCase):
         self.assertEqual(len(self.posts),1)
 
     def test_collector_failure_code_survives_job_boundary(self):
-        collector = Mock()
-        collector.finish.side_effect = PlatformNetworkError("SIMULATION_READBACK_PENDING")
-        collector.workspace.metadata.return_value = {}
-        with ThreadPoolExecutor(max_workers=1) as executor:
-            jobs = SimulationJobs(executor, 1)
-            job = jobs.enqueue(collector, {"case_key": "case", "run_id": "run", "batch_id": "batch", "label": "production"}, {}, {})
-            receipt = jobs.collect({"job_ids": [job["job_id"]], "wait_seconds": 1})
-        self.assertEqual(receipt.get("error_code"), "SIMULATION_READBACK_PENDING")
+        packet = self.submit()
+        self.reopen()
+        with patch.object(self.client, "request", side_effect=PlatformNetworkError("SIMULATION_READBACK_PENDING")):
+            with self.assertRaises(PlatformNetworkError) as pending:
+                self.again()
+        self.assertEqual(pending.exception.recovery_code, "SIMULATION_READBACK_PENDING")
+        self.assertEqual(self.current()["attempt_id"], packet["attempt_id"])
+        self.assertEqual(self.current()["location"], packet["location"])
+        self.assertEqual(self.current()["attempt_status"], "SUBMITTED")
+        self.complete()
+        self.reopen()
+        self.assertEqual(self.again()["status"], "READ_BACK")
+        self.assertEqual(len(self.posts), 1)
 
     @patch("alpha_research.integrations.brain.runtime.transport.time.sleep")
     def test_stop_during_connection_backoff_prevents_another_post(self, sleep):
