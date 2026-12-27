@@ -1,14 +1,13 @@
 """Common PostgreSQL profile step identity, governed decision and atomic publication ports."""
 
 from alpha_research.agents.decisions import DecisionIdentity, DecisionRequest
-from alpha_research.agents.registry import load_role_profile, select_registered_backends
+from alpha_research.application.task_configuration import model_for_roles
 from alpha_research.domain.profile_build import ProfilePlanConflict
 from alpha_research.state.fingerprint import fingerprint_json
 
 
 def profile_configuration(request, snapshot):
-    profile = select_registered_backends(load_role_profile(), snapshot["registry"], assignments={
-        "research_lead": request.lead, "research_executor": request.executor})
+    profile = model_for_roles(snapshot, request.lead, request.executor)
     return {"model": profile, "model_governance": snapshot["config"]["model_governance"]}
 
 

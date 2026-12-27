@@ -57,6 +57,15 @@ def regular_scope(args, config):
     }
 
 
+def native_region(args, config):
+    return scope_constraint(args.region, (config.get("scope") or {}).get("region"), "Region")
+
+
+def super_request(args, config):
+    delay = scope_constraint(args.delay, (config.get("scope") or {}).get("delay"), "Delay")
+    return SuperRequest(args.objective, native_region(args, config), delay, getattr(args, "max_iterations", 1))
+
+
 @dataclass(frozen=True)
 class ResolvedResearch:
     request: RegularRequest | SuperRequest | OptimizationRequest
@@ -143,19 +152,10 @@ class ResearchRequestResolver:
             )
             return ResolvedResearch(request, "regular:" + uuid4().hex)
         if command in {"run-super", "run-optimization"}:
-            scope = self.config.get("scope") or {}
-            region = scope_constraint(args.region, scope.get("region"), "Region")
             request = (
-                SuperRequest(
-                    args.objective,
-                    region,
-                    scope_constraint(args.delay, scope.get("delay"), "Delay"),
-                    args.max_iterations,
-                )
+                super_request(args, self.config)
                 if command == "run-super"
-                else OptimizationRequest(
-                    args.objective, args.alpha_id, region, args.max_iterations
-                )
+                else OptimizationRequest(args.objective, args.alpha_id, native_region(args, self.config), args.max_iterations)
             )
             return ResolvedResearch(request, request.workflow + ":" + uuid4().hex)
         raise ValueError("Recovery requires the original database task")

@@ -233,7 +233,7 @@ class WorkbenchPlanTests(unittest.TestCase):
         }
         status, _ = WorkbenchCommands(workspace).execute("/api/launch", request, None)
         self.assertEqual(status, 202)
-        app.selection.assert_called_once_with({"lead": "one", "executor": "two"})
+        self.assertEqual(app.start.call_args.args[1], {"lead": "one", "executor": "two"})
         args = app.start.call_args.args[0]
         self.assertEqual((args.region, args.dataset, args.max_batches), ("USA", ["demo"], 2))
         self.assertEqual(

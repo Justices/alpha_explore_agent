@@ -3,6 +3,9 @@
 import io
 import unittest
 from contextlib import redirect_stderr
+from unittest.mock import Mock
+
+from alpha_research.application.database_application import DatabaseApplication
 
 from alpha_research.application.research_arguments import parse_research_arguments
 from alpha_research.application.research_requests import ResearchRequestResolver, campaign_recovery
@@ -68,6 +71,46 @@ class ResearchScopeTests(unittest.TestCase):
         opt = self.resolve("run-optimization", "--alpha-id", "source").request
         self.assertEqual((opt.workflow, opt.source_alpha_id), ("optimization", "source"))
         self.assertIsNone(opt.region)
+
+    def test_native_plans_query_the_scope_used_for_execution(self):
+        for family, flags, configured, expected in (
+            ("super", [], {"region": "USA", "delay": 1}, ("USA", 1)),
+            ("super", ["--region", "USA", "--delay", "0"], {"region": "USA", "delay": 0}, ("USA", 0)),
+            ("optimization", ["--alpha-id", "A"], {"region": "USA"}, ("A", "USA")),
+            ("optimization", ["--alpha-id", "A", "--region", "USA"], {"region": "USA"}, ("A", "USA")),
+            ("optimization", ["--alpha-id", "A"], {}, ("A", None)),
+        ):
+            with self.subTest(family=family, flags=flags):
+                configuration, catalog = Mock(), Mock()
+                configuration.snapshot.return_value = {"config": {"scope": configured}}
+                app = DatabaseApplication(None, configuration, catalog, None)
+                args = parse_research_arguments(["plan-" + family, "--objective", "inspect", *flags])
+                app.plan(args)
+                run = self.resolve("run-" + family, *flags, **configured).request
+                if family == "super":
+                    catalog.super_scope.assert_called_once_with(*expected)
+                    self.assertEqual((run.region, run.delay), expected)
+                else:
+                    catalog.source.assert_called_once_with(*expected)
+                    self.assertEqual((run.source_alpha_id, run.region), expected)
+
+    def test_invalid_native_plan_stops_before_catalog_access(self):
+        for family, flags, configured in (
+            ("super", [], {}),
+            ("super", ["--region", "EUR"], {"region": "USA"}),
+            ("super", ["--delay", "0"], {"region": "USA", "delay": 1}),
+            ("optimization", ["--alpha-id", "A", "--region", "EUR"], {"region": "USA"}),
+        ):
+            with self.subTest(family=family, flags=flags):
+                configuration, catalog = Mock(), Mock()
+                configuration.snapshot.return_value = {"config": {"scope": configured}}
+                app = DatabaseApplication(None, configuration, catalog, None)
+                args = parse_research_arguments(["plan-" + family, "--objective", "inspect", *flags])
+                with self.assertRaises(ValueError):
+                    app.plan(args)
+                with self.assertRaises(ValueError):
+                    self.resolve("run-" + family, *flags, **configured)
+                self.assertEqual(catalog.mock_calls, [])
 
     def test_recovery_cannot_rebind_scope_budget_or_authority(self):
         command = ["run-campaign", "--resume-campaign", "original"]

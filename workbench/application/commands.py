@@ -35,7 +35,7 @@ class WorkbenchCommands:
             if planning:
                 return 200, app.plan(args)
             slots = scope.get("simulation_slots", 8) if workflow == "regular" else 1
-            return 202, app.start(args, app.selection(roles), slots=slots, operation_id=operation, task_name=name)
+            return 202, app.start(args, roles, slots=slots, operation_id=operation, task_name=name)
         if path in ("/api/tasks", "/api/research"):
             return self.task_action(app.supervisor, request)
         if path == "/api/field-prestudy":

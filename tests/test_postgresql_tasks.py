@@ -1474,8 +1474,8 @@ class PostgreSQLTasks(DatabaseCase):
                 return_value=runtime,
             ),
             patch(
-                "alpha_research.application.task_configuration.inspect_live_model_roles",
-                return_value={"status": "READY_LOCAL", "profile_sha256": "synthetic"},
+                "alpha_research.agents.readiness.check_registered_roles",
+                return_value={"status": "READY_LOCAL"},
             ),
             patch(
                 "alpha_research.application.task_configuration.initialize_research_config",
@@ -1558,8 +1558,8 @@ class PostgreSQLTasks(DatabaseCase):
                 model_factory=lambda model: SimpleNamespace(complete=complete),
             ) as app,
             patch(
-                "alpha_research.application.task_configuration.inspect_live_model_roles",
-                return_value={"status": "READY_LOCAL", "profile_sha256": "synthetic"},
+                "alpha_research.agents.readiness.check_registered_roles",
+                return_value={"status": "READY_LOCAL"},
             ),
         ):
             req = payload(universe="TOP", stages=["field_semantics"])
@@ -1873,8 +1873,8 @@ class PostgreSQLTasks(DatabaseCase):
                 model_factory=lambda model: SimpleNamespace(complete=complete),
             ) as app,
             patch(
-                "alpha_research.application.task_configuration.inspect_live_model_roles",
-                return_value={"status": "READY_LOCAL", "profile_sha256": "synthetic"},
+                "alpha_research.agents.readiness.check_registered_roles",
+                return_value={"status": "READY_LOCAL"},
             ),
         ):
             with self.assertRaises(ValueError):

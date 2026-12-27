@@ -5,9 +5,15 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
+
+from alpha_research.agents.registry import load_registry
+from alpha_research.application.database_application import DatabaseApplication
+from alpha_research.application.research_arguments import parse_research_arguments
+from alpha_research.state.fingerprint import fingerprint_json
 
 from alpha_research.application.task_configuration import (
+    TaskConfiguration,
     checked_selection,
     listed_models,
     registry_path,
@@ -66,7 +72,36 @@ class PreflightTests(unittest.TestCase):
             new_args = [*self.arguments, "--registry", str(altered)]
             after = checked_selection({"lead": "glm", "executor": "kimi"}, new_args)
         self.assertNotEqual(before["profile_sha256"], after["profile_sha256"])
-        self.assertEqual(registry_path(new_args), altered.resolve())
+        self.assertEqual(registry_path(new_args), altered.absolute())
+
+    def test_registration_uses_checked_registry_even_if_file_is_replaced(self):
+        path = self.root / "registry.json"
+        path.write_bytes(registry_path([]).read_bytes())
+        arguments = ["--registry", str(path)]
+        app = DatabaseApplication(Mock(), TaskConfiguration(arguments=arguments), Mock(), None)
+        args = parse_research_arguments(["run-super", "--objective", "check", "--region", "USA"])
+        roles = {"lead": "glm", "executor": "kimi"}
+
+        def read_then_replace(source):
+            current = load_registry(source)
+            changed = json.loads(path.read_text(encoding="utf-8"))
+            changed["entries"]["glm"]["model"] = "offline-replacement"
+            path.write_text(json.dumps(changed), encoding="utf-8")
+            return current
+
+        with patch.dict(os.environ, {"ZAI_API_KEY": "offline", "MOONSHOT_API_KEY": "offline"}):
+            approved = app.selection(roles)
+            with (
+                patch("alpha_research.application.task_configuration.load_registry", side_effect=read_then_replace) as read,
+                patch("alpha_research.application.database_application.register_research") as register,
+            ):
+                app.start(args, approved)
+                read.assert_called_once_with(path)
+                saved = register.call_args.kwargs["configuration"]["model"]
+                self.assertEqual(fingerprint_json(saved), approved["profile_sha256"])
+                with self.assertRaisesRegex(ValueError, "model selection changed"):
+                    app.start(args, approved)
+                register.assert_called_once()
 
     def test_default_configuration_has_no_side_effects_and_custom_input_is_read_only(self):
         path = self.root / "custom.json"

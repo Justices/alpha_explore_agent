@@ -56,7 +56,7 @@ def run_application(args, arguments):
             row = app.supervisor.resume(args.task_id, command=action, target=target,
                                         workflow=getattr(args, "workflow", None))
         else:
-            selection = None if command == "prestudy-fields" else app.selection(vars(args))
+            selection = None if command == "prestudy-fields" else {"lead": args.lead, "executor": args.executor}
             row = app.start(args, selection, operation_id=getattr(args, "operation_id", None))
         def wait(accepted):
             return app.supervisor.wait(accepted["task_id"], launch_id=accepted["launch_id"],

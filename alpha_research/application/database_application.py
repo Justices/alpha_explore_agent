@@ -3,9 +3,8 @@
 from dataclasses import replace
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
-from alpha_research.agents.registry import load_role_profile, select_registered_backends
 from alpha_research.application.database_tasks import register_research
-from alpha_research.application.research_requests import ResearchRequestResolver, regular_scope
+from alpha_research.application.research_requests import ResearchRequestResolver, native_region, regular_scope, super_request
 from alpha_research.application.task_configuration import checked_selection
 from alpha_research.domain.requests import OptimizationRequest, RegularRequest
 from alpha_research.domain.simulation_limits import simulation_slots
@@ -30,13 +29,18 @@ class DatabaseApplication:
 
     def plan(self, args):
         config = self.configuration.snapshot(None)["config"]
-        self.catalog.account.account_namespace()
         if args.command == "plan-regular":
-            return self.catalog.regular(regular_scope(args, config))
+            scope = regular_scope(args, config)
+            self.catalog.account.account_namespace()
+            return self.catalog.regular(scope)
         if args.command == "plan-super":
-            return self.catalog.super_scope(args.region, args.delay)
+            request = super_request(args, config)
+            self.catalog.account.account_namespace()
+            return self.catalog.super_scope(request.region, request.delay)
         if args.command == "plan-optimization":
-            return self.catalog.source(args.alpha_id, args.region)
+            region = native_region(args, config)
+            self.catalog.account.account_namespace()
+            return self.catalog.source(args.alpha_id, region)
         raise ValueError("Unknown plan")
 
     def start(self, args, selection, *, operation_id=None, task_name=None, slots=None):
@@ -52,8 +56,6 @@ class DatabaseApplication:
             return self._prestudy(request, operation, args.simulation_slots)
         if not selection:
             raise ValueError("Lead and Executor are required")
-        model = select_registered_backends(load_role_profile(), snapshot["registry"], assignments={
-            "research_lead": selection["lead"], "research_executor": selection["executor"]})
         source = None
         if isinstance(request, OptimizationRequest):
             source = self.catalog.source(request.source_alpha_id, request.region)
@@ -62,7 +64,7 @@ class DatabaseApplication:
         slots = simulation_slots(slots if slots is not None else (getattr(args, "simulation_slots", None) or 1))
         queued = register_research(self.supervisor.writer, resolved, operation_id=operation,
                                    workspace_id=workspace_id(operation), slots=slots, task_name=task_name,
-                                   configuration={**config, "model": model}, governance=config["model_governance"],
+                                   configuration={**config, "model": snapshot["model"]}, governance=config["model_governance"],
                                    source_details=source)
         return self.supervisor.dispatch(queued)
 
@@ -97,7 +99,7 @@ class DatabaseApplication:
             return profiles.preview(payload, self.configuration.snapshot(None))
 
     def accept(self, payload):
-        snapshot = self.configuration.snapshot(self.selection(payload))
+        snapshot = self.configuration.snapshot({key: payload.get(key) for key in ("lead", "executor")})
         with self.profiles() as profiles:
             if payload.get("workflow") == "research_cognition":
                 row = profiles.discover(payload, snapshot, workspace_id(payload["operation_id"]))

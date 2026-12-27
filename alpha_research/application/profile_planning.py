@@ -2,7 +2,8 @@
 from typing import Protocol
 
 from alpha_research.agents.governance import ModelCallPolicy
-from alpha_research.agents.registry import load_role_profile, select_registered_backends, assert_live_model_routes
+from alpha_research.agents.registry import assert_live_model_routes
+from alpha_research.application.task_configuration import model_for_roles
 from alpha_research.application.profile_build_state import check_plan
 from alpha_research.domain.catalog import dataset_category
 from alpha_research.domain.profile_build import MODEL_TASK, ProfilePlanConflict, dataset_targets, startable
@@ -31,8 +32,7 @@ class PlanningCatalog(Protocol):
 
 def model_contract(request, snapshot):
     policy = ModelCallPolicy(snapshot["config"]["model_governance"])
-    profile = select_registered_backends(load_role_profile(), snapshot["registry"],
-        assignments={"research_lead": request.lead, "research_executor": request.executor})
+    profile = model_for_roles(snapshot, request.lead, request.executor)
     assert_live_model_routes(profile)
     selection = {**request.roles, "profile_sha256": fingerprint_json(profile)}
     budget = {"max_model_calls": min(request.max_model_calls, policy.model_call_limit or request.max_model_calls),

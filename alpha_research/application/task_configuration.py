@@ -10,7 +10,7 @@ from alpha_research.state.fingerprint import fingerprint_json
 from alpha_research.config import default_config, load_config
 from alpha_research.state.paths import expand_path
 
-from alpha_research.agents.readiness import inspect_live_model_roles
+from alpha_research.agents.readiness import inspect_model_profile, registered_model_profile
 from alpha_research.agents.governance import validate_policy
 from alpha_research.agents.registry import (
     bundled_registry_path,
@@ -63,25 +63,29 @@ def checked_selection(payload, agent_args):
     This preflight checks local prerequisites only. A healthy executable or
     present API key does not assert remote login or provider readiness.
     """
-    if (
-        not isinstance(payload, dict)
-        or set(payload) != {"lead", "executor"}
-        or any(
-            not isinstance(payload.get(role), str) or not payload[role].strip()
-            for role in ("lead", "executor")
-        )
+    if not isinstance(payload, dict) or set(payload) != {"lead", "executor"}:
+        raise ValueError("研究启动必须明确选择 Lead 与 Executor 模型")
+    return TaskConfiguration(arguments=agent_args).snapshot(payload)["selection"]
+
+
+def model_for_roles(snapshot, lead, executor):
+    if "selection" in snapshot:
+        selected = snapshot["selection"]
+        if (lead, executor) != (selected["lead"], selected["executor"]):
+            raise ValueError("model selection changed while creating the task")
+        return snapshot["model"]
+    return registered_model_profile(snapshot["registry"], lead, executor)
+
+
+def _pin_selection(snapshot, selection):
+    if not isinstance(selection, dict) or set(selection) not in (
+        {"lead", "executor"}, {"lead", "executor", "profile_sha256"}
     ):
         raise ValueError("研究启动必须明确选择 Lead 与 Executor 模型")
-    config = initialize_research_config(agent_args)
-    # Validate the accounting contract and fixed model routing before launch.
-    # Accumulated calls and tokens are statistics, not execution quotas.
-    validate_policy(config.get("model_governance"))
-    ready = inspect_live_model_roles(
-        config,
-        registry_path(agent_args),
-        lead=payload["lead"],
-        executor=payload["executor"],
-    )
+    lead, executor = selection["lead"], selection["executor"]
+    validate_policy(snapshot["config"].get("model_governance"))
+    model = registered_model_profile(snapshot["registry"], lead, executor)
+    ready = inspect_model_profile(model)
     if ready["status"] != "READY_LOCAL":
         missing = ", ".join(
             role for role, detail in ready["roles"].items() if not detail["ready_local"]
@@ -91,11 +95,11 @@ def checked_selection(payload, agent_args):
             + missing
             + "）；检查 CLI、SDK 或 API Key 环境变量后重试"
         )
-    return {
-        "lead": payload["lead"],
-        "executor": payload["executor"],
-        "profile_sha256": ready["profile_sha256"],
-    }
+    pinned = {"lead": lead, "executor": executor, "profile_sha256": ready["profile_sha256"]}
+    if "profile_sha256" in selection and selection != pinned:
+        raise ValueError("model selection changed while creating the task")
+    return {**snapshot, "selection": pinned, "model": model}
+
 
 
 class TaskConfiguration:
@@ -107,17 +111,10 @@ class TaskConfiguration:
         source = registry_path(self.arguments)
         if source.is_symlink():
             raise ValueError("model registry symlink forbidden")
-        registry = load_registry(source)
-        if selection:
-            pinned = checked_selection(
-                {key: selection[key] for key in ("lead", "executor")},
-                self.arguments,
-            )
-            if pinned != selection:
-                raise ValueError("model selection changed while creating the task")
-        return {
+        snapshot = {
             "config": {key: value for key, value in config.items() if key != "model"},
-            "registry": registry,
+            "registry": load_registry(source),
         }
+        return snapshot if selection is None else _pin_selection(snapshot, selection)
 
     digest = staticmethod(fingerprint_json)

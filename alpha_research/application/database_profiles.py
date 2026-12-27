@@ -111,8 +111,9 @@ class DatabaseProfiles:
         with self._store.planning(authorization["profile_plan_id"]) as source:
             plan = source.load()
             request = ProfileBuildRequest.parse(plan["request"])
-            if (authorization["plan_sha256"] != plan["state_sha256"] or plan["model"] != model_contract(request, snapshot)
-                    or any(authorization[k] != v for k, v in request.roles.items())):
+            if (authorization["plan_sha256"] != plan["state_sha256"]
+                    or any(authorization[k] != v for k, v in request.roles.items())
+                    or plan["model"] != model_contract(request, snapshot)):
                 raise ProfilePlanConflict("计划或模型授权已变更")
             config = profile_configuration(request, snapshot)
             refuse_inline_secrets(config)
