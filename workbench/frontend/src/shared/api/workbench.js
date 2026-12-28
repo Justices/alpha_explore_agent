@@ -29,12 +29,6 @@ export async function readLaunchStatus(options) {
   return body
 }
 
-export async function readLaunches(options) {
-  const { body } = await getJson('/api/launches', options)
-  if (!Array.isArray(body?.items)) throw new Error('任务启动历史返回格式无效')
-  return body.items
-}
-
 export async function readCredentialStatus(options) {
   const { body } = await getJson('/api/credentials', options)
   if (typeof body?.configured !== 'boolean') throw new Error('凭证状态返回格式无效')

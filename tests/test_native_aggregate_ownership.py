@@ -5,24 +5,24 @@ from alpha_research.domain.optimization import source_properties_digest
 from alpha_research.domain.task_execution import TaskStorageError
 from alpha_research.integrations.brain.common import PlatformError
 from tests.database_case import DatabaseCase
-from alpha_research.workflows.optimization.contracts import (
-    _source_properties_digest,
-)
 
 
 class NativeAggregateOwnershipTests(unittest.TestCase):
-    def test_optimization_source_digest_is_domain_owned_and_compatible(self):
-        details = {
-            "id": "A-1",
-            "type": "REGULAR",
-            "settings": {"region": "USA", "delay": 1, "universe": "TOP3000"},
-            "regular": {"code": "rank(close)"},
-            "sharpe": 1.5,
-        }
-        self.assertEqual(
-            source_properties_digest(details),
-            _source_properties_digest(details),
-        )
+    def test_optimization_source_digest_tracks_definition_but_not_metrics(self):
+        settings = {"region": "USA", "delay": 1, "universe": "TOP3000"}
+        for family, definition in (("REGULAR", {"regular": "rank(close)"}),
+                                   ("SUPER", {"selection": "turnover < 0.4", "combo": "1"})):
+            details = dict(id="A-1", type=family, settings=settings, sharpe=1.5, **definition)
+            digest = source_properties_digest(details)
+            self.assertEqual(digest, source_properties_digest(dict(details, sharpe=0.2, fitness=0.3)))
+            wrapped = {key: {"code": code} for key, code in definition.items()}
+            if family == "SUPER":
+                wrapped = {"super": wrapped}
+            self.assertEqual(digest, source_properties_digest(dict(id="A-1", type=family, settings=settings, **wrapped)))
+            for change in ({"id": "A-2"}, {"settings": dict(settings, delay=0)},
+                           *({key: {"code": "changed"}} for key in definition)):
+                with self.subTest(family=family, change=change):
+                    self.assertNotEqual(digest, source_properties_digest({**details, **change}))
 
     def test_state_persistence_does_not_import_workflow_aggregate_types(self):
         from pathlib import Path

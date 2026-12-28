@@ -1,16 +1,14 @@
 """Shared constants and deterministic helpers for the Regular field pipeline."""
-import os
 
-from alpha_research.domain.simulation_limits import GROUP_SIZE, MAX_SLOTS, simulation_slots
+from alpha_research.domain.simulation_limits import GROUP_SIZE
 from alpha_research.domain.signal_variants import MAX_REVIEW_VARIANTS, STANDALONE_POLICY
 from alpha_research.workflows.regular.contracts import FIXED_FIELD_PACKET_SIZE
-from alpha_research.workflows.regular.errors import ResearchError, BatchRecoveryRequired
+from alpha_research.workflows.regular.errors import BatchRecoveryRequired
 
 
 # Construction packets count target fields. Independent reviews and BRAIN
 # simulation groups each have their own expression limits.
 MODEL_FIELD_PACKET_SIZE = 4
-FAMILY_GROUP_POLICY = "complete_family_v1"
 
 
 def _family_stages(comparison):
@@ -107,6 +105,3 @@ def field_generation_progress(saved, field_count, *, fixed=False):
             or (not packing and cursor != field_count and cursor % packet)):
         raise BatchRecoveryRequired("saved field generation cursor is invalid")
     return dict(saved)
-
-
-

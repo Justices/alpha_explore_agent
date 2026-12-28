@@ -1,12 +1,7 @@
 import re
 
-from contextlib import contextmanager
-
-from contextvars import ContextVar
 
 from datetime import datetime
-
-_ACTIVE_EVIDENCE_ORIGIN = ContextVar("active_research_evidence_origin", default=None)
 
 SCHEMA_VERSIONS = {
     "campaign": 2,
@@ -21,68 +16,6 @@ SCHEMA_VERSIONS = {
 }
 
 ID_PATTERN = re.compile(r"[0-9a-f]{16,64}\Z")
-
-IMMUTABLE_FIELDS = {
-    "campaign": ("campaign_id", "workflow", "request", "created_at"),
-    "dataset_subtask": ("subtask_id", "campaign_id", "dataset_id", "created_at"),
-    "combination": (
-        "combination_id",
-        "subtask_id",
-        "effective_settings",
-        "support_evidence_ref",
-        "created_at",
-    ),
-    "optimization_source": (
-        "source_id",
-        "alpha_id",
-        "source_type",
-        "snapshot_ref",
-        "details_sha256",
-        "source_properties_sha256",
-        "region",
-        "created_at",
-    ),
-    "candidate_branch": (
-        "branch_id",
-        "source_id",
-        "source_alpha_id",
-        "source_snapshot_ref",
-        "source_snapshot_sha256",
-        "source_properties_sha256",
-        "source_type",
-        "created_at",
-    ),
-    "optimization_run": (
-        "run_id",
-        "research_id",
-        "source_id",
-        "source_alpha_id",
-        "source_type",
-        "source_snapshot_ref",
-        "source_snapshot_sha256",
-        "source_properties_sha256",
-        "objective",
-        "effective_settings",
-        "created_at",
-    ),
-    "super_run": ("run_id", "workflow", "region", "created_at"),
-    "candidate": (
-        "candidate_id",
-        "alpha_id",
-        "workflow",
-        "source_ref",
-        "candidate_ref",
-        "created_at",
-    ),
-    "preferred": (
-        "candidate_id",
-        "alpha_id",
-        "workflow",
-        "source_ref",
-        "candidate_ref",
-        "created_at",
-    ),
-}
 
 RECORD_IDS = {
     "campaign": "campaign_id",

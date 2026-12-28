@@ -12,10 +12,6 @@ import json
 from dataclasses import dataclass
 
 
-
-UNSETTLED_CALL_REASON = "unresolved model call intent; explicit reconciliation required"
-
-
 class ModelBudgetError(ValueError):
     pass
 

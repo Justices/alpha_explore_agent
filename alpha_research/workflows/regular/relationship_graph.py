@@ -2,7 +2,7 @@ import copy
 
 from alpha_research.state.fingerprint import fingerprint_json
 
-from alpha_research.workflows.regular.errors import ResearchError, BatchRecoveryRequired
+from alpha_research.workflows.regular.errors import ResearchError
 
 from alpha_research.workflows.regular.semantic_evidence import _text
 

@@ -32,3 +32,9 @@ deploy/authority/state/
 venv/
 build/
 dist/
+**/node_modules/
+**/test-results/
+**/playwright-report/
+**/.pytest_cache/
+**/*.egg-info/
+workbench/frontend/

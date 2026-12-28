@@ -4,9 +4,8 @@ from typing import Protocol
 from alpha_research.agents.governance import ModelCallPolicy
 from alpha_research.agents.registry import assert_live_model_routes
 from alpha_research.application.task_configuration import model_for_roles
-from alpha_research.application.profile_build_state import check_plan
 from alpha_research.domain.catalog import dataset_category
-from alpha_research.domain.profile_build import MODEL_TASK, ProfilePlanConflict, dataset_targets, startable
+from alpha_research.domain.profile_build import MODEL_TASK, ProfilePlanConflict, dataset_targets
 from alpha_research.domain.profile_semantic_schema import TASKS
 from alpha_research.application.profile_items import (
     partition, index_rows, taxonomy_item, semantic_item, families_for, family_items,
@@ -249,24 +248,3 @@ class ProfilePlanner:
             items.extend(family_items(request, ref, part, rows, saved["sha256"], families, self.knowledge,
                                       model["sha256"], dependencies))
         return ids
-
-
-def admit_profile_plan(store, catalog, task, selection, snapshot, task_id, *, existing=False):
-    plan = store.load(task.profile_plan, task.plan_sha256)
-    request = check_plan(plan, task_id, task.plan_sha256)
-    if (not startable(plan["status"], task.accept_partial) or request.scope != task.scope
-            or plan["identity"] != _identity(catalog) or plan["model"]["selection"] != selection):
-        raise ProfilePlanConflict("画像计划范围、账号、授权或模型选择已变化，请重新预览")
-    if existing:
-        return
-    if plan["model"] != model_contract(request, snapshot):
-        raise ProfilePlanConflict("画像模型或治理配置已变化，请重新预览")
-    try:
-        for ref, original in plan["sources"].items():
-            if ref == "category":
-                continue
-            source, _ = _verified(catalog, request.scope, plan["identity"], original.get("dataset_id"))
-            if source != original:
-                raise ProfilePlanConflict("目录已变化")
-    except READ_ERRORS as exc:
-        raise ProfilePlanConflict("画像目录证据不可读或已变化，请重新预览") from exc

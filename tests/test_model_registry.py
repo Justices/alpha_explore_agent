@@ -44,6 +44,23 @@ class ModelRegistryTests(unittest.TestCase):
         self.assertEqual(entries["codex"]["session"], "research")
         self.assertEqual(entries["codex-semantic-ephemeral"], {**entries["codex"], "session": "semantic_ephemeral"})
 
+    def test_codex_inspection_matches_ephemeral_execution_for_all_presets(self):
+        from alpha_research.agents.inspect import inspect_roles
+        from alpha_research.integrations.model.providers.cli import _command
+
+        for name, entry in registry()["entries"].items():
+            if entry["provider"] != "codex_cli":
+                continue
+            with self.subTest(preset=name):
+                config = select_registered_backends(role_profile(), registry(), assignments={
+                    "research_lead": name, "research_executor": name,
+                })
+                roles = inspect_roles(config, [])["roles"]
+                self.assertEqual({role["session"] for role in roles.values()}, {"ephemeral"})
+                command, _ = _command(entry["provider"], "codex", "test")
+                self.assertIn("--ephemeral", command)
+                self.assertNotIn("resume", command)
+
     def test_glm_uses_bigmodel_mainland_openai_sdk_endpoint(self):
         entries = registry()["entries"]
         self.assertEqual(entries["glm"]["provider"], "openai_sdk")

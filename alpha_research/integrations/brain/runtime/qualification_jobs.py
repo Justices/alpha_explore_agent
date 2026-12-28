@@ -17,11 +17,6 @@ QUALIFICATION_READ_OPERATIONS = frozenset({
     "get_alpha_details", "get_alpha_yearly_stats", "get_alpha_pnl",
     "check_local_self_correlation", "check_correlation", "audit_alphas",
 })
-BEGIN_QUALIFICATION_READ = "begin_qualification_read"
-COLLECT_QUALIFICATION_READ = "collect_qualification_read"
-QUALIFICATION_JOB_COMMANDS = frozenset({
-    BEGIN_QUALIFICATION_READ, COLLECT_QUALIFICATION_READ,
-})
 
 
 class QualificationReadJobs:

@@ -3,32 +3,6 @@
 from alpha_research.workflows.regular.errors import ResearchError
 
 
-def _rows(payload):
-    if isinstance(payload, list):
-        return payload
-    if isinstance(payload, dict):
-        for key in ("results", "result", "operators"):
-            if key in payload:
-                return _rows(payload[key])
-    raise ResearchError("catalog response is not a readable list")
-
-
-def _field_summaries(fields):
-    """Keep field discovery contexts focused while preserving the full saved catalog."""
-    keys = ("id", "type", "description", "coverage", "dateCoverage",
-            "userCount", "alphaCount", "fieldCount", "valueScore", "units",
-            "updateFrequency", "publicationLag")
-    return [{key: row[key] for key in keys if key in row}
-            for row in fields if isinstance(row, dict)]
-
-
-OPTIONAL_METADATA_POLICY = "optional_enrichment_v1"
-
-
-def optional_field_metadata(context):
-    return getattr(context, "field_metadata_policy", None) == OPTIONAL_METADATA_POLICY
-
-
 def _admissible_field_rows(rows, dataset_id, *, allow_missing_metadata=False, allow_empty=False):
     eligible = {}
     for row in rows:
@@ -44,12 +18,6 @@ def _admissible_field_rows(rows, dataset_id, *, allow_missing_metadata=False, al
     if not eligible and not allow_empty:
         raise ResearchError("selected Dataset has no readable fields")
     return eligible
-
-
-def _catalog(rows, dataset_id, *, allow_missing_metadata=False):
-    return {field_id: {"type": row["type"], "dataset": dataset_id}
-            for field_id, row in _admissible_field_rows(rows, dataset_id,
-                allow_missing_metadata=allow_missing_metadata).items()}
 
 
 def _passes_field_prefilter(row, *, allow_missing_metadata=False):

@@ -1,9 +1,10 @@
-"""System defaults and Scope-only configuration contract."""
+"""System defaults and configurable research settings."""
 import json
 import tempfile
 import unittest
 from pathlib import Path
 
+from alpha_research.application.task_configuration import TaskConfiguration
 from alpha_research.config import (
     DEFAULT_CONFIG, ConfigError, load_config,
 )
@@ -30,7 +31,20 @@ class SystemConfigTests(unittest.TestCase):
         self.assertIn("model_governance", config)
         self.assertEqual(config["model"], DEFAULT_CONFIG["model"])
 
-    def test_only_scope_is_preserved_and_fixed_sections_are_restored(self):
+    def test_review_freshness_is_validated_and_frozen_without_changing_gates(self):
+        self.path.parent.mkdir(parents=True)
+        task = TaskConfiguration(arguments=("--config", str(self.path)))
+        for raw, expected in (({}, 3600), ({"review_freshness_seconds": 60}, 60)):
+            self.path.write_text(json.dumps(dict(raw, gate={})), encoding="utf-8")
+            effective = task.snapshot(None)["config"]
+            self.assertEqual(effective["review_freshness_seconds"], expected)
+            self.assertEqual(effective["gate"], DEFAULT_CONFIG["gate"])
+        for invalid in (None, False, True, 0, -1, "60", 1.2, [], {}):
+            self.path.write_text(json.dumps({"review_freshness_seconds": invalid}), encoding="utf-8")
+            with self.subTest(value=invalid), self.assertRaisesRegex(ConfigError, "review_freshness_seconds"):
+                load_config(self.path)
+
+    def test_scope_is_preserved_and_fixed_sections_are_restored(self):
         raw = {
             "scope": {
                 "region": "USA", "dataset_id": "analyst10",

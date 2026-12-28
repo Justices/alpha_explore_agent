@@ -6,6 +6,7 @@ from uuid import NAMESPACE_URL, uuid4, uuid5
 from alpha_research.application.database_tasks import register_research
 from alpha_research.application.research_requests import ResearchRequestResolver, native_region, regular_scope, super_request
 from alpha_research.application.task_configuration import checked_selection
+from alpha_research.domain.field_selection import prestudy_fields
 from alpha_research.domain.requests import OptimizationRequest, RegularRequest
 from alpha_research.domain.simulation_limits import simulation_slots
 from alpha_research.domain.task_execution import required_id
@@ -48,7 +49,7 @@ class DatabaseApplication:
         snapshot = self.configuration.snapshot(selection)
         config = snapshot["config"]
         resolved = ResearchRequestResolver(config).resolve(args)
-        if resolved is None or resolved.recovery:
+        if resolved is None:
             raise ValueError("A new request is required")
         request = resolved.request
         self.catalog.account.account_namespace()
@@ -75,7 +76,8 @@ class DatabaseApplication:
         if not refs:
             _, rows = self.catalog.fields({**scope, "dataset_id": dataset})
             offset = request.prestudy_offset
-            refs = [[row["id"], fingerprint_json(row)] for row in rows[offset:offset + request.prestudy_count]]
+            window = prestudy_fields(rows)[offset:offset + request.prestudy_count]
+            refs = [[row["id"], fingerprint_json(row)] for row in window]
             if len(refs) != request.prestudy_count:
                 raise ValueError("Field window is outside the catalog")
         group = dict(dataset_id=dataset, field_refs=[list(row) for row in refs])

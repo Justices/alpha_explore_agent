@@ -4,6 +4,15 @@ import re
 from alpha_research.domain.field_probe_policy import MAX_FIELDS_PER_PRESTUDY, MAX_PROBES_PER_FIELD
 
 
+def prestudy_fields(rows):
+    """Number eligible fields once across the entire validated partition."""
+    return sorted(
+        (row for row in rows if row.get("type") in ("MATRIX", "VECTOR")
+         and isinstance(row.get("description"), str) and row["description"].strip()),
+        key=lambda row: row["id"],
+    )
+
+
 def field_refs(values):
     if not isinstance(values, (list, tuple)) or not 1 <= len(values) <= MAX_FIELDS_PER_PRESTUDY:
         raise ValueError("field selection requires 1–100 explicit references")
@@ -34,6 +43,7 @@ def validate_selection(offset, count, refs):
     if type(offset) is not int or offset < 0 or type(count) is not int or not 1 <= count <= MAX_FIELDS_PER_PRESTUDY:
         raise ValueError("field prestudy requires a bounded selection")
     return None
+
 
 def validate_missing_probes(keys, refs, limit):
     if keys is None:

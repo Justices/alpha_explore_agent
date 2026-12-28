@@ -14,12 +14,6 @@ TERMINAL = FAILURES | {"CONFLICT", "PUBLISHED", "REUSED", "UNKNOWN"}
 MODEL_TASK = "discover_data_taxonomy_v2"
 MODES = ("build_missing", "reclassify", "rediscover", "rebuild_selected")
 RECEIPT_STATES = {"PUBLISHED": "PUBLISHED", "UNCHANGED": "REUSED", "CONFLICT": "CONFLICT"}
-ITEM_TRANSITIONS = {
-    "PENDING": {"INPUT_FROZEN", "BUDGET_PENDING", "BLOCKED", "UNAVAILABLE"},
-    "INPUT_FROZEN": {"DECISION_RECORDED", "PROPOSAL_READY", "REUSED"},
-    "DECISION_RECORDED": {"PROPOSAL_READY"},
-    "PROPOSAL_READY": frozenset(RECEIPT_STATES.values()) | {"UNKNOWN"},
-}
 
 
 class ProfilePlanConflict(ValueError):
@@ -162,12 +156,6 @@ class ProfileBuildRequest:
         return {"schema_version": 1,
                 **{k: v for k, v in asdict(self).items() if v is not None}}
 
-    def command(self, digest, accept_partial=False):
-        return ["cognition-data", "--region", self.region, "--delay", str(self.delay),
-                "--universe", self.universe, "--profile-plan", self.operation_id,
-                "--plan-sha256", digest_value(digest), "--allow-model-call",
-                *(["--accept-partial"] if accept_partial else [])]
-
 
 def validate_plan_start(payload):
     if (not isinstance(payload, dict) or set(payload) != {
@@ -244,7 +232,3 @@ def validate_ready_item(plan, request):
         elif item["action"] in {"REBIND", "REUSE", "RECLASSIFY"}:
             raise ProfilePlanConflict("画像工作项缺少原版本")
         seen.add(item["item_id"])
-
-
-def startable(status, accepted):
-    return status == "READY" or status == "PARTIAL" and accepted is True

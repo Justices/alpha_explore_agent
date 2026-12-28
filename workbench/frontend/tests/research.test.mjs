@@ -1,35 +1,30 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mergePlatformDatasetCatalogs, readSummary, readCampaignDetail } from '../src/shared/api/research.js'
+import { catalogDatasetPage } from '../src/shared/api/catalog.js'
+import { readSummary, readCampaignDetail } from '../src/shared/api/research.js'
 
-test('Regular dataset catalogs merge every allowed Universe without losing native membership',()=>{
-  const merged=mergePlatformDatasetCatalogs([
-    {universe:'TOP1000',data:{complete:true,cache_status:'brain_api',observed_at:'t1',
-      missing_universes:[],categories:[{id:'analyst',name:'Analyst'}],
-      datasets:[{id:'analyst10',name:'Analyst estimates',categories:['analyst'],universes:['TOP1000']},
-        {id:'shared',name:'Shared',categories:['analyst'],universes:['TOP1000']}]}},
-    {universe:'TOP3000',data:{complete:true,cache_status:'brain_api',observed_at:'t1',
-      missing_universes:[],categories:[{id:'analyst',name:'Analyst'},{id:'fundamental',name:'Fundamental'}],
-      datasets:[{id:'analyst10',name:'Analyst estimates',categories:['analyst'],universes:['TOP3000']},
-        {id:'fundamental20',name:'Fundamentals',categories:['fundamental'],universes:['TOP3000']}]}}
-  ])
-  assert.equal(merged.complete,true)
-  assert.deepEqual(merged.datasets.find(row=>row.id==='analyst10').universes,['TOP1000','TOP3000'])
-  assert.deepEqual(merged.datasets.map(row=>row.id).sort(),['analyst10','fundamental20','shared'])
-  assert.deepEqual(merged.categories.map(row=>row.id).sort(),['analyst','fundamental'])
-  assert.deepEqual(merged.universes,['TOP1000','TOP3000'])
-  assert.equal(merged.cache_status,'brain_api')
-  assert.equal(merged.observed_at,'t1')
-})
-
-test('an incomplete Universe keeps the aggregate catalog incomplete and reports the missing partition',()=>{
-  const merged=mergePlatformDatasetCatalogs([
-    {universe:'TOP1000',data:{complete:true,cache_status:'cache',missing_universes:[],categories:[],datasets:[]}},
-    {universe:'TOP3000',data:{complete:false,cache_status:'cache',missing_universes:['TOP5000'],categories:[],datasets:[]}}
-  ])
-  assert.equal(merged.complete,false)
-  assert.deepEqual(merged.missing_universes,['TOP5000','TOP3000'])
-})
+for(const complete of [true,false]){
+  test('Regular reads merged membership and missing universes from one Dataset page, complete='+complete,async()=>{
+    const original=globalThis.fetch
+    const items=[{id:'analyst10',categories:['analyst'],universes:['TOP1000','TOP3000']}]
+    const body={region:'USA',delay:1,universe:null,items,datasets:items,categories:[{id:'analyst'}],
+      complete,count_is_partial:!complete,missing_universes:complete?[]:['TOP5000','TOP2000'],
+      page:1,page_size:20,total_pages:1,total:1}
+    const requests=[]
+    globalThis.fetch=async url=>{
+      requests.push(String(url))
+      return {ok:true,status:200,headers:{get:()=> 'application/json'},json:async()=>body}
+    }
+    try{
+      const result=await catalogDatasetPage({region:'USA',delay:1},{category:'analyst'})
+      assert.equal(requests.length,1)
+      assert.equal(new URLSearchParams(requests[0].split('?')[1]).has('universe'),false)
+      assert.deepEqual(result.items[0].universes,['TOP1000','TOP3000'])
+      assert.equal(result.complete,complete)
+      assert.deepEqual(result.missing_universes,complete?[]:['TOP5000','TOP2000'])
+    }finally{globalThis.fetch=original}
+  })
+}
 
 test('research summary reads bounded attempt pages and validates the response contract',async()=>{
   const original=globalThis.fetch

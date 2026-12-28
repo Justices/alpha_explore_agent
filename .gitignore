@@ -227,7 +227,6 @@ needs_auth
 *.xml
 .idea
 .claude
-pyproject.toml
 
 
 # P7 isolated authority: never commit provisioned identities or runtime data.

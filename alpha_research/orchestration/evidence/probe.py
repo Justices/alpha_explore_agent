@@ -1,7 +1,5 @@
 import re
 
-_ALLOWED = frozenset({"get_platform_setting_options", "readonly_probe_datasets"})
-
 def run_readonly_probe(gateway, *, region, delay, universe):
     if (not isinstance(region, str)
             or re.fullmatch(r"[A-Z]{3,8}", region) is None):

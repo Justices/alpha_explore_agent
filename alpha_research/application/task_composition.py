@@ -9,7 +9,6 @@ from alpha_research.state.postgresql.profiles import ProfileStore
 from alpha_research.state.postgresql.offline import OfflineCheckpoints
 from alpha_research.state.postgresql.knowledge_journal import KnowledgeJournal
 from alpha_research.knowledge.research_feedback import FeedbackProposalStore
-from alpha_research.knowledge.remedies import RemedyRepository
 from alpha_research.application.database_reviews import RecordedReviews
 from alpha_research.state.postgresql.reviews import ReviewStore
 from alpha_research.application.database_model import RecordedDecisions
@@ -27,12 +26,6 @@ def open_knowledge_journal(*, environment=None):
     _, database = open_database("REVIEW", environment)
     with closing(database):
         yield KnowledgeJournal(database)
-
-
-@contextmanager
-def open_database_remedies(*, environment=None):
-    with open_knowledge_journal(environment=environment) as journal:
-        yield RemedyRepository(journal)
 
 
 @contextmanager

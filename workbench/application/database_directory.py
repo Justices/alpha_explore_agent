@@ -143,7 +143,8 @@ class DatabaseDirectory:
         if path == "/api/catalog/datasets":
             result = self.datasets(**scope, category=category, refresh=refresh)
             if "page" in params:
-                result.update(page(result["datasets"], params))
+                # page() consumes descending input. The directory is keyed in ascending ID order.
+                result.update(page(reversed(result["datasets"]), params))
                 result["datasets"] = result["items"]
             return result
         if path == "/api/catalog/fields":

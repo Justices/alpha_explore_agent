@@ -207,9 +207,9 @@ abstraction layers.
   The brain-flow workflow and scripts may be inspected as references, but are
   not runtime dependencies or policy sources.
 - Retain complete pre-backtest research evidence, exact effective settings,
-  case-local field evidence, and simulation receipts under this project's state
-  root. Record non-idempotent simulation intents and recovery identifiers;
-  never repost a possibly submitted simulation.
+  case-local field evidence, and simulation receipts in the project's bound
+  PostgreSQL database. Record non-idempotent simulation intents and recovery identifiers.
+  Never repost a possibly submitted simulation.
 - If platform evidence or an operation is unavailable, report it as unresolved;
   never bypass local validation or substitute a successful result.
 - After verified Regular simulation readback, apply and verify research
@@ -254,19 +254,19 @@ abstraction layers.
 
 ## State, credentials, and portability
 
-- Store BRAIN Dataset, field, and operator snapshots in the checkout's shared
-  `knowledge` directory. A packaged installation without a checkout stores these
-  snapshots in the per-user state root's `knowledge` directory and reads the
-  same project rules retained by the package build. Store other runtime state outside the source tree
-  under `ALPHA_RESEARCH_HOME`, the legacy `NASTU_QUANT_HOME`, or the platform-specific
-  per-user default. Keep case-scoped evidence and receipts for recovery.
+- Store BRAIN Dataset, field and operator snapshots and all business state
+  in the PostgreSQL deployment bound to the project, origin and account.
+  Package the same project rules used at installation. Keep original rule
+  texts, historical assets, case-scoped evidence and receipts for recovery.
+  Do not import, overwrite or delete historical state files. Credentials and
+  deployment configuration stay outside business storage.
 - Use the shared BRAIN Runtime for managed parallel research. Reserve the full
   task slot allocation before starting model work; total reservations and
   unresolved platform occupancy must respect the eight-slot account limit.
   Use durable expression groups of at most eight, and never reuse an unknown
   POST slot as proven free.
-- Workbench platform choices use account- and scope-bound seven-day file
-  caches; refresh does not overwrite research evidence. No static fallback
+- Workbench platform choices use account- and scope-bound seven-day PostgreSQL
+  caches. Refresh does not overwrite research evidence. No static fallback
   may masquerade as live platform facts.
 - Read platform credentials through `BRAIN_CREDENTIALS_FILE` using this
   project's own session. Read model credentials through their configured

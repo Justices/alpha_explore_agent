@@ -5,7 +5,6 @@ separate from execution adapters.
 """
 import argparse
 
-from alpha_research.domain.cognition_tasks import add_arguments as cognition_arguments
 from alpha_research.state.paths import expand_path
 from alpha_research.cli_commands.parser_sections.knowledge import register_knowledge_commands
 from alpha_research.cli_commands.parser_sections import (
@@ -42,7 +41,13 @@ def build_parser():
     register_research_commands(sub)
     register_maintenance_commands(sub)
     discovery = sub.add_parser("cognition-research", help="从数据库字段快照生成研究方向和可选的信号模式")
-    cognition_arguments(discovery, data=False)
+    discovery.add_argument("--region", required=True)
+    discovery.add_argument("--delay", required=True, type=int, choices=(0, 1))
+    discovery.add_argument("--universe", required=True)
+    discovery.add_argument("--dataset", dest="dataset_id", required=True)
+    discovery.add_argument("--include-signal-patterns", action="store_true")
+    discovery.add_argument("--sample-size", type=int, default=100)
+    discovery.add_argument("--allow-model-call", action="store_true", required=True)
     discovery.add_argument("--operation-id", required=True)
     prepare = sub.add_parser("cognition-profile-prepare", help="查看已发布的数据库目录元数据")
     prepare.add_argument("--region", required=True)

@@ -1,21 +1,9 @@
-"""Gate logic (FR-10, AGENT_DESIGN.md §3.3): alpha lifecycle states and
-the structurally ordered RA Gate -> correlation -> Candidate verdict.
+"""Evaluate simulation checks, RA prerequisites and correlation evidence."""
 
-The order is enforced by the state machine: correlation may only be
-checked from state RA_PASSED. The Gateway calls
-`assert_correlation_allowed` before forwarding any check_correlation
-command — a second, independent layer (acceptance A2).
-"""
 from alpha_research.qualification.numeric import finite_number as _finite
 
 from alpha_research.config import DEFAULT_CONFIG
 from alpha_research.qualification.ppa import evaluate_ppa
-
-ALPHA_STATES = {
-    "CREATED", "SIMULATED", "CLASSIFIED", "BELOW_THRESHOLD",
-    "RA_PASSED", "RA_FAILED", "CORR_PASSED", "CORR_REJECTED",
-    "CANDIDATE", "TECH_ERROR",
-}
 
 # Legal transitions of the alpha lifecycle (design §3.3).
 TRANSITIONS = {
@@ -40,14 +28,6 @@ def can_transition(src: str, dst: str) -> bool:
     return dst in TRANSITIONS.get(src, set())
 
 
-def transition(alpha: dict, dst: str) -> dict:
-    src = alpha["state"]
-    if not can_transition(src, dst):
-        raise GateOrderError(f"illegal alpha transition {src} -> {dst}")
-    alpha["state"] = dst
-    return alpha
-
-
 def assert_correlation_allowed(alpha: dict) -> None:
     """Precondition for any correlation check: RA must have passed."""
     if (alpha.get("state") != "RA_PASSED" or alpha.get("ra_fail_count") != 0
@@ -55,10 +35,6 @@ def assert_correlation_allowed(alpha: dict) -> None:
         raise GateOrderError(
             f"correlation check forbidden in state {alpha.get('state')}: "
             "readable RA evidence with zero failures is required")
-
-
-def sharpe_gate(sharpe: float, cfg: dict) -> bool:
-    return sharpe is not None and sharpe >= cfg["gate"]["sharpe_min"]
 
 
 def ra_gate(ra_fail_count: int) -> bool:
@@ -157,23 +133,6 @@ def ra_correlation_check_state(detail):
     if any(state in {"FAIL", "WARNING"} for state in states):
         return "fail"
     return "pending" if "PENDING" in states else "pass"
-
-
-def prefilter_ra_details(alpha_id, previous, prefilter):
-    """Resolve a fresh prefilter RA snapshot, rejecting inconsistent identity/state.
-
-    Legacy ports may omit both fields. A port that declares fresh RA state
-    must not contradict the supplied snapshot or use an unrelated Alpha.
-    """
-    if not isinstance(prefilter, dict):
-        return previous
-    latest = prefilter.get("ra_details", previous)
-    if not isinstance(latest, dict) or latest.get("id") != alpha_id:
-        raise GateOrderError("local self prefilter RA identity mismatch")
-    if ("ra_state" in prefilter
-            and prefilter["ra_state"] != ra_correlation_check_state(latest)):
-        raise GateOrderError("local self prefilter RA snapshot is inconsistent")
-    return latest
 
 
 def _two_year(is_data, rows):

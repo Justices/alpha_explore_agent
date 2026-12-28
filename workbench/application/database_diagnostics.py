@@ -6,7 +6,7 @@ from alpha_research.application.queries.profile_members import ProfileMembers
 from alpha_research.domain.catalog import CatalogVersionChanged
 from alpha_research.domain.field_diagnostics import diagnostic_progress
 from alpha_research.domain.field_filters import FieldFilters, field_catalog_metadata
-from alpha_research.domain.field_selection import validate_missing_probes
+from alpha_research.domain.field_selection import prestudy_fields, validate_missing_probes
 from alpha_research.knowledge.field_profiles import catalog_profile
 from alpha_research.state.fingerprint import fingerprint_json
 from workbench.application.database_views import page
@@ -53,14 +53,12 @@ class DiagnosticViews:
 
     def fields(self, params, filters):
         fields = sorted(self.partition["rows"], key=lambda field: field["id"])
-        eligible = [f["id"] for f in fields if f["type"] in ("MATRIX", "VECTOR")
-                    and isinstance(f.get("description"), str) and f["description"].strip()]
-        indexes = {name: i for i, name in enumerate(eligible)}
+        indexes = {row["id"]: i for i, row in enumerate(prestudy_fields(fields))}
         criterion = FieldFilters(q=params.get("q", ""), field_type=params.get("field_type"), filters=filters)
         data = page([r for r in fields if criterion.matches(r)], dict(params, q="", direction="desc"))
         items = [dict(self.item(r), prestudy_eligible=r["id"] in indexes, prestudy_index=indexes.get(r["id"]))
                  for r in data["items"]]
-        return dict(data, items=self.members.page(items), prestudy_field_count=len(eligible),
+        return dict(data, items=self.members.page(items), prestudy_field_count=len(indexes),
                     filter_metadata_missing=criterion.missing_metadata(fields),
                     catalog_sha256=self.partition["snapshot_sha256"], observed_at=self.partition["observed_at"],
                     taxonomy_status=self.members.taxonomy["taxonomy_status"], status="CACHED")

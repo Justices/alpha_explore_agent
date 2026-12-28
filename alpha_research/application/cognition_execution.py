@@ -1,9 +1,6 @@
-from alpha_research.observability import get_logger
-
-logger = get_logger(__name__)
-
 class CognitionStopped(RuntimeError):
     pass
+
 
 class StoppablePublisher:
     def __init__(self, publisher, stopped):

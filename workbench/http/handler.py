@@ -5,7 +5,6 @@ from http.cookies import CookieError, SimpleCookie
 import json
 import re
 from http.server import BaseHTTPRequestHandler
-from pathlib import Path
 from workbench.http.vue_assets import resolve_vue_asset
 from secrets import token_urlsafe
 from threading import Lock
@@ -39,8 +38,6 @@ def _log_route(path):
         return route
     return "<unknown>"
 
-WORKBENCH = Path(__file__).resolve().parents[1]
-PROJECT = WORKBENCH.parent
 COOKIE_NAME = "alpha_workbench_session"
 SESSION_SECONDS = 86400
 

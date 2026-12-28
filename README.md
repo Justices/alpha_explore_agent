@@ -17,7 +17,7 @@
 
 配置字段以 [config.example.json](config.example.json)、[模型注册中心](alpha_research/agents/model_registry.json) 与 [pyproject.toml](pyproject.toml) 为准。历史设计、阶段报告和操作指南保留在 Git 历史中，不是当前规范。
 
-当前工作树的研究执行契约为 **v4**。Regular 可以逐段发送已审核且已封存的回测组，整批完成仍须核对全部字段。旧版任务保留原意图、回执和占用。本轮仅在新建隔离库安装验证。[执行与恢复设计](design/CURRENT_DESIGN.md#db-gap-plan)
+当前工作树的研究执行契约为 **v5**。Regular 可以逐段发送已审核且已封存的回测组，整批完成仍须核对全部字段。旧版任务保留原意图、回执和占用。本轮仅在新建隔离库安装验证。[执行与恢复设计](design/CURRENT_DESIGN.md#db-gap-plan)
 
 日常运行的数据存储、恢复与部署契约见[当前设计的 PostgreSQL 章节](design/CURRENT_DESIGN.md#db-runtime)。使用新建的研究库，历史文件不参与启动、查询和恢复。
 
@@ -27,7 +27,7 @@ CLI 入口为 `python -m alpha_research`，工作台入口为 `python -m workben
 
 执行时按范围冻结目录原件和成员定义。目录刷新不会改写已引用的证据。原始证据不完整时，任务保留未决状态。发送结果未知时，只允许核对原请求。
 
-模型用量按数据库里的调用号和回执结算。Codex 以 `--ephemeral` 运行，线程号只用于关联回执。不会搜索本机对话目录，也不会从本地记录推算缺失用量。
+模型用量按数据库里的调用号和回执结算。三个 Codex 预设均以 `--ephemeral` 运行。注册表中的 session 元数据保留在原模型指纹内，线程号只用于关联回执。不会搜索本机对话目录，也不会从本地记录推算缺失用量。
 
 ## 部署独立新库
 
@@ -66,6 +66,8 @@ CLI 入口为 `python -m alpha_research`，工作台入口为 `python -m workben
 
 ### 业务状态与离线验证
 
+- 配置中的 `review_freshness_seconds` 指定审核证据的有效秒数，缺省为 3600，显式配置需为正整数。受理时冻结配置，缺证或未决仍不能认定通过。Gate 和 Preferred 门槛由系统管理。
+- Regular 来源优化按表达式语法识别字段。来源限定与用户指定的 Dataset 必须一致，且在限定范围内仅有一个 Dataset 完整覆盖全部字段。语法无效、字段不全或归属不唯一时不启动新批次。
 - 全局参数 `--config` 和 `--registry` 只读取显式配置和注册表。删除了 `--state-root`、按目录恢复以及业务文件导入。工作台的人工记录按版本保存在库中，下载由用户显式发起。
 - `python -m alpha_research knowledge list` 按项目和账号查看知识，`knowledge note`、`knowledge remedy` 和 `evidence-validity` 通过审核角色提交变更及理由。目录证据、研究决策和纠正记录分别保留。
 - `python -m alpha_research.research_cycle` 只允许 mock 模型和非 LIVE 绑定。用 `--fixtures` 传入 JSON 内容，按 `--research-id` 保存和恢复。表达式检查入口为 `python -m alpha_research.expressions check --help`。
@@ -109,7 +111,7 @@ python -m alpha_research --lead <注册ID> --executor <注册ID> cognition-resea
 python -m alpha_research prestudy-fields --region USA --delay 1 --universe TOP3000 --dataset analyst10 --field-offset 0 --field-count 20 --max-simulations 24 --simulation-slots 2 --allow-brain-simulation
 ```
 
-字段以 ID 排序分批选择；仅纳入所选 Dataset 中描述非空的 MATRIX/VECTOR，GROUP 和缺少描述的字段不参与。偏移从 0 开始，与字段画像表格中的「预研序号」一致。每任务至多 100 字段和 1200 条探针，一个回测槽；目录变更后偏移不保证仍指向同一批字段，实际字段集合在任务中冻结。只有相同账号、字段定义、范围、实际诊断设置和算子快照下的有效证据才复用。结果保留未知、过期和预算未覆盖维度，不能以诊断完成证明原始数据分布、收益或提交资格。当前新入口仍需通过最新提交的完整离线验收及后续受限平台验证。
+预研窗口按 ID 排序分批选择。仅纳入所选 Dataset 中描述非空的 MATRIX/VECTOR，GROUP 和缺少描述的字段不参与。偏移从 0 开始，与字段画像表格中的「预研序号」一致。每任务至多 100 字段和 1200 条探针，默认请求 1 个回测槽，可请求 1–8 个，示例请求 2 个。实际启动受账号已占用和预留容量约束。目录变更后偏移不保证仍指向同一批字段，实际字段集合在任务中冻结。只有相同账号、字段定义、范围、实际诊断设置和算子快照下的有效证据才复用。结果保留未知、过期和预算未覆盖维度，不能以诊断完成证明原始数据分布、收益或提交资格。当前新入口仍需通过最新提交的完整离线验收及后续受限平台验证。
 
 ## 启动本机工作台
 

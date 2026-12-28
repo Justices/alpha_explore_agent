@@ -1,15 +1,7 @@
 """Pure Regular request and receipt conversions; no service state."""
 
-from alpha_research.workflows.regular.errors import ResearchError
-
 
 FIXED_FIELD_PACKET_SIZE = 10
-
-
-def use_fixed_field_packets(decisions, task):
-    """Only a decision adapter with an explicit preference changes the default."""
-    preference = getattr(decisions, "prefers_fixed_field_packets", None)
-    return callable(preference) and preference(task) is True
 
 
 def platform_settings(scope, *, probe=False):
@@ -54,29 +46,3 @@ def production_runner_variant(proposal, variant, dataset_id, index):
             "failure_criterion": proposal["failure_criterion"].strip(),
         },
     }
-
-
-def normalize_runner_result(result):
-    rows = result.get("results") if isinstance(result, dict) else None
-    if not isinstance(rows, list):
-        raise ResearchError("platform simulation returned no result rows")
-    normalized = []
-    for row in rows:
-        if not isinstance(row, dict):
-            normalized.append(row)
-            continue
-        item = dict(row)
-        if not isinstance(item.get("details"), dict):
-            raise ResearchError("simulation result lacks its platform readback")
-        normalized.append(item)
-    return {
-        "alpha_results": normalized,
-        "runner": result.get("runner") if isinstance(result, dict) else None,
-    }
-
-
-def saved_research_id(context):
-    value = context.get("research_id") if isinstance(context, dict) else None
-    if not isinstance(value, str) or not value:
-        raise ResearchError("saved batch lacks its research identity")
-    return value

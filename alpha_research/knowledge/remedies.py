@@ -40,60 +40,6 @@ class RemedyRepository:
         return {"verified": candidates, "historical": historical}
 
 
-    def record_remedy_outcome(self, reference: dict, diagnosis: dict, batch_id: str):
-        """Record a remedy batch once; the target gate signature is measured, not inferred."""
-        remedy_id = reference.get("remedy_id")
-        entries = self.load()
-        entry = next((row for row in entries if isinstance(row, dict) and
-                      row.get("remedy_id") == remedy_id), None)
-        if entry is None:
-            raise KnowledgeError(f"verified remedy disappeared from Remedy KB: {remedy_id}")
-        outcomes = entry.setdefault("outcomes", [])
-        if not isinstance(outcomes, list):
-            raise KnowledgeError("remedy outcome history schema is unsupported")
-        previous = copy.deepcopy(entry)
-        if not isinstance(batch_id, str) or not batch_id.strip():
-            raise KnowledgeError("batch ID required")
-        if any(row.get("batch_id") == batch_id for row in outcomes if isinstance(row, dict)):
-            return entry
-        if entry.get("status") != "verified":
-            raise KnowledgeError("remedy status changed before outcome was recorded")
-        before = set(reference.get("target_signatures") or [])
-        per_alpha = {alpha_id: set(row.get("signatures", []))
-                     for alpha_id, row in diagnosis.get("alphas", {}).items()}
-        after = sorted({signature for values in per_alpha.values() for signature in values})
-        successful_alpha_ids = sorted(alpha_id for alpha_id, values in per_alpha.items()
-                                       if before.isdisjoint(values))
-        successful = bool(before) and bool(successful_alpha_ids)
-        resolved = sorted(before) if successful else []
-        uses = entry.get("uses", 0)
-        successes = entry.get("successes", 0)
-        if (not isinstance(uses, int) or isinstance(uses, bool) or uses < 0 or
-                not isinstance(successes, int) or isinstance(successes, bool) or successes < 0):
-            raise KnowledgeError("remedy usage counters must be non-negative integers")
-        entry["uses"] = uses + 1
-        entry["successes"] = successes + int(successful)
-        outcomes.append({"batch_id": batch_id,
-                         "diagnosis_id": diagnosis.get("diagnosis_id"),
-                         "source_diagnosis_id": reference.get("diagnosis_id"),
-                         "source_alpha_id": reference.get("source_alpha_id"),
-                         "target_signatures": sorted(before),
-                         "after_signatures": after, "resolved_signatures": resolved,
-                         "successful": successful,
-                         "successful_alpha_ids": successful_alpha_ids,
-                         "alpha_signatures": {alpha_id: sorted(values)
-                                              for alpha_id, values in per_alpha.items()},
-                         "gate_statuses": {alpha_id: row.get("status")
-                                           for alpha_id, row in diagnosis.get("alphas", {}).items()},
-                         "at": datetime.now().astimezone().isoformat()})
-        if len(outcomes) >= 2 and all(not row.get("successful") for row in outcomes[-2:]):
-            entry["status"] = "falsified"
-            entry["status_reason"] = "two consecutive remedy batches did not resolve a target signature"
-        outcomes[-1].update({"uses_after": entry["uses"],
-                             "successes_after": entry["successes"],
-                             "status_after": entry.get("status")})
-        return self.journal.record_remedy(entry, previous, {"action": "record_outcome", "batch_id": batch_id})
-
     def _verified_remedy_evidence(self, evidence):
         if not isinstance(evidence, list) or not evidence:
             raise KnowledgeError("verified remedies require reviewed observations")

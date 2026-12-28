@@ -5,6 +5,8 @@ from threading import Lock
 from weakref import WeakValueDictionary
 
 from alpha_research.domain.catalog_storage import CatalogKey, CatalogStorageError
+from alpha_research.expressions.validator import ParseError, expression_fields
+from alpha_research.simulation.matching import extract_expression
 from alpha_research.workflows.optimization.source import validate_source_details
 from alpha_research.workflows.regular.field_catalog import _admissible_field_rows, _passes_field_prefilter
 from alpha_research.workflows.regular.scope import discover_regular_scope
@@ -118,21 +120,23 @@ class DatabaseCatalog:
         return {"eligible_alphas": eligible, "supported_combinations": choices, "region": region, "delay": delay}
 
     def source_fields(self, source, *, dataset_id=None):
-        import re
-        from alpha_research.simulation.matching import extract_expression
-
+        try:
+            required = expression_fields(extract_expression(source))
+        except (ParseError, RecursionError) as exc:
+            raise CatalogStorageError("SOURCE_DATASET_UNRESOLVED") from exc
+        if not required:
+            raise CatalogStorageError("SOURCE_DATASET_UNRESOLVED")
         scope = source["settings"]
         key = CatalogKey("datasets", scope["region"], scope["delay"], scope["universe"])
         datasets = self.document(key, prepare=True)[1]["rows"]
-        tokens = set(re.findall(r"[A-Za-z_][A-Za-z0-9_]*", extract_expression(source)))
         matches = []
         for dataset in datasets:
             original = dataset["id"]
-            if (dataset_id and original != dataset_id) or (scope.get("dataset_id") and original != scope["dataset_id"]):
+            if any(value is not None and value != original for value in (dataset_id, scope.get("dataset_id"))):
                 continue
             version, rows = self.fields({**scope, "dataset_id": original})
-            names = [field["id"] for field in rows if field["id"] in tokens]
-            if names:
+            names = [field["id"] for field in rows if field["id"] in required]
+            if set(names) == required:
                 matches.append((version, names))
         if len(matches) != 1:
             raise CatalogStorageError("SOURCE_DATASET_UNRESOLVED")

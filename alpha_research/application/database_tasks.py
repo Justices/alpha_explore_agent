@@ -23,8 +23,10 @@ def register_research(store: RegistrationPort, resolved: ResolvedResearch, *, op
                       workspace_id: UUID, slots: int, configuration: dict, governance: dict,
                       layout="isolated", task_name=None, source_details=None):
     """Accept a fresh resolved request. Continuations must use the original stored task."""
+    if not isinstance(resolved, ResolvedResearch):
+        raise ValueError("Invalid new research registration")
     request = resolved.request
-    if (resolved.recovery is not None or not isinstance(request, (RegularRequest, SuperRequest, OptimizationRequest))
+    if (not isinstance(request, (RegularRequest, SuperRequest, OptimizationRequest))
             or not isinstance(workspace_id, UUID) or layout not in {"isolated", "shared"}
             or type(slots) is not int or not 1 <= slots <= 8
             or not isinstance(configuration, dict) or not configuration):

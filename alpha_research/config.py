@@ -1,6 +1,6 @@
-"""System-owned research defaults with a user-selectable research Scope.
+"""System-owned research defaults and validated deployment settings.
 
-Scope and the bounded field-diagnostic budget are configurable. Gate thresholds, preference
+Scope, bounded field diagnostics and review validity are configurable. Gate thresholds, preference
 criteria, authentication mechanism, knowledge layout and model governance are
 owned by the application and reconstructed from DEFAULT_CONFIG on load.
 """
@@ -69,17 +69,21 @@ DEFAULT_CONFIG = {
     },
 }
 
-# Scope and bounded diagnostic policy are user-controlled; gates remain system-owned.
-SCOPE_KEYS = {"scope"}
-
-
 class ConfigError(ValueError):
-    """The persisted research Scope is malformed or unsupported."""
+    """A research setting is malformed or unsupported."""
 
 
 def default_config() -> dict:
     """Return an isolated copy of the canonical system defaults."""
     return copy.deepcopy(DEFAULT_CONFIG)
+
+
+def review_freshness_seconds(configuration: dict) -> int:
+    key = "review_freshness_seconds"
+    seconds = configuration.get(key, DEFAULT_CONFIG[key])
+    if type(seconds) is not int or seconds < 1:
+        raise ConfigError("review_freshness_seconds must be a positive integer")
+    return seconds
 
 
 def _canonical_config(raw: dict) -> dict:
@@ -101,6 +105,7 @@ def _canonical_config(raw: dict) -> dict:
             raise ConfigError(f"research scope value must be finite: {key}")
     effective = default_config()
     effective["scope"].update(scope)
+    effective["review_freshness_seconds"] = review_freshness_seconds(raw)
     from alpha_research.workflows.regular.field_probe_plan import diagnostic_policy
     try:
         effective["field_diagnostics"] = diagnostic_policy(raw.get("field_diagnostics"))
@@ -125,19 +130,3 @@ def load_config(path=None, *, initialize=True) -> dict:
     except (OSError, UnicodeError, json.JSONDecodeError) as exc:
         raise ConfigError(f"research configuration is unreadable: {target}") from exc
     return _canonical_config(raw)
-
-
-def backtest_settings(cfg: dict) -> dict:
-    """The settings dict handed to simulation calls, from the selected Scope."""
-    scope = cfg["scope"]
-    return {
-        "region": scope["region"],
-        "universe": scope["universe"],
-        "delay": scope["delay"],
-        "decay": scope["decay"],
-        "neutralization": scope["neutralization"],
-        "truncation": scope["truncation"],
-        "pasteurization": scope["pasteurization"],
-        "start_date": scope["is_start"],
-        "end_date": scope["is_end"],
-    }

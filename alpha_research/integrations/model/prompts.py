@@ -1,9 +1,6 @@
 """Canonical research decision prompts, independent of backend transport."""
 
-from alpha_research.domain.field_probe_policy import (
-    FIELD_EVIDENCE_KEYS,
-    REQUIRED_FIELD_DIMENSIONS,
-)
+from alpha_research.domain.field_probe_policy import FIELD_EVIDENCE_KEYS
 from alpha_research.domain.profile_semantic_schema import AXES, TASKS
 from alpha_research.domain.signal_variants import MAX_REVIEW_VARIANTS, STANDALONE_POLICY
 from alpha_research.integrations.model.errors import ModelError

@@ -12,6 +12,7 @@ from alpha_research.integrations.brain.runtime.settings import SimulationSetting
 from alpha_research.state.fingerprint import fingerprint_json
 
 
+from alpha_research.domain.field_selection import prestudy_fields
 from alpha_research.domain.catalog import dataset_category, category_matches
 from alpha_research.domain.field_filters import FieldFilters, field_catalog_metadata
 
@@ -130,10 +131,7 @@ class FieldCatalogQuery:
         if offset > len(matches) or (offset and offset == len(matches)):
             raise ValueError("字段目录游标无效")
         end = min(offset + page_size, len(matches))
-        eligible = sorted(row["id"] for row in rows
-                          if row.get("type") in ("MATRIX", "VECTOR")
-                          and isinstance(row.get("description"), str) and row["description"].strip())
-        indexes = {field_id: index for index, field_id in enumerate(eligible)}
+        indexes = {row["id"]: i for i, row in enumerate(prestudy_fields(rows))}
         items = [{"id": row["id"], "dataset_id": dataset,
                   "definition_sha256": fingerprint_json(row),
                   "prestudy_eligible": row["id"] in indexes,
@@ -156,7 +154,7 @@ class FieldCatalogQuery:
                     field_catalog_metadata(display_rows[row["id"]])["pyramid_multiplier"] is None for row in matches),
                 "partition_total": len(matches), "completed_partitions": completed,
                 "remaining_partitions": len(partitions) - completed,
-                "prestudy_field_count": len(eligible),
+                "prestudy_field_count": len(indexes),
                 "total": len(matches) if len(partitions) == 1 else None,
                 "complete": next_cursor is None, "next_cursor": next_cursor,
                 "snapshot_sha256": digest, "observed_at": evidence["observed_at"],

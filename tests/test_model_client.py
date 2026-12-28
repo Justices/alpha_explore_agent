@@ -72,13 +72,13 @@ class TestConfiguredModelClient(ModelCase):
         self.assertIn("exactly one JSON object", prompt["instruction"])
         self.assertEqual(failure.exception.receipt.response_text, output["result"])
 
-    def test_codex_thread_is_resumed_by_research_id_across_recorders(self):
+    def test_codex_thread_receipt_survives_reopening_the_store(self):
         self.route(codex=True)
         ticket = self.replay()
         self.assertEqual(self.reopen().read(ticket)["response"]["thread_id"], "thread-1")
         self.assertEqual(ticket["session_id"], self.request.identity.session_id)
 
-    def test_codex_semantic_ephemeral_does_not_advance_persistent_thread(self):
+    def test_codex_semantic_call_preserves_the_prior_thread_receipt(self):
         self.route(codex=True)
         first = self.replay()
         second = self.reserve("semantic/2")
@@ -86,7 +86,7 @@ class TestConfiguredModelClient(ModelCase):
         self.assertIsNone(self.model.read(second)["response"]["thread_id"])
         self.assertEqual(self.model.read(first)["response"]["thread_id"], "thread-1")
 
-    def test_unknown_codex_thread_creation_blocks_a_second_start(self):
+    def test_unsettled_codex_call_blocks_a_second_start(self):
         self.route(codex=True)
         self.interrupted(confirm=True)
 

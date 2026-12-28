@@ -23,7 +23,7 @@
 | F04 | 平台基础/传输 | HTTP Session、重试、读取、账号隔离 | AR integrations/brain/client,gateway,runtime/transport | 内部 | 无 → 内部 | 保留 |
 | F05 | 数据认知/字段画像 | 字段定义、类型、语义、六维实测及来源 | AR data_intelligence.py、knowledge/field_profiles,field_semantic_query；QueryService | data-profiles, catalog/fields | 数据目录 → 数据画像/字段画像（本地事实、语义及族引用目标） | 迁移 |
 | F06 | 数据认知/数据集画像 | Dataset/Category 分类、语义、关系图谱 | AR knowledge/taxonomy*,classification_graph；WB application/intelligence | data-profiles/structure,graph；data-intelligence/taxonomy,category-taxonomy,refresh-taxonomy | 数据目录 → 数据画像/数据集画像 | 收敛 |
-| F07 | 数据认知/认知任务 | 模型驱动分类与字段语义发现，固定证据发布 | AR application/data_cognition,cognition_execution；WB Commands.start_cognition | intelligence/tasks；cognition-data（应用接受命令） | Catalog 认知操作 → 数据画像/归类与画像构建；运行记录进任务列表 | 保留 |
+| F07 | 数据认知/认知任务 | 模型驱动分类与字段语义发现，固定证据发布 | AR application/database_profiles、profile_planning、profile_build | intelligence/profile-plans、intelligence/tasks 和 cognition-profile-run | Catalog 认知操作 → 数据画像/归类与画像构建；运行记录进任务列表 | 保留 |
 | F08 | 数据认知/字段预研 | 明确 Field ID、SHA pin、跨 Dataset 预算、诊断 Simulation | AR workflows/regular/field_prestudy,field_probe_*；WB prestudy_group,Commands.start_prestudy | field-prestudy；prestudy-fields | 字段预研 → 数据画像/字段预研 | 迁移 |
 | F09 | 研究认知/方向 | 研究方向、经济假设与证据来源 | AR research_intelligence.py、knowledge/direction_discovery；WB intelligence | research-intelligence/directions | 研究认知 → 研究知识/研究方向 | 保留 |
 | F10 | 研究认知/知识资产 | 研究方法、信号模式、经济机制记忆、检索 | AR knowledge/mechanisms,research_pattern_discovery,retrieval,research_asset_hints；application/research_knowledge | research-intelligence/assets；knowledge list/show/search | 研究认知 → 研究知识/方法与信号；机制独立展示需投影核实 | 收敛 |

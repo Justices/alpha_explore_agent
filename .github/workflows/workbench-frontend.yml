@@ -4,59 +4,44 @@ on:
   push:
     branches:
       - main
+      - feature/refactor_db
       - refactor/configurable-codex-agy-runtime
     paths:
-      - "workbench/frontend/package.json"
-      - "workbench/frontend/package-lock.json"
-      - "workbench/frontend/src/**"
-      - "workbench/frontend/tests/**"
-      - "workbench/frontend/e2e/**"
-      - "workbench/frontend/e2e-backend/**"
-      - "workbench/frontend/playwright.config.js"
-      - "workbench/frontend/playwright.backend.config.js"
+      - "workbench/**"
+      - "alpha_research/**"
+      - "design/postgresql/**"
+      - "design/RESEARCH_SCOPE.md"
+      - "AGENTS.md"
+      - "config*.json"
+      - "pyproject.toml"
+      - "MANIFEST.in"
+      - "setup.py"
+      - "scripts/install_postgresql.py"
+      - ".github/workflows/workbench-frontend.yml"
       - "tests/e2e_workbench_server.py"
       - "tests/test_postgresql_tasks.py"
       - "tests/database_case.py"
       - "tests/postgresql_instance.py"
-      - "pyproject.toml"
-      - "MANIFEST.in"
-      - "setup.py"
-      - "workbench/frontend/index.html"
-      - "workbench/frontend/vite.config.js"
-      - ".github/workflows/workbench-frontend.yml"
-      - "workbench/serve.py"
-      - "workbench/http/**"
-      - "workbench/persistence/**"
-      - "workbench/application/workspace.py"
-      - "workbench/application/**"
-      - "alpha_research/application/task_configuration.py"
-      - "alpha_research/application/queries/**"
-      - "alpha_research/state/postgresql/workbench.py"
-      - "alpha_research/state/paths.py"
-      - "design/postgresql/workbench_service.sql"
-      - "alpha_research/observability.py"
-  workflow_dispatch:
+      - "tests/manual_ui_fixture.py"
   pull_request:
     paths:
-      - "workbench/frontend/**"
+      - "workbench/**"
+      - "alpha_research/**"
+      - "design/postgresql/**"
+      - "design/RESEARCH_SCOPE.md"
+      - "AGENTS.md"
+      - "config*.json"
+      - "pyproject.toml"
+      - "MANIFEST.in"
+      - "setup.py"
+      - "scripts/install_postgresql.py"
       - ".github/workflows/workbench-frontend.yml"
       - "tests/e2e_workbench_server.py"
       - "tests/test_postgresql_tasks.py"
       - "tests/database_case.py"
       - "tests/postgresql_instance.py"
-      - "workbench/serve.py"
-      - "workbench/http/**"
-      - "workbench/persistence/**"
-      - "workbench/application/workspace.py"
-      - "workbench/application/commands.py"
-      - "alpha_research/application/task_configuration.py"
-      - "alpha_research/state/postgresql/workbench.py"
-      - "alpha_research/state/paths.py"
-      - "design/postgresql/workbench_service.sql"
-      - "alpha_research/observability.py"
-      - "pyproject.toml"
-      - "MANIFEST.in"
-      - "setup.py"
+      - "tests/manual_ui_fixture.py"
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -88,6 +73,7 @@ jobs:
           cache: npm
           cache-dependency-path: workbench/frontend/package-lock.json
       - name: Verify pinned npm toolchain
+        shell: bash
         run: test "$(npm --version)" = "10.9.2"
       - name: Install locked frontend dependencies
         working-directory: workbench/frontend
@@ -153,6 +139,7 @@ jobs:
           cache: npm
           cache-dependency-path: workbench/frontend/package-lock.json
       - name: Verify pinned npm toolchain
+        shell: bash
         run: test "$(npm --version)" = "10.9.2"
       - name: Install locked frontend dependencies
         working-directory: workbench/frontend

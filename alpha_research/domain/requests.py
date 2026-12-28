@@ -163,24 +163,3 @@ def request_record(request: ResearchRequest):
         values.pop("prestudy_offset")
         values.pop("prestudy_count")
     return {"workflow": request.workflow, **values}
-
-
-@dataclass(frozen=True)
-class RecoveryRequest:
-    workflow: str
-    kind: str
-    target: str
-    control_task_id: str | None = None
-
-    def __post_init__(self):
-        if self.workflow not in {"regular", "super", "optimization"}:
-            raise ValueError("unsupported recovery workflow")
-        if self.kind not in {"campaign", "attribution", "batch", "intent", "control"}:
-            raise ValueError("unsupported recovery target kind")
-        if self.kind == "attribution" and self.workflow != "regular":
-            raise ValueError("only a Regular Campaign supports saved attribution")
-        _text(self.target, "recovery target")
-        if self.kind == "control":
-            _text(self.control_task_id, "control task identity")
-        elif self.control_task_id is not None:
-            raise ValueError("control identity requires a control recovery")

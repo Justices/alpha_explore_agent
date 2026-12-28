@@ -15,12 +15,11 @@ from alpha_research.workflows.regular.errors import FieldPacketModelError, Resea
 from alpha_research.progress import write_pipeline_progress
 
 from alpha_research.workflows.regular.semantic_knowledge import (
-    FIELD, DATASET, enrich_request, project_pack, checked_environment,
+    FIELD, enrich_request, project_pack,
 )
 
 from alpha_research.workflows.regular.semantic_contracts import (
-    FIELD_ATTRIBUTES, _diagnostic_projection, _fields, _dataset,
-    _dataset_request, stable_semantic_inputs,
+    FIELD_ATTRIBUTES, _diagnostic_projection, _fields,
 )
 
 POLICY = "independent_field_semantics_v2"
@@ -133,86 +132,6 @@ def _entries(inputs, dataset, hits, environment, *, packing):
     if pending:
         entries.append({"kind": "model", "field_ids": pending})
     return entries
-
-def _cached_call(entry):
-    evidence = entry["evidence"]
-    origin = evidence["origin_call"]
-    return {**origin, "field_ids": entry["field_ids"],
-            "origin_field_ids": origin["field_ids"],
-            "field_cache_origin": evidence["origin_research_id"],
-            "field_cache_key": evidence["field_key"]}
-
-def validate_field_record(record, inputs, *, complete=False):
-    from alpha_research.workflows.regular.semantic_evidence import _text
-    environment = checked_environment(record, inputs)
-    profile, calls = record.get("profile"), record.get("analysis_calls")
-    if not isinstance(profile, dict) or not isinstance(calls, list) or not isinstance(profile.get("fields"), list):
-        raise ResearchError("independent semantic checkpoint unreadable")
-    rows, dataset = profile["fields"], profile.get("dataset")
-    plan = record.get("field_plan")
-    if dataset is None:
-        if rows or calls or plan is not None or "field_plan_sha256" in record or record["complete"] or complete:
-            raise ResearchError("independent semantic checkpoint lacks Dataset stage")
-        return profile
-    stable = stable_semantic_inputs(inputs)
-    _dataset(dataset, inputs)
-    if not calls or not _call_valid(calls[0], "analyze_dataset_semantics", []):
-        raise ResearchError("independent Dataset call lineage invalid")
-    if "dataset_cache_origin" in calls[0] or "dataset_request_sha256" in calls[0]:
-        if (not _text(calls[0].get("dataset_cache_origin"))
-                or calls[0].get("dataset_request_sha256") != fingerprint_json(enrich_request(_dataset_request(stable), environment, DATASET))):
-            raise ResearchError("semantic Dataset reuse fingerprint changed")
-    if plan is None:
-        if rows or len(calls) != 1 or record["complete"] or complete or "field_plan_sha256" in record:
-            raise ResearchError("independent semantic checkpoint lacks frozen field plan")
-        return profile
-    account = inputs["semantic_account_namespace"]
-    if (not isinstance(plan, dict) or plan.get("account_namespace") != account
-            or plan.get("contract") != POLICY or plan.get("dataset_sha256") != fingerprint_json(dataset)
-            or not isinstance(plan.get("entries"), list)
-            or record.get("field_plan_sha256") != fingerprint_json(plan)):
-        raise ResearchError("independent semantic field plan changed")
-    entries = plan["entries"]
-    sources = {row["id"]: row for row in stable["fields"]}
-    hits = {}
-    seen = set()
-    for index, entry in enumerate(entries):
-        if (not isinstance(entry, dict) or not isinstance(entry.get("field_ids"), list)
-                or not entry["field_ids"] or any(not isinstance(field, str) or field not in sources or field in seen
-                                                  for field in entry["field_ids"])
-                or len(set(entry["field_ids"])) != len(entry["field_ids"])):
-            raise ResearchError("independent semantic field plan coverage invalid")
-        ids = entry["field_ids"]
-        seen.update(ids)
-        if entry.get("kind") == "cached" and len(ids) == 1:
-            hits[ids[0]] = _check_cached(entry.get("evidence"), account,
-                _request(stable, dataset, ids, index, environment), ids[0])
-        elif entry.get("kind") != "model":
-            raise ResearchError("independent semantic field plan kind invalid")
-    packing = plan.get("packing")
-    if (packing not in (None, "parallel_v1", FIXED_PACKING) or seen != set(sources)
-            or entries != _entries(stable, dataset, hits, environment, packing=packing)):
-        raise ResearchError("independent semantic field plan differs from frozen packet rules")
-    count = len(calls) - 1
-    if count > len(entries):
-        raise ResearchError("independent semantic call lineage exceeds plan")
-    completed_ids = {field for entry in entries[:count] for field in entry["field_ids"]}
-    expected_sources = [row for row in inputs["fields"] if row["id"] in completed_ids]
-    _fields(rows, expected_sources)
-    by_id = {row["field_id"]: row for row in rows}
-    for index, (entry, call) in enumerate(zip(entries[:count], calls[1:])):
-        ids = entry["field_ids"]
-        if entry["kind"] == "cached":
-            if call != _cached_call(entry) or by_id[ids[0]] != entry["evidence"]["row"]:
-                raise ResearchError("independent cached field lineage changed")
-        elif (not _call_valid(call, "analyze_field_semantics", ids)
-              or call.get("field_request_sha256") != fingerprint_json(_request(stable, dataset, ids, index, environment))
-              or any(key in call for key in ("field_cache_origin", "field_cache_key", "origin_field_ids"))):
-            raise ResearchError("independent field request lineage changed")
-    finished = count == len(entries)
-    if record["complete"] != finished or (complete and not finished):
-        raise ResearchError("independent semantic completion inconsistent")
-    return profile
 
 def run_field_packets(analyze, commit, cursor, end, *, parallel, dataset, workflow, stopped):
     """Run frozen independent requests concurrently and commit only a verified prefix."""

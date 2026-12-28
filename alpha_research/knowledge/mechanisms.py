@@ -3,7 +3,6 @@ import math
 
 from alpha_research.state.fingerprint import fingerprint_json
 
-MEMORY_CONTRACT = "economic_mechanism_memory_v1"
 ANNUAL_METRICS = ("sharpe", "returns", "turnover", "pnl")
 
 

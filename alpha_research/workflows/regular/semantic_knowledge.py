@@ -1,28 +1,11 @@
-"""Freeze the model route and the exact semantic knowledge before dispatch.
+"""Project the frozen per-field knowledge of an archived semantic request."""
 
-Direct offline decision adapters have no injected knowledge; the managed
-ResearchReasoner supplies the real L1/L2/L3 pack and route fingerprint.
-"""
-from alpha_research.state.fingerprint import fingerprint_json
-from alpha_research.workflows.regular.errors import ResearchError, BatchRecoveryRequired
+from alpha_research.workflows.regular.errors import ResearchError
 
-BOUND = "semantic_knowledge_route_v1"
 DIRECT = "semantic_direct_decision_v1"
-DATASET = "analyze_dataset_semantics"
 FIELD = "analyze_field_semantics"
-_TASKS = (DATASET, FIELD)
 _PACK_KEYS = {"schema_version", "task", "l1_rules", "l2_field_notes",
               "l2_operator_notes", "l2_lookup_gaps", "l3_evidence"}
-
-
-def _method(decisions, name):
-    # Do not mistake dynamically manufactured Mock attributes for a supported
-    # adapter contract. Managed Reasoner defines both methods explicitly.
-    return getattr(decisions, name) if callable(getattr(type(decisions), name, None)) else None
-
-
-def _digest(value):
-    return isinstance(value, str) and len(value) == 64 and all(c in "0123456789abcdef" for c in value)
 
 
 def _check_pack(pack, task, ids):
@@ -43,20 +26,6 @@ def _check_pack(pack, task, ids):
         raise ResearchError("frozen semantic field knowledge coverage invalid")
 
 
-def validate_environment(environment, ids):
-    if environment == {"contract": DIRECT}:
-        return environment
-    if (not isinstance(environment, dict) or set(environment) != {"contract", *_TASKS}
-            or environment.get("contract") != BOUND):
-        raise ResearchError("frozen semantic environment invalid")
-    for task in _TASKS:
-        stage = environment[task]
-        if (not isinstance(stage, dict) or set(stage) != {"route_sha256", "knowledge_pack"}
-                or not _digest(stage["route_sha256"])):
-            raise ResearchError("frozen semantic model route invalid")
-        _check_pack(stage["knowledge_pack"], task, ids if task == FIELD else [])
-    return environment
-
 def project_pack(pack, ids):
     return {**pack, "l2_field_notes": [row for row in pack["l2_field_notes"] if row["field_id"] in ids],
             "l2_lookup_gaps": {**pack["l2_lookup_gaps"],
@@ -71,19 +40,3 @@ def enrich_request(request, environment, task):
     pack = project_pack(stage["knowledge_pack"], ids)
     _check_pack(pack, task, ids)
     return {**request, "semantic_route_sha256": stage["route_sha256"], "knowledge_pack": pack}
-
-
-def dispatch(decisions, task, request, *, identity):
-    if "semantic_route_sha256" in request:
-        method = _method(decisions, "decide_frozen_semantics")
-        if method is None:
-            raise BatchRecoveryRequired("frozen semantic decision adapter unavailable")
-        return method(task, request, identity=identity)
-    return decisions.decide(task, request, identity=identity)
-
-
-def checked_environment(record, inputs):
-    environment = validate_environment(record.get("semantic_environment"), [row["id"] for row in inputs["fields"]])
-    if record.get("semantic_environment_sha256") != fingerprint_json(environment):
-        raise ResearchError("frozen semantic environment fingerprint changed")
-    return environment

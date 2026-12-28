@@ -283,6 +283,18 @@ def operator_signature(name, definition):
     return {"names": names, "required": required, "variadic": variadic}
 
 
+def _field_nodes(nodes):
+    return [(node, ancestors) for node, ancestors in nodes
+            if node.kind == "ident" and node.value not in NON_FIELD_IDENTS]
+
+
+def expression_fields(expression):
+    """Extract field identifiers without counting calls, named arguments or group constants."""
+    if not isinstance(expression, str) or not expression.strip():
+        raise ParseError("missing expression")
+    return {node.value for node, _ in _field_nodes(walk(Parser(expression).parse()))}
+
+
 def validate(expr, dataset, catalog, operators,
              allow_field_diff_ratio=False, diff_ratio_reason="", operator_definitions=None,
              ppa=False, relationship_evidence=None):
@@ -320,9 +332,9 @@ def validate(expr, dataset, catalog, operators,
 
     # A signal declaration can authorize a specific economic structure, not
     # arbitrary operators or a relaxation of platform/PPA constraints.
-    declared_fields = sorted({n.value for n, _ in nodes
-                              if n.kind == "ident" and n.value not in NON_FIELD_IDENTS})
-    signal_allowed = valid_signal_hypothesis(relationship_evidence, expr, dataset, declared_fields)
+    field_nodes = _field_nodes(nodes)
+    field_names = sorted({n.value for n, _ in field_nodes})
+    signal_allowed = valid_signal_hypothesis(relationship_evidence, expr, dataset, field_names)
     # operator inventory, conditional local rules, and live signatures
     for c in calls:
         if operators is not None and c.value not in operators:
@@ -349,9 +361,6 @@ def validate(expr, dataset, catalog, operators,
                 err("E_OPERATOR_ARITY", f"required argument missing: {c.value}")
 
     # fields
-    field_nodes = [(n, anc) for n, anc in nodes
-                   if n.kind == "ident" and n.value not in NON_FIELD_IDENTS]
-    field_names = sorted({n.value for n, _ in field_nodes})
     for name in field_names:
         if name not in catalog:
             err("E_UNKNOWN_FIELD", f"field not in catalog: {name}")

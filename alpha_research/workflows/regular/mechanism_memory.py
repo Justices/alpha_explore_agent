@@ -2,8 +2,6 @@ from alpha_research.knowledge.mechanisms import experiment_outcome
 from alpha_research.state.fingerprint import fingerprint_json
 
 
-HISTORY_SCAN_LIMIT = 24
-
 def _experiments(hypothesis, variants, measured):
     """Evaluate alternatives separately, including a proposed but unread signal."""
     if hypothesis["design"] == "standalone":
@@ -54,6 +52,3 @@ def project_incremental_experiments(record):
             ],
         })
     return rows[-6:]
-
-_DYNAMIC_FIELD_KEYS = frozenset(("coverage", "dateCoverage", "userCount", "alphaCount", "valueScore"))
-

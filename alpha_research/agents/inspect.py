@@ -15,7 +15,7 @@ def inspect_roles(model_config, tasks):
             "kind": backend_kind(backend["provider"]),
             "model": backend.get("model"),
             "timeout_seconds": backend.get("timeout_seconds", 180),
-            "session": backend.get("session") if backend["provider"] == "codex_cli" else None,
+            "session": "ephemeral" if backend["provider"] == "codex_cli" else None,
             # Environment variable *name* only; no secret or environment value.
             "api_key_env": backend.get("api_key_env"),
         }

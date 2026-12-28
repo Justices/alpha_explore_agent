@@ -11,6 +11,20 @@ from tests.audit_case import AuditCase
 
 
 class TestGlobalCandidatePool(AuditCase):
+    def test_review_freshness_uses_evidence_timestamp_and_pending_has_no_expiry(self):
+        from unittest.mock import Mock
+        from alpha_research.application.database_reviews import RecordedReviews
+        from alpha_research.config import default_config
+
+        self.observed()
+        store = Mock()
+        service = RecordedReviews(store, dict(default_config(), review_freshness_seconds=60), self.namespace)
+        refs = {"checked_at": "2026-12-28T00:00:00+00:00", "local_self_correlation": self.local()}
+        for changes, expected in (({}, "2026-12-28T00:01:00+00:00"), ({"external_pending": ["audit_unavailable"]}, None)):
+            evidence = self.evidence(evidence_refs=refs, **changes)
+            service.assess(self.record, 1, evidence, review_id=uuid4())
+            self.assertEqual(store.append.call_args.args[2]["valid_until"], expected)
+
     def test_readback_is_bound_to_research_id_and_alpha(self):
         self.observed()
         self.assertEqual(self.record["research_id"], str(self.grant.research_id))

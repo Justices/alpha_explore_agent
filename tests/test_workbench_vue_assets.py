@@ -11,6 +11,35 @@ class VueAssetTests(unittest.TestCase):
         legacy = Path(__file__).resolve().parents[1] / "workbench" / "AlphaResearchWorkbench.html"
         self.assertFalse(legacy.exists(), "The Vue Workbench is the only supported frontend")
 
+    def test_manual_fixture_serves_root_assets_redirect_and_paged_scope(self):
+        import io
+        import json
+        from unittest.mock import Mock, patch
+        from tests.manual_ui_fixture import Handler
+
+        def response(path, expected=200):
+            handler = Mock(spec=Handler)
+            handler.path = path
+            handler.wfile = io.BytesIO()
+            handler.json = lambda *args: Handler.json(handler, *args)
+            Handler.do_GET(handler)
+            handler.send_response.assert_called_once_with(expected)
+            return handler, handler.wfile.getvalue()
+
+        with TemporaryDirectory() as directory, patch("workbench.http.vue_assets.DIST_ROOT", Path(directory)):
+            root = Path(directory)
+            (root / "assets").mkdir()
+            (root / "index.html").write_bytes(b"Vue")
+            (root / "assets" / "main-hash.js").write_bytes(b"export {}")
+            self.assertEqual(response("/")[1], b"Vue")
+            self.assertEqual(response("/assets/main-hash.js")[1], b"export {}")
+            response("/assets/missing.js", 404)
+            response("/vue/", 308)[0].send_header.assert_any_call("Location", "/")
+            body = json.loads(response("/api/catalog/datasets?region=USA&delay=1&page=1&page_size=20")[1])
+            self.assertIsNone(body["universe"])
+            self.assertEqual((body["region"], body["delay"], body["total"]), ("USA", 1, 2))
+            self.assertEqual(body["items"], body["datasets"])
+
     def test_root_entrypoint_and_fingerprinted_assets(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)

@@ -78,35 +78,3 @@ class QualificationEvidence:
     @property
     def values(self):
         return json.loads(self.evidence_json)
-
-
-@dataclass(frozen=True)
-class QualificationResult:
-    candidate_id: str
-    alpha_id: str
-    workflow: str
-    candidate_status: str
-    candidate_failures: tuple[str, ...]
-    candidate_pending: tuple[str, ...]
-    preferred_json: str
-    candidate_ref: str
-    preferred_ref: str
-    policy_sha256: str
-
-    @property
-    def preferred(self):
-        return json.loads(self.preferred_json)
-
-    def to_record(self):
-        return {
-            "candidate_id": self.candidate_id,
-            "alpha_id": self.alpha_id,
-            "workflow": self.workflow,
-            "candidate_status": self.candidate_status,
-            "candidate_failures": list(self.candidate_failures),
-            "candidate_pending": list(self.candidate_pending),
-            "preferred": self.preferred,
-            "candidate_ref": self.candidate_ref,
-            "preferred_ref": self.preferred_ref,
-            "policy_sha256": self.policy_sha256,
-        }

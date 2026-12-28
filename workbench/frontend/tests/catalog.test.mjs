@@ -54,7 +54,7 @@ test('Dataset pages support all eligible universes without transferring the full
   const original=globalThis.fetch
   let requested=''
   const body={
-    complete:true,count_is_partial:false,categories:[],missing_universes:[],
+    region:'USA',delay:1,universe:null,complete:true,count_is_partial:false,categories:[],missing_universes:[],
     datasets:[{id:'analyst10',name:'Analyst Estimates'},{id:'fundamental6',name:'Fundamentals'}],
     items:[{id:'fundamental6',name:'Fundamentals',universes:['TOP3000']}],
     page:2,page_size:20,total:21,total_pages:2
@@ -135,5 +135,28 @@ test('scope classification cannot mix coverage or page versions across directori
     assert.equal(requests[1].get('taxonomy_sha256'),summary.sha256)
     assert.equal(requests[1].has('refresh'),false)
     await assert.rejects(scopeDatasetMembers(scope,summary,query),/版本不一致/)
+  }finally{globalThis.fetch=original}
+})
+
+test('Dataset pages require explicit matched scope including zero delay and null universe',async()=>{
+  const original=globalThis.fetch
+  const scope={region:'USA',delay:'0'}
+  const valid={region:'USA',delay:0,universe:null,complete:true,count_is_partial:false,
+    categories:[],missing_universes:[],datasets:[],items:[],page:1,page_size:20,total:0,total_pages:1}
+  let body=valid
+  globalThis.fetch=async()=>({ok:true,status:200,headers:{get:()=> 'application/json'},json:async()=>body})
+  try{
+    assert.deepEqual(await catalogDatasetPage(scope),valid)
+    for(const key of ['region','delay','universe']){
+      body={...valid}
+      delete body[key]
+      await assert.rejects(catalogDatasetPage(scope),/目录范围/)
+    }
+    for(const mismatch of [{region:'EUR'},{delay:1},{delay:false},{universe:'TOP'},{universe:false}]){
+      body={...valid,...mismatch}
+      await assert.rejects(catalogDatasetPage(scope),/目录范围/)
+    }
+    body=valid
+    await assert.rejects(catalogDatasetPage({...scope,universe:'TOP'}),/目录范围/)
   }finally{globalThis.fetch=original}
 })

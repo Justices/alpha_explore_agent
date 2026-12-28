@@ -16,29 +16,6 @@ SEMANTIC_ROLES = frozenset((
     "dispersion", "frequency", "breadth", "risk", "metadata",
     "other", "unknown",
 ))
-SEMANTIC_INSTRUCTION = (
-    "Before selecting economic hypotheses, analyze the supplied Dataset description "
-    "and the complete captured field pool. Distinguish source facts from economic "
-    "inferences and unknown units, timing or population. In addition to relationships "
-    "and unresolved, return semantic_profile with dataset:{description_excerpt,"
-    "interpretation,uncertainties}, fields:[{field_id,description_excerpt,"
-    "semantic_role,interpretation,uncertainties}]. Copy a nonempty verbatim excerpt "
-    "from the actual Dataset description and from each selected field description, "
-    "never from the identifier or an invented description. Include exactly one "
-    "field entry per distinct field used by the selected hypotheses; no other "
-    "entries are required. semantic_role must be one of level, change, expectation, "
-    "realized, surprise, dispersion, frequency, breadth, risk, metadata, other, unknown. "
-    "Interpretation is an inference, not a source fact. uncertainties is a list of "
-    "specific unresolved questions (empty only if none identified). Each relationship "
-    "must additionally contain field_usage, an object mapping each declared field_id "
-    "to a concrete explanation of its economic role in this particular hypothesis. "
-    "The evidence_basis must explain how these descriptions and interpretations "
-    "support the proposed predictive mechanism, including uncertainty. Metadata "
-    "or missing-value counts alone do not imply a directional signal. If evidence "
-    "does not support a mechanism, record the reason under unresolved; do not "
-    "manufacture a hypothesis. Keep all text concise and avoid duplicating descriptions. "
-    "No expression generation at this stage."
-)
 
 
 def require_source_descriptions(dataset_description, fields, *, allow_missing=False):

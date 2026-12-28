@@ -14,7 +14,6 @@ from alpha_research.orchestration.recovery.remote import inspect_research_remote
 from alpha_research.state.fingerprint import canonical_json_bytes, fingerprint_json
 
 _HEX32 = re.compile(r"[0-9a-f]{32}\Z")
-_HEX64 = re.compile(r"[0-9a-f]{64}\Z")
 _PROVIDER_ID = re.compile(r"[A-Za-z0-9_.:-]{1,160}\Z")
 
 RECOVERY_SCHEMA = """

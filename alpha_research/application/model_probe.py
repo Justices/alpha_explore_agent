@@ -5,8 +5,6 @@ from alpha_research.agents.configuration import RoleRoutingConfig
 class ModelProbeError(ValueError):
     pass
 
-_PROBE_POLICY = {"max_calls": 1, "max_reported_tokens": 2048, "failover": "manual"}
-
 def prepare_probe(model_config, *, role):
     if role not in {"research_lead", "research_executor"}:
         raise ModelProbeError(

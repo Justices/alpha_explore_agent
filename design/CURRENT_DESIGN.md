@@ -385,7 +385,7 @@ erDiagram
 
 - **身份**　data_profile 由账号、来源、范围、Dataset、kind 与目标确定 key_sha，按原 [KnowledgeKey](../alpha_research/knowledge/intelligence_contracts.py) 核验。当前字段视图 current_field_profile 以账号、Region、Delay、Universe、Dataset 和 field_id 按最近一次成功发布找字段语义画像。当前研究限定 EQUITY，扩展其他品种时必须将品种加入画像键与索引。仅在字段定义摘要和来源摘要均匹配时返回当前画像 ID。目录时效单独计算。无画像为 MISSING，定义变动为 STALE，同定义但原件或父级变化为 RECHECK，已评估未知为 UNKNOWN，推断是 PROPOSED。输入损坏另报不可核验，缺少可选知识不阻断普通研究。
 - **变化**　data_profile 按键和内容摘要去重，指向已冻结 source_id。publish_profile 按原期望摘要比较，profile_publication 按键追加成功与冲突事件。冲突不替换当前结论。A→B→A 只写两份内容，记录三次发布。人工或修复需对应证明。首次裁决后冻结成员，仅允许另加已发布内容的消费引用。字段说明、适配、类型、单位、样本或依赖变化按原 [profile_semantics](../alpha_research/knowledge/profile_semantics.py) 重算。仅动态统计变化时先核实原模型可见输入、合同、依赖和证据是否等价，显式换绑可复用原调用，保留 rebound_from。不能根据同名或相同 coverage 复用。当前目录移除成员时下架当前展示，历史仍能按原证据查看。
-- **计划与族**　[画像预览](../alpha_research/application/profile_build_state.py) 在任务前按 operation_id、请求、账号、配置及计划摘要保存证据。成功受理后由 research_run 关联，按 [五个阶段](../alpha_research/domain/profile_build.py) 和对象创建 profile 工作项。阶段预算、冲突、未处理位置和质量审查独立维护。关系表绑定画像内容、成员证据、族、标签、反例与研究引用。统计按唯一成员，完整分母与模型样本分开，无分母返回未知。 admit_profile_plan 核原计划摘要、账户、配置、正的调用和 Token 上限以及 allow_model_call。部分输入还要 accept_partial。首次绑定唯一零槽任务，重复确认返回原任务。工作项锁定目标、阶段、动作、输入与修订号。发布、冲突、未知、复用须分别核对应凭据，不能用空输出宣称发布成功。 批前消费须显式引用研究输入，批内从冻结池或原生输入取得 consumption_input_id。任务及研究可见、当前定义与已发布内容适用时才登记消费，查询不产生写入。
+- **计划与族**　[画像预览](../alpha_research/application/database_profiles.py) 在任务前按 operation_id、请求、账号、配置及计划摘要保存证据。成功受理后由 research_run 关联，按 [五个阶段](../alpha_research/domain/profile_build.py) 和对象创建 profile 工作项。阶段预算、冲突、未处理位置和质量审查独立维护。关系表绑定画像内容、成员证据、族、标签、反例与研究引用。统计按唯一成员，完整分母与模型样本分开，无分母返回未知。 admit_profile_plan 核原计划摘要、账户、配置、正的调用和 Token 上限以及 allow_model_call。部分输入还要 accept_partial。首次绑定唯一零槽任务，重复确认返回原任务。工作项锁定目标、阶段、动作、输入与修订号。发布、冲突、未知、复用须分别核对应凭据，不能用空输出宣称发布成功。 批前消费须显式引用研究输入，批内从冻结池或原生输入取得 consumption_input_id。任务及研究可见、当前定义与已发布内容适用时才登记消费，查询不产生写入。
 - **诊断**　[六维条件](../alpha_research/domain/field_diagnostics.py) 保留 12 项适用模板对应的窗口、阈值、符号和适配器。condition_sha 由原 [probe_identity](../alpha_research/knowledge/field_probe_cache.py) 计算，包含实际字段定义、适用范围、设置和算子。definition_sha 用于还原原行，probe_definition_sha 按诊断协议排除动态观测项，不能混用这两个摘要。探针以 probe_plan_v1 证明绑定维度、参数、表达式、设置、算子、字段池和定义，逐项核对实际诊断成员。原观测只引读回结果，多空计数为零仍有效。目录名义覆盖与实测分别标注。在途认领唯一，不能自行超时释放。已读回但计数不全的 UNKNOWN 在本次有效期内可复用，保留未知语义。过期、无计数和不可核验的条件不可自动重试。补测需要独立授权及任务。诊断不进入真实成果池。 采集以认领和关闭时刻约束观察，失效时刻由观察加当时期限计算。复用时由数据库记录 reused_at，以本次计划 ttl_days 重新计算，1 至 365 个连续 24 小时，默认 7 天，含截止点。
 
 **其余文件的事实归属**　[knowledge_journal.py](../alpha_research/state/postgresql/knowledge_journal.py) 按内容摘要保存原件与 evidence_member 清单，应用按保留边界还原。跨研究[修复规则](../alpha_research/knowledge/remedies.py) 采用账号和规则 ID 定位专用事件流，按失败签名在封存规则中筛选。每次应用以批次 ID 作操作号，同一流锁内检查有效规则、追加结果和凭据，以已提交历史计算次数、成功与连续失败。原规则服务决定失效。[研究反馈](../alpha_research/knowledge/research_feedback.py) 以提案摘要定位证据，research_item 跟踪处理，原决议和替代凭据一同进入 [knowledge_journal.py](../alpha_research/state/postgresql/knowledge_journal.py) 对应的事件流。只有允许补证的原决定才能续写。跨研究规则投影要可从事件重建，不能并行接受文件版修改。
@@ -407,7 +407,7 @@ erDiagram
 | [database_model.py](../alpha_research/application/database_model.py)、[database_model.py](../alpha_research/application/database_model.py) | reserve_call 带 launch_id 和作用位置。seal_response、settle_call 绑定上下文和审计。correct_usage 截止封存位置求差 | 停止和代次结束后只能收尾，未知冻结用量。核正后新增增量不重复求差 |
 | [回测协调](../design/postgresql/simulation_service.sql)、[预算](../design/postgresql/simulation_service.sql)、[simulations.py](../alpha_research/state/postgresql/simulations.py)、[账本](../design/postgresql/simulation_service.sql)、[历史](../alpha_research/integrations/brain/runtime/history.py) | 协调器携带实际派发号调用 prepare_unit 和 reserve_unit，或用 close_unsubmitted 独立关闭。Runtime 独占 admit_attempt、mark_post_started、collect_receipt 和 settle_attempt。读回事务逐成员核验 | 诊断共用账号防重和占用。即使数据库提交回执丢失也先查原尝试。禁止未知重发 |
 | [审计读取](../alpha_research/integrations/brain/runtime/audit.py)、[资格服务](https://github.com/Justices/alpha_explore_agent/blob/cad8ab93/alpha_research/qualification/service.py)、[成果池](../alpha_research/qualification/pool.py) | save_observations、publish_assessment、latest_by_alpha。追加审核与对照，以 assessed_alphas 核对当前资格，按轮次读取 audit 及证据 | 新失败覆盖旧通过。原 RA、预筛、PC、SC、成对冲突和 Preferred 规则保持不变 |
-| [画像检查点](../alpha_research/application/profile_build_state.py)、[knowledge.py](../alpha_research/state/postgresql/knowledge.py)、[诊断仓库](../alpha_research/knowledge/field_probe_cache.py)、[知识维护](../alpha_research/knowledge/administration.py) | checkpoint_item、publish_if_current、claim_condition、use_verified_probe。画像修订与关系同时提交，复用行引用原观测 ID。按类型验证 content | 冲突保留、身份隔离、诊断缺口明确。无画像仍可进行符合条件的研究 |
+| [画像检查点](../alpha_research/state/postgresql/profiles.py)、[knowledge.py](../alpha_research/state/postgresql/knowledge.py)、[诊断仓库](../alpha_research/knowledge/field_probe_cache.py)、[知识维护](../alpha_research/knowledge/administration.py) | checkpoint_item、publish_if_current、claim_condition、use_verified_probe。画像修订与关系同时提交，复用行引用原观测 ID。按类型验证 content | 冲突保留、身份隔离、诊断缺口明确。无画像仍可进行符合条件的研究 |
 | [工作台查询](../workbench/application/database_views.py)、[记录](../workbench/persistence/records.py)、[进度](../alpha_research/progress.py) | 按需调用 page_tasks、page_simulations、page_evaluations、field_details。手工读写原规范字节，导出按原字节下载，清单页面用两个视图。批量查询保留未受理和无结果项 | 保持 URL、顺序、缺失值、编辑冲突、校验上限与导出格式。无可用授权时动作禁用 |
 | [database_supervisor.py](../alpha_research/application/database_supervisor.py)、[删除](../design/postgresql/workbench_service.sql)、[离线循环](../alpha_research/research_cycle/durable.py) | inspect_unsettled、record_recovery 先核权限与归属。retire_task 留墓碑和不可变凭据。record_task_cleanup 按前一回执推进，purge_task_artifact 仅删除批准的独占附件 | 失败和保留原因可查，重启按原回执接续。共享、被引用、未决和正式证据受保护，清理不释放未知容量 |
 
@@ -1779,8 +1779,8 @@ M4 内部按契约与存储 → 分类/画像/图谱 → 独立研究认知 → 
 
 - M2：在既有 TaskSupervisor / ResearchApplication / SlotAllocator 中增加 data_cognition、research_cognition 两类严格零 Simulation 槽位任务。现有 1–8 槽位规则和三类工作流不变。零槽位是带身份的 active allocation，不等于未准入；默认并发上限2，和既有8回测槽位独立，按资源类别保持 FIFO（现有远端占用恢复例外保留）。该并发上限是本批保守默认，后续依据实际模型/平台资源评估；不是平台许可。拒绝零槽位连接进入服务端 regular 可写模式；认知 worker 不构造 BRAIN Gateway 或 SimulationCoordinator。
 - M4：统一 CognitionTask 严格命令参数，要求固定 Region/Delay/Universe、单 Category 或 Dataset、明确 allow-model-call 和双角色注册ID，最多100样本。既有配置 pin、TaskRepository、workspace、launch manifest、writer lease、ModelInvocationService/ModelCallLedger、子进程回执及恢复机制复用，不另建任务调度器、模型或 HTTP 客户端。宿主使用同一个共享 PlatformCatalog facade，TaskControlEndpoint 仅允许当前准入任务读取其自身目录并在独立 workspace/state/cognition/catalog.json 封存；请求不得传入新 scope/target 或 refresh。恢复核验原归档快照，保持模型配置指纹与命令、目录及 batch 证据；不替换为最新目录。model-call manifest 与现有 ledger 承担模型调用复用及未知结果阻断。知识发布使用已有 CAS；停止信号在冻结前后、模型调用前和每次知识发布前检查，正在运行的 provider 调用不保证立即取消。成功/冲突结果独立封存 result.json；冲突/部分发布需新决策，不静默覆盖。尚未接入可选认知知识包、更多语义画像、实证经济关系及 M3 研究反馈。
-- M5：CLI cognition-data / cognition-research 接入同一 Standalone/attached execution 及 CLI/Workbench subprocess 路径，原任务恢复必须使用固定命令/ID/模型。POST /api/intelligence/tasks 显式授权、注册模型、operation_id；Category/Dataset 画像与研究方向界面可分别启动任务，公共任务面板区分认知并发与回测槽位，原停止与恢复入口复用。/api/tasks/<task_id>/status 独立返回冻结证据/结果；终态回执仅记录 cognition_result_ref 与 catalog_sha256，绝非 Alpha 候选或回测回执。
-- 验证：新增 tests/test_cognition_tasks.py 覆盖零槽位容量隔离、非法命令/授权拒绝、恢复固定命令、冻结/篡改/旧launch拒绝、停止及工作台准入；现有测试保留。已解析提交后 Workbench script；Python 执行、真实 BRAIN/模型、子进程端到端、并发及恢复全量回归仍需实际证据。未主动执行真实模型、Simulation 或 Alpha 提交，不重开 §10、不切分支或合并 main。
+- M5 使用 cognition-profile-plan、cognition-profile-run 和 cognition-research。工作台和 CLI 共用数据库受理及监督服务。恢复核对原任务和原计划。
+- 验证覆盖零槽容量隔离、非法命令及授权拒绝、冻结身份、停止和恢复。见 tests/test_cli_architecture.py、tests/test_profile_build_contracts.py 和 tests/test_postgresql_tasks.py。
 - 剩余：核验本批 CLI/HTTP/宿主/子进程离线集成及运行契约；完善独立认知可选知识消费、语义画像、关系证据、Field ID 诊断，随后接 M3 双向反馈和 M6 集中验证。不得以源码接线视为完整运行验收。
 
 ### 11.18 按四大模块集中施工记录（2026-12-14）
@@ -2376,7 +2376,7 @@ main 独有提交：
 
 - 通用可信证据文件能力属于 State / Infrastructure。路径无符号链接校验、POSIX pinned directory descriptor + `O_NOFOLLOW` 读取、Windows 文件身份复核和 trusted JSON 读取由 `alpha_research.state.trusted_evidence` 持有，错误使用 `TrustedEvidenceError`。Model Integration 的 `integrations/model/evidence.py` 保留原公开函数名，以薄适配器把基础设施错误映射为既有 `ModelError`，并继续拥有模型调用 manifest 的 call/session/path 身份校验。
 - Knowledge Pack Repository 只依赖 State 的通用可信文件能力和既有指纹/原子写入；自身以 `KnowledgePackError` 表达 pack 身份、内容和引用错误，不再依赖 Model Integration 的异常或证据模块。知识包仍按原内容摘要、session identity 和 batch evidence reference 保存。
-- Super / Optimization 的不可变业务聚合属于 Domain，不由 State Persistence 反向依赖 Workflow。类型分别由 `domain/super_run.py` 与 `domain/optimization.py` 拥有；Optimization 源 Alpha 定义摘要算法也由 Domain 拥有。State codec / run repository 直接使用 Domain 类型。原 `workflows/super_alpha/aggregate.py` 与 `workflows/optimization/aggregate.py` 保留兼容 re-export，Optimization Workflow contracts 保留原 `_source_properties_digest` 兼容符号，现有工作流调用方不必迁移导入路径。
+- Super 和 Optimization 通过 PostgreSQL 的 start_native、native_action 绑定原生输入和独立分支。domain/optimization.py 负责不可变来源定义与摘要，持久化层不反向依赖 Workflow。
 - Architecture scanner 新增规则：State / Knowledge 不依赖 Workflow；Knowledge 不依赖具体 Integration；Workflow / Qualification / Simulation / Domain 不反向依赖 Workbench / CLI；保留完整 AST/import graph、延迟导入和候选诊断。新增 fixture tests 验证这些依赖方向、知识包安全和聚合类型兼容性。
 - Workbench 应用层不直接依赖 Workflow 实现。跨 Dataset 字段预研的 `MAX_PROBES_PER_FIELD`、`MAX_FIELDS_PER_PRESTUDY`、`MAX_PRESTUDY_DATASETS` 和派生的 `MAX_PRESTUDY_SIMULATIONS` 统一由 `domain/field_probe_policy.py` 持有；Regular planner 保留每字段上限的兼容导出，Workbench commands / prestudy group 与 Domain field selection 直接依赖该策略，避免重复硬编码和 Workflow 穿透。
 - 以上为源码结构调整。G-V10 与相关 model evidence TOCTOU、model replay、Knowledge Pack、native workflow contract 测试仍需在固定 HEAD 执行；没有以测试素材或静态改动替代运行验收。
@@ -2737,7 +2737,7 @@ Dataset 分类至少考虑经济领域、信息类型、数据来源、生成机
 | 已有知识维护 | 仅缺失/过期/定义变化、现有规则重算、明确重新发现规则或人工修订 | 当前计划目标与影响集合分别计数 |
 | 特征诊断 | 已明确 Field IDs、可辨识诊断问题和预算 | 各字段/诊断维度，单独计数，不计入语义完成率 |
 
-全量建设必须能按合法范围启动；单次样本/模型调用预算不等于总覆盖上限。支持先构建 Dataset，再针对其 DataField；也支持独立选择明确字段目标，缺少 Category 画像不阻断单 Dataset。第一批现行 cognition-data 只支持单 Category 或单 Dataset，扩展批量范围应复用 managed task/Campaign 的父子编排或现有等价所有者，不能在浏览器循环 POST。每个子任务保留真实 scope、目录 SHA 和唯一执行标识，禁止跨范围混合分母。用户指定范围是硬约束，不自动扩大。无 Category 的 Dataset 进入显式未归属分区；若现有平台目录不能形成可验证的该分区证据，标 UNRESOLVED，不伪造 Category 或漏报。覆盖完整但没有成员、目录未读、目录失败分别表示；0 分母时覆盖率为 null。
+全量建设必须能按合法范围启动；单次样本/模型调用预算不等于总覆盖上限。支持先构建 Dataset，再针对其 DataField；也支持独立选择明确字段目标，缺少 Category 画像不阻断单 Dataset。画像计划由受管任务按工作项执行，不能在浏览器循环 POST。每项保留真实 scope、目录 SHA 和唯一执行标识，禁止跨范围混合分母。用户指定范围是硬约束，不自动扩大。无 Category 的 Dataset 进入显式未归属分区；若现有平台目录不能形成可验证的该分区证据，标 UNRESOLVED，不伪造 Category 或漏报。覆盖完整但没有成员、目录未读、目录失败分别表示；0 分母时覆盖率为 null。
 
 构建模式语义：preview（只读计划）、build_missing（默认只补缺口）、reclassify（固定已有规则）、rediscover（明确授权重新发现规则）、rebuild_selected（明确目标及原因）、diagnostics（独立预研）。名称为拟议模式值，接线时固定 schema；现有 CLI/API 行为不静默改变。计划预览返回实际对象清单摘要、未读取分区、预计模型调用及预算上界，不承诺实际 Token。授权后冻结 scope、目录、选定 ID、规则/语义依赖、模型路由、每对象预期版本及预算；过期或变更时重新预览，不在在途任务替换快照。目录未准备时先显式准备，再构建真实计划。
 
@@ -2809,7 +2809,7 @@ Dataset 分类至少考虑经济领域、信息类型、数据来源、生成机
 | Workbench Query/HTTP | 按 scope/对象/版本有界聚合只读；不直读领域私有存储、不做前端权威分类 |
 | Research Intelligence/Execution | 可选消费与反馈 proposal，不能直接覆盖画像或以缺画像阻塞一般研究 |
 
-当前实际任务入口为 POST /api/intelligence/tasks（workflow=data_cognition）及 cognition-data；上文 §11.9 的分域 tasks 路径属早期建议，不是当前已实现路径，不新增平行写入口。已有 GET /api/data-profiles 本地查询、/api/data-profiles/structure、/api/data-profiles/graph、/api/catalog/*、POST /api/data-intelligence/refresh-taxonomy、/api/intelligence/history 和既有任务详情/动作继续复用。新增模式、批量、预览、画像详情/族成员查询需在既有路由所有者内明确 schema、授权、分页上限、版本/operation ID、错误语义和 CLI 等价契约后接入；不能宣称接口已经完成。知识详情/成员分页稳定绑定 scope、筛选及 taxonomy/profile/catalog 版本，旧版本游标不得默默改为当前版本。索引支持按 Dataset/Field/Taxon/Family 反查及缺口扫描、从已验证不可变记录重建；大规模分类与投影避免每页遍历全库或每字段重复加载完整分区，性能基准按 §11.11 PERF-01/02 验证。
+当前实际任务入口为 POST /api/intelligence/tasks（workflow=data_cognition）及 cognition-profile-run；上文 §11.9 的分域 tasks 路径属早期建议，不是当前已实现路径，不新增平行写入口。已有 GET /api/data-profiles 本地查询、/api/data-profiles/structure、/api/data-profiles/graph、/api/catalog/*、POST /api/data-intelligence/refresh-taxonomy、/api/intelligence/history 和既有任务详情/动作继续复用。新增模式、批量、预览、画像详情/族成员查询需在既有路由所有者内明确 schema、授权、分页上限、版本/operation ID、错误语义和 CLI 等价契约后接入；不能宣称接口已经完成。知识详情/成员分页稳定绑定 scope、筛选及 taxonomy/profile/catalog 版本，旧版本游标不得默默改为当前版本。索引支持按 Dataset/Field/Taxon/Family 反查及缺口扫描、从已验证不可变记录重建；大规模分类与投影避免每页遍历全库或每字段重复加载完整分区，性能基准按 §11.11 PERF-01/02 验证。
 
 当前菜单权威为六一级域、数据画像下五个左侧子菜单：归类与画像构建 /data/build、字段画像 /data/fields、数据集画像 /data-intelligence、研究范围 /catalog、字段预研 /prestudy。数据版图、Category 画像、字段族、分类树/矩阵、关系图、版本与冲突均为数据集/字段画像内的可下钻视图，不另设无依据的一级菜单；构建页唯一负责发起语义建设，任务中心负责运行控制。字段画像 /data/fields 保持本地只读，补齐语义/族引用不得隐式调用平台；结构/图谱页按原明确目录读取授权，联网刷新、模型、诊断分别授权。构建页必须展示覆盖/缺口、目标、计划/预算、现有版本、进度和未完成原因；浏览页必须支持按分类/族搜索、成员分页、原生值/推断/观测分列、证据详情及历史/冲突。用户切换范围、账号、目标时取消或丢弃旧响应，原 pending operation 不可被新请求覆盖。与 WORKBENCH_REFACTOR_DESIGN 的 F05–F08、V01/V05/V06/V07 同步收口。
 
@@ -2832,33 +2832,19 @@ Dataset 分类至少考虑经济领域、信息类型、数据来源、生成机
 复核结论：基线分类基础不是完整画像实现；本节补齐全量目标、词表与字段族定义、画像字段、语义增量与失效、分包恢复、实测边界、接口/菜单与可执行验收。具体模型语义准确性、真实平台目录覆盖/字段原始样本可获得性、实际成本与性能仍需证据，不能仅凭设计消除这些未知。施工优先序：先修复分类基础投影契约与可恢复语义核心，再接全量计划和统一查询，最后按授权集中验收。前述接口模式与词表字段是本轮设计决策，实际接口与 schema 在源码落地前逐项核对。未修改业务代码，未执行测试/CI、模型、Simulation 或 Alpha 提交，未合并 main。
 
 
-## 数据画像技术实施方案（架构设计，基线 6d04ed5）
+## 数据画像技术实施方案
 
-产品需求基线：[DATA_PROFILE_REQUIREMENTS.md](DATA_PROFILE_REQUIREMENTS.md) DP-01–DP-12。前述画像专项 A–H 是产品能力及架构约束；本节将其落实为可执行技术契约，若早期建议与本节的具体实现路径冲突，以本节为准，研究范围仍以 RESEARCH_SCOPE 为准。以下新增模块/接口为待开发设计，不是现有实现。技术取舍：保留 Python 单进程应用+现有受管工作进程、文件式不可变知识库及 Vue 工作台；不引入数据库、独立微服务、第二任务队列或模型宿主。原因是现有目录归档、CAS、model journal 与 task execution lock 能提供所需原子性和恢复边界；全局多对象事务改用可恢复逐对象提交，不承诺跨对象原子提交。
+产品范围及场景见 [DP-01–DP-12](DATA_PROFILE_REQUIREMENTS.md)。存储、权限与恢复按[第 6.1 节](#db-runtime)执行。以下保留迁移前评审中的产品约束与算法，当前接口以 T1、T3 与数据库事务为准。
 
-### T1. 真实调用链和模块改造（DP-01–12）
+### T1. 真实调用链和模块分工（DP-01–12）
 
-现状：WorkbenchCommands.start_cognition → CognitionTask.parse → application.start(slots=0) → CognitionCommandApplication._run → TaskAdmissionClient cognition-evidence → CognitionEvidence.freeze → FrozenPartition → DataCognition.discover_and_publish → TaxonomyDiscovery/FieldSemanticDiscovery → IntelligenceRepository.publish；读取经 DataIntelligence/TaxonomyQuery、FieldSemanticQuery、DataProfiles 及 WorkbenchIntelligence。现行 cognition-evidence 只冻结单 Category/Dataset，maximum 同时限制规则与字段语义抽样，结果在 result.json 一次封存。这些不是全量任务的可扩展实现。
-
-| 文件/模块（现有路径或明确新增） | 改造责任与公开契约 |
+| 入口和模块 | 责任与公开契约 |
 | --- | --- |
-| domain/cognition_tasks.py（改） | 保留旧参数解析；新增互斥 --profile-plan <operation_id> --plan-sha256 <digest> 分支（仅 cognition-data）；scope 与计划核对，zero-slot admission；旧执行任务保持旧格式或不兼容时按现行恢复约束拒绝 |
-| domain/profile_build.py（新） | ProfileBuildRequest、Target、Mode、Budget、WorkItem、Plan/Progress 纯数据契约、状态转换、去重与预算不变量；不依赖 I/O |
-| integrations/brain/platform_catalog.py、catalog_evidence.py（改） | 新 scope_dataset_partition(...,retain) 返回精确全范围归档 rows，验证全 scope 成员，支持未归属 Dataset；提供 read_verified_catalog(evidence) 返回已核验历史行，verify_catalog_evidence 复用同一逻辑，不访问远端；不创建新目录缓存 |
-| knowledge/taxonomy*.py、classified_profiles.py（改） | 复用 Taxonomy；支持 scope Dataset 分类、版本化派生投影和精确修复；字段族身份与 taxonomy assignment 同源 |
-| knowledge/profile_semantics.py（新） | 版本化语义输入、对象证据、claim/schema 验证；稳定/动态字段白名单；定义纯函数 semantic_input、validate_semantic_body、rebind_body |
-| knowledge/field_semantic_discovery.py（改）及 knowledge/profile_semantic_discovery.py（新） | 复用 recorded decision port；显式单对象分析，Dataset/Family/Field 各自模型契约；无自动重抽样；不负责存储 |
-| knowledge/intelligence_contracts.py、intelligence_repository.py（改） | 新知识 kind 与严谨类型/证据校验，维持现有 key/path/CAS/版本；旧 v1 记录仍可核验 |
-| application/profile_planning.py（新） | ProfilePlanner.preview(request, catalog, knowledge, model_contract) → sealed plan；缺口/复用判断、稳定分包、影响预览；无模型/Simulation |
-| application/profile_build.py（新） | ProfileBuilder.run(plan, frozen_sources, journal, reader, publisher, decisions, stopped) → report；逐 work item 校验/调用/回执/发布/进度，依赖端口而非具体平台或 Workbench |
-| application/profile_build_state.py（新） | 计划与工作项持久化读写，复用 state.sealed/store/SingleWriterLock；任务私有状态、幂等恢复；不拥有知识 latest 或模型 journal |
-| application/cognition_evidence.py、cognition_execution.py、cognition_decisions.py（改） | profile-plan 分支核验计划、冻结多个已保留归档引用，注入 ProfileBuilder；不复用旧 sample 流程硬塞批量；保留旧分支与 research cognition |
-| application/queries/data_profiles.py、data_intelligence.py、knowledge/field_semantic_query.py（改） | 本地合并 FieldProfile、分页与版本绑定；每分区一次读取及索引，禁止每 field 请求整目录 |
-| application/queries/cognition.py（改） | 受管任务详情读取封存计划/工作项进度及最终结果，保持 task/run/知识状态区别 |
-| workbench/application/commands.py、intelligence.py、platform/catalog.py、既有 HTTP dispatch（改） | 调用应用用例、精确授权和校验；不拥有新任务或业务规则 |
-| Vue DataProfileBuildPage、LocalFieldProfilesPage、CatalogPage 与 shared/api（改） | 计划、范围、分页、进度、版本及证据展示；不执行分类或循环任务 POST |
-
-依赖方向：Vue/CLI → Workbench/CLI adapter → application → domain/knowledge port；平台、文件仓库、模型适配器在现有 composition root 注入。domain 不 import Workbench、HTTP、runtime 或具体 provider；禁止新增 generic manager/第二 dispatcher。新类仅用于有独立状态或依赖边界的职责。开发前核对实际路由/CLI 注册点及 import，不能根据上表创建无调用者的空壳。
+| [CLI](../alpha_research/cli_commands/parser.py) 和 [应用装配](../alpha_research/application/database_application.py) | 读取目录、预览、确认、恢复分别路由。研究认知独立受理，均不得借用回测槽。 |
+| [领域请求](../alpha_research/domain/profile_build.py) 和 [规划](../alpha_research/application/profile_planning.py) | 校验目标、预算与授权，固定账号、分区、角色、模型和输入版本。预览不执行模型或回测。 |
+| [画像服务](../alpha_research/application/database_profiles.py)、[数据库适配器](../alpha_research/state/postgresql/profiles.py) 和 [受理事务](postgresql/profile_service.sql) | 保存并核对请求、计划、摘要和工作项。新受理核目录，已接受的同一请求重放返回原任务。 |
+| [工作项](../alpha_research/application/profile_build.py)、[模型决策](../alpha_research/application/database_profile_steps.py) 和 [知识](../alpha_research/state/postgresql/knowledge.py) | 按原计划处理分类和语义，分别记录版本、重用、发布、冲突、预算及未决调用。 |
+| [工作台目录](../workbench/application/database_directory.py) 和 [字段诊断](../workbench/application/database_diagnostics.py) | 分页读取账号范围内的目录、分类、成员与诊断。预研另需显式授权，按定义摘要核对字段。 |
 
 ### T2. 数据模型、身份及存储（DP-02–06/08/10/12）
 
@@ -2892,19 +2878,17 @@ Dataset 分类至少考虑经济领域、信息类型、数据来源、生成机
 ```
 evaluation 枚举 PROPOSED/UNKNOWN；UNKNOWN claims=[] 且 reason 为 DESCRIPTION_UNAVAILABLE 或 NO_SUPPORTED_CLAIMS，前者无模型 lineage，后者必须有 lineage。技术错误不写 UNKNOWN。实体类型必须对应 kind/key；支持成员仅限冻结对象/代表集合；dependency key/digest 完整且顺序规范。字段的轴按专项 C、Dataset/Family 按对象 schema，现有 PROFILE_AXES 扩展必须显式版本化；禁止声称实测。rebind 非空时记录 previous_record_sha256、previous_catalog_sha256、new_catalog_sha256、verification_sha256、semantic_input_sha256；保留原 lineage，不构造新模型回执。所有示例占位 digest 不是实际数据。
 
-物理持久化不变：ProjectLayout.catalog_root(shared)/intelligence/<hash(account,origin)>/<kind>/<hash(key.payload())>/versions/<sha>.json、latest.json、conflicts/<sha>.json；依赖使用 key+sha 而非绝对路径。每个版本先验证内容后原子更新 pointer；短 .publish.lock 内 CAS，不持锁调用模型。新 kind 的 evidence/key/body 一致性由 intelligence_contracts.proposal 及 repository._checked 调用明确的版本化 validator（保留旧规则），不能仅检查 dict。全局视图不需要全局原子事务；分类权威仅 taxonomy，FieldProfile 读时聚合当前或明确历史版本。classified_profiles_v2 将版本内成员引用、族 schema、catalog/rule SHA 固定，旧 v1 以相应历史派生算法验证；如果已知版本不匹配，显式 reclassify repair 使用 expected 创建新版本，原记录保留；同 SHA 的 refresh 不得在派生缺损时直接 UNCHANGED。
-
-索引：先利用目标目录 ID 直接计算 KnowledgeKey 读 latest，按 partition 构建内存 map(field_id → tags/families)，避免逐字段扫描全库；跨分区版图用现有有界目录遍历。后续如性能基准证明需要持久化索引，采用同 namespace 下可重建的版本摘要缓存，不作为事实、不引入新 DB。版本/历史/冲突读走现有 repository public 方法。
+目录快照、画像计划、工作项、观察和发布版本按账号、来源与项目绑定到 PostgreSQL。KnowledgeKey 绑定业务对象，目录与版本摘要绑定证据。分区内按字段 ID 汇总成员与标签，分页读取沿用版本绑定。当前指针、历史版本与冲突证据分开保留，可重建索引不替代原件。
 
 ### T3. 计划、API、CLI 和预算（DP-01/06/07/08/12）
 
-保留 POST /api/intelligence/tasks 作为唯一任务写入口。新增 POST /api/intelligence/profile-plans（只生成本地封存计划，不启动模型/Simulation/任务；目录必须已显式准备，缺失返回未读清单）。命令适配器与 CLI 共用 ProfilePlanner；CLI 增加 cognition-profile-plan 的只读规划子命令，认知执行仍使用 cognition-data，不新增 workflow。请求/响应严格拒绝未知字段、bool 冒充 int、重复 ID、非十六进制摘要、跨账号计划。
+工作台通过 POST /api/intelligence/profile-plans 生成计划，通过 POST /api/intelligence/tasks 确认。CLI 对应 cognition-profile-plan 和 cognition-profile-run。预览读取已准备的数据库目录，不启动模型或回测。请求拒绝未知字段、布尔型预算、重复 ID、摘要错误与跨账号计划。
 
 预览 request v1：{schema_version:1, operation_id:32hex, region, delay, universe, target:{kind:"scope"|"category"|"datasets"|"fields"|"family", ...}, mode:"build_missing"|"reclassify"|"rediscover"|"rebuild_selected", stages:["dataset_taxonomy","dataset_semantics","field_taxonomy","family_semantics","field_semantics"], maximum:1..100, max_model_calls:正整数, max_reported_tokens:正整数, lead, executor}。target payload：scope 无额外键；category={category_id}；datasets={dataset_ids:[id...]}; fields={fields:[{dataset_id,field_ids:[id...]}...]}; family={dataset_id,family_id,taxonomy_sha256}。ID 校验使用现有平台 grammar。stages 必须满足依赖，缺失的上游可在同计划显式补齐或引用已核验知识，不静默扩展用户目标。rebuild_selected 必须附 reason（非空），无回测参数。模型实际限额取显式预算和现有治理允许上限中的较小值，预览返回有效上限及预计调用数；若预计超预算，显示待处理，不拒绝合法部分计划。maximum 仅单包/规则样本上限，模型输入仍遵守现有 8192 单成员/60000 上下文字节上限与路由 token 约束。模型调用及 Token 计量必须由现有 journal/governance 权威提供，不另造重复扣账。
 
 plan response {plan_id:operation_id, plan_sha256, status:"READY"|"PARTIAL"|"UNRESOLVED", targets_total, members_by_partition, planned_items, reusable_items, missing_items, estimated_model_calls, effective_budget, missing_partitions, blockers}。全量目标采用真实目录完整集合而非 UI 页；未读取分区不能排除在总覆盖外，若其字段分母未知则返回 null。UNRESOLVED 不可启动；PARTIAL 仅在用户明确接受未覆盖范围后可执行已核验计划，保留未完成范围。计划仅接受当前账号、相同请求/operation ID 重放；修改请求须新 ID。预览封存模型选择与输入契约，启动再次比对当前注册配置/治理摘要；任何变化返回409并要求新预览。
 
-启动 v2 request 仅 {workflow:"data_cognition", profile_plan_id, plan_sha256, operation_id, lead, executor, allow_model_call:true, accept_partial:boolean}，operation_id 与计划一致，服务端读取可信封存计划并恢复原 scope/模式/预算，禁止前端另传隐式覆盖。旧 v1 request 继续原单目标分支。WorkbenchCommands.start_cognition 校验计划及模型选择后 application.start("data_cognition", ["cognition-data","--region",...,"--delay",...,"--universe",...,"--profile-plan",id,"--plan-sha256",sha,"--allow-model-call"], selection, 0, operation_id=id)。CLI 等价参数与 same plan 一致。计划执行是一条 managed task 顺序处理多个目录分区，使用现有 supervisor/Stop/resume，不创建父子任务调度；跨 scope 必须明确分开计划。每次包上限100，计划可覆盖全部合法范围；超过有效调用预算标 PARTIAL，下一次 build_missing 新计划接续，不篡改已授权预算。
+启动授权只含 workflow=data_cognition、profile_plan_id、plan_sha256、operation_id、lead、executor、allow_model_call=true 及布尔 accept_partial。服务端从可信计划恢复原范围和预算，拒绝额外覆盖。仅 READY 或经显式同意的 PARTIAL 可启动。单个零槽受管任务按工作项推进，跨范围分别规划。预算耗尽保留进度和未完成项，不扩大授权。
 
 ### T4. 冻结计划、增量判定及模型调用算法（DP-02–07/10）
 
@@ -2920,32 +2904,25 @@ ProfilePlanner 输入只读已验证本地目录。Platform Foundation 新本地
 
 ### T5. 执行状态、持久化协议与并发恢复（DP-06/07/10/12）
 
-预览计划文件：state_root/state/profile_build_plans/<operation_id>.json，以现有 SingleWriterLock、write_sealed_json、is_sealed_state 防篡改和幂等，ID 路径拒绝符号链接；不保存凭证。start admission 将计划 ref+SHA 固定在原 command/config；CognitionEvidence.freeze 校验 task/launch/runtime/allocation/账号，读取保留归档并锁定 plan。profile-plan 分支使用新的明确 schema（不改旧 catalog.json schema）；worker 读取任务 workspace/state/cognition/profile_plan.json 和已核验 refs，不能访问其他 target 或最新远端目录。冻结后以 workspace/state/cognition/profile_items/<item_id>.json 保存工作项阶段记录，expanded.json 固定后续依赖展开；result.json 仍最终 sealed 结果。所有写使用原任务 execution lock、单工作项原子文件；网络/模型调用不持有知识锁。每项 record 包含 plan SHA、item ID、input SHA、expected、state、decision ref/sha、proposal sha、publication receipt；只保存必要引用不复制 journal。任务结果按工作项重建，不依赖单一会丢失的内存游标。
+预览由 ProfilePlanner 生成并通过 ProfileStore 保存。操作号重用时核对原请求、身份、配置与模型契约。DatabaseProfiles.accept 校验确认内容，ar.accept_plan 在同一事务调用 ar.admit_profile_plan。任务启动后从原计划和工作项恢复。工作项进度及模型回执分别由数据库写入接口持有。
 
 ```mermaid
 sequenceDiagram
-  participant U as CLI/Workbench
-  participant P as ProfilePlanner
-  participant T as Existing Task supervisor
-  participant E as CognitionEvidence
+  participant U as CLI / Workbench
+  participant P as DatabaseProfiles
+  participant S as ProfileStore
+  participant T as Supervisor
   participant B as ProfileBuilder
-  participant M as Recorded model journal
-  participant K as IntelligenceRepository
-  U->>P: preview(request)
-  P-->>U: sealed plan ID/SHA, coverage, budget
-  U->>T: start with authorization and same plan
-  T->>E: admitted zero-slot freeze
-  E-->>B: verified immutable refs
-  loop Each dependency-ready work item
-    B->>B: seal input and expected before invocation
-    B->>M: recorded decision (only BUILD)
-    M-->>B: verified decision receipt
-    B->>B: persist result and proposal digest
-    B->>K: publish(record, expected)
-    K-->>B: PUBLISHED / UNCHANGED / CONFLICT
-    B->>B: persist item receipt and progress
+  U->>P: preview
+  P->>S: save_once
+  S-->>U: plan_id, plan_sha256, coverage, budget
+  U->>P: accept with original authorization
+  P->>S: accept_plan
+  S-->>T: original or newly admitted task
+  T->>B: run frozen plan
+  loop eligible work items
+    B->>S: record progress and verify receipt
   end
-  B-->>T: sealed result/report
 ```
 
 | 工作项状态 | 转换与恢复 |
@@ -2964,7 +2941,7 @@ sequenceDiagram
 
 GET /api/data-profiles 保留 scopes/datasets/fields，扩展 fields 结果中的 classification_tags、family_refs、semantic_status/sha/claims、diagnostics refs 和 observed_at；仅在已核验本地证据可读时合并，缺少目录返回现行未准备状态，缺画像仍显示字段原生行。GET /api/data-profiles/structure 增 scope_dataset_taxonomy、dataset_profile 及族摘要；新增同一 GET 的 kind=family_members，参数 scope,dataset_id,family_id,taxonomy_sha256,page,page_size,q；返回 {items,total,page,page_size,total_pages,source,catalog_sha256,taxonomy_sha256,family_version,complete}，page_size 1..100，版本缺失/变化409，精确历史版本需明确选择且校验来源。图谱复用 classification_graph 添加 MEMBER_OF/DERIVED_FROM 等证据边，有界邻居，不读取全库。GET /api/intelligence/history 依现有 key 增目标 kind/ID 读版本和冲突；修订仍走 existing taxonomy publication expected CAS，预览只读计划；不额外新增无授权写端点。
 
-DataProfiles 本地查询现行 runtime identity/目录读取不自动登录；通过新的本地 archive reader 和 IntelligenceRepository 注入 FieldProfile 聚合器，在同一次分页请求读取分区+分类索引、对当前页 field keys 直接查 latest；不让 LocalFieldProfilesPage 调用联网 catalog/fields 补语义。Vue build 页面使用 plan API，展示请求/目标/总数/预计预算/缺失/现有版本，显式授权后提交原 plan，session pending operation 继续使用现有 CognitionLaunchPanel 机制；模型选择和预算改动要求重新 preview。后端 409/400/UNRESOLVED/部分结果分别显示，异步 AbortController/generation 保留，task progress 读取现有 task detail projection。浏览不执行模型、前端不推断族或资格。CLI 输出同 schema，不直接写知识文件。
+画像查询使用绑定的数据库目录和知识版本，不自动登录。成员和覆盖率按分区汇总，工作台只读取已授权页面。
 
 FieldProfile 诊断仍由 FieldProfileRepository 与 DataProfiles 既有 owner 提供。族统计第一版仅聚合已保存同口径成员的各维状态计数和可比 coverage（绝不复制或伪造原始分布）；分组键=scope、adapter、settings、dimension、measurement method/window/unit（缺口径则不可比），数值统计只有来源支持及明确分母后启用。读取只使用历史可用观测；需要新探针由 /prestudy 独立授权，复用现有配额/Intent，不混入 semantic plan。研究消费在现有 cognition_hints/research knowledge 的 frozen case 边界按相关字段/族版本提供有界引用，原三流程及反馈规则不变。
 
@@ -2979,7 +2956,7 @@ FieldProfile 诊断仍由 FieldProfileRepository 与 DataProfiles 既有 owner �
 | 5 | UI与研究消费 | DP-01/07/08/11/12 | Vue/CLI 同契约、旧深链、计划授权/任务监控、可选 hints；Node/浏览器/HTTP mock；普通研究无知识仍可运行、冻结回放及反馈不改变资格 |
 | 6 | 集中验收 | DP-01–12 | 固定 SHA 运行专项与既有 DI/RI/RE/K/UI/PERF、V01/V05/V06/V07；Python/Node/Vue/跨平台/恢复及实际语义抽查；记录实际证据，不以新增文件数验收 |
 
-工程开发必须以本表为追踪依据，在每批提交记录 requirement IDs、涉及契约、代码 owner、未通过/未执行测试。先从批次1版本修复与 scope catalog 开始，按依赖推进，不先堆 UI。画像验证使用 tests/test_profile_build_contracts.py、tests/test_semantic_analysis.py、tests/test_section10_semantic_recovery.py 及现有 test_classified_profiles、test_intelligence_knowledge、test_cognition_tasks/status、test_data_profiles_query 和 Workbench E2E；实际沿用仓库现有 fixture 与命名约定，不创建重复测试框架。真实平台数据结构、语义推断质量和成本仍待授权实测。当前技术方案为设计交付，既有分类画像基础已源码实现但尚未验收；上述新模块/接口/状态机未实现，不宣称完成或通过测试。
+DP-01–12 的验收须区分源码、运行结果及尚未覆盖的实际场景。现行验证记录见 [OFFLINE_VALIDATION.md](OFFLINE_VALIDATION.md)。
 Implementation continuation (source only, validation deferred as requested): independent dataset_semantics is an explicit Dataset cognition option, stored as a separate immutable KnowledgeKey with native Dataset definition, bounded field sample, inference claims, model lineage and catalog SHA. Field semantics now publish immediately per member using the pre-decision CAS version; missing-description and empty-claim UNKNOWN records are retained as terminal evidence rather than repeatedly invoking the model. A versioned semantic input whitelist permits an explicit new-record rebind when a retained catalog SHA changes but the actual model-visible field/Dataset inputs remain identical. Rebind records keep original lineage and a prior-version SHA, while the old version is not mutated. The full multi-Dataset plan, diagnostic aggregation, accuracy sampling, browser/backend E2E and performance acceptance remain pending; do not mark M4 complete.
 Further source review: the Dataset structure query now exposes an exact-catalog read-only build preview (target denominator, proposed/unknown/missing/stale/unavailable fields, model-call upper bound). The managed Dataset cognition command has a separate explicit dataset-semantic option. The model-visible semantic input fingerprints are versioned; a retained prior proposal can be rebound only when account/origin/scope/Dataset, exact prior version and whitelisted semantic input match. Per-field publications use the expected version read before model work, so a concurrent change becomes a CAS conflict. UNKNOWN records retain a reason and are not rerun on an unchanged snapshot. This is not a claim that multi-Dataset admission, full profile aggregation or acceptance testing is complete.
 
@@ -2999,49 +2976,13 @@ Next bounded implementation (DP-02/04/06): `scope_dataset_taxonomy` now has an e
 
 本段只浏览已发布的全范围规则。受管任务创建该版本、词表及画像 v2、跨版本历史与冲突审查仍按 T7 推进。当前成员分页每次读取并核验一个范围的完整分区，HTTP 只返回所选页。大目录性能需按 PERF-01/02 取证。
 
-#### T3–T5 全范围 Dataset 规则建设的受管入口（DP-01/02/06/07/10/12）
+#### T3–T5 受理与恢复（DP-01–12）
 
-本段实现 target.kind=scope、stages=[dataset_taxonomy]。完整目标为当前账号、来源及精确 Region/Delay/Universe 的全部唯一 Dataset，含原生未归属项。无可读目录、空目录、旧版本损坏与无法送入模型的样本明确阻断。其他阶段仍按 T7 接续，不把它们折算为范围分类。分类工作项为一个范围规则集，最多一次规则发现，确定性扫描全部成员，独立展示样本数、命中、未分类和冲突。
+CLI 使用 `cognition-profile-prepare --region REGION --delay DELAY --universe UNIVERSE` 读取已发布目录的元数据。通过 `cognition-profile-plan --request JSON` 预览，在 `cognition-profile-run --authorization JSON` 中原样使用计划 ID、摘要和角色。两条命令的参数都接收 JSON 文本。研究认知用 `cognition-research` 明确指定 Dataset、操作号和授权。用量不全保持 UNKNOWN，知识发布回执独立保留。
 
-- 在构建页明确读取目录后，POST /api/catalog/pull 的 kind=profile_scope 要求 scope 和 snapshot_sha256，在目录锁下仅归档匹配的已有本地快照。CLI cognition-profile-prepare 使用同一逻辑，可显式归档当前版本。预览经 POST /api/intelligence/profile-plans 或 CLI cognition-profile-plan --request JSON文件，均不登录、不联网、不创建模型客户端，凭既有账号键读取当前快照及其留存版本。范围计划不接受额外筛选。缺失证据返回 UNRESOLVED，需补齐后重新预览。
-- ProfileBuildRequest 负责封闭请求。ProfilePlanner 生成工作项及模型/治理摘要。ProfilePlanStore 以原子封存文件及 operation 锁保存，plan_sha256 使用 state_sha256。ID 重放只返回同请求同账号原计划。启动使用 T3 v2 请求和原 cognition-data。CLI 与 Web 共用 ResearchApplication.start 对 operation ID、原范围、当前来源和配置进行校验，再沿用 supervisor 的持久化 operation。变更前置条件返回 409。独立恢复绑定首次冻结的归档及期望版本，不切换 latest。只接收 READY，尚无可分割的部分目标。
-- build_missing 对当前有效规则复用，目录变化时复用原有规则确定性重分，不自动替换人工规则。reclassify 要求已有规则。rediscover 与有原因的 rebuild_selected 明确允许新发现。模型输入按稳定 ID 等距抽样并在预览确定样本及摘要，过大时减小样本。执行核对原输入，不另选对象。沿用 discover_data_taxonomy_v2、注册角色和 journal，禁止 Dataset 规则使用 field_family 轴。普通治理的有效上限为 null，取显式预算。已报告 token 只能在调用后核算，超出则保留证据和已完成发布、报告 PARTIAL，未知用量单列。历史尝试只允许精确回放，不能因缺失回执发起新调用。
-- CognitionEvidence 仅在当前 launch 取得零槽分配后查验归档并封存 profile_plan.json。ProfileBuilder 在任务执行锁内将输入、决策摘要、待发布提案摘要和回执依次写入 profile_items。恢复校验同一计划与工作项，发布前检查停止，使用计划冻结的 expected。已提交但未写回回执时复用相同版本，其他并发写入按 CAS 保留冲突。任务中心只读进度和结果。本段及后续各段的自动检查、构建、离线运行与 CI 按用户要求统一推迟至完整实现后。
+范围分类覆盖该账号、来源及 Region、Delay、Universe 的全部唯一 Dataset，保留未归属项。样本与完整分母分别展示。缺目录、空目录、损坏版本和不可用样本分别报告。受理后角色、目录身份、预算和工作项不可由页面覆盖。首轮登记核验目录，重放不得创建第二个任务或重新调用未决模型。发布冲突保留原版本和证据。工作台通过已验证分区读成员和缺口，补测只提交原条件。
 
-#### T2–T6 多对象接线决策（DP-01–12）
-
-此前单范围预览是过渡结构。公开请求仍为 v1，多对象封存计划 schema_version=2，不升级旧预览。范围及 Category 可建对应 Dataset 规则，多 Dataset 目标支持逐 Dataset 语义及完整字段分区。明确字段只建所选个体，明确族只处理固定分类版本下的本族及其成员。reclassify 仅应用原规则，人工修改通过已有 taxonomy 发布路径提供只读影响预览和附原因、抽查依据及原 SHA 的修订。适配旧标签时在本对象内生成稳定 ID，保留旧族 ID 对照。目录准备显式留存所选本地分区，缺失分区逐一返回，绝不隐式刷新。PARTIAL 在原启动请求及命令 --accept-partial 中确认。
-
-模型侧已有不同响应格式的 discover_dataset_semantics_v1。保留旧入口，新计划使用 discover_dataset_semantics_v2，另两类沿用 T4 命名。对象输入不引用未采用的上游知识，族采用固定分类版本及确定性代表和对照样本，个体仅用自身原生定义。族验证额外封存代表 ID。相同模型输入的旧新归档逐项核对，证明绑定两次定义和原版本。旧字段记录可查，不能证明 v2 输入相同。模型能力按实际决策类型绑定契约，预算与运行参数不改变已知语义。新分类产生后按确定版本一次封存 expanded.json，冻结新族 expected。相同研究 ID 统一计费，工作项的调用前计数绑定 journal，恢复只回放已尝试的输入。未知用量停止新派发，已完成项仍可核查。任务查看按封存工作项汇总。
-
-资料读取只由原目录适配器和知识仓库提供。字段页仅查询本页对象，族分页绑定当前版本，诊断由历史记录归并，口径不全不得计算数值分布。研究入口按原可选知识预算冻结可信引用。缺失画像、局部失败和冲突不得提升为研究证据。
-
-#### T7 代码对应与审查记录（DP-01–12）
-
-| 用户场景 | 已接入的代码路径和约束 |
-| --- | --- |
-| DP-01/06/07/12 建设与恢复 | ProfileCommands 与本地目录适配器共用显式留存。CLI 的 cognition-profile-prepare 可用 --target 指定目标 JSON 文件，cognition-profile-plan 用 --request 传入 T3 请求。ProfilePlanner 与 profile_items 解析真实目标，公开预览列前 100 项影响及是否截断，封存计划保留全部。CognitionEvidence 核对留存目录、原版本及换绑证明。ProfileBuildState 按工作项持久化，ProfileBuilder 注入决策端口、账本查询与可停止发布器，profile_proposals 只用明确版本重建。 |
-| DP-02/04/10 分类与修订 | Taxonomy、taxonomy_vocabulary、classified_profiles 和 TaxonomyQuery 处理两版投影。旧词表按分区派生，允许显式维护定义和别名。ProfileEvidence 读取历史版本及冲突，复用 taxonomy 路径的 preview/revise 请求。taxonomy_revision 核对抽查对象、定义、规则支持和影响摘要，人工准确率只按已判断样本统计。族成员重叠关系供复核，不将合并或拆分推定为概念等价。 |
-| DP-03/05/08/09 对象与查询 | profile_semantic_schema 为输出和存储共用校验，profile_semantics 为输入与换绑所有者。ProfileMembers、dataset_profiles、DataProfiles 在本地分区上查询，按 scope 与 Category 分列分类来源。family_members 固定版本，profile_diagnostics 按族全部成员而非搜索页统计。分类图谱使用 MEMBER_OF，关系主张保留推断属性。 |
-| DP-11 研究消费 | CatalogReader 在已有字段 pin 旁查找相同 case 的 Dataset pin。CognitionHints 仅投影匹配版本的独立主张，research_hint_projection 将族引用限制在可用字段集内。原有反馈审核和冻结机制不修改画像权威指针。 |
-
-六原则源码审查。SRP 由规划、证据、提案、进度及只读查询各自承担职责。OCP 通过阶段与对象类型契约、任务指令表及原匹配器扩展。LSP 要求旧入口及版本保留，恢复端口必须拒绝未知回执重发。DIP 与 ISP 约束建设器只使用所需的知识读写、决策及用量接口，目录读取无刷新能力。LoD 通过目录和仓库的公开接口核验原始归档和具体版本，页面不推断成员归属或资格。单次预览和完整分区投影仍需与成员数成比例的内存，族诊断统计读取所有族成员的已有引用。跨对象不提供原子事务。验证证据另记 OFFLINE_VALIDATION，源码记录不代表模型准确性或平台实测结果。
-
-集中验收修订。LocalProfileCatalog 位于 integrations/brain/profile_catalog.py，单向组合 FieldPartitionReader 和 ExactCatalogEvidence。CatalogReader.origin 提供来源，目录消费者无需穿透 transport 和 client。字段查询只在单次请求内保留已校验分区，跨请求不复用读取时刻。历史 Dataset v1 的附带 Dataset 标识必须与目标相同，新 Dataset scope 证据不允许过滤标识。反馈读回统一经 LocalFileSystem 处理 Windows 长路径，仍核验路径归属、链接、完整文件集、账号、请求、回执与结果。
-
-**本段源码交付与边界**
-
-工作台从「数据画像 → 归类与画像构建 → Dataset 归类（全范围）」进入。读取完整目录，选择模式、模型和预算，明确归档并预览。界面将预览的目录摘要、完整目标数和先前目录选择核对。变更参数会清空旧授权。任务提交前保存原请求，网络结果未明时只允许以同一操作重读或重试。任务中心的「研究成果与复盘」可查看工作项进度、模型用量及知识发布结果。系统不将认知任务合并到 Alpha 池。
-
-CLI 在同一状态根下先以 `cognition-profile-prepare --region REGION --delay DELAY --universe UNIVERSE [--snapshot-sha256 DIGEST]` 归档已有目录。随后使用 `cognition-profile-plan --request PATH` 读取 T3 的 JSON 请求文件。请求中明确指定两角色，target 为 `{"kind":"scope"}`，stages 为 `["dataset_taxonomy"]`。仅 READY 计划可通过 `--lead LEAD --executor EXECUTOR cognition-data --region REGION --delay DELAY --universe UNIVERSE --profile-plan PLAN_ID --plan-sha256 DIGEST --allow-model-call` 启动。PLAN_ID 与 DIGEST 分别取本次预览的 plan_id 与 plan_sha256。max_model_calls 与 max_reported_tokens 均须显式为正整数。无固定账号身份时不封存可执行计划。用量不全记 UNKNOWN，任务结果为 PARTIAL，知识发布回执独立保留。
-
-六原则源码复核（尚待统一运行验收）
-
-- SRP 与 LoD。平台端 LocalProfileCatalog 持有目录身份和归档读取，ProfilePlanStore / ProfileBuildState 分别管理计划和任务检查点。工作台、CLI 和任务监督器通过公开契约协作。
-- OCP 与 DIP。复用现有 data_cognition 工作流、规则发现、模型 journal 和分类提案构造。任务组合根注入计划准入策略，构建用例接收只读版本查询、发布、决策、用量和停止检查。当前计划语法仅开放全范围规则工作项。
-- ISP 与 LSP。规划目录端口无联网准备能力。历史版本、模型回放及 CAS 各自复用原所有者。旧命令仍按原语法和 catalog.json 处理。新命令使用独立封存格式，恢复不补写旧任务。替换适配器的回放、异常和停止语义仍待运行核验。
-
-尚待 T7 后续实现的范围包括词表与派生画像 v2、对象语义 v2、多 Dataset 和逐字段分包、字段族依赖展开及诊断与研究消费。当前全范围计划包含一个分类工作项，不能以此证明多阶段调度或实测经济效果。
+SRP、LoD 由目录和计划各自维护身份及持久化。DIP、ISP 分开只读预览、确认授权与外部调用。OCP 复用原阶段和知识发布规则。LSP 核对正常发布、重放、停止、冲突、预算和未决恢复。对应验证见 tests/test_profile_build_contracts.py、tests/test_cognition_discovery.py、tests/test_postgresql_tasks.py 及浏览器场景。
 
 #### T6 工作台画像查询断连与刷新（DP-01/08/12）
 
@@ -3227,7 +3168,7 @@ UX-02 并发复核补充。字段决策的并发窗口同时适用于独立字�
 
 1. **统一进入原任务。** [监督器](../alpha_research/application/database_supervisor.py)按账号、项目、任务和当前版本确认调用。新代次取得的是当前命令允许的权限，原始请求、预算、意图和请求指纹保持不变。`reconcile` 仍只查原回执。需要补写时明确限定目标和操作，复用已有定向命令和[数据库权限判断](postgresql/research_schema.sql#L3492)。缺少相应授权就返回阻塞原因，不开放所有工作流的通用 `resume`。模型、外部读取、平台提交、核对和本地补证分别鉴权。不得把目标不匹配的命令降级成整任务执行。
 2. **固定生成输入。** 首次派发读取通过筛选的不同字段。1–100 个全部保留，超过 100 个从去重总体均匀无放回抽 100 个。事务锁定组合，竞争者继承胜出的版本、成员和顺序。复访直接读原池。诊断、补救和超轮次选项目前缺少跨研究授权契约，指定任一项时在受理事务写入前拒绝。[字段目录](../alpha_research/application/database_catalog.py) · [派发存储](../alpha_research/state/postgresql/batches.py)
-3. **可恢复的生成进度。** 执行契约 v4 改为按已封存的字段段落发布组。首次模型调用前保存字段池、算子与设置的证据号、可选字段观测、策略和剩余硬预算。每段最多 10 个字段，生成和经济审核分别绑定批次、位置、设置和原调用。SQL 核查字段顺序、调用身份、逐表达式通过的审核原文、组大小、组键唯一和累计预算。段写入后才能消费其组。消费按任务槽位限流，完整对照不可拆分。最后一段和已保存的组按顺序封存总清单，只读回前缀无法结批。整份计划的执行接口同样逐组核准设置和成员。不同版本、模型位置或请求指纹不能借恢复重新签发。[研究工作流](../alpha_research/application/database_research.py) · [批次事务](postgresql/batch_service.sql) · [组发布](postgresql/simulation_service.sql)
+3. **可恢复的生成进度。** 当前执行契约 v5 按已封存的字段段落发布组。首次模型调用前保存字段池、算子与设置的证据号、可选字段观测、策略和剩余硬预算。每段最多 10 个字段，生成和经济审核分别绑定批次、位置、设置和原调用。SQL 核查字段顺序、调用身份、逐表达式通过的审核原文、组大小、组键唯一和累计预算。段写入后才能消费其组。消费按任务槽位限流，完整对照不可拆分。最后一段和已保存的组按顺序封存总清单，只读回前缀无法结批。整份计划的执行接口同样逐组核准设置和成员。不同版本、模型位置或请求指纹不能借恢复重新签发。[研究工作流](../alpha_research/application/database_research.py) · [批次事务](postgresql/batch_service.sql) · [组发布](postgresql/simulation_service.sql)
 4. **先确定能做什么，再执行恢复。** [Runtime](../alpha_research/integrations/brain/runtime/database_groups.py)独占发送许可和实际发送。使用数据库条件更新和原有锁序，网络等待不占事务。每次写后重新读取原事实，重复请求返回原回执。下表按首个缺失事实处理，任何一步都不能绕过授权。
 
 | 可核实状态 | 允许的下一步 | 必须拒绝或保持未决 |
@@ -3331,3 +3272,17 @@ UX-02 并发复核补充。字段决策的并发窗口同时适用于独立字�
 | DB-02 原生范围 | Super 与 Optimization 规划和执行对仅配置指定、显式相同和冲突范围得出相同结论；冲突在访问目录前拒绝。Super 缺地区时拒绝；Optimization 无地区约束时由源 Alpha 确定。 | 应用层共用研究请求的范围解析和现有领域校验，目录负责平台证据。预览保留只读语义。 |
 
 SRP、LoD 由配置服务封装模型快照，由请求解析模块拥有范围约束。OCP、DIP 沿用注册表和目录适配器。ISP 保留本地预检和只读规划入口。LSP 以可替换注册表、模拟目录和原数据库入口核验成功、拒绝及副作用。沿用原任务、存储和恢复格式。
+
+### M5/M6 存储迁移后的一致性与退役复核（2026-12-28）
+
+本次按 d21316ec 清单逐项处理，先落实业务约束，再迁移断言并退役无消费者的旧实现。原研究场景、原件、回执、未知占用和模型指纹保留，范围不含历史任务升级、数据删除及真实平台操作。
+
+| 需求 | 用户场景和验收 | 评审后的实现契约 |
+| --- | --- | --- |
+| DB-02 预研选窗 | 同一目录从工作台或 CLI 选择，乱序、非探针类型、缺描述与跨页筛选不改变序号。窗口不足、过期引用拒绝。 | 领域字段选择统一生成按 ID 排序的可预研序列，先编号再过滤或切片。按原定义摘要受理。显式字段、补测及正式研究池沿用各自规则。 |
+| DB-02 优化来源 | 多字段必须完整且唯一归属。缺项、解析失败、仅命中函数名、歧义或指定范围冲突均报告未决。 | 表达式层提取语法树中的字段，目录层按来源与请求限定逐分区核实。失败不得冻结不完整的批次。 |
+| DB-03 配置和回执 | 审核时效缺省为 3600 秒，明确设置仅接受正整数。Codex 各预设检查结果应符合实际命令，回执中的线程号仅供追溯。 | 配置层统一校验，任务快照及审核服务使用相同值。保留固定门槛、注册表原文和指纹。 |
+| DB-04 工作台 | Dataset 页必须有匹配的地区、延迟和股票池，多股票池使用显式空值。缺分区仍显示未完成，保留去重和成员。手工服务可加载页面与资源。 | 合并归目录服务所有，页面只验证当前分页契约。夹具复用正式资源解析与跳转。 |
+| DB-05 退役与交付 | 旧受理和无消费者的符号退出，原任务定向恢复、零槽认知、原生分支、资格取证、历史只读场景保持。 | SQL 事务和当前入口为唯一执行路径。保留真实支持工具和入口，更新运行规则、配置、清单与离线 CI。 |
+
+SRP 由字段选择、语法解析、目录和配置各自维护规则。OCP 沿用已有表达式节点与提供方注册机制。LSP 对照成功、拒绝、身份和副作用迁移原断言。DIP 通过现有目录与数据库适配器接入。ISP 保持只读查询、任务受理、恢复和平台发送权限分离。LoD 由所属模块提供投影，前端不解析存储布局。全部变更集成后统一执行离线全量回归、架构与存储检查、浏览器及安装包验证，实测记录见 OFFLINE_VALIDATION.md。

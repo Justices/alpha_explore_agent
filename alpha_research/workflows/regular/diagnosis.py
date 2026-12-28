@@ -1,6 +1,3 @@
-import json
-
-
 CHECK_SIGNATURES = {
     "LOW_SHARPE": "S_SHARPE",
     "LOW_FITNESS": "S_FITNESS",
@@ -23,10 +20,6 @@ CHECK_SIGNATURES = {
     "LOW_INVESTABILITY_CONSTRAINED_SHARPE": "S_INVEST",
     "LOW_RETURNS": "S_RETURNS",
 }
-
-def _canonical(value):
-    return json.dumps(value, sort_keys=True, ensure_ascii=False,
-                      separators=(",", ":"))
 
 def _signature_set(verdict, details, check_payload, region, config):
     failures = set(verdict.get("failures") or [])

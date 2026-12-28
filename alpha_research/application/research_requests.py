@@ -7,7 +7,6 @@ from alpha_research.domain.requests import (
     RegularRequest,
     SuperRequest,
     OptimizationRequest,
-    RecoveryRequest,
 )
 from alpha_research.workflows.regular.campaign.contracts import _key
 
@@ -19,10 +18,6 @@ RESEARCH_EXECUTIONS = {
     "run-once",
     "run-super",
     "run-optimization",
-    "recover",
-    "recover-workflow",
-    "recover-research",
-    "recover-task",
 }
 
 
@@ -70,13 +65,10 @@ def super_request(args, config):
 class ResolvedResearch:
     request: RegularRequest | SuperRequest | OptimizationRequest
     research_id: str
-    recovery: RecoveryRequest | None = None
 
     @property
     def needs_model(self):
-        if isinstance(self.request, RegularRequest) and self.request.mode == "field_prestudy":
-            return False
-        return self.recovery is None or self.request.workflow == "regular"
+        return not (isinstance(self.request, RegularRequest) and self.request.mode == "field_prestudy")
 
 
 def regular_campaign_id(request):
@@ -102,6 +94,8 @@ class ResearchRequestResolver:
 
     def resolve(self, args):
         command = args.command
+        if command.startswith("recover") or command == "resume":
+            raise ValueError("Recovery requires the original database task")
         if command not in RESEARCH_EXECUTIONS:
             return None
         if command == "prestudy-fields":
@@ -151,11 +145,9 @@ class ResearchRequestResolver:
                 **regular_scope(args, self.config),
             )
             return ResolvedResearch(request, "regular:" + uuid4().hex)
-        if command in {"run-super", "run-optimization"}:
-            request = (
-                super_request(args, self.config)
-                if command == "run-super"
-                else OptimizationRequest(args.objective, args.alpha_id, native_region(args, self.config), args.max_iterations)
-            )
-            return ResolvedResearch(request, request.workflow + ":" + uuid4().hex)
-        raise ValueError("Recovery requires the original database task")
+        request = (
+            super_request(args, self.config)
+            if command == "run-super"
+            else OptimizationRequest(args.objective, args.alpha_id, native_region(args, self.config), args.max_iterations)
+        )
+        return ResolvedResearch(request, request.workflow + ":" + uuid4().hex)

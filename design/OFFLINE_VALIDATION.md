@@ -1996,7 +1996,7 @@ Import 62 项：{"REMOVE":14,"KEEP":32,"KEEP_CONSERVATIVE":16}。顶层定义 41
 
 | 场景和源码 | 真正独立的记录 | 取舍 |
 | --- | --- | --- |
-| [画像规划](../alpha_research/application/profile_build_state.py#L29)和[确认建设](../workbench/application/commands.py#L162) | 可先预览，多个目标共用一个零模拟槽的建设任务。工作项可命中缓存、冲突、失败或继续扩展 | 保留计划与内容清单。按计划一次受理，区分预览完整性、用户接受部分输入、任务是否建立和建设进度。无需为每个字段复制任务或创建回测批次 |
+| [画像规划](https://github.com/Justices/alpha_explore_agent/blob/d21316ecdea4f862ffa391409d4574099f0e30e2/alpha_research/application/profile_build_state.py#L29)和[确认建设](../workbench/application/commands.py#L162) | 可先预览，多个目标共用一个零模拟槽的建设任务。工作项可命中缓存、冲突、失败或继续扩展 | 保留计划与内容清单。按计划一次受理，区分预览完整性、用户接受部分输入、任务是否建立和建设进度。无需为每个字段复制任务或创建回测批次 |
 | [分组预研](../alpha_research/domain/prestudy.py)和[单项补缺](../workbench/application/commands.py#L224) | 多 Dataset 先冻结目标，再按子操作号逐一受理，允许部分成功。单项可直接建任务 | 保留 plan_target 的有序输入、分配上限和失败原因。仅分组路径逐目标受理。已受理目标与任务同事务绑定，重试只处理剩余部分 |
 | [命令行入口](../alpha_research/application/cli.py#L46)、当时的独立执行和连接管理器（已退役） | 连接管理器或进程内启动管理器，两者都用任务、准入、工作区和代次。普通研究没有强制前置计划 | 删除单独的“CLI 可直接扣费”假设。预览、只读资料、独立账号操作和离线合成不凭此获得真实写权限 |
 | [任务恢复](https://github.com/Justices/alpha_explore_agent/blob/6b7804f2197350447605470cabe7de30c84027bb/alpha_research/orchestration/tasks/supervisor.py#L414)、主会话（当时版本 `alpha_research/application/agent_composition.py#L41`）、受控执行（当时版本 `alpha_research/application/controlled_execution.py#L96`） | 一个任务可反复启动。取消、启动失败或维护可以没有研究会话。常规命令执行一次 run 或 resume，受控执行明确拒绝二次执行 | 优先尝试把主会话并入 task_execution。保留 launch_id 和 execution_id 两种外部标识，分别记录进程状态、会话状态、修订和结果。合并前用所有可执行入口验证每代至多一个主会话 |
@@ -2022,7 +2022,7 @@ P0 表示一旦接入不完整，可能造成重复发送许可或停止后新�
 | 问题及依据 | 复核结果 | 建议及验收条件 |
 | --- | --- | --- |
 | 01　DB-01 工作区身份。[请求构造](../alpha_research/application/research_requests.py#L106)、工作区（当时版本 `alpha_research/state/workspaces.py#L32`）、[研究主键](postgresql/research_schema.sql#L865) | 实测同账号不同隔离任务使用相同研究号触发 23505。只改研究号再用同一 campaign_id 也触发 23505。现有 Campaign 号由请求内容推导，去掉 continuous，同参独立执行可能重名 | 区分内部研究实例键与工作区内的原业务号。验证跨工作区同参可并存，同一工作区同一操作仍幂等，墓碑不能复活。平台历史防重仍按账号 |
-| 02　DB-01、10 画像预览和建设。[预览校验](../alpha_research/domain/profile_build.py#L172)、[冻结清单](../alpha_research/application/profile_build_state.py#L77)、[受理](postgresql/research_schema.sql#L3040) | 实测 2 个画像目标分给 2 个正槽普通任务，模型调用及 Token 限制都为 0，仍显示 ADMITTED。原接口要求同一操作、计划、任务，建设前核对摘要和 accept_partial | 分开预览的 PARTIAL 和任务的部分受理。绑定原计划、模型、正上限及接受部分输入的凭据，整份画像只允许一个零槽任务。缺确认拒绝，重复确认返回原任务 |
+| 02　DB-01、10 画像预览和建设。[预览校验](../alpha_research/domain/profile_build.py#L172)、[冻结清单](https://github.com/Justices/alpha_explore_agent/blob/d21316ecdea4f862ffa391409d4574099f0e30e2/alpha_research/application/profile_build_state.py#L77)、[受理](postgresql/research_schema.sql#L3040) | 实测 2 个画像目标分给 2 个正槽普通任务，模型调用及 Token 限制都为 0，仍显示 ADMITTED。原接口要求同一操作、计划、任务，建设前核对摘要和 accept_partial | 分开预览的 PARTIAL 和任务的部分受理。绑定原计划、模型、正上限及接受部分输入的凭据，整份画像只允许一个零槽任务。缺确认拒绝，重复确认返回原任务 |
 | 03　DB-01、02 预研与生产范围。[预研请求](../alpha_research/application/research_requests.py#L92)、[研究归属](postgresql/research_schema.sql#L2733)、[发布组](postgresql/research_schema.sql#L3326) | 实测已受理 D1、ZZZ 地区的预研子任务可挂 YYY 地区 Super 研究，也可挂普通研究并发布含有效字段绑定的 regular 组。实际仅测发布，未尝试发送 | 保存并核对工作流、mode、目标字段集合、范围和本代权限。预研与补测只允许获准诊断。仅归因不能新建回测。画像建设不得借用预研权限 |
 | 04　DB-01、02 续作模式。恢复命令（当时版本 `alpha_research/orchestration/recovery/task_resume.py#L95`）、[持续授权](../alpha_research/workflows/regular/campaign/continuation.py#L8)、[研究冻结](postgresql/research_schema.sql#L2721) | 实测直接把 continuous 从假改为真收到 23514。冻结原请求是合理保护，但当前方案没有说明如何表示获准接续。[调度函数](postgresql/research_schema.sql#L2903)只读取原值。已有代码还支持仅归因、单批、单意图和预研恢复 | 保留原请求，在本代记录生效命令、目标、授权、原上限来源和变更证据。区分推算覆盖数和显式上限。整轮无进展按[原判据](../alpha_research/workflows/regular/campaign/continuation.py#L46)停止。全局停止时区分核对、收尾与新增实验 |
 | 05　DB-02 单 Case 预算与轮次。Case 循环（当时版本 `alpha_research/workflows/regular/case_runner.py#L53`）、[批次约束](postgresql/research_schema.sql#L1104)、[批次准入](postgresql/research_schema.sql#L2944) | 静态。独立 Case 可有多次尝试，run-once 和字段预研限制一次。当前无 subtask 的批次不能设置 Campaign 上限，缺少独立 Case 计次与恢复约束 | 明确研究级尝试序号和上限的适用类型。区分独立 Case、多 Dataset 每项上限、总表达式额和原生迭代数。失败有记录，恢复不重复消耗 |
@@ -2031,7 +2031,7 @@ P0 表示一旦接入不完整，可能造成重复发送许可或停止后新�
 | 08　DB-02 原生来源与迭代。[同源分支](../alpha_research/domain/optimization.py#L161)、[迭代合同](https://github.com/Justices/alpha_explore_agent/blob/cad8ab93/alpha_research/workflows/iteration.py#L443)、[当前检查](postgresql/research_schema.sql#L2936) | 实测同一优化研究第 1 轮为 SRC/REGULAR，第 2 轮接受 SRC-SUPER/SUPER 的另一份合法快照。Super 研究更换 iteration_id 后又可开第 1 轮，前一轮仍运行 | 在研究级固定来源、目标、原生会话、范围和轮数上限。在研究锁下验证顺序、前轮未决与剩余额度。逐轮快照变化须与锁定的源属性相符，换源另建研究 |
 | 09　DB-02、05 内嵌优化与后核验。[复盘](https://github.com/Justices/alpha_explore_agent/blob/d0b2cb28750cca4ef1ab27b6a7363221c4733795/alpha_research/workflows/regular/dataset_review.py#L537)、[分支检查](postgresql/research_schema.sql#L3013)、[审核](postgresql/research_schema.sql#L3785) | 静态。父 Dataset 不能唯一确定当时选中的成果。分支核验可依赖该分支任一已读回组，具体候选与本次读回绑定不足 | 复盘冻结来源 result_id、当次依据和子研究操作号。重启先核原意图，同一次复盘只启一个分支。拒绝回读源自身。若分支允许多组，后验证据必须关联具体读回。直接优化保留外部源快照入口 |
 | 10　DB-01、10 会话与派发。会话状态机（当时版本 `alpha_research/agents/session.py#L93`）、[会话更新](postgresql/research_schema.sql#L2760)、[事件](postgresql/research_schema.sql#L2783) | 实测 exited 代次可把会话从 completed 改回 running。示例派发事件[未填原操作和凭据](postgresql/contract_examples.sql#L799)。事件唯一键又不允许同一执行流重复用原操作号 | 保留进入排空、结果引用、停止状态、原修订与乐观并发检查。派发号区别于原任务操作号。验证同任务多批、同批多次恢复、先结束会话再退出进程、无批退出和旧代次晚到回执 |
-| 11　DB-03、10 计量与工作项。[画像恢复](../alpha_research/application/profile_build_state.py#L116)、[工作项守卫](postgresql/research_schema.sql#L2807)、[模型结算](postgresql/research_schema.sql#L3080) | 实测画像工作项可改目标、动作和计划摘要，修订仍为 1，输出为空却写成 PUBLISHED。[合成模型调用](postgresql/contract_examples.sql#L954)以字段证据充当 OK 响应 | 绑定计划目标、阶段、输入、动作与原修订，核实发布、冲突、UNKNOWN 的对应回执。应用核验模型响应与审计归属。用量核正后按代码基线（当时版本 `alpha_research/application/model_usage_correction.py#L178`）处理新增量，不对新记录再求一次差 |
+| 11　DB-03、10 计量与工作项。[画像恢复](https://github.com/Justices/alpha_explore_agent/blob/d21316ecdea4f862ffa391409d4574099f0e30e2/alpha_research/application/profile_build_state.py#L116)、[工作项守卫](postgresql/research_schema.sql#L2807)、[模型结算](postgresql/research_schema.sql#L3080) | 实测画像工作项可改目标、动作和计划摘要，修订仍为 1，输出为空却写成 PUBLISHED。[合成模型调用](postgresql/contract_examples.sql#L954)以字段证据充当 OK 响应 | 绑定计划目标、阶段、输入、动作与原修订，核实发布、冲突、UNKNOWN 的对应回执。应用核验模型响应与审计归属。用量核正后按代码基线（当时版本 `alpha_research/application/model_usage_correction.py#L178`）处理新增量，不对新记录再求一次差 |
 | 12　DB-05 审核重试。[发布函数](postgresql/research_schema.sql#L3821)、[成对审核](postgresql/contract_examples.sql#L1288) | 实测对 peers 去掉显式空值后，以相同操作号和完全相同的参数调用两次。首写成功，第二次返回 23514 Review identity conflict。首写补齐空值，重试直接比较原输入 | 首写和重放共用规范化、排序与重复成员检查，或同样拒绝非规范输入。相同内容重试不得增加轮次，真正不同内容必须拒绝 |
 | 13　DB-07 手工集合往返。[原校验与摘要](../workbench/persistence/records.py#L90)、[SQL 往返](postgresql/research_schema.sql#L201) | 实测现有 Python 校验接受 status 为布尔假、sharpe 为 1.0。SQL 回读前者为字符串 false、后者为 1。只改数值表示也会使原 workbench_revision 不同。原写入 ETag 仍对应输入字节 | 保留原接口规范字节或无损类型。核对读取后原样保存、并发覆盖、导出重导、显式空值、换行和中文分隔符。不能仅比较 JSONB 数值相等 |
 | 14　DB-01、07 任务删除与清理。[维护事务](https://github.com/Justices/alpha_explore_agent/blob/6b7804f2197350447605470cabe7de30c84027bb/alpha_research/application/task_maintenance.py#L65)、断点清理（当时版本 `alpha_research/state/deletion.py#L65`）、[不可变保护](postgresql/research_schema.sql#L4136) | 实测墓碑落库后更新 cleanup_status 收到 23514。所有 evidence_blob 均禁止删除，与[独占本地证据清理](CURRENT_DESIGN.md#L155)缺少交接契约 | 墓碑与不可变回执继续留存。单独记录待清理、失败重试、完成及保留原因。按引用、归属、共享和未决状态清除可清理内容。不能借清理释放未知占用或允许原操作复活 |
@@ -2826,3 +2826,31 @@ AST 检查为 602 个文件、386 个模块、947 条依赖边，0 错误和 0 �
 | 完整 Python 回归 | macOS 13.7.8、Python 3.13.14，启用数据库浏览器和查询成本用例，运行 `python -m unittest discover -s tests -v`。1,571/1,571，579.510 秒，0 失败、0 错误、0 跳过，退出 0。 |
 
 产品验收：DB-03 的单次读取、登记指纹和旧指纹拒绝，以及 DB-02 的规划与执行范围一致性均通过本地离线验收。运行范围为隔离数据库与模拟外部服务。
+
+### 2026-12-28 M5/M6 存储迁移后的一致性与退役复核
+
+基线 `d21316ec`。见[需求与设计](CURRENT_DESIGN.md)和[逐项处置、测试更名与结果](validation/cleanup_disposition_20261228.json)。本轮先写反例、修复行为，再迁移断言及清理。所有模块集成后集中验收。工作树含并行新增的授权服务变更及一项测试，本轮未操作远程数据库。
+
+**源码复核**
+
+- DB-02。预研按整个分区的合格字段序号选窗，保留显式引用、补测身份和正式研究可选元数据语义。优化沿用表达式解析，冻结前核对请求、配置、来源范围和完整字段集合的唯一归属。
+- DB-03。有效期由配置与审核共用校验，固定门槛不开放。模型检查与实际临时会话一致，保留注册表、历史身份与回执。
+- DB-04。Dataset 页严格匹配范围，跨股票池的按 ID 合并与排序在后端执行。手工夹具复用正式静态资源解析。原跨股票池业务断言迁入后端和分页调用测试。
+- DB-05。移除 61 个原清单定义、14 项无用导入、5 项附查方法或类型、7 个前端导出及无消费者的依赖。4 个 Python 模块退役。保留现行 SQL 受理、原任务恢复、零槽认知、来源摘要、未知占用、标签、资格顺序和历史证据读取。原分支工作流合并到跨平台离线 CI，主分支、当前分支、PR 和手动入口保留。
+- SRP、OCP 由字段、表达式、目录及配置各自维护规则，沿用现有节点与适配器。DIP、ISP 保留目录、受理、读回、发送的独立契约。LoD 由当前所有者返回投影，页面不推断业务资格。LSP 通过窗口、范围冲突、缺证、来源变化、重放、CAS、未知结果不重发等场景复核。
+- 静态分析覆盖 564 份 Python 源文件、348 个运行模块、891 条依赖边，0 错误、0 环。入口或公开接口可达 270 个，支持代码可达其余 78 个。无未引用顶层定义。保留有消费方的导出和 SDK 条件探测，9 项导入提示均已核对。107 个前端源文件均可从应用入口到达。存储检查 0 违规。相同函数体或长度提示不作为删除业务实现的依据。
+
+**实际运行**
+
+Windows 使用 Python 3.12.10、临时 PostgreSQL 17.12、Node 22.14.0、npm 10.9.2。移除测试进程中的部署连接和外部凭据，使用合成数据。启用 `ALPHA_RESEARCH_TEST_DB_BROWSER=1` 和 `ALPHA_RESEARCH_TEST_DB_BENCH=1`。
+
+| 检查 | 结果 |
+| --- | --- |
+| `python -m unittest discover -s tests -v` | 发现 1,582 项，1,580 通过，0 失败或错误，2 项按 Windows 平台条件跳过。耗时 1,772.465 秒。原 1,571 个方法中 5 个更名，净增 11 项。 |
+| Linux 补测 | 仅回环网络的临时 Linux 6.12、Python 3.12.16、PostgreSQL 17.12，用非特权用户运行原测试。文件权限与符号链接、nvm 版本选择均通过。按模块、类和方法名核对，集合恰为上述两项。合并后 1,582 个不同用例全部通过。 |
+| 离线矩阵及专项 | `python -m scripts.offline_acceptance_matrix` 10/10。涉及本次变更的 50 项复核通过。数据库浏览器、原生优化、回执丢失、受理、性能测试均执行。合成环境任务读取冷读 262.75 ms，热读中位 14.93 ms、P95 为 17.50 ms，结果不外推到生产。 |
+| 模型与 CI | 注册表清单、两组 inspect 及 Antigravity SDK 本地配置通过。原 CI 仍调用已撤销的 `models smoke`，实测返回参数错误 2。改用 `python -m unittest tests.test_model_smoke_pair tests.test_model_bridge -v`，17/17 通过，保留旧命令拒绝断言。专项不重复计入全量数。 |
+| 前端及 HTTP | 依赖检查、83 项契约与生产构建通过。Playwright 预览 71/71，Python 后端 6/6。独立手工服务 HTTP 实测首页、3 个直接引用资源、308 跳转、越界路径拒绝、两页 Dataset 和两个字段分区均通过。 |
+| 分发与环境 | 干净副本构建 sdist 后生成 wheel，隔离安装。348 个 Python 文件、两份规则和 93 个资源与工作树逐文件一致，退役模块未进入包。Docker Compose 配置通过。 |
+
+未验证远程 CI、macOS 整套回归、真实模型或 BRAIN 操作。本机没有运行 Docker 引擎，未执行独立 Linux 容器镜像构建和容器冒烟。既有业务证据、目录原件、用户状态、凭据、历史验证记录与本地日志未清理。

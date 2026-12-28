@@ -1,5 +1,3 @@
-from alpha_research.expressions.validator import regular_operator_names, validate
-
 from alpha_research.workflows.regular.settings_validation import _validate_test_period
 
 DATASET = "analyst10"
@@ -9,16 +7,6 @@ FIELD = "analyst_revision_ratio_to_close_ebitda_q1"
 EXPRESSION = f"rank({FIELD})"
 
 SCOPE = {"instrument_type": "EQUITY", "region": "USA", "delay": 1, "universe": "TOP3000"}
-
-RESEARCH = {
-    "idea": "Positive EBITDA estimate revisions may precede price adjustment.",
-    "data_rationale": "analyst10 SmartEstimate measures analyst earnings expectation updates.",
-    "operator_rationale": "rank standardizes revision signals across the current equity cross-section.",
-    "field_relationship": "One verified MATRIX field, no combined data sources or field arithmetic.",
-    "settings_rationale": "Explicit scope and effective settings verified against live BRAIN choices.",
-    "expected_behavior": "Stocks with stronger positive revisions may earn higher future relative returns.",
-    "failure_criterion": "No reliable risk-adjusted return, excessive turnover or insufficient coverage.",
-}
 
 class CanaryError(RuntimeError):
     pass

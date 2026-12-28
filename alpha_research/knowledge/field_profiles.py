@@ -7,7 +7,6 @@ import math
 
 from alpha_research.domain.text import nonempty_text as _text
 
-CONTRACT = "catalog_field_profile_v1"
 DIMENSIONS = ("nominal_coverage", "nonzero_ratio", "update_cadence",
               "value_bounds", "sign_and_center", "distribution_shape")
 

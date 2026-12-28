@@ -1,10 +1,7 @@
 """Immutable source Alpha inspection and snapshot capture."""
 
-
-from alpha_research.workflows.optimization.contracts import (
-    OptimizationError,
-    _code,
-)
+from alpha_research.domain.optimization import expression_code
+from alpha_research.workflows.optimization.contracts import OptimizationError
 
 
 def validate_source_details(details, alpha_id, region):
@@ -24,16 +21,16 @@ def validate_source_details(details, alpha_id, region):
         raise OptimizationError("requested Region conflicts with source Alpha")
     if family == "REGULAR":
         expression = details.get("regular")
-        if not isinstance(_code(expression), str) or not _code(expression).strip():
+        if not isinstance(expression_code(expression), str) or not expression_code(expression).strip():
             raise OptimizationError("Regular source expression is unavailable")
     else:
         super_details = (
             details.get("super") if isinstance(details.get("super"), dict) else {}
         )
-        selection = _code(
+        selection = expression_code(
             details.get("selection") or super_details.get("selection")
         )
-        combo = _code(details.get("combo") or super_details.get("combo"))
+        combo = expression_code(details.get("combo") or super_details.get("combo"))
         if (
             not isinstance(selection, str)
             or not selection.strip()

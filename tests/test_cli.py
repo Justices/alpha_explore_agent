@@ -112,6 +112,28 @@ class ResearchScopeTests(unittest.TestCase):
                     self.resolve("run-" + family, *flags, **configured)
                 self.assertEqual(catalog.mock_calls, [])
 
+    def test_recovery_targets_original_task_and_cannot_enter_new_admission(self):
+        from contextlib import nullcontext
+        from unittest.mock import patch
+        from alpha_research.application.cli import run_application
+
+        parser = build_parser()
+        for alias in ("recover", "recover-task", "recover-research", "recover-workflow"):
+            for option, kind in (("--batch-id", "batch"), ("--intent-id", "intent"),
+                                 ("--prestudy-batch-id", "prestudy")):
+                args = parser.parse_args([alias, "original", option, "target"])
+                app = Mock()
+                app.supervisor.resume.return_value = dict(task_id="original", launch_id="launch")
+                with self.subTest(alias=alias, option=option), patch(
+                    "alpha_research.application.cli.database_application", return_value=nullcontext(app)
+                ):
+                    with self.assertRaisesRegex(ValueError, "original database task"):
+                        ResearchRequestResolver({}).resolve(args)
+                    run_application(args, [])
+                    app.supervisor.resume.assert_called_once_with("original", command=kind, target="target", workflow=None)
+                    app.start.assert_not_called()
+                    app.supervisor.wait.assert_called_once_with("original", launch_id="launch", external_timeout=None)
+
     def test_recovery_cannot_rebind_scope_budget_or_authority(self):
         command = ["run-campaign", "--resume-campaign", "original"]
         parse = parse_research_arguments

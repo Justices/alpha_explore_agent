@@ -7,8 +7,6 @@ _FIELDS = frozenset({
     "model_invoked", "alpha_submission_invoked",
 })
 
-_HEX32 = re.compile(r"[0-9a-f]{32}\Z")
-
 def _check_probe(probe):
     if (not isinstance(probe, dict) or set(probe) != _FIELDS
             or probe["status"] != "READ_ONLY_SCOPE_VERIFIED"

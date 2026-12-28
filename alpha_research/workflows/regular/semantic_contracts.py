@@ -5,11 +5,6 @@ from alpha_research.workflows.regular.semantic_evidence import (
     SEMANTIC_ROLES, _check_semantic_row, _text,
 )
 
-PROFILE_CONTRACT = "dataset_semantics_v2"
-PACKET_SIZE = 8
-STABLE_REQUEST_POLICY = "stable_definitions_v1"
-PACKET_CACHE_CONTRACT = "semantic_exact_packet_v1"
-DATASET_CACHE_CONTRACT = "semantic_exact_dataset_v1"
 _DYNAMIC_STATISTICS = frozenset(("coverage", "dateCoverage", "userCount", "alphaCount", "valueScore"))
 DATASET_ATTRIBUTES = (
     "data_source", "economic_activity", "generation_mechanism", "information_channel",
@@ -28,14 +23,6 @@ def _diagnostic_projection(inputs, ids=None):
         return {}
     return {"field_diagnostics": [row for row in inputs["field_diagnostics"]
                                   if ids is None or row["field_id"] in ids]}
-
-
-def _dataset_request(inputs):
-    return {
-        **{key: inputs[key] for key in ("dataset_id", "scope", "dataset_description", "field_metadata_policy") if key in inputs},
-        "fields": inputs["fields"], "attribute_keys": list(DATASET_ATTRIBUTES),
-        **_diagnostic_projection(inputs),
-    }
 
 
 def stable_semantic_inputs(inputs):
@@ -66,11 +53,6 @@ def _attributes(row, keys, source):
                 raise ResearchError(f"semantic attribute {key} metadata is not source-bound")
         else:
             raise ResearchError(f"semantic attribute {key} evidence format is invalid")
-
-
-def _dataset(row, inputs):
-    _check_semantic_row(row, inputs["dataset_description"])
-    _attributes(row, DATASET_ATTRIBUTES, {"description": inputs["dataset_description"]})
 
 
 def _fields(rows, sources):

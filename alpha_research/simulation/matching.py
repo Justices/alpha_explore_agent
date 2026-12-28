@@ -1,4 +1,4 @@
-"""Retrieval/reconciliation protocol (FR-08, AGENT_DESIGN.md §6.3).
+"""Match observed simulations with registered expressions and settings.
 
 When a multisim times out or returns fewer children than submitted,
 NEVER resubmit first: reconcile against the platform by matching the

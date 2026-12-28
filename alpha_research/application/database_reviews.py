@@ -1,5 +1,6 @@
 """Evaluate collected, account-bound evidence through the existing two policy owners."""
 
+from alpha_research.config import review_freshness_seconds
 from alpha_research.domain.optimization import source_properties_digest
 from alpha_research.domain.policy import ResearchPolicySnapshot
 from alpha_research.knowledge.research_feedback import proposals
@@ -15,9 +16,7 @@ from alpha_research.state.fingerprint import fingerprint_json
 class RecordedReviews:
     def __init__(self, store, configuration, account_namespace):
         self._namespace = account_namespace
-        self._validity_seconds = configuration.get("review_freshness_seconds", 3600)
-        if type(self._validity_seconds) is not int or self._validity_seconds < 1:
-            raise ValueError("Invalid current review validity window")
+        self._validity_seconds = review_freshness_seconds(configuration)
         snapshot = ResearchPolicySnapshot.capture(configuration)
         self._candidate = CandidatePolicy(snapshot)
         self._preferred = PreferredPolicy(snapshot)

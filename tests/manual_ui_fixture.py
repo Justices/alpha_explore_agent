@@ -4,22 +4,20 @@ This server never creates a BRAIN session. It only exercises browser rendering,
 scope changes, cross-Dataset selection and feedback controls against fixed data.
 """
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 import json
-import mimetypes
+from workbench.application.database_views import page
+from workbench.http.vue_assets import resolve_vue_asset
 
 
 SCOPE = {"region": "USA", "delay": 1, "universe": "TOP3000"}
-DATASETS = [{"id": name, "name": name, "description": "fixture", "categories": [],
+DATASETS = [{"id": name, "name": name, "description": "fixture", "categories": [], "universes": [SCOPE["universe"]],
              "field_count": 1, "coverage": 0.8, "alpha_count": 0}
             for name in ("analyst10", "fundamental6")]
 FIELDS = {name: {"id": name + "_field", "dataset_id": name, "description": "Recorded fixture field",
                  "type": "MATRIX", "definition_sha256": ("a" if name == "analyst10" else "b") * 64,
-                 "prestudy_eligible": True, "profile_status": "CATALOG_ONLY"}
+                 "prestudy_eligible": True, "prestudy_index": 0, "profile_status": "CATALOG_ONLY"}
           for name in ("analyst10", "fundamental6")}
-PAGE = Path(__file__).resolve().parents[1] / "workbench" / "AlphaResearchWorkbench.html"
-DIST = PAGE.parent / "frontend" / "dist"
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -37,13 +35,18 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         path = urlparse(self.path)
         query = parse_qs(path.query)
-        if path.path in {"/", "/vue/"} or path.path.startswith("/vue/assets/"):
-            target = PAGE if path.path == "/" else DIST / "index.html" if path.path == "/vue/" else DIST / path.path.removeprefix("/vue/")
-            if not target.is_file() or target.is_symlink() or target.resolve() != target.absolute() or not target.resolve().is_relative_to(DIST.resolve()) and target != PAGE:
+        if path.path in {"/vue", "/vue/"}:
+            self.send_response(308)
+            self.send_header("Location", "/")
+            self.end_headers()
+        elif path.path == "/" or path.path.startswith("/assets/"):
+            try:
+                target, content_type = resolve_vue_asset(self.path)
+            except (ValueError, FileNotFoundError):
                 self.json({"error": "fixture asset unavailable"}, 404)
                 return
             self.send_response(200)
-            self.send_header("Content-Type", mimetypes.guess_type(target.name)[0] or "application/octet-stream")
+            self.send_header("Content-Type", content_type)
             body = target.read_bytes()
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
@@ -53,15 +56,28 @@ class Handler(BaseHTTPRequestHandler):
         elif path.path == "/api/credentials":
             self.json({"configured": True, "authenticated": False})
         elif path.path == "/api/catalog/fields":
-            dataset = query.get("dataset_id", ["analyst10"])[0]
+            selected = query.get("dataset_id", [None])[0]
+            cursor = query.get("cursor", [None])[0]
+            dataset = selected or ("fundamental6" if cursor else "analyst10")
+            if dataset not in FIELDS or cursor not in (None, "next") or (selected and cursor):
+                self.json({"error": "unknown fixture partition"}, 400)
+                return
+            complete = bool(selected or cursor)
             self.json({"scope": SCOPE, "partition_dataset_id": dataset, "datasets": DATASETS,
                        "categories": [], "items": [FIELDS[dataset]], "cache_status": "CACHED",
                        "observed_at": "2026-12-14T00:00:00+08:00", "snapshot_sha256": "c" * 64,
-                       "completed_partitions": 1, "partition_count": 2, "complete": False,
-                       "scan_mode": "sequential_dataset_partitions",
-                       "next_cursor": None, "total": 1, "page_size": 25})
+                       "completed_partitions": 2 if cursor else 1, "partition_count": 1 if selected else 2,
+                       "complete": complete, "scan_mode": "sequential_dataset_partitions",
+                       "next_cursor": None if complete else "next", "total": 1, "page_size": 25})
         elif path.path == "/api/catalog/datasets":
-            self.json({"scope": SCOPE, "datasets": DATASETS, "categories": [],
+            params = {key: values[0] for key, values in query.items()}
+            if (params.get("region") != SCOPE["region"] or params.get("delay") != str(SCOPE["delay"])
+                    or params.get("universe") not in (None, SCOPE["universe"])):
+                self.json({"error": "unknown fixture scope"}, 400)
+                return
+            result = page(reversed(DATASETS), params)
+            self.json({**SCOPE, "universe": params.get("universe"), **result, "source": "BRAIN",
+                       "datasets": result["items"], "categories": [], "count_is_partial": False,
                        "complete": True, "missing_universes": [],
                        "cache_status": "CACHED", "observed_at": "2026-12-14T00:00:00+08:00"})
         else:

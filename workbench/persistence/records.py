@@ -1,5 +1,4 @@
 """Validated, atomic persistence for user-maintained Workbench records."""
-import hashlib
 import json
 import math
 from datetime import datetime
@@ -149,39 +148,5 @@ def validate_workbench_records(payload):
     return payload
 
 
-# Compatibility for existing validation callers.
-_validate_workbench_records = validate_workbench_records
-
-
 class WorkbenchRecordConflict(ValueError):
     """The browser snapshot is older than the current project records."""
-
-
-def workbench_revision(payload):
-    encoded = json.dumps(payload, ensure_ascii=False, allow_nan=False,
-                         sort_keys=True, separators=(",", ":")).encode("utf-8")
-    return '"' + hashlib.sha256(encoded).hexdigest() + '"'
-
-
-def load_workbench_records():
-    from contextlib import closing
-    from alpha_research.application.database import open_database
-    from alpha_research.state.postgresql.workbench import read_manual
-
-    _, database = open_database("TASK_READ", None)
-    with closing(database):
-        raw, _ = read_manual(database)
-        return validate_workbench_records(json.loads(raw))
-
-
-def save_workbench_records(payload, *, expected_revision=None):
-    from contextlib import closing
-    from alpha_research.application.database import open_database
-    from alpha_research.state.postgresql.workbench import save_manual
-
-    validate_workbench_records(payload)
-    if not expected_revision:
-        raise WorkbenchRecordConflict("需要数据库中当前记录的版本")
-    _, database = open_database("MANUAL", None)
-    with closing(database):
-        return save_manual(database, payload, expected_revision)

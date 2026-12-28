@@ -10,6 +10,7 @@ from alpha_research.agents.model_contracts import ProviderRequest
 from alpha_research.application.database_proposals import (
     BatchDecisions, native_proposal, regular_proposal, regular_settings,
 )
+from alpha_research.application.research_requests import scope_constraint
 from alpha_research.domain.catalog_storage import CatalogKey
 from alpha_research.domain.task_execution import TaskStorageError
 from alpha_research.qualification.contracts import QualificationEvidence
@@ -308,7 +309,9 @@ class ResearchRun:
         evidence, fields, version = {}, (), None
         if source and source["type"] == "REGULAR":
             if batch is None:
-                version, fields = self.catalog.source_fields(source, dataset_id=self.request.get("dataset_id"))
+                dataset = scope_constraint(self.request.get("dataset_id"),
+                                           (self.config.get("scope") or {}).get("dataset_id"), "Dataset")
+                version, fields = self.catalog.source_fields(source, dataset_id=dataset)
         else:
             delay = source["settings"]["delay"] if source else self.request.get("delay")
             evidence = self.catalog.super_scope(self.inputs["region"], delay)
