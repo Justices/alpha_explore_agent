@@ -34,6 +34,13 @@ class ArchitectureAuditTests(unittest.TestCase):
             "[tool.setuptools.package-data]\n", encoding="utf-8"
         )
 
+    def test_scan_rejects_import_of_another_owners_private_contract(self):
+        (self.root / "alpha_research/source.py").write_text("def _hidden(): return 1", encoding="utf-8")
+        (self.root / "workbench/api.py").write_text(
+            "from alpha_research.source import _hidden as read", encoding="utf-8")
+        with patch.object(AUDIT, "ROOT", self.root):
+            self.assertTrue(any("private import" in error for error in AUDIT.scan()["errors"]))
+
     def test_scan_includes_function_local_imports_in_cycle_graph(self):
         (self.root / "alpha_research/a.py").write_text(
             "import alpha_research.b\n", encoding="utf-8"

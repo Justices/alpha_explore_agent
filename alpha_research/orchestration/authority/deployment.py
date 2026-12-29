@@ -9,6 +9,7 @@ import re
 import stat
 from pathlib import Path
 
+from .canary import is_armed, is_stopped
 from .postgresql import authority_dsn, authority_transaction
 from alpha_research.errors import ResearchControlError
 from alpha_research.orchestration.authority.mtls import make_authority_mtls_server_context
@@ -21,11 +22,6 @@ _TLS_FIELDS = frozenset({
     "server_certificate_file", "server_private_key_file", "client_ca_file",
 })
 _BEARER = re.compile(r"[A-Za-z0-9_-]{32,512}\Z")
-_TABLES = frozenset({
-    "research_grant_consumptions", "research_grant_revocations",
-    "research_canary_control", "research_canary_stop_events",
-    "research_model_recovery_observations",
-})
 
 
 def _secure_file(path, *, maximum=4096):
@@ -144,34 +140,18 @@ def inspect_local_authority_deployment(config, *, require_mtls=False,
     stop_state = "UNKNOWN"
     spend_initialized = False
     try:
-        with authority_transaction(authority_dsn(environ)) as db:
-            tables = {name for (name,) in db.execute(
-                "SELECT tablename FROM pg_catalog.pg_tables WHERE schemaname='research_authority'")}
-            row = (db.execute(
-                "SELECT state,event_id,stopped_at"
-                " FROM research_canary_control WHERE scope_id='GLOBAL'"
-            ).fetchone() if _TABLES.issubset(tables) else None)
-            budget_table = "research_model_spend_limits" in tables
-            limit = (db.execute(
-                "SELECT max_usd_micros FROM research_model_spend_limits"
-                " WHERE scope_id='GLOBAL'"
-            ).fetchone() if budget_table else None)
-        valid_armed = row == ("ARMED", None, None)
-        valid_stopped = (
-            row is not None
-            and row[0] == "STOPPED"
-            and isinstance(row[1], str) and bool(row[1])
-            and isinstance(row[2], str) and bool(row[2]))
-        if valid_armed or valid_stopped:
-            stop_state = row[0]
+        with authority_transaction(authority_dsn(environ), environment=environ) as db:
+            row, limit = db.readiness()
+        if is_armed(row) or is_stopped(row):
+            stop_state = row.state
             ready = True
             reason = ("LOCAL_AUDIT_ONLY"
                       if stop_state == "ARMED"
                       else "LOCAL_RECOVERY_ONLY_STOP_LATCHED")
             spend_initialized = (
                 limit is not None
-                and type(limit[0]) is int
-                and limit[0] == config.get("global_max_usd_micros"))
+                and type(limit) is int
+                and limit == config.get("global_max_usd_micros"))
         else:
             reason = "LOCAL_RECOVERY_SCHEMA_OR_STOP_INVALID"
     except ResearchControlError:

@@ -2,14 +2,34 @@
 
 import json
 import sys
+from uuid import uuid4
 
-from alpha_research.application.task_composition import database_application, open_database_supervisor, open_database_tasks
+from alpha_research.application.database import database_scope
+from alpha_research.domain.task_execution import TaskStorageError
+from alpha_research.application.task_composition import disposition_service, database_application, open_database_supervisor, open_database_tasks
 from alpha_research.application.task_configuration import listed_models
+from alpha_research.application.task_recovery import TaskControls
 from alpha_research.domain.catalog_storage import CatalogKey
+
+
+def run_disposition(args):
+    action = args.command.replace("-", "_")
+    if action != "settle_batch":
+        request = json.loads(args.request)
+        if not isinstance(request, dict) or request.get("action", action) != action:
+            raise TaskStorageError("PRECONDITION_REQUIRED")
+        request["action"] = action
+    with database_scope() as db:
+        service = disposition_service(db)
+        if action == "settle_batch":
+            return service.settle_batch(args.task_id, args.operation_id)
+        return service.dispose(request)
 
 
 def run_application(args, arguments):
     command = args.command
+    if command in ("abandon-group", "settle-probe", "settle-batch"):
+        return run_disposition(args)
     if command in {"knowledge", "evidence-validity"}:
         from alpha_research.application.knowledge_composition import manage_knowledge
         return manage_knowledge(args)
@@ -23,11 +43,23 @@ def run_application(args, arguments):
         with open_database_supervisor() as writer:
             if command == "stop" and args.task_id:
                 with open_database_tasks() as reader:
-                    return writer.stop(reader.inspect(args.task_id), reason="user requested stop")
-            return writer.pause(command == "stop")
-    with database_application(arguments) as app:
+                    return TaskControls(reader, writer).stop(args.task_id)
+            if command == "stop":
+                return writer.control_queue("pause", args.operation_id or uuid4().hex)
+            return writer.control_queue("resume", args.operation_id, args.expected_queue_revision)
+    if command.startswith("recover") and all(getattr(args, option, None) is None
+            for option in ("intent_id", "batch_id", "prestudy_batch_id")):
+        from alpha_research.application.task_recovery import TaskObservation
+        if getattr(args, "recovery_target", None) is not None:
+            raise ValueError("A recovery target requires an original batch")
+        # A cold CLI has no verified platform session to borrow. It must not POST a login.
+        with open_database_tasks() as reader:
+            return TaskObservation(reader).reconcile(args.task_id, workflow=getattr(args, "workflow", None),
+                                                      launch_id=args.expected_launch_id,
+                                                      revision=args.expected_revision)
+    with database_application(arguments, drain_on_exit=True) as app:
         if getattr(args, "brain_credentials_stdin", False):
-            app.catalog.account.replace_credentials(json.loads(sys.stdin.readline()))
+            app.replace_credentials(json.loads(sys.stdin.readline()))
         if command.startswith("plan-"):
             return app.plan(args)
         if command == "cognition-profile-plan":
@@ -36,7 +68,15 @@ def run_application(args, arguments):
             _, document = app.catalog.document(CatalogKey("datasets", args.region, args.delay, args.universe))
             return document["metadata"]
         if command == "resume-queue":
-            return app.supervisor.resume_queue()
+            return app.supervisor.resume_queue(args.operation_id, args.expected_queue_revision)
+        if command == "check-queue":
+            app.supervisor.dispatch()
+            return app.supervisor.queue_status()
+
+        def continuation(**command_args):
+            return app.supervisor.resume(**command_args, action_id=args.action_id,
+                                         launch_id=args.expected_launch_id, revision=args.expected_revision)
+
         if command == "cognition-research":
             row = app.accept(dict(workflow="research_cognition", operation_id=args.operation_id,
                                   region=args.region, delay=args.delay, universe=args.universe,
@@ -48,19 +88,40 @@ def run_application(args, arguments):
         elif getattr(args, "resume_campaign", None):
             from alpha_research.application.research_requests import campaign_recovery
 
-            row = app.supervisor.resume(**campaign_recovery(args))
+            row = continuation(**campaign_recovery(args))
         elif command.startswith("recover") or command == "resume":
             action, target = next(((kind, getattr(args, option)) for kind, option in (
                 ("intent", "intent_id"), ("batch", "batch_id"), ("prestudy", "prestudy_batch_id"))
                 if getattr(args, option, None) is not None), ("resume" if command == "resume" else "reconcile", None))
-            row = app.supervisor.resume(args.task_id, command=action, target=target,
-                                        workflow=getattr(args, "workflow", None))
+            authorization = getattr(args, "recovery_target", None)
+            if action in {"batch", "prestudy"}:
+                scope = json.loads(authorization) if authorization else None
+                if not isinstance(scope, dict) or scope.get("batch_id") != target or not scope.get("steps"):
+                    raise ValueError("请先核对原任务，再用 --recovery-target 提供该批次获准的目标和步骤")
+                target = scope
+            elif authorization is not None:
+                raise ValueError("--recovery-target 须与批次号同时提供")
+            row = continuation(task_id=args.task_id, command=action, target=target, workflow=getattr(args, "workflow", None))
         else:
             selection = None if command == "prestudy-fields" else {"lead": args.lead, "executor": args.executor}
             row = app.start(args, selection, operation_id=getattr(args, "operation_id", None))
+        if row.get("replayed") or row.get("deleted"):
+            return row
+
         def wait(accepted):
-            return app.supervisor.wait(accepted["task_id"], launch_id=accepted["launch_id"],
-                                       external_timeout=getattr(args, "external_wait_timeout", None))
+            if not accepted.get("task_id") or not accepted.get("launch_id"):
+                return accepted
+            observed = app.supervisor.wait(accepted["task_id"], launch_id=accepted["launch_id"],
+                                           external_timeout=getattr(args, "external_wait_timeout", None))
+            if accepted.get("action_id"):
+                original = app.action_receipt(accepted["task_id"], accepted["action_id"])
+                return {**observed, "action_id": accepted["action_id"], "action_receipt": original}
+            if accepted.get("operation_id"):
+                original = {key: accepted[key] for key in (
+                    "accepted", "operation_id", "initial_launch_id", "accepted_at", "request_sha256",
+                    "request_kind", "new_admission", "replayed") if key in accepted}
+                return {**observed, **original, "current": observed}
+            return observed
 
         if "tasks" in row:
             return {**row, "tasks": [wait(t) if t.get("task_id") else t for t in row["tasks"]]}

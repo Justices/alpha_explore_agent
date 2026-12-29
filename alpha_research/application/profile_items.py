@@ -51,6 +51,8 @@ def rule_input(part, maximum, sample=None):
 
 
 def taxonomy_item(request, stage, key, ref, part, saved, projection):
+    if saved.get("write_basis") is False:
+        raise ProfilePlanConflict("不可使用受限的账号发布版本")
     status = projection["taxonomy_status"]
     action = taxonomy_action(request.mode, status)
     if saved["status"] == "AVAILABLE":
@@ -63,11 +65,14 @@ def taxonomy_item(request, stage, key, ref, part, saved, projection):
     inputs = (rule_input(part, request.maximum) if action == "BUILD" else
               {"action": action, "catalog_sha256": part["snapshot_sha256"], "expected": saved["sha256"]})
     return base_item(request, stage, key, ref, saved["sha256"], action, inputs,
+                     expected_publication=saved.get("publication_no"),
                      sample_ids=[r["id"] for r in inputs.get("members", [])])
 
 
 def semantic_item(request, stage, key, ref, source, rows, saved, model_sha, *,
                   old_rows=None, family=None, taxonomy_sha256=None, depends=()):
+    if saved.get("write_basis") is False:
+        raise ProfilePlanConflict("不可使用受限的账号发布版本")
     inputs = semantic_input(key, rows, family=family, taxonomy_sha256=taxonomy_sha256)
     action = "UNKNOWN" if inputs["missing"] else "BUILD"
     proof = None
@@ -87,6 +92,7 @@ def semantic_item(request, stage, key, ref, source, rows, saved, model_sha, *,
                     proof = rebind_body(key, saved, old, inputs, source, model_sha)["rebind"]
                     action = "REBIND"
     return base_item(request, stage, key, ref, saved["sha256"], action, inputs["context"],
+                     expected_publication=saved.get("publication_no"),
                      proof=proof, definition_sha256=inputs["source_definition_sha256"],
                      taxonomy_sha256=taxonomy_sha256, depends=depends, sample_ids=inputs["representative_ids"])
 

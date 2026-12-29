@@ -5,7 +5,7 @@ import re
 from alpha_research.integrations.brain.common import PlatformError, SIMULATION_TERMINAL_FAILURES
 from alpha_research.integrations.brain.runtime.evidence import simulation_path
 from alpha_research.simulation.tags import research_tags
-from alpha_research.simulation.platform_cache import observed_settings, submission_key
+from alpha_research.simulation.members import member_payload, readback_metrics, verify_definition
 
 
 def _path(child):
@@ -57,49 +57,42 @@ def _valid_id(value):
     return isinstance(value, str) and re.fullmatch(r"[a-zA-Z0-9_-]+", value)
 
 
-def _alpha(transport, identity, payload):
+def _member_payload(packet, index, identity):
+    try:
+        return member_payload(packet, index, identity)
+    except (KeyError, ValueError, TypeError) as error:
+        raise PlatformError(str(error)) from error
+
+
+def _alpha(transport, identity, payload, *, response=None):
     if not _valid_id(identity):
         raise PlatformError("Missing Alpha identity")
-    row = _read(transport, "/alphas/" + identity)
-    if row.get("id") != identity or row.get("type") != payload["type"]:
-        raise PlatformError("Alpha readback identity mismatch")
-    for key in (("regular",) if row["type"] == "REGULAR" else ("selection", "combo")):
-        code = row.get(key)
-        if isinstance(code, dict):
-            code = code.get("code")
-        if not isinstance(code, str) or code.strip() != payload[key].strip():
-            raise PlatformError("Alpha readback expression mismatch")
-    actual = row.get("settings")
-    if not isinstance(actual, dict):
-        raise PlatformError("Missing effective settings")
-    verified = {**payload, "settings": observed_settings(actual)}
-    if submission_key(verified) != submission_key({**payload, "settings": observed_settings(payload["settings"])}):
-        raise PlatformError("Alpha readback settings mismatch")
+    row = _read(transport, "/alphas/" + identity) if response is None else transport.json(response)
+    try:
+        verify_definition(row, identity, payload)
+    except (KeyError, ValueError, TypeError) as error:
+        raise PlatformError(str(error)) from error
     return row
-
-
-def _metrics(detail):
-    names = {"maxWeight": "max_weight", "longCount": "long_count", "shortCount": "short_count"}
-    for key in ("sharpe", "fitness", "turnover", "returns", "drawdown", "margin"):
-        names[key] = key
-    values = detail.get("is") or {}
-    return {name: values[key] for key, name in names.items() if type(values.get(key)) in (float, int)}
 
 
 def readback(transport, packet):
     details, members = [], []
     for i, (identity, item) in enumerate(zip(packet["observation"]["alpha_ids"],
                                               packet["group"]["members"], strict=True), 1):
-        detail = _alpha(transport, identity, item["payload"])
+        detail = _alpha(transport, identity, _member_payload(packet, i - 1, identity))
         details.append(detail)
         members.append({"member_no": i, "key_sha": item["key_sha"], "alpha_id": identity,
-                        "alpha_type": detail["type"], "metrics": _metrics(detail)})
+                        "alpha_type": detail["type"], "metrics": readback_metrics(detail)})
     return {"members": members, "details": details}
 
 
-def verified_tags(transport, group, item, identity):
-    payload = item["payload"]
-    detail = _alpha(transport, identity, payload)
+def verified_tags(transport, packet, index, *, begin):
+    group = packet["group"]
+    identity = packet["results"][index]["alpha_id"]
+    payload = _member_payload(packet, index, identity)
+    path = "/alphas/" + identity
+    response = transport.read(path)
+    detail = _alpha(transport, identity, payload, response=response)
     tags = detail.get("tags")
     if not isinstance(tags, list) or not all(isinstance(tag, str) for tag in tags):
         raise PlatformError("Missing existing tags")
@@ -110,9 +103,21 @@ def verified_tags(transport, group, item, identity):
              for c in detail.get("classifications") or []):
         desired.append("PowerPoolSelected")
     merged = tags + [tag for tag in desired if tag not in tags]
-    if merged != tags:
-        transport.request("PATCH", "/alphas/" + identity, json={"tags": merged}, retry_stop=lambda: True)
+    original = packet["results"][index].get("tag_attempt")
+    if original:
+        if not set(original["merged"]).issubset(tags):
+            raise PlatformError("Tag update remains unconfirmed")
+    elif merged != tags:
+        version = transport.tag_precondition(response)
+        if not version:
+            raise PlatformError("Safe tag merge requires verified conditional update support")
+        ticket = begin(dict(id=identity, member_no=index + 1, before=tags, requested=desired,
+                            merged=merged, readback_id=packet["readback_id"], version=version))
+        if not ticket["new_attempt"]:
+            raise PlatformError("Reconcile the existing tag update")
+        transport.append_tags(path, merged, version, ticket["attempt_id"])
         tags = _alpha(transport, identity, payload).get("tags")
-    if not isinstance(tags, list) or not set(merged).issubset(tags):
+    if not isinstance(tags, list) or not all(isinstance(tag, str) for tag in tags) or not set(merged).issubset(tags):
         raise PlatformError("Tag readback pending")
-    return {"id": identity, "tags": tags, "requested": desired}
+    return {"id": identity, "tags": tags, "requested": desired, "member_no": index + 1,
+            "readback_id": packet["readback_id"]}

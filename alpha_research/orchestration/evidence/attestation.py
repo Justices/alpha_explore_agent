@@ -12,7 +12,7 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 from alpha_research.errors import ResearchControlError
-from alpha_research.orchestration.admission.research import _utc
+from alpha_research.orchestration.admission.research import parse_utc
 from alpha_research.state.fingerprint import canonical_json_bytes, fingerprint_json
 
 _ID = re.compile(r"[A-Za-z0-9_-]{1,80}\Z")
@@ -73,7 +73,7 @@ def inspect_signed_research_evidence(evidence, trust, *, domain, operation,
     if not isinstance(clock, datetime) or clock.tzinfo is None:
         raise ResearchControlError("external research evidence clock invalid")
     clock = clock.astimezone(timezone.utc)
-    start, end = _utc(claims["issued_at"]), _utc(claims["expires_at"])
+    start, end = parse_utc(claims["issued_at"]), parse_utc(claims["expires_at"])
     if start > clock or end <= clock or end <= start or end - start > timedelta(minutes=5):
         raise ResearchControlError("external research evidence expired or future")
     if (not isinstance(trust, dict) or set(trust) != _TRUST

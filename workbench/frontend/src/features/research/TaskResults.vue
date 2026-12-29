@@ -16,7 +16,7 @@ const evidenceType = ref('campaign')
 const types = [{label:'Campaign 与复盘',value:'campaign'},{label:'原生优化分支',value:'native'}]
 const {result:evidence,loading,error,read} = useLatestRead()
 function refresh() {
-  return read(signal=>readTaskEvidence(props.row.task_id,{signal}))
+  return read(signal=>readTaskEvidence(props.row.task_id,{signal,overview:true}))
 }
 onMounted(() => {
   if (props.row.task_kind==='cognition') refresh()
@@ -36,7 +36,7 @@ onMounted(() => {
   <StatePanel v-else-if="row.task_kind==='cognition'" title="认知证据" :loading="loading" :error="error">
     <template #actions><ElButton @click="refresh" :disabled="loading">刷新研究证据</ElButton></template>
     <p v-if="!evidence">尚无可读取的认知证据。</p>
-    <p v-if="evidence">认知结果：{{show(evidence.result_status)}} · 目录：{{show(evidence.catalog_status)}}</p>
+    <p v-if="evidence">认知结果：{{show(evidence.result_status ?? evidence.publication?.publication_outcome)}} · 目录：{{show(evidence.catalog_status)}}</p>
     <template v-if="evidence?.profile_plan">
       <p>数据画像 · {{evidence.profile_plan.mode}} · 已处理 {{evidence.profile_plan.processed}} / {{evidence.profile_plan.planned}} · {{evidence.profile_plan.state}}</p>
       <p>目标 {{evidence.profile_plan.targets_total}} · 规则样本 {{evidence.profile_plan.sample_count}} · 计划 {{evidence.profile_plan.plan_id}}</p>

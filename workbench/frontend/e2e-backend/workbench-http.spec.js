@@ -103,9 +103,17 @@ test('a Campaign ID alone cannot authorize a task change', async ({ page, baseUR
   const { items } = await (await page.request.get('/api/tasks')).json()
   const task = items.find(row => row.task_name === 'disposable_fixture')
   expect(task.campaign_id).toBeTruthy()
+  const { workspace_revision } = await (await page.request.get('/api/credentials')).json()
+  expect(workspace_revision).toBeTruthy()
+  for (const [headers, status] of [[{},428],[{'X-Expected-Workspace':'retired'},409]]) {
+    const response = await page.request.post('/api/research', {
+      headers:{Origin:baseURL,...headers},data:{action:'delete',id:task.campaign_id}
+    })
+    expect(response.status()).toBe(status)
+  }
   for (const [action, status] of [['delete', 400], ['adopt', 401]]) {
     const result = await page.request.post('/api/research', {
-      headers: { Origin: baseURL },
+      headers: { Origin: baseURL, 'X-Expected-Workspace':workspace_revision },
       data: { action, id: task.campaign_id },
     })
     expect(result.status()).toBe(status)
@@ -120,7 +128,8 @@ test('original operation is readable from another browser and competing revision
   const tasks=await (await page.request.get('/api/tasks')).json()
   const task=tasks.items.find(row=>row.task_name==='disposable_fixture')
   const second=await browser.newContext({baseURL})
-  const post=(path,data)=>page.request.post(path,{headers:{Origin:baseURL},data})
+  const {workspace_revision}=await (await page.request.get('/api/credentials')).json()
+  const post=(path,data)=>page.request.post(path,{headers:{Origin:baseURL,'X-Expected-Workspace':workspace_revision},data})
   const identity={task_id:task.task_id,launch_id:task.launch_id,revision:task.revision}
   try{
     const tab=await second.newPage()

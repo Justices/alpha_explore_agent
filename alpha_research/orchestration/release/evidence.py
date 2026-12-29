@@ -60,7 +60,7 @@ def _check_negative(report, task_id, mandatory_flags, expected_fields):
         raise ResearchControlError("release component contract invalid")
 
 
-def _check_billing(report, task_id):
+def check_billing(report, task_id):
     _check_negative(report, task_id, (
         "provider_invoice_independently_verified", "settlement_authorized",
         "budget_refund_authorized", "real_provider_invoked",
@@ -121,7 +121,7 @@ def _check_billing(report, task_id):
         raise ResearchControlError("billing aggregation or verdict drift")
 
 
-def _check_brain(report, task_id, task):
+def check_brain(report, task_id, task):
     _check_negative(report, task_id, (
         "platform_session_independently_authenticated",
         "independent_brain_read_permission_verified", "driver_started",
@@ -171,7 +171,7 @@ def _check_brain(report, task_id, task):
         raise ResearchControlError("BRAIN Task scope/source mismatch")
 
 
-def _check_canary(report, task_id):
+def check_canary(report, task_id):
     _check_negative(report, task_id, (
         "admin_stop_invoked", "watchdog_executed",
         "independent_canary_attested", "live_canary_authorized",

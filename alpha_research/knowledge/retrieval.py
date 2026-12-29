@@ -1,7 +1,7 @@
 """Operator, field-note and evidence retrieval responsibilities for KnowledgeService."""
 from collections import Counter
 import math
-from alpha_research.knowledge.common import KnowledgeError, CORE_TAGS, _sha256, _tokens
+from alpha_research.knowledge.common import KnowledgeError, CORE_TAGS, knowledge_digest, knowledge_tokens
 
 
 class EvidenceRetriever:
@@ -14,7 +14,7 @@ class EvidenceRetriever:
         row = self.journal.lookup_note(kind + "_note", key)
         if row:
             return {**row, "name" if kind == "operator" else "field_id": key,
-                    "source_kind": kind + "_note", "sha256": _sha256(row["content"].encode("utf-8"))}
+                    "source_kind": kind + "_note", "sha256": knowledge_digest(row["content"].encode("utf-8"))}
         return None
 
     def lookup_operator(self, name):
@@ -50,17 +50,17 @@ class EvidenceRetriever:
                 if dataset not in observed_datasets and "*" not in observed_datasets:
                     continue
             eligible.append(doc)
-        corpus_tokens = [Counter(_tokens(doc["content"])) for doc in eligible]
+        corpus_tokens = [Counter(knowledge_tokens(doc["content"])) for doc in eligible]
         n_docs = len(eligible)
         avg_len = (sum(sum(counter.values()) for counter in corpus_tokens) / n_docs
                    if n_docs else 0.0)
         df = Counter(term for counter in corpus_tokens for term in counter)
-        query_terms = _tokens(query_text)
+        query_terms = knowledge_tokens(query_text)
         for key in ("mechanism", "failure_signature", "field_generation"):
             values = query_tags.get(key) or []
             if isinstance(values, str):
                 values = [values]
-            query_terms.extend(term for value in values for term in _tokens(value))
+            query_terms.extend(term for value in values for term in knowledge_tokens(value))
         q = Counter(query_terms)
         scored = []
         for doc, tf in zip(eligible, corpus_tokens):

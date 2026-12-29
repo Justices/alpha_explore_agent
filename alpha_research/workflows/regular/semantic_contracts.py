@@ -2,7 +2,7 @@
 
 from alpha_research.workflows.regular.errors import ResearchError
 from alpha_research.workflows.regular.semantic_evidence import (
-    SEMANTIC_ROLES, _check_semantic_row, _text,
+    SEMANTIC_ROLES, check_semantic_row, semantic_text,
 )
 
 _DYNAMIC_STATISTICS = frozenset(("coverage", "dateCoverage", "userCount", "alphaCount", "valueScore"))
@@ -18,7 +18,7 @@ METADATA_KEYS = {"unit": "units", "update_frequency": "updateFrequency",
                  "publication_lag": "publicationLag"}
 USES = ("signal", "auxiliary", "metadata", "unknown")
 
-def _diagnostic_projection(inputs, ids=None):
+def diagnostic_projection(inputs, ids=None):
     if "field_diagnostics" not in inputs:
         return {}
     return {"field_diagnostics": [row for row in inputs["field_diagnostics"]
@@ -44,7 +44,7 @@ def _attributes(row, keys, source):
             raise ResearchError(f"semantic attribute {key} lacks source evidence")
         if set(value) == {"value", "source_excerpt"}:
             excerpt = value["source_excerpt"]
-            if not _text(value["value"]) or not _text(excerpt) or not _text(source.get("description")) or excerpt not in source["description"]:
+            if not semantic_text(value["value"]) or not semantic_text(excerpt) or not semantic_text(source.get("description")) or excerpt not in source["description"]:
                 raise ResearchError(f"semantic attribute {key} excerpt is not in the source")
         elif set(value) == {"value", "source_key"}:
             source_key = METADATA_KEYS.get(key)
@@ -55,12 +55,12 @@ def _attributes(row, keys, source):
             raise ResearchError(f"semantic attribute {key} evidence format is invalid")
 
 
-def _fields(rows, sources):
+def validated_semantic_fields(rows, sources):
     if not isinstance(rows, list) or len(rows) != len(sources):
         raise ResearchError("semantic analysis must cover the exact field packet")
     for index, (row, source) in enumerate(zip(rows, sources), start=1):
         try:
-            _check_semantic_row(row, source.get("description"))
+            check_semantic_row(row, source.get("description"))
             if row.get("field_id") != source["id"]:
                 raise ResearchError("semantic field identity is invalid")
             if row.get("semantic_role") not in tuple(SEMANTIC_ROLES):

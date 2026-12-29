@@ -1,12 +1,15 @@
 <script setup>
+import { rejectedSubmission } from '../../shared/api/http.js'
 import { ElAlert, ElButton, ElInput } from 'element-plus'
 import OnDemandDetails from '../../shared/ui/OnDemandDetails.vue'
 import 'element-plus/es/components/input/style/css'
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { useWorkbenchStore } from '../../shared/state/workbench.js'
-import { listModels, saveCredentials, issueTaskAction } from '../../shared/api/research.js'
+import { localTime } from '../../shared/ui/research-labels.js'
+import { listModels, saveCredentials, issueTaskAction, readQueueAction } from '../../shared/api/research.js'
 import StatePanel from '../../shared/ui/StatePanel.vue'
 import LaunchMonitorPanel from '../research/LaunchMonitorPanel.vue'
+import BrainLogin from './BrainLogin.vue'
 const store = useWorkbenchStore()
 const input = reactive({username:'',password:''})
 const editable = computed(()=>store.credentials?.source==='browser_session')
@@ -32,22 +35,43 @@ async function save(){
   finally{input.password='';busy.value=false}
 }
 const queue = computed(()=>store.slots), queueBusy = ref(false), queueError = ref('')
+const lastCheck = computed(()=>queue.value?.last_capacity_check)
 const queueNotice=computed(()=>queueError.value||store.errors.slots||'')
 async function refreshQueue(){await store.refreshLaunchState()}
-async function resumeQueue(){
-  if(queueBusy.value||store.errors.slots||!queue.value?.queue_paused||!window.confirm('恢复尚未启动的任务队列？'))return
+const pendingSlot=store.pendingSlot('queue.resume')
+const queueOperation=ref(pendingSlot.get())
+async function queueAction(action){
+  if(queueBusy.value||store.errors.slots)return
+  const expected=queue.value?.queue_revision
+  if(action==='resume-queue' && (!Number.isSafeInteger(expected) || queueOperation.value ||
+      !window.confirm('解除本次账号暂停并检查当前项目队列？')))return
   queueBusy.value=true;queueError.value=''
-  try{await issueTaskAction({action:'resume-queue'});await refreshQueue()}
-  catch(e){queueError.value=e.message}
-  finally{queueBusy.value=false}
+  try{
+    if(action==='check-queue')await issueTaskAction({action})
+    else {
+      if(action==='lookup')await readQueueAction(queueOperation.value)
+      else {
+        queueOperation.value=crypto.randomUUID().replaceAll('-','')
+        pendingSlot.save(queueOperation.value)
+        await issueTaskAction({action,operation_id:queueOperation.value,expected_queue_revision:expected})
+      }
+      pendingSlot.clear();queueOperation.value=null
+    }
+  }catch(e){
+    queueError.value=e.message
+    if(action==='resume-queue' && rejectedSubmission(e)){
+      pendingSlot.clear();queueOperation.value=null
+    }
+  }finally{await refreshQueue();queueBusy.value=false}
 }
 let queueTimer
 onMounted(()=>{queueTimer=setInterval(()=>{if(!document.hidden&&!queueBusy.value&&!store.loading)refreshQueue()},5000)})
 onUnmounted(()=>{clearInterval(queueTimer);generation++;input.password='';input.username=''})
 </script>
 <template>
-  <StatePanel title="BRAIN 凭证与运行状态" :error="store.errors.credentials || ''">
-    <p>{{store.credentials?.configured ? '凭证已配置，尚未核验登录状态' : '凭证未配置或状态未知'}}</p>
+  <BrainLogin v-if="store.credentials?.source==='system_vault'" />
+  <StatePanel v-else title="BRAIN 凭证与运行状态" :error="store.errors.credentials || ''">
+    <p>{{store.credentials?.authentication_verified ? 'BRAIN 登录已验证，已打开当前账号的研究库' : store.credentials?.configured ? '凭证已配置，尚未核验登录状态' : '凭证未配置或状态未知'}}</p>
     <p v-if="!editable">请通过本机配置管理凭证，浏览器无法修改。</p>
     <ElButton v-if="editable" @click="editing=!editing">设置本机凭证</ElButton>
     <form v-if="editing && editable" class="credential-form" @submit.prevent="save">
@@ -58,11 +82,24 @@ onUnmounted(()=>{clearInterval(queueTimer);generation++;input.password='';input.
     <ElAlert v-if="error" type="error" :closable="false" show-icon :title="error" />
     <p class="notice"><RouterLink to="/tasks">查看任务运行状态</RouterLink></p>
   </StatePanel>
-  <StatePanel title="公共容量与任务队列" :error="queueNotice">
-    <p>已分配 {{ queue?.reserved ?? '未知' }}/{{ queue?.limit ?? '未知' }} · 平台在途 {{ queue?.pending ?? '未知' }} · 可分配 {{ queue?.available ?? '未知' }}</p>
+  <StatePanel v-if="store.credentials?.account_ready!==false" title="公共容量与任务队列" :error="queueNotice">
+    <ElAlert v-if="queue?.reconciled===false" type="warning" :closable="false" show-icon
+      title="全账号占用尚未核清。新回测可排队，暂不发送至 BRAIN。" />
+    <p>可分配 {{ queue?.available ?? '未知' }}/{{ queue?.limit ?? '未知' }} · 本库占用 {{ queue?.managed_occupied ?? queue?.occupied ?? '未知' }} · 其他客户端预约 {{ queue?.external_occupied ?? '未知' }} · 排队 {{ queue?.queued ?? '未知' }}</p>
+    <p v-if="lastCheck?.checked_at" class="notice">
+      {{ localTime(lastCheck.checked_at) }} 核对时，BRAIN 确认其他客户端有 {{ lastCheck.processing }} 组在途。
+      其他客户端预约按最近核对的等待期限计算。历史回执中 {{ lastCheck.unreadable }} 组状态未知、{{ lastCheck.missing_location }} 组缺少地址，保留供追查。
+    </p>
     <div class="actions">
     <ElButton @click="refreshQueue">刷新队列</ElButton>
-    <ElButton v-if="queue?.queue_paused" :disabled="queueBusy||!!store.errors.slots||!store.credentials?.configured" @click="resumeQueue">恢复任务队列</ElButton>
+    <ElAlert v-if="queue?.capacity_valid===false" type="warning" :closable="false"
+      title="账号容量依据异常或已超额，暂停新预约。请核对外部预约和未决请求。"/>
+    <p v-if="queue?.queue_paused">账号已暂停。检查队列不会解除暂停。</p>
+    <ElButton v-if="queueOperation" :disabled="queueBusy" @click="queueAction('lookup')">核对解除暂停回执</ElButton>
+    <ElButton v-else-if="queue?.available_actions?.includes('resume-queue')"
+      :disabled="queueBusy||!!store.errors.slots||!store.credentials?.configured||!store.credentials.pending_scope" @click="queueAction('resume-queue')">恢复任务队列</ElButton>
+    <ElButton v-if="queue?.available_actions?.includes('check-queue')" :disabled="queueBusy||!!store.errors.slots"
+      @click="queueAction('check-queue')">检查当前项目队列</ElButton>
     </div>
   </StatePanel>
   <OnDemandDetails class="panel options" @toggle="toggleModels" label="已注册的模型与 Agent">

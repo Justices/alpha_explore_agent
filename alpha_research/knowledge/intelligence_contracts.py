@@ -24,6 +24,16 @@ def digest_value(value):
     return value
 
 
+def predecessor_digest(expected):
+    """A publication number identifies a particular occurrence of a previously published body."""
+    if isinstance(expected, dict):
+        if (set(expected) != {"sha256", "publication_no"} or type(expected["publication_no"]) is not int
+                or expected["publication_no"] < 1):
+            raise ValueError("invalid publication predecessor")
+        return digest_value(expected["sha256"])
+    return digest_value(expected)
+
+
 @dataclass(frozen=True)
 class KnowledgeKey:
     account_namespace: str
@@ -126,7 +136,7 @@ class KnowledgeVersionReader(Protocol):
 
 
 class EvidencePublisher(Protocol):
-    def publish(self, key: KnowledgeKey, record: dict, *, expected: str | None) -> dict: ...
+    def publish(self, key: KnowledgeKey, record: dict, *, expected: str | dict | None) -> dict: ...
 
 
 class RetainedFieldDirectory(Protocol):

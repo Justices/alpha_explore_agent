@@ -1,4 +1,4 @@
-import {getJson, postJson} from './http.js'
+import {getBinary, getJson, postJson, verifyDownload} from './http.js'
 
 export async function databasePage(area, task, offset, signal) {
   const params = new URLSearchParams({area, offset: String(offset), limit: '25'})
@@ -21,16 +21,13 @@ export async function deleteDatabaseTask(row) {
   return body
 }
 
-export async function exportDatabaseRecord(id, expected) {
-  const response = await fetch('/api/database/export?' + new URLSearchParams({id}), {cache: 'no-store'})
-  if (!response.ok || response.headers.get('Content-Type') !== 'application/octet-stream') {
-    throw new Error('无法导出原件，请核对权限和记录状态')
-  }
-  if (expected && response.headers.get('ETag') !== expected) throw new Error('记录在导出期间已更新，请刷新后重试')
-  const data = await response.arrayBuffer()
+export async function exportDatabaseRecord(id, expected, signal) {
+  const {data, etag, revision} = await getBinary('/api/database/export?' + new URLSearchParams({id}), signal)
+  if (expected && etag !== expected) throw new Error('记录在导出期间已更新，请刷新后重试')
   const hash = await crypto.subtle.digest('SHA-256', data)
   const digest = Array.from(new Uint8Array(hash), n=>n.toString(16).padStart(2,'0')).join('')
-  if (response.headers.get('ETag') !== '"' + digest + '"') throw new Error('原件摘要不一致，已取消导出')
+  if (etag !== '"' + digest + '"') throw new Error('原件摘要不一致，已取消导出')
+  await verifyDownload(revision, signal)
   const link = document.createElement('a')
   link.href = URL.createObjectURL(new Blob([data], {type:'application/octet-stream'}))
   link.download = id === 'manual' ? 'alpha-research-workbench-v1.json' : id + '.json'

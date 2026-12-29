@@ -1,31 +1,37 @@
 <script setup>
-import { onMounted } from 'vue'
+import { computed, ref, onMounted } from 'vue'
 import { ElButton } from 'element-plus'
 import { readTaskEvents } from '../../shared/api/research.js'
 import { useLatestRead } from '../../shared/state/useLatestRead.js'
 import { localTime, taskValue } from '../../shared/ui/research-labels.js'
+import PaginationControls from '../../shared/ui/PaginationControls.vue'
 import StatePanel from '../../shared/ui/StatePanel.vue'
 import OnDemandDetails from '../../shared/ui/OnDemandDetails.vue'
 
 const props = defineProps({row:{type:Object,required:true}})
-const {result:events,loading,error,read} = useLatestRead()
-function refresh() {
-  return read(signal=>readTaskEvents(props.row.task_id,{signal}))
+const {result,loading,error,read} = useLatestRead()
+const events=computed(()=>result.value?.items)
+const pageSize=ref(20)
+function refresh(page) {
+  const pageVersion=page ? result.value?.page_version : undefined
+  return read(signal=>readTaskEvents(props.row.task_id,{page,pageSize:pageSize.value,pageVersion,signal}))
 }
 onMounted(refresh)
 </script>
 
 <template>
   <StatePanel title="本次启动事件" :loading="loading" :error="error">
-    <template #actions><ElButton @click="refresh" :disabled="loading">刷新事件</ElButton></template>
-    <p>仅显示近期事件，完整记录请核对原始日志。</p>
+    <template #actions><ElButton @click="refresh()" :disabled="loading">刷新事件</ElButton></template>
+    <p>按发生时间倒序显示。刷新后从最新事件开始。</p>
     <p v-if="events && !events.length">暂无事件。</p>
     <ol v-else class="event-list">
       <li v-for="(event,index) in events" :key="index">
-        <span class="muted">{{localTime(event.time||event.timestamp)}}</span>
-        <span>{{taskValue(event.message||event.stage||event.event)}}</span>
+        <span class="muted">{{localTime(event.occurred_at||event.time||event.timestamp)}}</span>
+        <span>{{taskValue(event.message||event.stage||event.event||event.kind)}}</span>
       </li>
     </ol>
+    <PaginationControls :result="result" :page-size="pageSize" :busy="loading" @page="refresh"
+      @size="pageSize=$event;refresh()" />
     <OnDemandDetails v-if="events" label="原始事件">
       <pre class="detail">{{JSON.stringify(events,null,2)}}</pre>
     </OnDemandDetails>

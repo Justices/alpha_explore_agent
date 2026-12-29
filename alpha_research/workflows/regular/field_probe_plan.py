@@ -8,12 +8,11 @@ from alpha_research.knowledge.field_probe_cache import (
     probe_cache_scope, probe_field_definition, probe_identity, valid_observation,
 )
 from alpha_research.state.fingerprint import fingerprint_json
-from alpha_research.domain.field_probe_policy import MAX_PROBES_PER_FIELD
+from alpha_research.domain.field_probe_policy import DEFAULT_DIAGNOSTIC_POLICY as DEFAULT_POLICY, MAX_PROBES_PER_FIELD
 from alpha_research.workflows.regular.contracts import platform_settings
 from alpha_research.workflows.regular.errors import BatchRecoveryRequired
 
 PLAN_CONTRACT = "deterministic_field_probes_v1"
-DEFAULT_POLICY = {"max_probes": 0, "production_reserve": 3, "ttl_days": 7}
 
 
 def diagnostic_policy(raw=None, *, diagnostic_only=False):
@@ -92,7 +91,7 @@ def _candidate_json(key):
                       ensure_ascii=False, allow_nan=False)
 
 
-def _fill_selection(context, entries):
+def fill_selection(context, entries):
     requested = (getattr(context, "field_prestudy", None) or {}).get("missing_probes")
     if requested is None:
         return None
@@ -116,7 +115,7 @@ def build_plan(context, repository, owner, *, remaining=None, duplicate=None):
     probes, reused, skipped = [], [], []
     fields = {row["id"]: row for row in context.fields}
     entries = candidates(context)
-    allowed = _fill_selection(context, entries)
+    allowed = fill_selection(context, entries)
     previous = repository.previous_conditions(context.fields[0], owner=owner) if allowed is not None else set()
     for probe, supported in entries:
         identity = probe["probe_identity"]
@@ -162,7 +161,7 @@ def validate_plan(context, plan):
             or plan.get("policy") != context.field_diagnostic_policy):
         raise BatchRecoveryRequired("deterministic diagnostic plan identity changed")
     entries = candidates(context)
-    allowed = _fill_selection(context, entries)
+    allowed = fill_selection(context, entries)
     expected = {p["probe_key"]: (p, supported) for p, supported in entries}
     skip_reasons = {"UNSUPPORTED", "BUDGET_SKIPPED", "DUPLICATE_UNRESOLVED", "CLAIM_PENDING", "CATALOG_ONLY"}
     if allowed is not None:

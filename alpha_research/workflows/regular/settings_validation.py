@@ -25,7 +25,7 @@ def _duration_difference_bounds(left, right):
             months * (31 if months >= 0 else 28) + days)
 
 
-def _validate_test_period(value, rule):
+def validate_test_period(value, rule):
     """Accept only periods demonstrably within live choices or duration bounds."""
     if not isinstance(rule, dict) or not isinstance(value, str) or not value:
         raise ResearchError("test_period is not verified by the live settings schema")

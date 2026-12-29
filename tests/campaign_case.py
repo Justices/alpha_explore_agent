@@ -48,7 +48,7 @@ class CampaignCase(SimulationCase):
         previous = self.grant
         closed = self.finish(self.task, "partial" if held else "unresolved")
         self.lease = uuid4()
-        self.task, self.grant = self.start(self.writer.requeue(closed, command="resume"))
+        self.task, self.grant = self.start(self.writer.requeue(closed, action_id=uuid4().hex, command="resume"))
         self.assertEqual(self.schedule.freeze_scope(self.grant), self.scope)
         if held:
             pending = self.schedule.change(self.grant, pending, status="reserved")
@@ -75,7 +75,7 @@ class CampaignCase(SimulationCase):
         self.submit()
         self.complete()
         self.again()
-        self.groups.verify_tags(self.grant.research_id, "one")
+        self.groups.verify_tags(self.grant, "one")
         self.schedule.complete(
             self.grant,
             self.batch,

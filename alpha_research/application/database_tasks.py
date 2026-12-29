@@ -9,6 +9,7 @@ from alpha_research.domain.requests import OptimizationRequest, RegularRequest, 
 from alpha_research.domain.research_contract import RESEARCH_CONTRACT_VERSION
 from alpha_research.domain.task_execution import TaskRegistration, required_id
 from alpha_research.domain.tasks import task_display_name
+from alpha_research.domain.simulation_limits import MAX_SLOTS
 from alpha_research.domain.optimization import source_properties_digest
 from alpha_research.state.fingerprint import fingerprint_json
 from alpha_research.domain.inline_secrets import refuse_inline_secrets
@@ -21,14 +22,14 @@ class RegistrationPort(Protocol):
 
 def register_research(store: RegistrationPort, resolved: ResolvedResearch, *, operation_id: str,
                       workspace_id: UUID, slots: int, configuration: dict, governance: dict,
-                      layout="isolated", task_name=None, source_details=None):
+                      layout="isolated", task_name=None, source_details=None, admission=None):
     """Accept a fresh resolved request. Continuations must use the original stored task."""
     if not isinstance(resolved, ResolvedResearch):
         raise ValueError("Invalid new research registration")
     request = resolved.request
     if (not isinstance(request, (RegularRequest, SuperRequest, OptimizationRequest))
             or not isinstance(workspace_id, UUID) or layout not in {"isolated", "shared"}
-            or type(slots) is not int or not 1 <= slots <= 8
+            or type(slots) is not int or not 1 <= slots <= MAX_SLOTS
             or not isinstance(configuration, dict) or not configuration):
         raise ValueError("Invalid new research registration")
     campaign_id = None
@@ -58,6 +59,9 @@ def register_research(store: RegistrationPort, resolved: ResolvedResearch, *, op
         "business_research_id": required_id(resolved.research_id), "campaign_id": campaign_id,
         "region": region, "source_type": source_type,
     }
+    if admission is not None:
+        refuse_inline_secrets(admission)
+        spec["admission"] = admission
     config = dict(configuration)
     if source_details is not None:
         config = {"configuration": config, "optimization_source": source_details,

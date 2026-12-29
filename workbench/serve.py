@@ -16,6 +16,7 @@ from alpha_research.application.task_configuration import (  # noqa: E402
     initialize_research_config,
 )
 from workbench.http.handler import handler_for  # noqa: E402
+from workbench.persistence.credentials import system_store  # noqa: E402
 from alpha_research.observability import configure_logging, failure_detail, get_logger  # noqa: E402
 from workbench.runtime_environment import workbench_environment  # noqa: E402
 
@@ -37,7 +38,10 @@ if __name__ == "__main__":
     )
     parser.add_argument("--config")
     parser.add_argument("--registry")
-    parser.add_argument(
+    credentials = parser.add_mutually_exclusive_group()
+    credentials.add_argument("--credentials-vault", action="store_true",
+                             help="Verify login and save credentials in the system vault")
+    credentials.add_argument(
         "--credentials-from-config",
         action="store_true",
         help="Use BRAIN_CREDENTIALS_FILE instead of browser credentials",
@@ -54,11 +58,16 @@ if __name__ == "__main__":
             agent_args.extend(["--" + name, str(expand_path(value).absolute())])
     try:
         initialize_research_config(agent_args)
+        store = system_store(os.environ) if args.credentials_vault else None
         with WorkbenchServer(("127.0.0.1", args.port), handler_for(
-                agent_args, args.port, credentials_from_config=args.credentials_from_config)) as server:
-            resources = server.RequestHandlerClass.workspace_resources
+                agent_args, args.port, credentials_from_config=args.credentials_from_config,
+                credential_store=store)) as server:
+            handler = server.RequestHandlerClass
+            resources = handler.workspace_resources
             try:
-                resources.database.reader.capacity()
+                if not handler.login_required:
+                    database = handler.default_database
+                    database.reader.capacity()
                 logger.info("工作台已启动 http://127.0.0.1:%s/", args.port)
                 server.serve_forever()
             except KeyboardInterrupt:

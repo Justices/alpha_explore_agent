@@ -155,10 +155,10 @@ class PostgreSQLTasks(DatabaseCase):
             try:
                 return self.claim(last)["launch_status"]
             except TaskStorageError as exc:
-                return exc.sqlstate
+                return exc.code
 
         with ThreadPoolExecutor(2) as executor:
-            self.assertCountEqual(executor.map(claim, range(2)), ["starting", "40001"])
+            self.assertCountEqual(executor.map(claim, range(2)), ["starting", "TASK_CHANGED"])
         self.assertEqual(self.occupied(), 8)
         with self.assertRaises(TaskStorageError):
             self.claim(self.register(slots=1))
@@ -178,8 +178,8 @@ class PostgreSQLTasks(DatabaseCase):
         self.assertEqual(closed["status"], "unresolved")
         self.assertEqual(self.occupied(), 0)
         with self.assertRaises(TaskStorageError):
-            self.writer.requeue(closed, command="resume")
-        restart = self.writer.requeue(closed, command="start")
+            self.writer.requeue(closed, action_id=uuid4().hex, command="resume")
+        restart = self.writer.requeue(closed, action_id=uuid4().hex, command="start")
         self.assertEqual(restart["generation"], 2)
         self.lease = uuid4()
         running, _ = self.start(restart)
@@ -189,11 +189,11 @@ class PostgreSQLTasks(DatabaseCase):
         closed = self.finish(running, "partial")
         for cmd in ("start", "batch", "intent", "prestudy"):
             with self.assertRaises(TaskStorageError):
-                self.writer.requeue(closed, command=cmd, target=None if cmd == "start" else "absent")
-        recovered, grant = self.start(self.writer.requeue(closed, command="reconcile"))
-        self.assertEqual(recovered["status"], "recovering")
+                self.writer.requeue(closed, action_id=uuid4().hex, command=cmd, target=None if cmd == "start" else "absent")
         with self.assertRaises(TaskStorageError):
-            self.schedule.reserve(grant, batch_id="new")
+            self.writer.requeue(closed, action_id=uuid4().hex, command="reconcile")
+        self.assertEqual(self.reader.inspect(closed["task_id"])["launch_id"], closed["launch_id"])
+        self.assertEqual(self.occupied(), 0)
 
     def test_stop_unknown_exit_and_fence_hold_capacity(self):
         running, grant = self.start()
@@ -206,11 +206,11 @@ class PostgreSQLTasks(DatabaseCase):
         self.assertEqual(self.occupied(), 2)
         closed = self.finish(stopped, "stopped")
         self.assertEqual(closed["stop_reason"], "user stop")
-        new = self.claim(self.writer.requeue(closed, command="resume"))
+        new = self.claim(self.writer.requeue(closed, action_id=uuid4().hex, command="resume"))
         unknown = self.writer.mark_unknown(new, self.lease, reason="process lost")
         self.assertEqual(unknown["status"], "execution_unknown")
         with self.assertRaises(TaskStorageError):
-            self.writer.requeue(unknown, command="resume")
+            self.writer.requeue(unknown, action_id=uuid4().hex, command="resume")
         with self.assertRaises(TaskStorageError):
             self.writer.close(unknown, self.lease, receipt=self.receipt(running))
         self.assertEqual(self.occupied(), 2)
@@ -234,7 +234,7 @@ class PostgreSQLTasks(DatabaseCase):
         closed = self.finish(task, "completed")
         self.assertEqual(closed["status"], "completed")
         with self.assertRaises(TaskStorageError):
-            self.writer.requeue(closed, command="resume")
+            self.writer.requeue(closed, action_id=uuid4().hex, command="resume")
         explicit = resolved(RegularRequest("explicit", "USA", universe="TOP", dataset_ids=["absent"]))
         _, grant = self.start(self.register(explicit))
         with self.assertRaises(IncompleteScope) as error:
@@ -309,7 +309,7 @@ class PostgreSQLTasks(DatabaseCase):
         pending = self.schedule.change(grant, opened, status="pending", reason="worker lost")
         closed = self.finish(task, "unresolved")
         self.lease = uuid4()
-        again, new = self.start(self.writer.requeue(closed, command="resume"))
+        again, new = self.start(self.writer.requeue(closed, action_id=uuid4().hex, command="resume"))
         self.assertEqual(again["research_id"], task["research_id"])
         self.assertEqual(self.schedule.freeze_scope(new), frozen)
         with self.assertRaises(TaskStorageError):
@@ -341,7 +341,7 @@ class PostgreSQLTasks(DatabaseCase):
         held = self.schedule.change(grant, first, status="held", reason="NO_SUBMISSION")
         closed = self.finish(task, "partial")
         self.lease = uuid4()
-        _, new = self.start(self.writer.requeue(closed, command="resume"))
+        _, new = self.start(self.writer.requeue(closed, action_id=uuid4().hex, command="resume"))
         reserved = self.schedule.change(new, held, status="reserved")
         with self.assertRaises(TaskStorageError):
             self.schedule.change(new, reserved, status="failed", reason="missing dispatch")
@@ -444,53 +444,9 @@ class PostgreSQLTasks(DatabaseCase):
         self.assertEqual(self.sql("SELECT count(*) FROM ar.alpha_result WHERE account_id=%s"), 0)
 
     def test_attributed_scope(self):
-        self.request = resolved(RegularRequest("check thesis", "USA", universe="TOP", max_batches=1, optimize_selected=True))
-        grant, charged = self.charged()
-        self.groups.submit(grant, charged)
-        self.reads["/simulations/one"] = {"status": "COMPLETE", "alpha": "AA"}
-        self.alphas["/alphas/AA"] = {**self.posts[0], "id": "AA", "tags": []}
-        self.alphas["/alphas/AA"]["is"] = {"sharpe": 1.2, "fitness": 0.7}
-        packet = self.groups.reconcile(grant.research_id, "one")
-        report = {"generation_complete": True, "generation_outcome": "admitted_families"}
-        with self.assertRaises(TaskStorageError):
-            self.schedule.complete(grant, self.batch, cursor=1, report=report)
-        self.groups.verify_tags(grant.research_id, "one")
-        closed = self.schedule.complete(grant, self.batch, cursor=1, report=report)
-        with self.assertRaises(TaskStorageError):
-            self.schedule.complete_scope(grant, closed)
-        part = packet["parts"][0]
-        decision = DecisionRequest.create(
-            "attribute_results", {"part": part["manifest"]}, identity=self.decision.identity
-        )
-        ticket = self.model.reserve(grant, closed, decision, position=part["position_key"])
-        self.model.settle(ticket, response=ProviderResponse.create({"summary": "recorded"}))
-        self.assertTrue(self.model.adopt_attribution(ticket)["adopted"])
-        scope = self.schedule.complete_scope(grant, closed)
-        self.assertEqual(scope["manifest"]["dataset_id"], "demo")
-        choice = dict(result_id=packet["results"][0]["result_id"], business_id="child-A", iterations=1)
-        with self.assertRaises(TaskStorageError):
-            self.schedule.open_child(grant, closed, **choice)
-        selection = DecisionRequest.create("review_dataset_results", scope["context"], identity=self.decision.identity)
-        ticket = self.model.reserve(grant, dict(closed, batch_id=None), selection, position=scope["position"])
-        self.model.settle(ticket, response=ProviderResponse.create(dict(summary="measured", selection="AA",
-            selection_reason="Fitness 0.7, test the turnover cost using a slower decay on this source.")))
-        decision = self.schedule.dataset_selection(grant, closed)["decision"]
-        self.assertEqual((decision["selection"]["result_id"], decision["branch"]), (choice["result_id"], "authorized"))
-        child = self.schedule.open_child(grant, closed, **choice)
-        self.assertEqual(child, self.schedule.open_child(grant, closed, **choice))
-        with self.assertRaises(TaskStorageError):
-            self.schedule.open_child(grant, closed, **{**choice, "iterations": 2})
-        position = self.schedule.start_native(
-            child,
-            batch_id="child-batch",
-            run_id="child",
-            inputs={"round": 1},
-            dispatch_id="dispatch-2",
-            platform_batch_id="child-platform",
-            source=self.alphas["/alphas/AA"],
-            field_version=self.field_version,
-            fields=["z"],
-        )
+        from tests.migration_case import start_child_optimization
+
+        child, position = start_child_optimization(self)
         source = self.alphas["/alphas/AA"]
         proposal = {"type": "REGULAR", "regular": "z", "settings": source["settings"]}
         self.schedule.native_action(
@@ -522,7 +478,7 @@ class PostgreSQLTasks(DatabaseCase):
         self.reads["/simulations/two"] = {"status": "COMPLETE", "alpha": "BB"}
         self.alphas["/alphas/BB"] = {**proposal, "id": "BB", "tags": []}
         self.groups.reconcile(child.research_id, "child1")
-        self.groups.verify_tags(child.research_id, "child1")
+        self.groups.verify_tags(child, "child1")
         self.schedule.native_action(
             child, position, action="after", branch_id="child-branch", source=source
         )
@@ -585,7 +541,7 @@ class PostgreSQLTasks(DatabaseCase):
         self.reads["/simulations/one"] = {"status": "COMPLETE", "alpha": "BB"}
         self.alphas["/alphas/BB"] = {**candidate, "id": "BB", "tags": [], "is": {"checks": []}}
         self.groups.reconcile(grant.research_id, "one")
-        verified = self.groups.verify_tags(grant.research_id, "one")
+        verified = self.groups.verify_tags(grant, "one")
         with self.assertRaises(TaskStorageError):
             self.schedule.native_action(
                 grant, batch, action="after", branch_id="branch", source={**source, "regular": "changed"}
@@ -594,26 +550,36 @@ class PostgreSQLTasks(DatabaseCase):
         self.schedule.complete(grant, batch, cursor=0, report={"source_verified": True})
         self.finish(task, "completed")
         self.env["ALPHA_RESEARCH_DB_REVIEW_DSN"] = self.dsn + " user=task_review"
-        evidence = QualificationEvidence.collect(
-            workflow="optimization",
-            alpha_id="BB",
-            candidate_ref="candidate",
-            source_ref="source",
-            details=self.alphas["/alphas/BB"],
-        )
+        from datetime import datetime, timezone, timedelta
+
         with open_database_reviews(configuration=default_config(), environment=self.env) as service:
-            rid = uuid4()
-            saved = service.assess(verified, 1, evidence, review_id=rid)
+            from tests.audit_case import review_references
+
+            def review_input():
+                rid = uuid4()
+                basis = service.basis(verified, 1, review_id=rid)["basis"]
+                evidence = QualificationEvidence.collect(
+                    workflow="optimization", alpha_id="BB", candidate_ref=verified["results"][0]["result_id"],
+                    source_ref=verified["readback_id"],
+                    details=self.alphas["/alphas/BB"],
+                    evidence_refs=review_references(verified, 1, rid, self.namespace, self.alphas["/alphas/BB"],
+                                                     {"started_at": datetime.now(timezone.utc).isoformat()}))
+                return dict(review_id=rid, basis=basis, evidence=evidence)
+
+            inputs = review_input()
+            saved = service.assess(verified, 1, **inputs)
             self.assertNotEqual(saved["candidate_status"], "CANDIDATE")
-            self.assertEqual(saved, service.assess(verified, 1, evidence, review_id=rid))
-            latest = service.assess(verified, 1, evidence, review_id=uuid4())
+            self.assertEqual(saved, service.assess(verified, 1, **inputs))
+            latest = service.assess(verified, 1, **review_input())
             self.assertEqual(latest["review_no"], 2)
             self.assertEqual(service.current()[0]["candidate_status"], "EVIDENCE_PENDING")
             self.assertEqual(service.current(pool="candidate"), [])
-            check = {"review_id": str(rid), "evidence_sha": saved["evidence_sha"], "verified": True}
+            check = {"review_id": str(inputs["review_id"]), "evidence_sha": saved["evidence_sha"], "verified": True}
             self.assertEqual(service.current([check])[0]["candidate_status"], "EVIDENCE_PENDING")
             check.update(review_id=latest["review_id"], evidence_sha=latest["evidence_sha"])
-            self.assertEqual(service.current([check])[0]["candidate_status"], latest["candidate_status"])
+            self.assertEqual(service.current([check])[0]["candidate_status"], "EVIDENCE_PENDING")
+            check.update(valid_until=(datetime.now(timezone.utc)+timedelta(minutes=5)).isoformat())
+            self.assertEqual(service.current([check])[0]["candidate_status"], "EVIDENCE_PENDING")
             self.assertEqual(service.current([check, check])[0]["candidate_status"], "EVIDENCE_PENDING")
 
     def test_native_intent_projection_uses_owner_and_not_regular_groups(self):
@@ -689,10 +655,10 @@ class PostgreSQLTasks(DatabaseCase):
             inputs={"scope": scope},
             dispatch_id="next-dispatch",
         )
-        items = self.schedule.consume_advisories(consuming, current)
+        items = self.schedule.native_evidence(consuming, current)["advisory_feedback"]
         self.assertEqual(len(items), 1)
         self.assertFalse(items[0]["qualification_authority"])
-        self.assertEqual(items, self.schedule.consume_advisories(consuming, current))
+        self.assertEqual(items, self.schedule.native_evidence(consuming, current)["advisory_feedback"])
         self.assertEqual(self.sql("SELECT count(*) FROM ar.profile_relation WHERE account_id=%s"), 1)
 
     def test_database_profiles(self):
@@ -757,7 +723,18 @@ class PostgreSQLTasks(DatabaseCase):
         _, grant = self.start()
         self.schedule.freeze_scope(grant)
         batch = self.dispatch(grant, self.schedule.reserve(grant, batch_id="consume"), version)
-        self.assertEqual(list(self.schedule.consume_fields(grant, batch)), ["z"])
+        self.setup_groups()
+        facts = self.groups.context(grant, batch)
+        checkpoint = {k: facts[k] for k in ("pool_id", "settings_id", "operators_id")}
+        seed = self.schedule.generation_progress(grant, batch, offset=-1,
+            checkpoint=dict(checkpoint, budget=None, policy="field_packets_10_v1"))
+        self.assertEqual(list(seed["evidence"]), ["z"])
+        self.assertEqual(seed, self.schedule.generation_progress(grant, batch)["input"])
+        self.assertEqual(len(seed["knowledge_sources"]), 1)
+        for fn in ("consume_fields", "consume_advisories"):
+            self.assertFalse(self.admin.execute(
+                "SELECT has_function_privilege('task_dispatcher', %s, 'EXECUTE')",
+                (f"ar.{fn}(uuid,uuid,jsonb,text)",)).fetchone()[0])
 
     def test_prestudy(self):
         from alpha_research.application.task_composition import open_database_profiles
@@ -778,13 +755,20 @@ class PostgreSQLTasks(DatabaseCase):
             "allow_brain_simulation": True,
             "simulation_budget_cap": 1,
         }
-        accepted = profiles.prestudy(payload, CONFIG, workspace)
+        configured = dict(CONFIG, field_diagnostics={"ttl_days": 30})
+        accepted = profiles.prestudy(payload, configured, workspace)
         self.assertEqual(accepted["status"], "ADMITTED", accepted)
-        self.assertEqual(accepted, profiles.prestudy(payload, CONFIG, workspace))
+        self.assertTrue(accepted["new_admission"])
+        self.assertEqual(accepted["ttl_days"], 30)
+        self.assertEqual(profiles.prestudy_receipt(accepted["tasks"][0]["operation_id"])["tasks"], accepted["tasks"])
+        self.assertEqual(dict(accepted, new_admission=False), profiles.prestudy(payload, CONFIG, workspace))
         task, grant = self.start(self.reader.inspect(accepted["tasks"][0]["task_id"]))
         batch = self.schedule.prestudy(grant, batch_id="p", dispatch_id="dp", platform_run_id="pr")
         probe = dict(dimension="nominal_coverage", parameter="raw", adapter="matrix", expression="rank(z)")
-        claim = self.groups.claim_probe(grant, batch, field_id="z", probe=probe, settings=self.settings)
+        with self.assertRaises(TaskStorageError):
+            self.groups.claim_probe(grant, batch, field_id="z", probe=probe, settings=self.settings)
+        claim = self.groups.claim_probe(grant, batch, field_id="z", probe=probe, settings=self.settings, ttl_days=30)
+        self.assertEqual(claim["ttl_days"], 30)
         self.assertEqual(claim["status"], "IN_FLIGHT")
         variant = dict(self.variant(), observation_id=claim["observation_id"])
         self.client.request = self.network
@@ -802,7 +786,7 @@ class PostgreSQLTasks(DatabaseCase):
             "is": {"longCount": 0, "shortCount": 0},
         }
         self.groups.reconcile(grant.research_id, "probe")
-        self.groups.verify_tags(grant.research_id, "probe")
+        self.groups.verify_tags(grant, "probe")
         self.assertIn("DIAGNOSTIC_PROBE", self.alphas["/alphas/probe1"]["tags"])
         self.assertEqual(self.groups.close_probe(claim["observation_id"])["status"], "PARTIAL")
         self.assertEqual(self.sql("SELECT count(*) FROM ar.simulation_summary WHERE account_id=%s"), 0)
@@ -971,7 +955,7 @@ class PostgreSQLTasks(DatabaseCase):
             worker = Thread(target=server.serve_forever, daemon=True)
             worker.start()
             try:
-                subprocess.run(
+                browser = subprocess.run(
                     [
                         "node",
                         "tests/postgresql.browser.mjs",
@@ -980,10 +964,11 @@ class PostgreSQLTasks(DatabaseCase):
                     ],
                     cwd=Path(__file__).resolve().parents[1] / "workbench" / "frontend",
                     env=without_database_settings(os.environ),
-                    check=True,
+                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                     timeout=90,
                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                 )
+                self.assertEqual(browser.returncode, 0, browser.stdout.decode("utf-8", errors="replace"))
             finally:
                 server.shutdown()
                 worker.join(timeout=5)
@@ -1000,7 +985,9 @@ class PostgreSQLTasks(DatabaseCase):
         task, grant = self.start(self.register(configuration=CONFIG))
         identity = DecisionIdentity.for_research(task["business_research_id"], dataset_id="demo")
         with open_database_execution(
-            runtime=self.runtime, configuration=CONFIG, environment=self.env
+            runtime=self.runtime, configuration=CONFIG, environment=self.env,
+            approve_submission=self.writer.approve_submission,
+            revoked=self.writer.delivery_revoked
         ) as worker:
             selection = Mock(return_value=(fields, ["z"]))
             options = dict(
@@ -1031,7 +1018,8 @@ class PostgreSQLTasks(DatabaseCase):
                 worker.reconcile(grant.research_id, "g1")
             self.assertEqual(self.sql("SELECT count(*) FROM ar.alpha_result WHERE account_id=%s"), 0)
             self.alphas["/alphas/AA"]["settings"] = self.posts[0]["settings"]
-            self.assertIsNotNone(worker.reconcile(grant.research_id, "g1")["results"][0]["tag_receipt_id"])
+            self.assertIsNone(worker.reconcile(grant.research_id, "g1")["results"][0]["tag_receipt_id"])
+            self.assertIsNotNone(worker.complete_group(grant, "g1")["results"][0]["tag_receipt_id"])
             invoke = Mock(return_value=ProviderResponse.create({"summary": "recorded"}))
 
             def attribute(part):
@@ -1039,8 +1027,10 @@ class PostgreSQLTasks(DatabaseCase):
 
             args = dict(cursor=1, report={"generation_complete": True, "generation_outcome": "admitted_families"})
             closed = self.schedule.complete(grant, batch, **args)
+            from alpha_research.application.database_model import ModelDelivery
             for part in self.schedule.attributions(grant, closed):
-                worker.decide(grant, closed, attribute(part["manifest"]), position=part["position_key"], invoke=invoke)
+                worker.decide(grant, closed, attribute(part["manifest"]), position=part["position_key"],
+                              invoke=ModelDelivery(lambda: False, invoke))
             replay = self.schedule.complete(grant, batch, **args)
             self.assertEqual(replay["attribution_snapshot"], closed["attribution_snapshot"])
             self.assertEqual(replay["attribution"], "complete")
@@ -1105,7 +1095,7 @@ class PostgreSQLTasks(DatabaseCase):
         run = Connection.execute
 
         def capture(connection, query, *args, **kwargs):
-            statements.append(str(query).split()[0])
+            statements.append(str(query).split()[0] if str(query).strip() else "CHECK")
             return run(connection, query, *args, **kwargs)
 
         def sample(reader):
@@ -1240,7 +1230,8 @@ class PostgreSQLTasks(DatabaseCase):
         with self.assertRaises(TaskStorageError) as stale:
             profiles.accept(pending, snapshot, uuid4())
         self.assertEqual(stale.exception.code, "TASK_CHANGED")
-        self.assertEqual(profiles.accept(accepted, snapshot, workspace), task)
+        self.assertTrue(task["new_admission"])
+        self.assertEqual(profiles.accept(accepted, snapshot, workspace), dict(task, new_admission=False))
         self.assertEqual(self.sql("SELECT count(*) FROM ar.research_task WHERE account_id=%s"), 1)
         self.assertEqual(self.sql("SELECT count(*) FROM ar.model_call WHERE account_id=%s"), 0)
 
@@ -1251,7 +1242,7 @@ class PostgreSQLTasks(DatabaseCase):
         self.reads["/simulations/one"] = {"status": "COMPLETE", "alpha": "AA"}
         self.alphas["/alphas/AA"] = {**self.posts[0], "id": "AA", "tags": []}
         self.groups.reconcile(grant.research_id, "one")
-        self.groups.verify_tags(grant.research_id, "one")
+        self.groups.verify_tags(grant, "one")
         self.schedule.complete(
             grant,
             self.batch,
@@ -1389,6 +1380,8 @@ class PostgreSQLTasks(DatabaseCase):
         self.env.update(
             ALPHA_RESEARCH_DB_READ_DSN=self.dsn + " user=catalog_reader",
             ALPHA_RESEARCH_DB_CLEANUP_DSN=self.dsn + " user=task_cleanup",
+            # Local metadata and stop must not initialize or depend on a model session.
+            ALPHA_RESEARCH_DB_MODEL_DSN=self.dsn + " user=task_cleanup",
         )
         self.seed()
         queued = self.register()
@@ -1427,19 +1420,27 @@ class PostgreSQLTasks(DatabaseCase):
                     launch_id=queued["launch_id"],
                     revision=queued["revision"],
                 )
+                expected = requests.get(origin+"/api/credentials", timeout=8).json()["workspace_revision"]
+                headers = {"Origin": origin, "X-Expected-Workspace": expected}
                 changed = requests.post(
-                    origin + "/api/tasks", json=request, headers={"Origin": origin}, timeout=8
+                    origin + "/api/tasks", json=request, headers=headers, timeout=8
                 )
                 self.assertEqual(changed.status_code, 200, changed.text)
                 self.assertEqual(changed.json()["task_name"], "新名字")
                 self.assertEqual(
                     requests.post(
-                        origin + "/api/tasks", json=request, headers={"Origin": origin}, timeout=8
+                        origin + "/api/tasks", json=request, headers=headers, timeout=8
                     ).status_code,
                     409,
                 )
                 self.assertFalse(root.exists())
-                self.assertEqual(self.reader.inspect(tid)["status"], "queued")
+                current = self.reader.inspect(tid)
+                self.assertEqual(current["status"], "queued")
+                stopped = requests.post(origin + "/api/tasks", headers=headers, timeout=8,
+                                        json=dict(action="stop", task_id=tid, launch_id=current["launch_id"],
+                                                  revision=current["revision"]))
+                self.assertEqual(stopped.status_code, 202, stopped.text)
+                self.assertEqual(self.reader.inspect(tid)["status"], "cancelled")
             finally:
                 server.shutdown()
                 thread.join(timeout=5)
@@ -1490,8 +1491,17 @@ class PostgreSQLTasks(DatabaseCase):
             self.assertEqual(code, 0, (err, out[:800]))
             receipt = json.loads(out)
             self.assertEqual(receipt["status"], "completed")
-            self.assertEqual(self.reader.inspect(receipt["task_id"]), receipt)
-            self.assertEqual(_cli(root, *commands)[0], 0)
+            current = self.reader.inspect(receipt["task_id"])
+            self.assertEqual(current, receipt["current"])
+            self.assertEqual({key: receipt[key] for key in current}, current)
+            self.assertEqual(receipt["request_kind"], "run-campaign")
+            self.assertEqual(receipt["operation_id"], operation)
+            code, replay, _ = _cli(root, *commands)
+            self.assertEqual(code, 0)
+            replay = json.loads(replay)
+            self.assertTrue(replay["replayed"])
+            for key in ("operation_id", "initial_launch_id", "request_kind", "accepted_at", "request_sha256"):
+                self.assertEqual(replay[key], receipt[key])
             self.assertEqual(len(self.posts), 1)
             self.assertFalse(root.exists())
 
@@ -1522,7 +1532,7 @@ class PostgreSQLTasks(DatabaseCase):
             attached = self.groups.read(queued["research_id"], key)
             self.assertEqual(attached["attempt_id"], original["attempt_id"])
             self.assertEqual(attached["location"], "/simulations/one")
-            app.supervisor.resume(queued["task_id"], command="resume")
+            app.supervisor.resume(queued["task_id"], command="resume", **self.action(queued["task_id"]))
             final = app.supervisor.wait(queued["task_id"])
             self.assertEqual(final["status"], "completed", final)
             self.assertEqual(self.occupied(), 0)
@@ -1758,12 +1768,23 @@ class PostgreSQLTasks(DatabaseCase):
         path = "/api/data-intelligence/taxonomy"
         code, item = service.publish(path, request)
         self.assertEqual((code, item["status"]), (200, "PUBLISHED"))
-        self.assertEqual(service.publish(path, request)[1]["status"], "UNCHANGED")
+        self.assertEqual(service.publish(path, request)[0], 409)
+        self.assertEqual(service.publish(path, dict(request, expected=item["sha256"]))[1]["status"], "UNCHANGED")
         self.assertEqual(service.publish(path, dict(request, producer="other"))[0], 409)
         history = service.history(**scope)
         self.assertEqual(history["items"][0]["evidence_status"], "VERIFIED_HISTORICAL")
         self.assertEqual(service.history(**scope, view="conflicts")["total"], 1)
         self.assertEqual(service.history(**scope, sha256=item["sha256"])["status"], "AVAILABLE")
+        def reference(row):
+            return {k: row[k] for k in ("sha256", "publication_no")}
+
+        _, second = service.publish(path, dict(request, producer="second", expected=reference(item)))
+        _, back = service.publish(path, dict(request, expected=reference(second)))
+        self.assertEqual((second["status"], back["status"], back["sha256"]), ("PUBLISHED", "PUBLISHED", item["sha256"]))
+        self.assertGreater(back["publication_no"], item["publication_no"])
+        self.assertEqual(service.publish(path, dict(request, producer="third", expected=reference(item)))[0], 409)
+        _, final = service.publish(path, dict(request, producer="third", expected=reference(back)))
+        self.assertEqual(final["status"], "PUBLISHED")
         self.assertEqual(
             directory.query("/api/data-profiles/structure", dict(scope, kind="dataset"))["taxonomy_status"],
             "PROPOSED",
@@ -1884,8 +1905,9 @@ class PostgreSQLTasks(DatabaseCase):
             self.assertEqual(receipt["status"], "completed", receipt)
             self.assertEqual(self.reader.inspect(task["task_id"])["slots"], 0)
             self.assertEqual(app.accept(req)["task_id"], task["task_id"])
-            with self.assertRaises(ProfilePlanConflict):
+            with self.assertRaises(TaskStorageError) as collision:
                 app.accept(dict(req, include_signal_patterns=False))
+            self.assertEqual(collision.exception.code, "OPERATION_CONFLICT")
         self.assertEqual((complete.call_count, len(self.posts)), (2, 0))
         db = self.enterContext(closing(DatabaseWorkbench(self.env)))
         service = DatabaseDirectory(SimpleNamespace(database=db), None).intelligence()

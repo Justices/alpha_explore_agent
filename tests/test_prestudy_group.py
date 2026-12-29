@@ -4,9 +4,12 @@ from contextlib import nullcontext
 import json
 from types import SimpleNamespace
 import unittest
+from unittest.mock import Mock
 from uuid import uuid4
 
+from alpha_research.application.database_application import DatabaseApplication
 from alpha_research.application.database_profiles import DatabaseProfiles
+from alpha_research.cli_commands.parser import build_parser
 from alpha_research.domain.prestudy import allocate_probe_budget
 from alpha_research.domain.profile_build import ProfilePlanConflict
 from alpha_research.domain.task_execution import TaskStorageError
@@ -23,6 +26,8 @@ class PlanningStore:
                             "description": "recorded field"} for name in ("analyst10", "fundamental6")}
         self.plan = {}
         self.prepared, self.calls, self.pending = [], [], set()
+        self.accepted = set()
+        self.failures = {}
         self.workspace = uuid4()
 
     def planning(self, operation):
@@ -45,7 +50,30 @@ class PlanningStore:
         self.calls.append(command)
         if command["target_id"] in self.pending:
             raise TaskStorageError("NO_CAPACITY")
-        return {"task_id": "task-" + command["target_id"], "status": "queued"}
+        self.accepted.add(command["target_id"])
+        return {"task_id": "task-" + command["target_id"], "status": "queued", "new_admission": True}
+
+    def record_failure(self, op, child, code):
+        self.failures[child] = code
+
+    def prestudy_receipt(self, op):
+        if not self.plan:
+            return None
+        tasks = []
+        for target in self.plan["targets"]:
+            dataset = target["dataset_id"]
+            row = {"operation_id": target["operation_id"], "dataset_id": dataset,
+                   "accepted": dataset in self.accepted, "max_simulations": target["simulation_limit"],
+                   "status": "ADMISSION_PENDING"}
+            if row["accepted"]:
+                row.update(status="queued", task_id="task-" + dataset)
+            else:
+                row["reason"] = self.failures.get(row["operation_id"], "NOT_REGISTERED")
+            tasks.append(row)
+        return {"plan_id": op, "plan_sha256": self.plan["state_sha256"], "new_admission": False,
+                "status": "ADMITTED" if all(t["accepted"] for t in tasks) else "PARTIAL", "tasks": tasks,
+                "max_simulations_total": self.plan["total_limit"], "simulation_slots": self.plan["slots"],
+                "field_count": sum(len(row["field_refs"]) for row in self.plan["request"]["groups"])}
 
 
 def request(catalog):
@@ -75,6 +103,49 @@ class FieldPrestudyGroupTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             prestudy_request(dict(payload, simulation_budget_cap=2))
 
+    def test_cli_window_replay_precedes_catalog_configuration_and_dispatch(self):
+        parser = build_parser()
+        op = uuid4().hex
+        command = ["prestudy-fields", "--region", "USA", "--dataset", "analyst10", "--universe", "TOP3000",
+                   "--field-count", "1", "--allow-brain-simulation", "--operation-id", op]
+        catalog, config, supervisor, receipts = Mock(), Mock(), Mock(), Mock()
+        receipts.original.return_value = None
+        config.snapshot.return_value = {"config": {}}
+        catalog.fields.return_value = (None, [self.catalog.rows["analyst10"]])
+        app = DatabaseApplication(supervisor, config, catalog, lambda: nullcontext(self.group), receipts=receipts)
+
+        def launch(extra=()):
+            args = parser.parse_args([*command, *extra])
+            return app.start(args, None, operation_id=args.operation_id)
+
+        first = launch()
+        self.assertTrue(first["new_admission"])
+        self.assertEqual(self.catalog.plan["admission"]["input"]["groups"],
+                         [{"dataset_id": "analyst10", "field_count": 1}])
+        supervisor.dispatch.assert_called_once_with()
+        catalog.fields.assert_called_once()
+        for action in (catalog.fields, catalog.identify, config.snapshot, supervisor.dispatch):
+            action.side_effect = AssertionError("unexpected side effect during replay")
+        self.catalog.rows.clear()
+        self.assertEqual(launch(), dict(first, replayed=True, new_admission=False))
+        for flag in (["--field-offset", "0"], ["--simulation-slots", "1"], ["--delay", "1"],
+                     ["--max-simulations", "12"]):
+            with self.subTest(flag=flag), self.assertRaises(ProfilePlanConflict):
+                launch(flag)
+        receipts.original.return_value = {"task_id": "another-task"}
+        with self.assertRaisesRegex(TaskStorageError, "OPERATION_CONFLICT"):
+            launch()
+        self.assertEqual(len(self.catalog.calls), 1)
+
+    def test_preestablished_ttl_survives_configuration_change(self):
+        body = request(self.catalog)
+        initial = self.group.prestudy(body, {"field_diagnostics": {"ttl_days": 30}}, self.catalog.workspace)
+        self.assertEqual(self.catalog.plan["ttl_days"], 30)
+        replay = self.start(body)
+        self.assertEqual(initial["tasks"], replay["tasks"])
+        self.assertFalse(replay["new_admission"])
+        self.assertEqual(self.catalog.plan["ttl_days"], 30)
+
     def test_admits_exact_fields_and_retries_same_child_ids_without_new_catalog(self):
         body = request(self.catalog)
         first = self.start(body)
@@ -84,9 +155,10 @@ class FieldPrestudyGroupTests(unittest.TestCase):
         self.assertEqual(self.catalog.prepared, ["analyst10", "fundamental6"])
         self.assertEqual(first["plan_sha256"], self.catalog.plan["state_sha256"])
         self.catalog.rows.clear()
-        self.assertEqual(self.start(body), first)
+        self.assertTrue(first["new_admission"])
+        self.assertEqual(self.start(body), dict(first, new_admission=False))
         self.assertEqual(self.catalog.prepared, ["analyst10", "fundamental6"])
-        self.assertEqual(self.catalog.calls[:2], self.catalog.calls[2:])
+        self.assertEqual(len(self.catalog.calls), 2)
 
     def test_shared_slots_are_validated_and_bound_to_every_child_and_retry(self):
         body = request(self.catalog)
@@ -100,7 +172,7 @@ class FieldPrestudyGroupTests(unittest.TestCase):
         self.assertTrue(all(c["plan_sha256"] == first["plan_sha256"] for c in self.catalog.calls))
         with self.assertRaises(ProfilePlanConflict):
             self.start({**body, "simulation_slots": 2})
-        self.assertEqual(self.start({**body, "simulation_slots": 3}), first)
+        self.assertEqual(self.start({**body, "simulation_slots": 3}), dict(first, new_admission=False))
 
     def test_rejects_bad_definition_or_budget_before_any_child(self):
         bad = request(self.catalog)
@@ -114,14 +186,31 @@ class FieldPrestudyGroupTests(unittest.TestCase):
             self.start(bad)
         self.assertEqual(self.catalog.calls, [])
 
-    def test_partial_admission_preserves_group_for_exact_retry(self):
+    def test_partial_admission_requires_explicit_confirmed_subset(self):
         body = request(self.catalog)
         self.catalog.pending.add("fundamental6")
         first = self.start(body)
         self.assertEqual(first["status"], "PARTIAL")
         self.assertEqual(first["tasks"][1]["status"], "ADMISSION_PENDING")
         self.catalog.pending.clear()
-        second = self.start(body)
+        self.assertEqual(self.start(body)["status"], "PARTIAL")
+        self.assertEqual(len(self.catalog.calls), 2)
+        resume = dict(mode="continue_admission", operation_id=body["operation_id"],
+                      plan_sha256=first["plan_sha256"], allow_brain_simulation=True,
+                      target_operation_ids=[first["tasks"][1]["operation_id"]])
+        for bad in ({"target_operation_ids": resume["target_operation_ids"]+["4"*32]},
+                    {"target_operation_ids": resume["target_operation_ids"]*2},
+                    {"simulation_slots": 2}, {"allow_brain_simulation": False}, {"plan_sha256": "b"*64}):
+            with self.assertRaises(ValueError):
+                self.group.prestudy({**resume, **bad}, {}, self.catalog.workspace)
+        self.assertEqual(len(self.catalog.calls), 2)
+        mismatch = self.group.prestudy(resume, {"different": True}, self.catalog.workspace)
+        self.assertEqual(mismatch["tasks"][1]["reason"], "PRESTUDY_CONFIGURATION_CHANGED")
+        self.assertEqual(len(self.catalog.calls), 2)
+        second = self.group.prestudy(resume, {}, self.catalog.workspace)
+        self.assertEqual(len(self.catalog.calls), 3)
+        self.assertFalse(self.group.prestudy(resume, {}, self.catalog.workspace)["new_admission"])
+        self.assertEqual(len(self.catalog.calls), 3)
         self.assertEqual(second["status"], "ADMITTED")
         self.assertNotIn("task_id", first["tasks"][1])
         self.assertEqual(first["tasks"][0]["task_id"], second["tasks"][0]["task_id"])
@@ -157,6 +246,9 @@ class FieldPrestudyGroupTests(unittest.TestCase):
         self.assertEqual(first["max_simulations_total"], 5)
         self.assertEqual([row["max_simulations"] for row in first["tasks"]], [3, 2])
         self.catalog.rows.clear()
+        body["groups"].reverse()
+        with self.assertRaises(ProfilePlanConflict):
+            self.start(body)
         body["groups"].reverse()
         self.assertEqual(self.start(body)["tasks"], first["tasks"])
         body["simulation_budget_cap"] = 6

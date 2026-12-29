@@ -17,7 +17,8 @@ class FreshResearchTaskContractTests(GrantCase):
         self.assertEqual(self.preview(task_id=other["task_id"])["fixed_claims"]["workflow"],"optimization")
 
     def test_any_progress_or_recovery_state_revokes_freshness(self):
-        self.runner.claim(self.task,runtime_id="test-runtime",runtime_epoch=1,lease=uuid4())
+        epoch = self.enterContext(self.runner.runtime("test-runtime"))
+        self.runner.claim(self.task,runtime_id="test-runtime",runtime_epoch=epoch,lease=uuid4())
         self.assertFalse(self.runner.consent_snapshot(self.task_id))
 
     def test_all_three_research_ports_reject_partially_consumed_task(self):

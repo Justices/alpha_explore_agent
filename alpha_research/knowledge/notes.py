@@ -1,7 +1,7 @@
 """Managed authored operator and field notes."""
 from datetime import datetime
 import json
-from alpha_research.knowledge.common import KnowledgeError, VALIDITY, _sha256
+from alpha_research.knowledge.common import KnowledgeError, VALIDITY, knowledge_digest
 
 
 class NoteRepository:
@@ -50,8 +50,8 @@ class NoteRepository:
             "at": stamp, "action": "replace_note" if old is not None else "add_note",
             "kind": kind, "key": key, "operator": operator.strip(),
             "reason": reason.strip() if isinstance(reason, str) else None,
-            "before_sha256": _sha256(encoded_old.encode("utf-8")) if old is not None else None,
-            "after_sha256": _sha256(encoded_new.encode("utf-8")),
+            "before_sha256": knowledge_digest(encoded_old.encode("utf-8")) if old is not None else None,
+            "after_sha256": knowledge_digest(encoded_new.encode("utf-8")),
         }
         self.journal.annotate(kind + "_note", key, note, old, event)
         return note

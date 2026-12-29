@@ -3,7 +3,7 @@
 Every model result remains an inferred proposal. Raw distribution, timing and
 predictive performance stay unknown without separately verified observations.
 """
-from alpha_research.knowledge.cognition_discovery import _result, _limitations, sample_context
+from alpha_research.knowledge.cognition_discovery import discovery_result, evidence_limitations, sample_context
 from alpha_research.knowledge.intelligence_contracts import text_value
 from alpha_research.knowledge.semantic_claims import PROFILE_AXES
 from alpha_research.state.fingerprint import fingerprint_json
@@ -32,12 +32,12 @@ class FieldSemanticDiscovery:
             context = {"scope": sample["scope"], "dataset_id": sample["target"],
                        "catalog_sha256": sample["catalog_sha256"], "field": member,
                        "source_definition_sha256": source_sha}
-            decision, lineage = _result(self.decisions, "discover_field_semantics_v1", context)
+            decision, lineage = discovery_result(self.decisions, "discover_field_semantics_v1", context)
             if set(decision) != {"claims", "limitations"} or not isinstance(decision["claims"], list):
                 raise ValueError("invalid field semantic decision")
             if len(decision["claims"]) > len(PROFILE_AXES):
                 raise ValueError("field semantic claim limit exceeded")
-            _limitations(decision["limitations"])
+            evidence_limitations(decision["limitations"])
             seen, claims = set(), []
             for claim in decision["claims"]:
                 if not isinstance(claim, dict) or set(claim) != {"axis", "statement", "limitations"}:

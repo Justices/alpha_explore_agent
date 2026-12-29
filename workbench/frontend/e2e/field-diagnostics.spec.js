@@ -32,7 +32,7 @@ async function install(page){
     }
     reads.push(pathname)
     let body={}
-    if(pathname==='/api/credentials')body={configured:true}
+    if(pathname==='/api/credentials')body={pending_scope:'fixture-workspace',workspace_revision:'fixture-login',configured:true}
     if(pathname==='/api/data-profiles'){
       const kind=p.get('kind')
       const rows=kind==='fields'?[field,{id:'empty',dataset_id:'sample',diagnostics:{}}]:
@@ -353,7 +353,7 @@ test('diagnostic fill submits only after confirmation and keeps the source resul
       previews++
       expect(params.get('requested')).toBe(missing.map(item=>item.key).join(','))
       if(conflict)return route.fulfill({status:409,json:{error:'已有在途提交，请核对原任务'}})
-      return route.fulfill({json:{missing,target_sha256:digest,plan_sha256:'d'.repeat(64),operation_id:receiptId}})
+      return route.fulfill({json:{missing,target_sha256:digest,gap_sha256:'d'.repeat(64)}})
     }
     if(params.get('kind')!=='fields')return route.fallback()
     return route.fulfill({json:{...mockPage([sample],params),source:'LOCAL_CACHE_ONLY',
@@ -361,7 +361,8 @@ test('diagnostic fill submits only after confirmation and keeps the source resul
   })
   await page.route('**/api/field-prestudy',route=>{
     posts.push(route.request().postDataJSON())
-    return route.fulfill({status:202,json:{task_id:receiptId,status:'queued',max_simulations:9}})
+    return route.fulfill({status:202,json:{task_id:receiptId,operation_id:posts.at(-1).operation_id,
+      accepted:true,gap_sha256:posts.at(-1).gap_sha256,status:'queued',max_simulations:9}})
   })
   await page.goto('/#/data/fields'+query)
   const trigger=page.getByRole('button',{name:'查看六维诊断 example_x'})
@@ -388,7 +389,7 @@ test('diagnostic fill submits only after confirmation and keeps the source resul
   await expect(modal).toContainText('六维诊断未完成')
   expect(posts).toEqual([{...scope,dataset_id:'sample',field_id:field.id,mode:'fill_missing',
     target_sha256:digest,requested:missing.map(item=>item.key).join(','),allow_brain_simulation:true,
-    plan_sha256:'d'.repeat(64),operation_id:receiptId}])
+    gap_sha256:'d'.repeat(64),operation_id:expect.stringMatching(/^[a-f0-9]{32}$/)}])
   await page.keyboard.press('Escape')
   conflict=true
   await trigger.click()

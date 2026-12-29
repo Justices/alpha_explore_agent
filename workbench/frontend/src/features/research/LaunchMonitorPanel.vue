@@ -13,13 +13,14 @@ const status=computed(()=>store.launchStatus||null)
 const historyResult=ref(null),historyError=ref(''),historyBusy=ref(false),historyQuery=ref(''),historyFilter=ref(''),pageSize=ref(20)
 const history=computed(()=>historyResult.value?.items||[])
 let historyGeneration=0,historyController=null,historyPage=1
-async function loadHistory(page=historyPage){
+async function loadHistory(page=historyPage,retainVersion=false){
   if(disposed)return
+  const pageVersion=retainVersion ? historyResult.value?.page_version : undefined
   historyPage=page
   const id=++historyGeneration;historyController?.abort();historyController=new AbortController()
   historyBusy.value=true;historyError.value='';historyResult.value=null
-  try{const result=await readLaunchHistory({page,pageSize:pageSize.value,q:historyFilter.value,signal:historyController.signal});if(id===historyGeneration){historyResult.value=result;historyPage=result.page}}
-  catch(e){if(id===historyGeneration&&e.name!=='AbortError')historyError.value=e.message}
+  try{const result=await readLaunchHistory({page,pageVersion,pageSize:pageSize.value,q:historyFilter.value,signal:historyController.signal});if(id===historyGeneration){historyResult.value=result;historyPage=result.page}}
+  catch(e){if(id===historyGeneration&&e.name!=='AbortError'){historyError.value=e.message;if(e.code==='PAGE_CHANGED')historyPage=1}}
   finally{if(id===historyGeneration)historyBusy.value=false}
 }
 function changeHistorySize(size){pageSize.value=size;loadHistory(1)}
@@ -59,7 +60,7 @@ onUnmounted(()=>{disposed=true;historyGeneration++;historyController?.abort();cl
         <td class="mono">{{ row.launch_id||row.id||'—' }}</td><td>{{ row.workflow||row.request?.workflow||'未知' }}</td>
         <td>{{ row.status||'未知' }}</td><td>{{ row.updated_at||row.started_at||row.created_at||'—' }}</td>
       </tr></tbody></table></div>
-    <PaginationControls :result="historyResult" :page-size="pageSize" :busy="historyBusy" @page="loadHistory" @size="changeHistorySize" />
+    <PaginationControls :result="historyResult" :page-size="pageSize" :busy="historyBusy" @page="loadHistory($event,true)" @size="changeHistorySize" />
     <p class="muted">按本地当前记录排序；新任务启动或删除可能改变后续页，点击刷新核对。</p>
   </StatePanel>
 </template>

@@ -1,5 +1,14 @@
 import { getJson, postJson } from './http.js'
 
+// Older read models expose a digest alone. Never invent an ordinal, or
+// silently downgrade an invalid ordinal to a digest-only approval.
+export function taxonomyPredecessor(sha256,publicationNo) {
+  if(typeof sha256!=='string'||!/^[a-f0-9]{64}$/.test(sha256))throw new Error('分类版本摘要无效')
+  if(publicationNo==null)return sha256
+  if(!Number.isSafeInteger(publicationNo)||publicationNo<1)throw new Error('分类发布序号无效，请重新读取当前分类')
+  return {sha256,publication_no:publicationNo}
+}
+
 function scopeQuery(scope) {
   if(!scope?.region||!['0','1'].includes(String(scope.delay))||!scope?.universe)
     throw new Error('请选择完整有效的平台范围')
@@ -18,10 +27,12 @@ export async function profileHistory(scope,target,{signal,offset=0,view='version
 }
 
 export async function reviseTaxonomy(scope,target,expected,specification,reviews,reason,impact){
+  const predecessor=typeof expected==='string'?taxonomyPredecessor(expected):
+    taxonomyPredecessor(expected?.sha256,expected?.publication_no)
   const {body}=await postJson('/api/data-intelligence/taxonomy',{
     region:scope.region,delay:Number(scope.delay),universe:scope.universe,
     dataset_id:target.dataset_id||null,category_id:target.category_id||null,kind:target.kind,
-    operation:impact?'revise':'preview',expected,specification,reviews,reason,
+    operation:impact?'revise':'preview',expected:predecessor,specification,reviews,reason,
     ...(impact?{impact_sha256:impact}:{})
   })
   if(impact?!['PUBLISHED','UNCHANGED'].includes(body?.status):body?.status!=='PREVIEW'||!body.impact_sha256)
@@ -86,12 +97,13 @@ export async function refreshTaxonomy(scope,target,expected) {
   const targetKeys=Object.keys(target||{}).filter(key=>target[key]!==undefined&&target[key]!==null&&target[key]!=='')
   const targetId=targetKeys.length===1?target[targetKeys[0]]:null
   if(targetKeys.length!==1||!['dataset_id','category_id'].includes(targetKeys[0])||
-      typeof targetId!=='string'||!/^[A-Za-z0-9_-]{1,120}$/.test(targetId)||
-      typeof expected!=='string'||!/^[0-9a-f]{64}$/.test(expected))
+      typeof targetId!=='string'||!/^[A-Za-z0-9_-]{1,120}$/.test(targetId))
     throw new Error('增量分类必须绑定唯一有效目标及当前知识版本')
+  const predecessor=typeof expected==='string'?taxonomyPredecessor(expected):
+    taxonomyPredecessor(expected?.sha256,expected?.publication_no)
   scopeQuery(scope)
   const request={region:scope.region,delay:Number(scope.delay),universe:scope.universe,
-    [targetKeys[0]]:target[targetKeys[0]],producer:'workbench-refresh',expected}
+    [targetKeys[0]]:target[targetKeys[0]],producer:'workbench-refresh',expected:predecessor}
   try {
     const {body}=await postJson('/api/data-intelligence/refresh-taxonomy',request)
     if(!body||!['PUBLISHED','UNCHANGED'].includes(body.status))

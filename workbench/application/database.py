@@ -1,10 +1,11 @@
 """PostgreSQL Workbench. Database binding and role selection never come from the browser."""
 
 import json
-import os
-from threading import Lock
 
-from alpha_research.application.database import open_database
+from alpha_research.application.database import ResearchDatabases
+from alpha_research.application.task_composition import open_database_feedback, open_database_reviews
+from alpha_research.domain.catalog_storage import CatalogStorageError
+from alpha_research.state.postgresql.catalog import catalog_reader
 from alpha_research.domain.task_execution import TaskStorageError
 from alpha_research.state.postgresql import workbench
 from alpha_research.state.postgresql.tasks import TaskQueries
@@ -14,69 +15,77 @@ from workbench.persistence.records import (
 
 
 class DatabaseWorkbench:
-    def __init__(self, environment=None):
-        config = os.environ if environment is None else environment
-        self._env = {k: v for k, v in config.items() if k.startswith("ALPHA_RESEARCH_DB_")}
-        self._binding = None
-        self._pools = {}
-        self._lock = Lock()
+    def __init__(self, environment=None, *, databases=None):
+        self._databases = databases if databases is not None else ResearchDatabases(environment)
+        self._owned = databases is None
 
-    def _available(self, role):
-        return bool(self._env.get(f"ALPHA_RESEARCH_DB_{role}_DSN"))
+    @property
+    def queue_control(self):
+        return self._databases.available("CONTROL")
+
+    def permits(self, role):
+        return self._databases.available(role)
+
+    def prestudy_receipt(self, operation_id):
+        from alpha_research.state.postgresql.profiles import ProfileStore
+        store = ProfileStore(self._database("TASK_READ"), self._databases.binding)
+        return store.prestudy_receipt(operation_id)
 
     @property
     def manual_writable(self):
-        return self._available("MANUAL")
+        return self._databases.available("MANUAL")
 
     def _database(self, role):
-        if "ALPHA_RESEARCH_DB_PROJECT" not in self._env:
-            raise TaskStorageError("DATABASE_NOT_CONFIGURED")
-        if not self._available(role):
-            raise TaskStorageError("DATABASE_ACCESS_DENIED")
-        with self._lock:
-            if role not in self._pools:
-                self._binding, database = open_database(role, self._env)
-                self._pools[role] = database
-            return self._pools[role]
+        try:
+            if not self._databases.configured:
+                raise TaskStorageError("DATABASE_NOT_CONFIGURED")
+            if not self._databases.available(role):
+                raise TaskStorageError("DATABASE_ACCESS_DENIED")
+            return self._databases.role(role)
+        except CatalogStorageError as error:
+            raise TaskStorageError(error.code) from None
 
     @property
     def reader(self):
         return TaskQueries(self._database("TASK_READ"))
 
     def identity(self):
-        return self._env["ALPHA_RESEARCH_DB_ACCOUNT_NAMESPACE"], self._env["ALPHA_RESEARCH_DB_ORIGIN"]
+        binding = self._databases.binding
+        return binding.account_namespace, binding.origin
 
     def knowledge(self, *, publish=False):
         from alpha_research.state.postgresql.knowledge import KnowledgeStore
 
-        return KnowledgeStore(self._database("TASK_READ"), self._binding,
+        return KnowledgeStore(self._database("TASK_READ"), self._databases.binding,
                               self._database("PROFILE") if publish else None)
 
     def catalog(self, key):
-        from alpha_research.state.postgresql.catalog import CatalogQueries
+        with catalog_reader(self._database("READ")) as reader:
+            return reader.document(key, choice=True)
 
-        with self._database("READ").transaction(readonly=True) as session:
-            return CatalogQueries(session).document(key, choice=True)
+    def feedback(self, batch_id):
+        return open_database_feedback(batch_id, databases=self._databases)
+
+    def reviews(self, configuration):
+        return open_database_reviews(configuration=configuration, databases=self._databases)
 
     @property
     def cleanup_enabled(self):
-        return self._available("CLEANUP")
+        return self._databases.available("CLEANUP")
 
     def close(self):
-        with self._lock:
-            for pool in self._pools.values():
-                pool.close()
-            self._pools.clear()
+        if self._owned:
+            self._databases.close()
 
     def report(self, params):
         if set(params) - {"area", "task", "offset", "limit"} or not params.get("area"):
             raise ValueError("查询参数无效")
-        queries = TaskQueries(self._database("TASK_READ"))
-        page = queries.report(params["area"], task_id=params.get("task") or None,
-                              offset=int(params.get("offset", 0)), limit=int(params.get("limit", 25)))
-        return {**page, "area": params["area"], "source": self._env["ALPHA_RESEARCH_DB_SOURCE"],
-                "export": self._available("EXPORT"), "manual": self._available("MANUAL"),
-                "cleanup": self._available("CLEANUP")}
+        page = self.reader.report(params["area"], task_id=params.get("task") or None,
+                                  offset=int(params.get("offset", 0)), limit=int(params.get("limit", 25)))
+        binding = self._databases.binding
+        return {**page, "area": params["area"], "source": binding.source_type,
+                "export": self._databases.available("EXPORT"), "manual": self._databases.available("MANUAL"),
+                "cleanup": self._databases.available("CLEANUP")}
 
     def export(self, identity):
         if identity == "manual":

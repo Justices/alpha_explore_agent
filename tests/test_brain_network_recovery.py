@@ -41,14 +41,14 @@ class NetworkRecoveryTests(SimulationCase):
         return BrainTransport(client), session
 
     @patch("alpha_research.integrations.brain.runtime.transport.time.sleep")
-    def test_connection_timeout_retries_identical_post(self, sleep):
-        expected = response()
-        transport, session = self.transport([requests.ConnectTimeout("private"), expected])
-        result = transport.request("POST", "/simulations", json={"regular": "rank(a)"})
-        self.assertIs(result, expected)
-        self.assertEqual(len(session.calls), 2)
-        self.assertEqual(session.calls[0], session.calls[1])
-        sleep.assert_called_once_with(2)
+    def test_connection_timeout_cannot_replay_post_under_one_approval(self, sleep):
+        transport, session = self.transport([requests.ConnectTimeout("private"), response()])
+        with self.assertRaises(PlatformNetworkError) as caught:
+            transport.request("POST", "/simulations", json={"regular": "rank(a)"})
+        self.assertEqual(caught.exception.code, "CONNECTION_UNAVAILABLE")
+        self.assertEqual(len(session.calls), 1)
+        self.assertEqual(session.calls[0][2]["json"], {"regular": "rank(a)"})
+        sleep.assert_not_called()
 
     @patch("alpha_research.integrations.brain.runtime.transport.time.sleep")
     def test_post_read_timeout_is_not_retried(self, sleep):
@@ -59,21 +59,24 @@ class NetworkRecoveryTests(SimulationCase):
         sleep.assert_not_called()
 
     @patch("alpha_research.integrations.brain.runtime.transport.time.sleep")
-    def test_connection_retries_stop_on_ambiguous_post_failure(self, sleep):
+    def test_connection_timeout_does_not_consume_the_next_post_outcome(self, sleep):
         transport, session = self.transport([
             requests.ConnectTimeout(), requests.ReadTimeout(), response(),
         ])
         with self.assertRaises(PlatformError) as caught:
             transport.request("POST", "/simulations")
-        self.assertIsInstance(caught.exception.__cause__, requests.ReadTimeout)
-        self.assertEqual(len(session.calls), 2)
+        self.assertIsInstance(caught.exception.__cause__, requests.ConnectTimeout)
+        self.assertEqual(len(session.calls), 1)
+        self.assertIsInstance(next(session.outcomes), requests.ReadTimeout)
+        sleep.assert_not_called()
 
     @patch("alpha_research.integrations.brain.runtime.transport.time.sleep")
-    def test_exhausted_connection_retries_have_explicit_unsubmitted_code(self, sleep):
+    def test_exhausted_read_connection_retries_have_safe_network_code(self, sleep):
         transport, session = self.transport([requests.ConnectTimeout("private")] * 4)
         with self.assertRaises(PlatformError) as caught:
-            transport.request("POST", "/simulations")
+            transport.request("GET", "/simulations/original")
         self.assertEqual(len(session.calls), 4)
+        self.assertTrue(all(call == session.calls[0] for call in session.calls))
         self.assertEqual(getattr(caught.exception, "code", None), "CONNECTION_UNAVAILABLE")
         self.assertNotIn("private", str(caught.exception))
         self.assertEqual([call.args[0] for call in sleep.call_args_list], [2, 5, 15])

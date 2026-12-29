@@ -9,7 +9,8 @@ from alpha_research.domain.task_execution import TaskStorageError
 from alpha_research.state.fingerprint import canonical_json_bytes, canonical_json_text, fingerprint_json
 from alpha_research.state.postgresql.catalog import CatalogQueries
 from alpha_research.state.postgresql.catalog_evidence import CatalogEvidence
-from alpha_research.state.postgresql.tasks import result, task_transaction, worker_identity
+from .sql import profiles as sql
+from .task_session import result, task_transaction, worker_identity
 
 
 class PlanningInputs:
@@ -44,10 +45,10 @@ class PlanningInputs:
                 "evidence": evidence}
 
     def read_verified_catalog(self, evidence):
-        return _catalog_rows(self.session, evidence)
+        return catalog_rows(self.session, evidence)
 
     def latest(self, key):
-        return _record(self.session, key, None)
+        return profile_record(self.session, key, None)
 
     def selection(self, scope, dataset, ref, members):
         version, facts = CatalogQueries(self.session).status(CatalogKey("fields", dataset_id=dataset, **scope))
@@ -56,22 +57,22 @@ class PlanningInputs:
         return CatalogEvidence(self.session).freeze_catalog_input(self.owner, CatalogUse(version, ref, tuple(members)))
 
     def load(self):
-        return result(self.session, "SELECT ar.load_plan(%s,%s,%s) AS result", self.owner.owner_id)
+        return result(self.session, sql.LOAD_PLAN, self.owner.owner_id)
 
     def save(self, plan):
-        return result(self.session, "SELECT ar.save_plan(%s,%s,%s) AS result", canonical_json_bytes(plan))
+        return result(self.session, sql.SAVE_PLAN, canonical_json_bytes(plan))
 
     def accept(self, command, config, workspace):
-        return result(self.session, "SELECT ar.accept_plan(%s,%s,%s,%s,%s::uuid,%s::integer) AS result",
+        return result(self.session, sql.ACCEPT_PLAN,
                       canonical_json_bytes(command), canonical_json_bytes(config), workspace, RESEARCH_CONTRACT_VERSION)
 
 
-def _record(session, key, digest):
-    return result(session, "SELECT ar.profile_record(%s,%s,%s,%s) AS result", fingerprint_json(key.payload()), digest)
+def profile_record(session, key, digest):
+    return result(session, sql.PROFILE_RECORD, fingerprint_json(key.payload()), digest)
 
 
-def _catalog_rows(session, evidence):
-    doc = result(session, "SELECT ar.plan_catalog(%s,%s,%s) AS result", evidence["sha256"])
+def catalog_rows(session, evidence):
+    doc = result(session, sql.PLAN_CATALOG, evidence["sha256"])
     return doc["fields" if evidence["kind"] == "field_catalog" else "rows"]
 
 
@@ -87,17 +88,25 @@ class ProfileStore:
 
     def version(self, key, digest):
         with task_transaction(self._database, readonly=True) as session:
-            return _record(session, key, digest)
+            return profile_record(session, key, digest)
+
+    def record_failure(self, operation, child, code):
+        with task_transaction(self._database) as session:
+            return result(session, sql.PRESTUDY_FAILURE, operation, child, code)
+
+    def prestudy_receipt(self, operation):
+        with task_transaction(self._database, readonly=True) as session:
+            return result(session, sql.PRESTUDY_RECEIPT, operation) or None
 
     def latest(self, key):
         return self.version(key, None)
 
     def frozen(self, plan_id, expected):
         with task_transaction(self._database, readonly=True) as session:
-            plan = result(session, "SELECT ar.load_plan(%s,%s,%s) AS result", plan_id)
+            plan = result(session, sql.LOAD_PLAN, plan_id)
             if plan.get("state_sha256") != expected or not expected:
                 raise TaskStorageError("PROFILE_PLAN_CHANGED")
-            rows = {ref: _catalog_rows(session, source) for ref, source in plan["sources"].items()}
+            rows = {ref: catalog_rows(session, source) for ref, source in plan["sources"].items()}
             if "category" in rows:
                 rows["category"] = [row for row in rows["scope"] if row["id"] in plan["member_ids"]]
             return plan, rows
@@ -107,16 +116,20 @@ class ProfileStore:
             return result(session, statement, worker_identity(grant), *params)
 
     def step(self, grant, position, change=None):
-        return self._write("SELECT ar.profile_step(%s,%s,%s::jsonb,%s,%s::jsonb) AS result", grant, position,
+        return self._write(sql.PROFILE_STEP, grant, position,
                            canonical_json_text(change) if change else None)
 
+    def progress(self, task_id, position=None):
+        with task_transaction(self._database, readonly=True) as session:
+            return result(session, sql.PROFILE_PROGRESS, task_id, position)
+
     def expand(self, grant, position, manifest=None):
-        return self._write("SELECT ar.profile_expand(%s,%s,%s::jsonb,%s,%s::jsonb) AS result", grant, position,
+        return self._write(sql.PROFILE_EXPAND, grant, position,
                            canonical_json_text(manifest) if manifest else None)
 
     def usage(self, grant):
-        return self._write("SELECT ar.profile_usage(%s,%s,%s::jsonb) AS result", grant)
+        return self._write(sql.PROFILE_USAGE, grant)
 
     def commit(self, grant, key, record):
-        return self._write("SELECT ar.profile_publish(%s,%s,%s::jsonb,%s,%s) AS result", grant,
+        return self._write(sql.PROFILE_PUBLISH, grant,
                            fingerprint_json(key.payload()), canonical_json_bytes(record))

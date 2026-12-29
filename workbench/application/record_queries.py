@@ -2,9 +2,11 @@
 from collections import Counter
 
 from alpha_research.application.queries.pagination import page_rows, validate_page, validate_search, matches_query
+from alpha_research.state.fingerprint import fingerprint_json
+from workbench.application.database_views import checked_page
 
 
-def record_page(*, kind, page=1, page_size=20, q="", direction="asc", snapshot):
+def record_page(*, kind, page=1, page_size=20, q="", direction="asc", snapshot, page_version=None):
     validate_page(page, page_size)
     needle = validate_search(q, direction)
     if kind not in {"cases", "alphas"}:
@@ -25,6 +27,7 @@ def record_page(*, kind, page=1, page_size=20, q="", direction="asc", snapshot):
         search_keys = ("id", "name", "alphaId", "caseId", "case_name")
     filtered = [row for row in rows if matches_query(row, needle, search_keys)]
     filtered.sort(key=lambda row: row["id"], reverse=direction == "desc")
-    return {**page_rows(filtered, page=page, page_size=page_size), "kind": kind,
-            "revision": revision, "case_count": len(cases),
-            "alpha_count": len(records["alphas"])}
+    data = {**page_rows(filtered, page=page, page_size=page_size), "kind": kind,
+            "page_version": fingerprint_json([kind, revision, page_size, needle, direction]),
+            "revision": revision, "case_count": len(cases), "alpha_count": len(records["alphas"])}
+    return checked_page(data, {"page_version": page_version})

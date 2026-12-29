@@ -57,6 +57,8 @@ watch(()=>taskId.value?'task-detail':route.name,name=>{if(name)store.enterPage(n
           <RouterLink class="connection" to="/system">
             <ElTag v-if="store.errors.credentials" type="warning" round>凭证状态未知</ElTag>
             <ElTag v-else-if="!store.credentials" type="info" round>正在读取凭证状态…</ElTag>
+            <ElTag v-else-if="store.credentials.authentication_verified" type="success" round>BRAIN 登录已验证</ElTag>
+            <ElTag v-else-if="store.credentials.saved" type="warning" round>凭证已保存 · 请登录</ElTag>
             <ElTag v-else-if="store.credentials.configured" type="info" round>BRAIN 凭证已配置 · 登录待验证</ElTag>
             <ElTag v-else type="warning" round>BRAIN 凭证未配置</ElTag>
           </RouterLink>
@@ -69,7 +71,17 @@ watch(()=>taskId.value?'task-detail':route.name,name=>{if(name)store.enterPage(n
         <nav v-if="activePages.length>1 && !activeGroup.sidebar" class="domain-tabs" aria-label="当前业务模块">
           <RouterLink v-for="[name,path,label] in activePages" :key="name" :to="path">{{ label }}</RouterLink>
         </nav>
-        <RouterView :key="viewKey" />
+        <div v-if="!store.credentials && !store.errors.credentials" class="notice" role="status">正在读取登录状态…</div>
+        <div v-else-if="!store.credentials" class="notice" role="alert">{{store.errors.credentials}}。请刷新状态后再操作。</div>
+        <div v-else-if="route.name!=='system' && store.credentials?.account_ready===false" class="notice">
+          请先<RouterLink to="/system">登录 BRAIN</RouterLink>，工作台将自动打开该账号的研究数据。
+        </div>
+        <template v-else>
+          <p v-if="store.credentials.configured&&!store.credentials.pending_scope" role="alert" class="notice warn-text">
+            未能核实工作区，暂时无法保存或核对本地待办。请检查部署和账号绑定。
+          </p>
+          <RouterView :key="[store.credentials.pending_scope,viewKey].join('/')" />
+        </template>
       </div>
     </main>
   </div>

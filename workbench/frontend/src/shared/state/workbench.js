@@ -1,3 +1,4 @@
+import { bindWorkspace } from '../api/http.js'
 import { defineStore } from 'pinia'
 import { readLaunchStatus, readCredentialStatus } from '../api/workbench.js'
 import { readSlots } from '../api/research.js'
@@ -13,6 +14,25 @@ export const useWorkbenchStore = defineStore('workbenchRead', {
     launchRequestSequence:0,diagnosticRequestSequence:0
   }),
   actions: {
+    pendingKey(name){
+      const scope=this.credentials?.pending_scope
+      return typeof scope==='string' && scope.trim() ? name+'.'+scope : null
+    },
+    pendingSlot(name){
+      const key=this.pendingKey(name)
+      const current=()=>key!==null && this.pendingKey(name)===key
+      return {
+        get(){
+          if(!current())return null
+          try{return sessionStorage.getItem(key)}catch{return null}
+        },
+        save(value){
+          if(!current())throw new Error('无法确认本次操作的工作区，请刷新并核对账号。')
+          sessionStorage.setItem(key,value)
+        },
+        clear(){if(current())sessionStorage.removeItem(key)}
+      }
+    },
     rememberTaskDetail(row){
       const id=row?.task_id
       if(typeof id!=='string'||!id)return
@@ -35,7 +55,7 @@ export const useWorkbenchStore = defineStore('workbenchRead', {
     },
     async refreshLaunchState(){
       const sequence=++this.launchRequestSequence
-      if(!pageReads(this.pageName).slots){this.slots=null;return}
+      if(!pageReads(this.pageName).slots||!this.credentials||this.credentials.account_ready===false){this.slots=null;return}
       try{
         const value=await readSlots()
         if(sequence!==this.launchRequestSequence)return
@@ -64,14 +84,27 @@ export const useWorkbenchStore = defineStore('workbenchRead', {
         try{
           const value=await readCredentialStatus()
           if(sequence!==this.requestSequence)return
+          bindWorkspace(value.workspace_revision)
+          if(this.credentials?.workspace_revision!==value.workspace_revision ||
+              this.credentials?.verified_at!==value.verified_at ||
+              this.credentials?.pending_scope!==value.pending_scope || value.account_ready===false){
+            this.launchRequestSequence++
+            this.diagnosticRequestSequence++
+            this.taskDetails={};this.taskDetailOrder=[];this.slots=null;this.launchStatus=null
+            this.errors={}
+          }
           this.credentials=value
           const errors={...this.errors};delete errors.credentials;this.errors=errors
         }catch(error){
           if(sequence!==this.requestSequence)return
-          this.credentials=null;this.errors={...this.errors,credentials:error?.message||'凭证状态读取失败'}
+          this.launchRequestSequence++;this.diagnosticRequestSequence++
+          this.taskDetails={};this.taskDetailOrder=[];this.slots=null;this.launchStatus=null
+          this.credentials=null;this.errors={credentials:error?.message||'凭证状态读取失败'}
         }
       }
-      await Promise.all([credentialRead(),this.refreshLaunchState()])
+      await credentialRead()
+      if(sequence!==this.requestSequence)return
+      if(this.credentials && this.credentials.account_ready!==false)await this.refreshLaunchState()
       if(sequence!==this.requestSequence)return
       this.refreshedAt=new Date().toLocaleString('zh-CN')
       if(notifyPage)this.refreshVersion++

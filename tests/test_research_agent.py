@@ -7,7 +7,6 @@ from unittest.mock import Mock
 from types import SimpleNamespace
 
 from alpha_research.application.database_application import DatabaseApplication
-from alpha_research.application.research_requests import ResearchRequestResolver
 from alpha_research.cli_commands.parser import build_parser
 from alpha_research.config import default_config
 from alpha_research.domain.prestudy import prestudy_manifest
@@ -136,35 +135,42 @@ class ResearchCatalogTests(unittest.TestCase):
         view = SimpleNamespace(
             partition=dict(rows=self.rows, snapshot_sha256="x", observed_at="today"),
             item=lambda row: row,
+            load=Mock(),
             members=SimpleNamespace(page=lambda items: items, taxonomy={"taxonomy_status": "PENDING"}),
         )
-        app = DatabaseApplication(None, None, self.catalog, None)
-        app.prestudy = Mock(side_effect=prestudy_manifest)
+        profiles = Mock()
+        profiles.replay_prestudy.return_value = None
+        profiles.prestudy.side_effect = lambda payload, *args, **kwargs: dict(
+            prestudy_manifest(payload), new_admission=True)
+        config = Mock()
+        config.snapshot.return_value = {"config": default_config()}
+        app = DatabaseApplication(Mock(), config, self.catalog, lambda: nullcontext(profiles))
 
         def select(offset, count):
             args = build_parser().parse_args((
                 "prestudy-fields --region USA --delay 1 --universe TOP --dataset demo "
                 f"--field-offset {offset} --field-count {count} --simulation-slots 2 --allow-brain-simulation"
             ).split())
-            request = ResearchRequestResolver(default_config()).resolve(args).request
-            return app._prestudy(request, "a" * 32, 2)["groups"][0]["field_refs"]
+            result = app.start(args, None)
+            return result["groups"][0]["field_refs"]
 
         for _ in range(2):
             page = DiagnosticViews.fields(view, {"field_type": "VECTOR"}, {})
+            self.assertEqual([row["id"] for row in view.load.call_args.args[0]], ["b"])
             self.assertEqual(page["prestudy_field_count"], 2)
             self.assertEqual([(r["id"], r["prestudy_index"]) for r in page["items"]], [("b", 1)])
             refs = [[row["id"], fingerprint_json(row)] for row in (a, b)]
             self.assertEqual(select(0, 2), refs)
             self.assertEqual(select(1, 1), refs[1:])
             self.rows.reverse()
-        app.prestudy.reset_mock()
+        profiles.prestudy.reset_mock()
         for offset, count in ((1, 2), (2, 1), (4, 1)):
             with self.assertRaisesRegex(ValueError, "outside"):
                 select(offset, count)
         self.rows = [self.field]
         with self.assertRaisesRegex(ValueError, "outside"):
             select(0, 1)
-        app.prestudy.assert_not_called()
+        profiles.prestudy.assert_not_called()
 
     def test_native_iteration_rejects_scope_conflicts_before_freezing_batch(self):
         from alpha_research.application.database_research import ResearchRun

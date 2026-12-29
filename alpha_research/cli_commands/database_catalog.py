@@ -37,7 +37,7 @@ def run_catalog_command(args):
         print(json.dumps(result, default=_encode, ensure_ascii=False, allow_nan=False))
         return 0
     except CatalogStorageError as exc:
-        error = {"error": exc.code, "sqlstate": exc.sqlstate}
+        error = {"error": exc.code}
     except (RuntimeError, OSError, ValueError, KeyError, TypeError, OverflowError) as exc:
         error = {"error": classify_catalog_failure(exc)}
         if isinstance(exc, CatalogRateLimitError):

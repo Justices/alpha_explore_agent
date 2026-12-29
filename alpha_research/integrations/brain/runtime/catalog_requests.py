@@ -1,7 +1,7 @@
 """Exact metadata request identity."""
 
 from dataclasses import dataclass
-from alpha_research.integrations.brain.common import PlatformError, _component
+from alpha_research.integrations.brain.common import PlatformError, path_component
 from alpha_research.integrations.brain.runtime.settings import SimulationSettings
 
 
@@ -32,7 +32,7 @@ class CatalogQuery:
                 "算子目录",
             )
         if command == "get_dataset_details":
-            dataset = _component(params.get("dataset_id"), "Dataset ID")
+            dataset = path_component(params.get("dataset_id"), "Dataset ID")
             endpoint = "/data-sets/" + dataset
             return cls(
                 endpoint,
@@ -45,7 +45,7 @@ class CatalogQuery:
             raise PlatformError("unsupported catalog request")
         scope = SimulationSettings.scope(params)
         dataset = (
-            _component(params.get("dataset_id"), "Dataset ID")
+            path_component(params.get("dataset_id"), "Dataset ID")
             if command == "get_datafields"
             else None
         )

@@ -1,5 +1,6 @@
 """Review a recorded simulation and inspect the bound current evaluation through SQL."""
 from contextlib import closing
+from datetime import datetime, timezone
 from uuid import uuid4
 
 from alpha_research.application.task_composition import open_database_reviews, open_knowledge_journal
@@ -9,15 +10,38 @@ from alpha_research.qualification.contracts import QualificationEvidence
 from tests.simulation_case import SimulationCase
 
 
+def review_references(packet, ordinal, review_id, namespace, details, refs):
+    from alpha_research.qualification.applicability import classify, projection
+
+    row = packet["results"][ordinal - 1]
+    rule = classify(details, packet["kind"])
+    snapshot = dict(at=refs.get("started_at"), details=details, applicability=rule, digest=projection(details, rule))
+    return dict(dict(result_id=row["result_id"], readback_id=packet["readback_id"], snapshots=[snapshot],
+                     review_id=str(review_id), workflow=packet["kind"], account_namespace=namespace), **refs)
+
+
 class AuditCase(SimulationCase):
+    def setUp(self):
+        from unittest.mock import patch
+        from alpha_research.qualification.applicability import APPROVED_RULES, RA_CHECK_NAMES
+
+        super().setUp()
+        self.review_inputs = {}
+        rule = dict(reference="synthetic-RA-v1", required=["LOW_SHARPE"],
+                    excluded=sorted(RA_CHECK_NAMES - {"LOW_SHARPE"}))
+        self.enterContext(patch.dict(APPROVED_RULES, {
+            (workflow, "REGULAR", region, 1): rule for region in ("USA", "GLB")
+            for workflow in ("regular", "super", "optimization")
+        }))
+
     def observed(self, *, checks="PASS", sharpe=2.1, finish=False):
         self.submit()
         metrics={"sharpe":sharpe,"fitness":1.4,"sharpe_2y":2.0,"turnover":.25,"margin":.001,
                  "checks":[{"name":"LOW_SHARPE","result":checks}] if checks else []}
         self.complete(**{"is":metrics})
         self.again()
-        self.record=self.groups.verify_tags(self.grant.research_id,"one")
-        self.detail=self.record["readback"]["details"][0]
+        self.record=self.groups.verify_tags(self.grant,"one")
+        self.detail=self.alphas["/alphas/AA"]
         self.result_id=self.record["results"][0]["result_id"]
         self.env["ALPHA_RESEARCH_DB_REVIEW_DSN"]=self.dsn+" user=task_review"
         self.review=self.open_review()
@@ -31,10 +55,13 @@ class AuditCase(SimulationCase):
         config["gate"].update(gate)
         return self.enterContext(open_database_reviews(configuration=config,environment=self.env))
 
-    def evidence(self,**changes):
+    def evidence(self, *, review_id=None, ordinal=1, **changes):
         local=self.local()
+        if review_id is not None:
+            changes["evidence_refs"] = review_references(self.record, ordinal, review_id, self.namespace,
+                changes.get("details", self.detail), changes.get("evidence_refs", {}))
         return QualificationEvidence.collect(**{**dict(workflow="regular",alpha_id="AA",
-            candidate_ref="candidate",source_ref="source",details=self.detail,
+            candidate_ref=self.record["results"][ordinal-1]["result_id"],source_ref=self.record["readback_id"],details=self.detail,
             correlations={"prod":.2,"self":.3},pairwise={},expected_pairwise_ids=[],
             evidence_refs={"local_self_correlation":local}),**changes})
 
@@ -42,11 +69,24 @@ class AuditCase(SimulationCase):
     def local(value=.25, **changes):
         return dict({"limit":.7,"value":value,"comparison_count":2,"window_years":4,"status":"pass","complete":True},**changes)
 
-    def assess(self, *, review_id=None, **changes):
-        return self.review.assess(self.record,1,self.evidence(**changes),review_id=review_id or uuid4())
+    def assess(self, *, review_id=None, checked=False, **changes):
+        review_id = review_id or uuid4()
+        refs = dict(changes.pop("evidence_refs", {"local_self_correlation": self.local()}))
+        if review_id not in self.review_inputs:
+            basis = self.review.basis(self.record, 1, review_id=review_id)["basis"]
+            self.review_inputs[review_id] = basis, datetime.now(timezone.utc).isoformat()
+        basis, started = self.review_inputs[review_id]
+        refs.setdefault("started_at", refs.get("checked_at", started))
+        if checked:
+            refs.setdefault("checked_at", started)
+        return self.review.assess(self.record, 1, self.evidence(review_id=review_id, evidence_refs=refs, **changes),
+                                  review_id=review_id, basis=basis)
 
     def check(self, row, **changes):
-        return {**{k:row[k] for k in ("review_id","evidence_sha")},"verified":True,**changes}
+        from datetime import timedelta
+
+        return {**{k:row[k] for k in ("review_id","evidence_sha")},"verified":True,
+                "valid_until":(datetime.now(timezone.utc) + timedelta(minutes=10)).isoformat(), **changes}
 
     def feedback(self):
         self.drive_native(True)

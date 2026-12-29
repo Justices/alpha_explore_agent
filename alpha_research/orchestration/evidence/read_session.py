@@ -8,7 +8,7 @@ import re
 from alpha_research.errors import ResearchControlError
 from alpha_research.orchestration.evidence.driver_session import inspect_driver_session_evidence
 from alpha_research.orchestration.evidence.driver_session import driver_read_frame_allowed
-from alpha_research.orchestration.release.canary import _check_monitor
+from alpha_research.orchestration.release.canary import check_monitor
 from alpha_research.orchestration.release.contracts import brain_read_status
 from alpha_research.state.fingerprint import fingerprint_json, canonical_json_bytes
 
@@ -55,7 +55,7 @@ def inspect_brain_read_session(orchestrator, task_id, receipt, ack,
         raise ResearchControlError("BRAIN repeated read frame in one batch")
     monitor_state = "NOT_SUPPLIED"
     if authority_monitor is not None:
-        _check_monitor(authority_monitor)
+        check_monitor(authority_monitor)
         monitor_state = authority_monitor["stop_state"]
     stopped = monitor_state == "STOPPED"
     allowed = valid and monitor_state == "ARMED" and not stopped

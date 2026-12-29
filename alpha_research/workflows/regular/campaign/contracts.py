@@ -3,12 +3,8 @@ import hashlib
 import json
 from itertools import zip_longest
 
-from alpha_research.clock import utc_now_iso
 
-_now = utc_now_iso
-
-
-def _key(request):
+def campaign_key(request):
     raw = json.dumps(request, sort_keys=True, ensure_ascii=False,
                      separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(raw).hexdigest()[:32]

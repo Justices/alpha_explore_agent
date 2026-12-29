@@ -6,31 +6,12 @@ uncertain outcomes. No caller-supplied report can increase signed ceilings.
 """
 import json
 from datetime import datetime, timezone
-from alpha_research.orchestration.authority.postgresql import authority_transaction
 
 from alpha_research.errors import ResearchControlError
-from alpha_research.orchestration.admission.research import _utc
+from alpha_research.orchestration.authority.postgresql import authority_store
+from alpha_research.orchestration.admission.research import parse_utc
 from alpha_research.state.fingerprint import fingerprint_json
 from alpha_research.orchestration.authority.canary import assert_research_canary_not_stopped
-
-_SCHEMA = """
-CREATE TABLE IF NOT EXISTS research_model_spend_limits (
-    scope_id TEXT PRIMARY KEY,
-    max_model_calls INTEGER NOT NULL,
-    max_usd_micros INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS research_model_spend (
-    seq bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    grant_id TEXT NOT NULL,
-    task_id TEXT NOT NULL,
-    attempt_id TEXT NOT NULL UNIQUE,
-    reserved_usd_micros INTEGER NOT NULL,
-    settled_usd_micros INTEGER,
-    status TEXT NOT NULL CHECK(status IN ('RESERVED','SETTLED','UNKNOWN'))
-);
-CREATE INDEX IF NOT EXISTS research_model_spend_grant
-    ON research_model_spend(grant_id);
-"""
 
 
 class ReferenceExternalSpendLedger:
@@ -49,7 +30,7 @@ class ReferenceExternalSpendLedger:
                 or global_max_total_cost_usd_micros < 1
                 or type(require_canary_arm) is not bool):
             raise ResearchControlError("external spend ledger grant budget invalid")
-        self._dsn = dsn
+        self._transaction = authority_store(dsn).spend
         self.grant_id = grant_id
         self.max_model_calls = max_model_calls
         self.max_total_cost_usd_micros = max_total_cost_usd_micros
@@ -57,34 +38,26 @@ class ReferenceExternalSpendLedger:
         self.require_canary_arm = require_canary_arm
 
     def initialize_schema(self):
-        with authority_transaction(self._dsn, initialize=True) as db:
-            db.execute(_SCHEMA)
+        with self._transaction(initialize=True) as db:
             try:
                 for scope, calls, cap in (
                     ("GLOBAL", 0, self.global_max_total_cost_usd_micros),
                     (self.grant_id, self.max_model_calls,
                      self.max_total_cost_usd_micros),
                 ):
-                    db.execute(
-                        "INSERT INTO research_model_spend_limits"
-                        " (scope_id, max_model_calls, max_usd_micros)"
-                        " VALUES (%s, %s, %s) ON CONFLICT (scope_id) DO NOTHING", (scope, calls, cap))
+                    db.add_limit(scope, calls, cap)
                 self._verify_limits(db)
             except ResearchControlError as exc:
                 raise ResearchControlError(
                     "external spend ledger immutable policy conflict") from exc
 
     def _verify_limits(self, db):
-        global_row = db.execute(
-            "SELECT max_model_calls,max_usd_micros"
-            " FROM research_model_spend_limits WHERE scope_id='GLOBAL'").fetchone()
-        grant_row = db.execute(
-            "SELECT max_model_calls,max_usd_micros"
-            " FROM research_model_spend_limits WHERE scope_id=%s",
-            (self.grant_id,)).fetchone()
-        if (global_row != (0, self.global_max_total_cost_usd_micros)
-                or grant_row != (self.max_model_calls,
-                                 self.max_total_cost_usd_micros)):
+        global_limit = db.limits("GLOBAL")
+        grant_limit = db.limits(self.grant_id)
+        if (global_limit is None or global_limit.calls != 0
+                or global_limit.cap != self.global_max_total_cost_usd_micros
+                or grant_limit is None or grant_limit.calls != self.max_model_calls
+                or grant_limit.cap != self.max_total_cost_usd_micros):
             raise ResearchControlError(
                 "external spend ledger limits differ from persisted policy")
 
@@ -98,7 +71,7 @@ class ReferenceExternalSpendLedger:
                 or worst_case_usd_micros < 1
                 or worst_case_usd_micros > self.max_total_cost_usd_micros):
             raise ResearchControlError("external spend reservation input invalid")
-        with authority_transaction(self._dsn, write=True) as db:
+        with self._transaction(write=True) as db:
             try:
                 self._verify_limits(db)
                 if self.require_canary_arm:
@@ -109,43 +82,28 @@ class ReferenceExternalSpendLedger:
                             or any(c not in "0123456789abcdef"
                                    for c in expected_grant_ack_sha256)):
                         raise ResearchControlError("spend reservation ACK digest invalid")
-                    grant = db.execute(
-                        "SELECT receipt_sha256,receipt_json,ack_json"
-                        " FROM research_grant_consumptions WHERE grant_id=%s",
-                        (self.grant_id,)).fetchone()
-                    revoked = db.execute(
-                        "SELECT 1 FROM research_grant_revocations WHERE grant_id=%s",
-                        (self.grant_id,)).fetchone()
-                    if not grant or revoked or not grant[2]:
+                    grant, revoked = db.consumed(self.grant_id)
+                    if not grant or revoked or not grant.ack:
                         raise ResearchControlError("grant not consumed or revoked")
-                    ack = json.loads(grant[2])
-                    receipt = json.loads(grant[1])
+                    ack = json.loads(grant.ack)
+                    receipt = json.loads(grant.receipt)
                     if (fingerprint_json(ack) != expected_grant_ack_sha256
-                            or fingerprint_json(receipt) != grant[0]
+                            or fingerprint_json(receipt) != grant.digest
                             or ack["claims"]["task_id"] != task_id
                             or ack["claims"]["grant_id"] != self.grant_id
-                            or ack["claims"]["research_receipt_sha256"] != grant[0]
-                            or _utc(ack["claims"]["expires_at"])
+                            or ack["claims"]["research_receipt_sha256"] != grant.digest
+                            or parse_utc(ack["claims"]["expires_at"])
                                <= datetime.now(timezone.utc)):
                         raise ResearchControlError("grant ACK expired or scope mismatch")
-                row = db.execute(
-                    "SELECT COUNT(*), COALESCE(SUM(reserved_usd_micros),0)"
-                    " FROM research_model_spend WHERE grant_id=%s",
-                    (self.grant_id,)).fetchone()
-                global_committed = db.execute(
-                    "SELECT COALESCE(SUM(reserved_usd_micros),0)"
-                    " FROM research_model_spend").fetchone()[0]
-                if (row[0] >= self.max_model_calls
-                        or row[1] + worst_case_usd_micros
+                usage = db.totals(self.grant_id)
+                global_committed = db.committed()
+                if (usage.calls >= self.max_model_calls
+                        or usage.reserved + worst_case_usd_micros
                         > self.max_total_cost_usd_micros
                         or global_committed + worst_case_usd_micros
                         > self.global_max_total_cost_usd_micros):
                     raise ResearchControlError("external model call or USD cap exhausted")
-                db.execute(
-                    "INSERT INTO research_model_spend"
-                    " (grant_id, task_id, attempt_id, reserved_usd_micros, status)"
-                    " VALUES (%s, %s, %s, %s, 'RESERVED')",
-                    (self.grant_id, task_id, attempt_id, worst_case_usd_micros))
+                db.reserve(self.grant_id, task_id, attempt_id, worst_case_usd_micros)
                 return {
                     "status": "SPEND_RESERVED_REFERENCE_ONLY",
                     "grant_id": self.grant_id, "task_id": task_id,
@@ -170,21 +128,10 @@ class ReferenceExternalSpendLedger:
                     not isinstance(task_id, str) or len(task_id) != 32
                     or any(c not in "0123456789abcdef" for c in task_id)))):
             raise ResearchControlError("external spend quarantine identity invalid")
-        with authority_transaction(self._dsn, write=True) as db:
+        with self._transaction(write=True) as db:
             try:
                 self._verify_limits(db)
-                if task_id is None:
-                    row = db.execute(
-                        "UPDATE research_model_spend SET status='UNKNOWN'"
-                        " WHERE grant_id=%s AND attempt_id=%s AND status='RESERVED'",
-                        (self.grant_id, attempt_id))
-                else:
-                    row = db.execute(
-                        "UPDATE research_model_spend SET status='UNKNOWN'"
-                        " WHERE grant_id=%s AND task_id=%s AND attempt_id=%s"
-                        " AND status='RESERVED'",
-                        (self.grant_id, task_id, attempt_id))
-                if row.rowcount != 1:
+                if not db.quarantine(self.grant_id, attempt_id, task_id):
                     raise ResearchControlError(
                         "external spend attempt not reservable as unknown")
             except ResearchControlError as exc:
@@ -200,20 +147,14 @@ class ReferenceExternalSpendLedger:
         """
         if type(charged_usd_micros) is not int or charged_usd_micros < 0:
             raise ResearchControlError("external provider charge invalid")
-        with authority_transaction(self._dsn, write=True) as db:
+        with self._transaction(write=True) as db:
             try:
                 self._verify_limits(db)
-                row = db.execute(
-                    "SELECT reserved_usd_micros,status FROM research_model_spend"
-                    " WHERE grant_id=%s AND attempt_id=%s",
-                    (self.grant_id, attempt_id)).fetchone()
-                if (row is None or row[1] != "RESERVED"
-                        or charged_usd_micros > row[0]):
+                row = db.attempt(self.grant_id, attempt_id)
+                if (row is None or row.status != "RESERVED"
+                        or charged_usd_micros > row.reserved):
                     raise ResearchControlError("external spend reconciliation requires review")
-                db.execute(
-                    "UPDATE research_model_spend SET status='SETTLED',"
-                    " settled_usd_micros=%s WHERE grant_id=%s AND attempt_id=%s",
-                    (charged_usd_micros, self.grant_id, attempt_id))
+                db.settle(self.grant_id, attempt_id, charged_usd_micros)
             except ResearchControlError as exc:
                 raise ResearchControlError("external spend settlement rejected") from exc
         return {"status": "SETTLED_REFERENCE_ONLY",
@@ -223,16 +164,11 @@ class ReferenceExternalSpendLedger:
 
     def snapshot(self):
         """One transaction/snapshot for global and per-Grant accounting."""
-        with authority_transaction(self._dsn) as db:
+        with self._transaction() as db:
             try:
                 self._verify_limits(db)
-                global_committed = db.execute(
-                    "SELECT COALESCE(SUM(reserved_usd_micros),0)"
-                    " FROM research_model_spend").fetchone()[0]
-                rows = db.execute(
-                    "SELECT status, COUNT(*), SUM(reserved_usd_micros)"
-                    " FROM research_model_spend WHERE grant_id=%s GROUP BY status",
-                    (self.grant_id,)).fetchall()
+                global_committed = db.committed()
+                rows = db.by_status(self.grant_id)
             except ResearchControlError as exc:
                 raise ResearchControlError(
                     "research spend snapshot unavailable or policy drift") from exc
@@ -242,9 +178,9 @@ class ReferenceExternalSpendLedger:
             "max_total_cost_usd_micros": self.max_total_cost_usd_micros,
             "global_max_total_cost_usd_micros": self.global_max_total_cost_usd_micros,
             "global_committed_reservation_usd_micros": global_committed,
-            "reserved_attempts": sum(r[1] for r in rows),
-            "committed_reservation_usd_micros": sum(r[2] for r in rows),
-            "by_status": {r[0]: r[1] for r in rows},
+            "reserved_attempts": sum(r.attempts for r in rows),
+            "committed_reservation_usd_micros": sum(r.reserved for r in rows),
+            "by_status": {r.status: r.attempts for r in rows},
             "remote_provider_billing_attested": False,
             "permission_to_dispatch": False,
         }

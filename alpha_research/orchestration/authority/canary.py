@@ -5,32 +5,25 @@ exposes no keys, prompts, receipts or provider content. No real dispatch.
 """
 import secrets
 from datetime import datetime, timezone
-from alpha_research.orchestration.authority.postgresql import authority_transaction
 
 from alpha_research.errors import ResearchControlError
+from alpha_research.orchestration.authority.postgresql import authority_store
 
-CANARY_CONTROL_SQL = """
-CREATE TABLE IF NOT EXISTS research_canary_control (
-    scope_id TEXT PRIMARY KEY CHECK(scope_id='GLOBAL'),
-    state TEXT NOT NULL CHECK(state IN ('ARMED','STOPPED')),
-    event_id TEXT,
-    stopped_at TEXT
-);
-CREATE TABLE IF NOT EXISTS research_canary_stop_events (
-    seq bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    event_id TEXT NOT NULL UNIQUE,
-    scope_id TEXT NOT NULL CHECK(scope_id='GLOBAL'),
-    stopped_at TEXT NOT NULL
-);
-"""
+
+def is_armed(control):
+    return (control is not None and control.state == "ARMED"
+            and control.event_id is None and control.stopped_at is None)
+
+
+def is_stopped(control):
+    return (control is not None and control.state == "STOPPED"
+            and isinstance(control.event_id, str) and bool(control.event_id)
+            and isinstance(control.stopped_at, str) and bool(control.stopped_at))
 
 
 def assert_research_canary_not_stopped(db):
     """Must be invoked *inside* a caller's serialized transaction."""
-    row = db.execute(
-        "SELECT state,event_id,stopped_at FROM research_canary_control"
-        " WHERE scope_id='GLOBAL'").fetchone()
-    if row != ("ARMED", None, None):
+    if not is_armed(db.control()):
         raise ResearchControlError("research independent canary stop is not armed")
 
 
@@ -38,32 +31,17 @@ class ReferenceResearchCanaryControl:
     """Reference-only operator control; no reset, dispatch, or SDK access."""
 
     def __init__(self, dsn):
-        self._dsn = dsn
+        self._transaction = authority_store(dsn).canary
 
     def initialize_schema(self):
-        with authority_transaction(self._dsn, initialize=True) as db:
-            db.execute(CANARY_CONTROL_SQL)
-            try:
-                db.execute(
-                    "INSERT INTO research_canary_control"
-                    " (scope_id,state,event_id,stopped_at)"
-                    " VALUES ('GLOBAL','ARMED',NULL,NULL) ON CONFLICT (scope_id) DO NOTHING")
-                row = db.execute(
-                    "SELECT state,event_id,stopped_at"
-                    " FROM research_canary_control WHERE scope_id='GLOBAL'"
-                ).fetchone()
-                if (row not in (("ARMED", None, None),)
-                        and not (row and row[0] == "STOPPED"
-                                 and isinstance(row[1], str)
-                                 and isinstance(row[2], str))):
-                    raise ResearchControlError("research stop record corrupted")
-            except ResearchControlError as exc:
-                raise ResearchControlError(
-                    "research stop initial state unavailable") from exc
+        with self._transaction(initialize=True) as db:
+            row = db.control()
+            if not (is_armed(row) or is_stopped(row)):
+                raise ResearchControlError("research stop initial state unavailable")
 
     def assert_armed(self):
         """Read-only veto; the spend service checks again atomically."""
-        with authority_transaction(self._dsn) as db:
+        with self._transaction() as db:
             try:
                 assert_research_canary_not_stopped(db)
             except ResearchControlError as exc:
@@ -74,20 +52,10 @@ class ReferenceResearchCanaryControl:
         """Irreversibly latch stop, globally serialized with budget writes."""
         event_id = secrets.token_hex(16)
         stopped_at = datetime.now(timezone.utc).isoformat()
-        with authority_transaction(self._dsn, write=True) as db:
+        with self._transaction(write=True) as db:
             try:
-                row = db.execute(
-                    "UPDATE research_canary_control"
-                    " SET state='STOPPED',event_id=%s,stopped_at=%s"
-                    " WHERE scope_id='GLOBAL' AND state='ARMED'"
-                    " AND event_id IS NULL AND stopped_at IS NULL",
-                    (event_id, stopped_at))
-                if row.rowcount != 1:
+                if not db.stop(event_id, stopped_at):
                     raise ResearchControlError("research canary already stopped")
-                db.execute(
-                    "INSERT INTO research_canary_stop_events"
-                    " (event_id,scope_id,stopped_at)"
-                    " VALUES (%s,'GLOBAL',%s)", (event_id, stopped_at))
             except ResearchControlError as exc:
                 raise ResearchControlError(
                     "research canary stop unavailable or already latched"
@@ -101,48 +69,22 @@ class ReferenceResearchCanaryControl:
 
     def snapshot(self):
         """Passive counters + global stop. All spend is *committed reserve*."""
-        with authority_transaction(self._dsn) as db:
+        with self._transaction() as db:
             try:
-                control = db.execute(
-                    "SELECT state,event_id,stopped_at"
-                    " FROM research_canary_control WHERE scope_id='GLOBAL'"
-                ).fetchone()
-                if (not control or control[0] not in ("ARMED", "STOPPED")
-                        or (control[0] == "ARMED"
-                            and control[1:] != (None, None))
-                        or (control[0] == "STOPPED"
-                            and (not control[1] or not control[2]))):
+                control = db.control()
+                if not (is_armed(control) or is_stopped(control)):
                     raise ResearchControlError("research canary control invalid")
-                initialized = db.execute(
-                    "SELECT 1 WHERE to_regclass('research_authority.research_model_spend') IS NOT NULL"
-                ).fetchone() is not None
-                spend = (db.execute(
-                    "SELECT status, COUNT(*), COALESCE(SUM(reserved_usd_micros),0)"
-                    " FROM research_model_spend GROUP BY status"
-                ).fetchall() if initialized else [])
-                grants = db.execute(
-                    "SELECT COUNT(*) FROM research_grant_consumptions"
-                ).fetchone()[0]
-                revocations = db.execute(
-                    "SELECT COUNT(*) FROM research_grant_revocations"
-                ).fetchone()[0]
-                observations = db.execute(
-                    "SELECT COUNT(*) FROM research_model_recovery_observations"
-                ).fetchone()[0]
-                limit = (db.execute(
-                    "SELECT max_usd_micros FROM research_model_spend_limits"
-                    " WHERE scope_id='GLOBAL'"
-                ).fetchone() if initialized else None)
+                spend, cap = db.spend()
+                grants, revocations, observations = db.counts()
             except ResearchControlError as exc:
                 raise ResearchControlError(
                     "research canary telemetry unavailable") from exc
-        by_state = {state: count for state, count, _ in spend}
-        committed = sum(amount for _, _, amount in spend)
-        cap = limit[0] if limit else None
+        by_state = {item.status: item.attempts for item in spend}
+        committed = sum(item.reserved for item in spend)
         issues = []
         if cap is None:
             issues.append("GLOBAL_SPEND_POLICY_NOT_INITIALIZED")
-        if control[0] == "STOPPED":
+        if control.state == "STOPPED":
             issues.append("GLOBAL_STOP_LATCHED")
         if by_state.get("UNKNOWN", 0):
             issues.append("UNRESOLVED_PROVIDER_ATTEMPTS")
@@ -151,9 +93,9 @@ class ReferenceResearchCanaryControl:
         return {
             "schema_version": 1,
             "status": "CANARY_LOCAL_TELEMETRY_AUDIT_ONLY",
-            "stop_state": control[0],
-            "stop_event_id": control[1],
-            "stop_time": control[2],
+            "stop_state": control.state,
+            "stop_event_id": control.event_id,
+            "stop_time": control.stopped_at,
             "consumed_grants": grants,
             "revoked_grants": revocations,
             "attempts_by_status": by_state,

@@ -3,8 +3,9 @@ import OnDemandDetails from '../../shared/ui/OnDemandDetails.vue'
 import {computed} from 'vue'
 import {attributionLabel} from './research-evidence.js'
 import PaginationControls from '../../shared/ui/PaginationControls.vue'
-const props=defineProps({summary:{type:Object,default:null},attemptsPageSize:{type:Number,default:20},attemptsBusy:{type:Boolean,default:false}})
-const emit=defineEmits(['page','size'])
+const props=defineProps({summary:{type:Object,default:null},attemptsPageSize:{type:Number,default:20},
+  reviewsPageSize:{type:Number,default:20},attemptsBusy:{type:Boolean,default:false}})
+const emit=defineEmits(['page','size','review-page','review-size'])
 const totals=computed(()=>props.summary?.research_funnel_totals)
 const attempts=computed(()=>Array.isArray(props.summary?.research_attempts)?props.summary.research_attempts:[])
 const labels={model_reported_unresolved:'模型未给出可执行方案',static_rejected:'静态校验未通过',
@@ -23,6 +24,10 @@ const count=(row,key)=>row?.research_funnel?.[key]??row?.[key]??'—'
       <h4>{{review.dataset_id}} · {{review.selection?.alpha_id || '未选来源'}}</h4>
       <p>{{review.summary}}</p><p>{{review.selection_reason}}</p>
     </article>
+    <div v-if="summary.dataset_reviews_page?.total" role="group" aria-label="Dataset 复盘分页">
+      <PaginationControls :result="summary.dataset_reviews_page" :page-size="reviewsPageSize" :busy="attemptsBusy"
+        :sizes="[10,20,50,100]" @page="emit('review-page',$event)" @size="emit('review-size',$event)" />
+    </div>
     <p v-if="totals" class="notice">共尝试 {{totals.attempt_count}} 次，{{totals.observed_attempt_count}} 次有统计记录，{{totals.missing_attempt_count}} 次缺少记录。字段按批次累计，回测读回后仍需独立评估信号和资格。</p>
     <div class="stats" v-if="totals?.counts">
       <div v-for="[key,label] in [['target_fields','字段探索次数'],['selected_anchors','选中假设起点'],['admitted_families','通过校验的假设组'],['published_expressions','发布表达式'],['readback_alpha_count','回测已读回']]" :key="key" class="stat"><span>{{label}}</span><strong>{{totals.counts[key]??'—'}}</strong></div>
@@ -43,7 +48,7 @@ const count=(row,key)=>row?.research_funnel?.[key]??row?.[key]??'—'
         </tr>
       </tbody></table>
     </div>
-    <OnDemandDetails v-if="totals.failure_counts && Object.keys(totals.failure_counts).length" label="查看失败分类">
+    <OnDemandDetails v-if="totals?.failure_counts && Object.keys(totals.failure_counts).length" label="查看失败分类">
       <p v-for="(count,reason) in totals.failure_counts" :key="reason">{{labels[reason] || reason}} · {{count}}</p>
     </OnDemandDetails>
     <div v-if="attempts.length" class="scroll"><table><thead><tr><th>尝试</th><th>Dataset / 范围</th><th>状态</th><th>归因</th><th>字段 / 假设</th><th>假设组通过 / 拒绝</th><th>发布表达式</th></tr></thead>

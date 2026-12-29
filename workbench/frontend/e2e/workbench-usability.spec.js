@@ -19,7 +19,7 @@ async function install(page,{tasks=[study],simulations=[],failed=false}={}){
     }
     reads.push({path:pathname,...Object.fromEntries(params)})
     let body={}
-    if(pathname==='/api/credentials')body={configured:true}
+    if(pathname==='/api/credentials')body={pending_scope:'fixture-workspace',workspace_revision:'fixture-login',configured:true}
     if(pathname==='/api/tasks'){
       if(failed)return route.fulfill({status:503,json:{error:'任务暂不可读'}})
       body={...mockPage(tasks,params),scheduler:{reserved:0,limit:8},platform:{pending:null},queue_paused:true}

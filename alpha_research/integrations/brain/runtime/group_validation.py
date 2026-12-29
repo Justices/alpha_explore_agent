@@ -1,6 +1,7 @@
 """Use frozen, dispatch-bound inputs with the same validators as the account Runtime."""
 
 from alpha_research.domain.task_execution import required_id
+from alpha_research.domain.simulation_limits import GROUP_SIZE
 from alpha_research.integrations.brain.common import PlatformError
 from alpha_research.integrations.brain.runtime.admission import SimulationAdmission
 from alpha_research.integrations.brain.runtime.history import SimulationHistory
@@ -32,7 +33,7 @@ def checked_group(context, batch, group_key, settings, variants, *, diagnostic=F
         if kind != "regular":
             raise PlatformError("Probes require Regular research")
         kind = "diagnostic"
-    if not isinstance(variants, list) or not 1 <= len(variants) <= 8:
+    if not isinstance(variants, list) or not 1 <= len(variants) <= GROUP_SIZE:
         raise PlatformError("One to eight members required")
     names = [required_id(v["name"]) for v in variants]
     if len(set(names)) != len(names):
@@ -63,5 +64,6 @@ def checked_group(context, batch, group_key, settings, variants, *, diagnostic=F
         raise PlatformError("Duplicate platform requests")
     return {"batch_id": batch["batch_id"], "dispatch_id": batch["dispatch_id"],
             "group_key": required_id(group_key), "kind": kind, "branch_id": branch_id,
+            "ppa": kind == "regular" and context["ppa"],
             "members": members, "settings": settings, "settings_sha": fingerprint_json(settings),
             **{key: context[key] for key in ("settings_id", "operators_id", "pool_id", "dataset_id", "origin_alpha_id")}}

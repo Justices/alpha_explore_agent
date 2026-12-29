@@ -25,13 +25,13 @@ from alpha_research.domain.catalog_storage import (
     CatalogKey, CatalogStorageError, CatalogUse, CatalogVersion, EvidenceOwner,
 )
 from alpha_research.domain.platform_failures import PlatformError
-from tests.postgresql_instance import fixture_runtime
+from tests.postgresql_instance import fixture_runtime, fixture_target
 from alpha_research.integrations.brain.runtime.catalog_document import complete_document
 from alpha_research.integrations.brain.runtime.catalog_fetch import operator_rows
 from alpha_research.integrations.process.transport import agent_env
 from alpha_research.state.fingerprint import fingerprint_json
 from alpha_research.state.postgresql.catalog import CatalogPublisher
-from alpha_research.state.postgresql.transactions import Transactions
+from alpha_research.state.postgresql.transactions import RoleTarget, Transactions
 from tests.postgresql_instance import temporary_postgres
 
 
@@ -117,6 +117,34 @@ class CatalogContracts(unittest.TestCase):
 class SyntheticClient:
     base_url = "https://fixture.invalid"
 
+    def verified_session(self, *, login):
+        from contextlib import nullcontext
+        return nullcontext(SimpleNamespace(subject=self.verify_login() if login else self.catalog_account,
+                                           generation=1))
+
+    def require_session(self, ticket):
+        if ticket.subject != self.catalog_account or ticket.generation != 1:
+            raise PlatformError("Login changed")
+
+    def verified_request(self, ticket, method, path, *, delivery_closed=None, **params):
+        self.require_session(ticket)
+        if method in {"POST", "PATCH"} and (delivery_closed is None or delivery_closed()):
+            raise PlatformError("Delivery revoked")
+        if "data" in params:
+            params["json"] = json.loads(params.pop("data"))
+            params.pop("headers")
+        if method == "PATCH":
+            if params.pop("headers") != {"If-Match": '"fixture-strong-version"'}:
+                raise PlatformError("Missing tag version")
+        return self.request(method, path, **params)
+
+    @staticmethod
+    def tag_precondition(response):
+        return '"fixture-strong-version"'
+
+    def verify_login(self):
+        return self.catalog_account
+
     def __init__(self):
         self.catalog_account = uuid4().hex
         self.calls = []
@@ -187,6 +215,7 @@ class PostgreSQLCatalogTests(unittest.TestCase):
                               VALUES(%s,%s,%s,'LIVE')""", (self.account, self.client.base_url, self.namespace))
         self.env = {
             "ALPHA_RESEARCH_DB_PROJECT": self.project.hex,
+            "ALPHA_RESEARCH_DB_TARGET": fixture_target(self.admin),
             "ALPHA_RESEARCH_DB_ACCOUNT_NAMESPACE": self.namespace,
             "ALPHA_RESEARCH_DB_ORIGIN": self.client.base_url,
             "ALPHA_RESEARCH_DB_SOURCE": "LIVE",
@@ -210,6 +239,21 @@ class PostgreSQLCatalogTests(unittest.TestCase):
     def freeze(self, *uses):
         with open_catalog_inputs(environment=self.env) as transaction:
             return freeze_catalog_inputs(transaction, OWNER, uses)
+
+    def test_string_duration_bounds_round_trip_without_numeric_coercion(self):
+        schema = self.client._schema()
+        period = {"type": "string", "minValue": "P0Y0M0D", "maxValue": "P6Y0M0D"}
+        schema["testPeriod"] = period
+        with patch.object(self.client, "_schema", return_value=schema):
+            self.refresh(SETTINGS)
+        with open_catalog_queries(environment=self.env) as reader:
+            _, doc = reader.document(SETTINGS)
+        self.assertEqual(doc["simulation_settings_schema"]["testPeriod"], period)
+        rows = self.admin.execute(
+            "SELECT setting_key,value_type,min_value,max_value FROM ar.platform_simulation_setting "
+            "WHERE account_id=%s AND setting_key IN ('testPeriod','decay') ORDER BY setting_key",
+            (self.account,)).fetchall()
+        self.assertEqual(rows, [("decay", "integer", 0, 20), ("testPeriod", "string", None, None)])
 
     def test_scope_refresh_page_order_and_field_metadata(self):
         self.assertIsNone(self.page(SETTINGS)["rows"])
@@ -338,7 +382,8 @@ class PostgreSQLCatalogTests(unittest.TestCase):
         binding = self.maintenance.binding
         original = self.page(OPERATORS)["version"]
         barrier = Barrier(2)
-        with closing(Transactions(self.env["ALPHA_RESEARCH_DB_CATALOG_DSN"], binding)) as database:
+        with closing(Transactions(self.env["ALPHA_RESEARCH_DB_CATALOG_DSN"], binding,
+                                  target=RoleTarget.configured(self.env["ALPHA_RESEARCH_DB_TARGET"], "CATALOG"))) as database:
             def attempt(_):
                 document = self.runtime.catalog_maintenance.fetch_complete(OPERATORS, binding)
                 try:
@@ -350,13 +395,15 @@ class PostgreSQLCatalogTests(unittest.TestCase):
                     return exc.sqlstate
             with ThreadPoolExecutor(max_workers=2) as workers:
                 self.assertCountEqual(workers.map(attempt, range(2)), ["40001", "COMMITTED"])
-        with closing(Transactions(self.env["ALPHA_RESEARCH_DB_READ_DSN"], binding)) as database:
+        with closing(Transactions(self.env["ALPHA_RESEARCH_DB_READ_DSN"], binding,
+                                  target=RoleTarget.configured(self.env["ALPHA_RESEARCH_DB_TARGET"], "READ"))) as database:
             with self.assertRaisesRegex(CatalogStorageError, "DATABASE_ACCESS_DENIED"):
                 with database.transaction(readonly=False) as session:
                     CatalogPublisher(session).publish_catalog(
                         original, self.runtime.catalog_maintenance.fetch_complete(OPERATORS, binding))
             with database.transaction(readonly=True) as session:
-                self.assertEqual(session.connection.execute("SHOW transaction_read_only").fetchone()["transaction_read_only"], "on")
+                from alpha_research.state.postgresql.sql import Statement
+                self.assertEqual(session.queries.one(Statement("SHOW transaction_read_only"))["transaction_read_only"], "on")
 
     def test_project_account_and_source_isolation(self):
         version = self.refresh(OPERATORS)

@@ -10,13 +10,18 @@ WORKDIR /opt/alpha-research
 
 COPY pyproject.toml setup.py MANIFEST.in README.md AGENTS.md ./
 COPY design/RESEARCH_SCOPE.md ./design/RESEARCH_SCOPE.md
+COPY deploy/POSTGRESQL.md ./deploy/POSTGRESQL.md
+COPY scripts/install_postgresql.py scripts/postgresql_transfer.py ./scripts/
 COPY alpha_research ./alpha_research
 COPY workbench ./workbench
 
 RUN python -m pip install --no-compile . \
     && mkdir -p /run/alpha-research
 
+# Resolve the installed package, including the build-generated db_admin namespace.
+WORKDIR /opt/authority-runtime
 USER 65532:65532
+RUN python -I -m alpha_research.db_admin.postgresql_transfer --help >/dev/null
 
 # Checks only local secret/PKI custody and read-only PostgreSQL recovery state.
 # Does not authorize model/BRAIN dispatch.

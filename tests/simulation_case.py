@@ -83,7 +83,9 @@ class SimulationCase(DatabaseCase):
 
     def reopen(self):
         self.groups = self.enterContext(
-            open_database_simulations(runtime=self.runtime, environment=self.env)
+            open_database_simulations(runtime=self.runtime, environment=self.env,
+                                      approve_submission=self.writer.approve_submission,
+                                      revoked=self.writer.delivery_revoked)
         )
 
     def refuse(self, packet, **changes):

@@ -81,6 +81,9 @@ jobs:
         run: python -m unittest discover -s tests -p 'test_authority_deployment.py' -v
       - name: container and Linux Compose build contract (no deploy)
         if: matrix.os == 'ubuntu-latest'
+        env:
+          ALPHA_RESEARCH_DB_AUTHORITY_DSN: "host=compose-validation.invalid dbname=placeholder"
+          ALPHA_RESEARCH_DB_AUTHORITY_TARGET: "0000000000000000000000000000000000000000000000000000000000000000"
         run: |
           docker compose -f deploy/authority/compose.yaml config --quiet
           docker build -f deploy/authority/Dockerfile -t alpha-research-authority:authority-ci .

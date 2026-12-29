@@ -9,7 +9,8 @@ from alpha_research.domain.optimization import source_properties_digest
 from alpha_research.state.fingerprint import canonical_json_bytes, canonical_json_text, fingerprint_json
 from alpha_research.state.postgresql.catalog import CatalogQueries
 from alpha_research.state.postgresql.catalog_evidence import CatalogEvidence
-from alpha_research.state.postgresql.tasks import result, task_transaction, worker_identity
+from .sql import batches as sql
+from .task_session import result, task_transaction, worker_identity
 
 
 class _ScopeInputs:
@@ -40,39 +41,33 @@ class RegularBatchStore:
 
     def cursor(self, grant):
         with task_transaction(self._database) as session:
-            return result(session, "SELECT ar.schedule_cursor(%s,%s,%s::jsonb) AS result", worker_identity(grant))
+            return result(session, sql.SCHEDULE_CURSOR, worker_identity(grant))
 
     def freeze_scope(self, grant):
         worker = worker_identity(grant)
         with task_transaction(self._database) as session:
-            source = result(session, "SELECT ar.regular_scope_input(%s,%s,%s::jsonb) AS result", worker)
+            source = result(session, sql.REGULAR_SCOPE_INPUT, worker)
             if source["saved"] is not None:
                 return source["saved"]
             plan = self._discover(grant.research_id, source["request"], _ScopeInputs(session, grant.research_id))
-            return result(session, "SELECT ar.save_regular_scope(%s,%s,%s::jsonb,%s) AS result",
+            return result(session, sql.SAVE_REGULAR_SCOPE,
                           worker, canonical_json_bytes(plan))
 
-    def consume_advisories(self, grant, position):
+    def native_evidence(self, grant, position):
         bid, _ = _position(grant, position)
         with task_transaction(self._database) as session:
-            return result(session, "SELECT ar.consume_advisories(%s,%s,%s::jsonb,%s) AS result", worker_identity(grant), bid)
-
-    def consume_fields(self, grant, position):
-        bid, _ = _position(grant, position)
-        with task_transaction(self._database) as session:
-            return result(session, "SELECT ar.consume_fields(%s,%s,%s::jsonb,%s) AS result", worker_identity(grant), bid)
+            return result(session, sql.NATIVE_EVIDENCE, worker_identity(grant), bid)
 
     def reserve(self, grant, *, batch_id, hold=False):
         if type(hold) is not bool:
             raise ValueError("Invalid held reservation")
         with task_transaction(self._database) as session:
-            sql = "SELECT ar.reserve_regular(%s,%s,%s::jsonb,%s,%s,%s::jsonb) AS result"
             args = worker_identity(grant), required_id(batch_id), hold
-            position = result(session, sql, *args, None)
+            position = result(session, sql.RESERVE_REGULAR, *args, None)
             if "continuation" not in position:
                 return position
             checkpoint = self._continuation(position["continuation"])
-            return result(session, sql, *args, canonical_json_text(checkpoint))
+            return result(session, sql.RESERVE_REGULAR, *args, canonical_json_text(checkpoint))
 
     def dispatch(self, grant, position, *, dispatch_id, field_version, fields, case_key, platform_run_id):
         bid, revision = _position(grant, position)
@@ -109,7 +104,7 @@ class RegularBatchStore:
 
     def prestudy(self, grant, *, batch_id, dispatch_id, platform_run_id):
         with task_transaction(self._database) as session:
-            return result(session, "SELECT ar.dispatch_prestudy(%s,%s,%s::jsonb,%s,%s,%s) AS result",
+            return result(session, sql.DISPATCH_PRESTUDY,
                           worker_identity(grant), required_id(batch_id), required_id(dispatch_id), required_id(platform_run_id))
 
     def redispatch(self, grant, position, *, dispatch_id):
@@ -120,14 +115,20 @@ class RegularBatchStore:
     def dataset_selection(self, grant, position):
         bid, _ = _position(grant, position)
         with task_transaction(self._database) as session:
-            return result(session, "SELECT ar.dataset_selection(%s,%s,%s::jsonb,%s) AS result", worker_identity(grant), bid)
+            return result(session, sql.DATASET_SELECTION, worker_identity(grant), bid)
+
+    def recovery_child(self, grant, target):
+        with task_transaction(self._database) as session:
+            row = result(session, sql.RECOVERY_CHILD, worker_identity(grant), required_id(target))
+        if row:
+            return replace(grant, research_id=row["research_id"]), row
 
     def open_child(self, grant, position, *, result_id, business_id, iterations):
         bid, _ = _position(grant, position)
         if type(iterations) is not int or not 1 <= iterations <= 20:
             raise ValueError("Invalid iteration limit")
         with task_transaction(self._database) as session:
-            research_id = result(session, "SELECT ar.open_child(%s,%s,%s::jsonb,%s,%s::uuid,%s,%s::integer) AS result",
+            research_id = result(session, sql.OPEN_CHILD,
                                  worker_identity(grant), bid, result_id, required_id(business_id), iterations)
         return replace(grant, research_id=research_id)
 
@@ -145,7 +146,7 @@ class RegularBatchStore:
                 owner = EvidenceOwner("batch", batch_id, "execution:" + str(session.project_id))
                 pool_id = CatalogEvidence(session).freeze_catalog_input(
                     owner, CatalogUse(field_version, "field-pool", tuple(fields))).evidence_id
-            return result(session, "SELECT ar.start_native(%s,%s,%s::jsonb,%s::jsonb,%s::uuid) AS result",
+            return result(session, sql.START_NATIVE,
                           worker, canonical_json_text(spec), pool_id)
 
     def native_action(self, grant, position, *, action, branch_id=None, source=None, proposal=None,
@@ -164,21 +165,21 @@ class RegularBatchStore:
             raise ValueError("Invalid native action")
         refuse_inline_secrets(doc)
         with task_transaction(self._database) as session:
-            return result(session, "SELECT ar.native_action(%s,%s,%s::jsonb,%s,%s,%s::jsonb) AS result",
+            return result(session, sql.NATIVE_ACTION,
                           worker_identity(grant), bid, action, canonical_json_text(doc))
 
     def generation(self, grant, position, plan=None):
         bid, _ = _position(grant, position)
         refuse_inline_secrets(plan)
         with task_transaction(self._database) as session:
-            return result(session, "SELECT ar.generation_plan(%s,%s,%s::jsonb,%s,%s::bytea) AS result",
+            return result(session, sql.GENERATION_PLAN,
                           worker_identity(grant), bid, canonical_json_bytes(plan) if plan is not None else None)
 
     def generation_progress(self, grant, position, *, offset=None, checkpoint=None):
         bid, _ = _position(grant, position)
         refuse_inline_secrets(checkpoint)
         with task_transaction(self._database, readonly=False) as session:
-            return result(session, "SELECT ar.generation_progress(%s,%s,%s::jsonb,%s,%s::integer,%s::bytea) AS result",
+            return result(session, sql.GENERATION_PROGRESS,
                           worker_identity(grant), bid, offset, canonical_json_bytes(checkpoint) if checkpoint is not None else None)
 
     def complete(self, grant, position, *, cursor, report):
@@ -187,29 +188,29 @@ class RegularBatchStore:
             raise ValueError("Generation cursor and report required")
         refuse_inline_secrets(report)
         with task_transaction(self._database) as session:
-            return result(session, "SELECT ar.complete_position(%s,%s,%s::jsonb,%s,%s::bigint,%s::bigint,%s::jsonb) AS result",
+            return result(session, sql.COMPLETE_POSITION,
                           worker_identity(grant), bid, revision, cursor, canonical_json_text(report))
 
     def attributions(self, grant, position):
         bid, _ = _position(grant, position)
         with task_transaction(self._database) as session:
-            return result(session, "SELECT ar.batch_attributions(%s,%s,%s::jsonb,%s) AS result",
+            return result(session, sql.BATCH_ATTRIBUTIONS,
                           worker_identity(grant), bid)
 
     def complete_scope(self, grant, position):
         bid, _ = _position(grant, position)
         with task_transaction(self._database) as session:
-            return result(session, "SELECT ar.complete_scope(%s,%s,%s::jsonb,%s) AS result", worker_identity(grant), bid)
+            return result(session, sql.COMPLETE_SCOPE, worker_identity(grant), bid)
 
     def change(self, grant, position, *, status, reason=None):
         bid, revision = _position(grant, position)
         with task_transaction(self._database) as session:
-            return result(session, "SELECT ar.change_position(%s,%s,%s::jsonb,%s,%s::bigint,%s,%s) AS result",
+            return result(session, sql.CHANGE_POSITION,
                           worker_identity(grant), bid, revision, status, reason)
 
 
 def _dispatch_position(session, worker, bid, case_key, platform_run_id):
-    return result(session, "SELECT ar.dispatch_position(%s,%s,%s::jsonb,%s,%s,%s) AS result",
+    return result(session, sql.DISPATCH_POSITION,
                   worker, bid, required_id(case_key), required_id(platform_run_id))
 
 
@@ -223,5 +224,5 @@ def _freeze_pool(session, position, version, fields):
 
 
 def _dispatch(session, worker, bid, revision, dispatch_id, pool_id, case_key, platform_run_id):
-    return result(session, "SELECT ar.dispatch_regular(%s,%s,%s::jsonb,%s,%s::bigint,%s,%s::uuid,%s,%s) AS result",
+    return result(session, sql.DISPATCH_REGULAR,
                   worker, bid, revision, required_id(dispatch_id), pool_id, case_key, platform_run_id)

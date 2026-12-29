@@ -1,7 +1,6 @@
 """Immutable source definitions and identity for Optimization."""
 
-import hashlib
-import json
+from alpha_research.state.fingerprint import fingerprint_json
 
 
 def expression_code(value):
@@ -27,8 +26,4 @@ def source_properties(details):
 
 def source_properties_digest(details):
     """Stable digest used by Optimization source identity and repository checks."""
-    raw = json.dumps(
-        source_properties(details), ensure_ascii=False, sort_keys=True,
-        separators=(",", ":")
-    ).encode("utf-8")
-    return hashlib.sha256(raw).hexdigest()
+    return fingerprint_json(source_properties(details))

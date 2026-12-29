@@ -1,5 +1,6 @@
 """Run local CLI model tools and normalize their decision envelopes."""
 
+from alpha_research.agents.backend_validation import CLI_COMMANDS
 from alpha_research.agents.model_contracts import ProviderReceipt, ProviderResponse
 
 import json
@@ -24,12 +25,6 @@ from alpha_research.integrations.model.providers.cli_environment import (
 )
 
 logger = get_logger(__name__)
-
-
-CLI_COMMANDS = {
-    "codex_cli": "codex",
-    "claude_cli": "claude",
-}
 
 
 def _diagnostic_tail(value):

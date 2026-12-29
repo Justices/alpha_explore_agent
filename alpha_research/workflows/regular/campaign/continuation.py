@@ -1,5 +1,5 @@
 """Explicit continuation policy, separate from immutable scope and POST evidence."""
-from alpha_research.workflows.regular.campaign.contracts import _now
+from alpha_research.clock import utc_now_iso
 
 
 def progress_checkpoint(after, completed, partial, pending, interrupted, isolated):
@@ -7,7 +7,7 @@ def progress_checkpoint(after, completed, partial, pending, interrupted, isolate
     if not completed and not partial and not interrupted:
         return None
     checkpoint = {
-        "recorded_at": _now(), "after_attempt": after,
+        "recorded_at": utc_now_iso(), "after_attempt": after,
         "completed_batch_refs": completed, "partial_readback_batch_refs": partial,
         "pending_batch_refs": pending, "review_kind": "incremental_evidence", "final_dataset_review": False,
     }

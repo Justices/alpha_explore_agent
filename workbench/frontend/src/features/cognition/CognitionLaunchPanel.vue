@@ -38,7 +38,7 @@ const actions={BUILD:'模型分析',REUSE:'复用',RECLASSIFY:'应用原规则',
 const targetNames={scope:'全范围',category:'指定 Category',datasets:'指定 Dataset',fields:'指定字段',family:'指定字段族'}
 const models=ref([]),modelsLoading=ref(false),modelError=ref('')
 const busy=ref(false),error=ref(''),attemptedSignature=ref(''),blockedByPending=ref(false)
-const STORAGE_KEY='alpha-research-workbench.cognition-operation.v1'
+const pendingSlot=store.pendingSlot('alpha-research-workbench.cognition-operation.v1')
 const newOperationId=()=>crypto.randomUUID().replaceAll('-','')
 function currentContext(){
   return {workflow:props.workflow,
@@ -47,7 +47,7 @@ function currentContext(){
 }
 function readPending(){
   try{
-    const raw=sessionStorage.getItem(STORAGE_KEY)
+    const raw=pendingSlot.get()
     if(!raw)return null
     const value=JSON.parse(raw)
     if(!value||typeof value.operation_id!=='string'||!value.request||!value.context)return {invalid:true}
@@ -164,7 +164,7 @@ async function reconcilePending(){
     const result=await readLaunchOperation(id)
     receipt.value=result
     if(result.accepted && readPending()?.operation_id===id){
-      sessionStorage.removeItem(STORAGE_KEY)
+      pendingSlot.clear()
       blockedByPending.value=false;attemptedSignature.value='';operationId.value=newOperationId()
       if(scopePlan)invalidatePreview()
     }
@@ -192,7 +192,7 @@ async function submit(){
       blockedByPending.value=true
       return
     }
-    sessionStorage.setItem(STORAGE_KEY,JSON.stringify({context:currentContext(),operation_id:operationId.value,request,
+    pendingSlot.save(JSON.stringify({context:currentContext(),operation_id:operationId.value,request,
       ...(scopePlan?{preview:preview.value,previewRequest:previewRequest.value}:{})}))
   }catch{
     error.value='浏览器无法保存本次 operation_id；为避免未知提交后重复创建，已阻止发送。'
@@ -204,7 +204,7 @@ async function submit(){
   try{
     const result=await startCognitionTask(request)
     if(scopePlan&&result.task_id!==operationId.value)throw new Error('任务标识与计划不一致')
-    try{sessionStorage.removeItem(STORAGE_KEY)}catch{}
+    try{pendingSlot.clear()}catch{}
     try{await store.refresh()}catch{}
     emit('started',result)
   }catch(e){
@@ -212,7 +212,7 @@ async function submit(){
       (scopePlan&&e.status===409&&e.code==='PROFILE_PLAN_CHANGED')
     if(rejected&&!retry){
       try{
-        sessionStorage.removeItem(STORAGE_KEY)
+        pendingSlot.clear()
         attemptedSignature.value=''
         operationId.value=newOperationId()
         if(scopePlan)invalidatePreview()

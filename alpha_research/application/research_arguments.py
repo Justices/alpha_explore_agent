@@ -26,14 +26,17 @@ def register_launch_arguments(sub):
     campaign.add_argument("--delay", type=int)
     campaign.add_argument("--universe")
     campaign.add_argument("--max-batches", type=int, help="optional legacy attempt limit per Dataset")
-    campaign.add_argument("--optimize-selected", action="store_true", help="authorize one measured optimization per completed Dataset")
-    campaign.add_argument("--continuous", action="store_true",
+    campaign.add_argument("--optimize-selected", action="store_true", default=None, help="authorize one measured optimization per completed Dataset")
+    campaign.add_argument("--continuous", action="store_true", default=None,
                           help="continue generating Dataset rounds until stopped or an explicit budget/blocker is reached")
     campaign.add_argument("--max-simulations", type=int, help="total expression attempts across all Datasets, probes and optimization branches")
     campaign.add_argument("--simulation-slots", type=int, choices=range(1, MAX_SLOTS + 1),
                           help="Regular field pipeline slot allocation (1–8; saved on resume)")
-    campaign.add_argument("--ppa", action="store_true",
+    campaign.add_argument("--ppa", action=argparse.BooleanOptionalAction, default=None,
                           help="apply the optional PPA Profile")
+    campaign.add_argument("--action-id")
+    campaign.add_argument("--expected-launch-id")
+    campaign.add_argument("--expected-revision")
     campaign.add_argument("--brain-credentials-stdin", action="store_true",
                           help=argparse.SUPPRESS)
     optimization = sub.add_parser(
@@ -49,7 +52,7 @@ def register_launch_arguments(sub):
     optimization_run.add_argument("--objective", required=True)
     optimization_run.add_argument("--region")
     optimization_run.add_argument(
-        "--max-iterations", type=int, default=1,
+        "--max-iterations", type=int, default=argparse.SUPPRESS,
         help="bounded independent candidate rounds (1-20); stop on Preferred or unresolved evidence")
     optimization_run.add_argument("--brain-credentials-stdin", action="store_true",
                                    help=argparse.SUPPRESS)
@@ -66,7 +69,7 @@ def register_launch_arguments(sub):
     super_run.add_argument("--objective", required=True)
     super_run.add_argument("--delay", type=int)
     super_run.add_argument(
-        "--max-iterations", type=int, default=1,
+        "--max-iterations", type=int, default=argparse.SUPPRESS,
         help="bounded independent Super rounds (1-20); stop on Preferred or unresolved evidence")
     super_run.add_argument("--brain-credentials-stdin", action="store_true",
                            help=argparse.SUPPRESS)

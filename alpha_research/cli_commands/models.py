@@ -1,16 +1,12 @@
 """Offline registration inspection and database-backed model receipts."""
 
-from contextlib import closing
-
 from alpha_research.agents.doctor import check_registered_roles
 from alpha_research.agents.inspect import inspect_roles
 from alpha_research.agents.registry import describe_registry, load_registry, select_registered_backends, load_role_profile
-from alpha_research.application.database import open_database
-from alpha_research.application.task_composition import open_database_tasks
+from alpha_research.application.task_composition import model_receipt, open_database_tasks
 from alpha_research.application.task_configuration import initialize_research_config, registry_path
 from alpha_research.domain.task_execution import required_id, TaskStorageError
 from alpha_research.domain.inline_secrets import refuse_inline_secrets
-from alpha_research.state.postgresql.model_calls import ModelDecisionStore
 
 
 def run_models_command(args, arguments):
@@ -34,5 +30,4 @@ def run_models_command(args, arguments):
                     reported_tokens=(row["reported_input"] or 0) + (row["reported_output"] or 0))
     reason = required_id(args.reason) if action == "acknowledge-unknown" else None
     refuse_inline_secrets(reason)
-    with closing(open_database("MODEL", None)[1]) as db:
-        return ModelDecisionStore(db).receipt(task_id, required_id(args.call_id), reason)
+    return model_receipt(task_id, required_id(args.call_id), reason)

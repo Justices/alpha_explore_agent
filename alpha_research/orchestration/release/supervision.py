@@ -7,7 +7,7 @@ the existing independent Stop; absence of telemetry is NOT permission.
 from datetime import datetime, timezone
 
 from alpha_research.errors import ResearchControlError
-from alpha_research.orchestration.release.canary import _check_monitor
+from alpha_research.orchestration.release.canary import check_monitor
 from alpha_research.orchestration.release.contracts import BILLING_STATUSES
 from alpha_research.orchestration.release.contracts import BRAIN_STATUSES
 from alpha_research.orchestration.release.contracts import canary_status
@@ -62,7 +62,7 @@ def inspect_canary_supervision(*, task_id, monitor=None, observed_at=None,
     if monitor is None:
         reasons.add("RELEASE_MONITOR_MISSING")
     else:
-        _check_monitor(monitor)
+        check_monitor(monitor)
         if observed_at is None:
             raise ResearchControlError("Canary observation timestamp required")
         timestamp = _timestamp(observed_at)
@@ -90,7 +90,7 @@ def inspect_canary_supervision(*, task_id, monitor=None, observed_at=None,
         for alert in monitor["alerts"]:
             reasons.add("RELEASE_MONITOR_ALERT_" + alert)
         if previous_monitor is not None:
-            _check_monitor(previous_monitor)
+            check_monitor(previous_monitor)
             previous_time = _timestamp(previous_observed_at)
             if previous_time >= timestamp:
                 raise ResearchControlError("Canary monitoring time regressed")

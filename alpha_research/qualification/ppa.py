@@ -20,21 +20,48 @@ _REFERENCE_AFTER = re.compile(
     r"|as\s+(?:a\s+)?(?:reference|benchmark))", re.I)
 _DIRECT_TARGET = re.compile(
     r"(?:探索|研究|构建|生成|挖掘|寻找|开发|explore|research|build|develop|create)\s*$", re.I)
+_EXAMPLE = re.compile(r"(?:例如|比如|举例|样例|如|e\.g\.|for example|such as)\s*[：:]?\s*$", re.I)
+_TARGET = re.compile(r"(?:目标|目标为|目标是|要求|target|objective)\s*[：:=]?\s*$", re.I)
+
+
+def _objective_signals(objective):
+    positive = negative = ambiguous = False
+    for match in _PPA.finditer(objective or ""):
+        prefix = objective[max(0, match.start() - 40):match.start()]
+        suffix = objective[match.end():match.end() + 40]
+        if _NEGATION.search(prefix) or _NOT_TARGET.search(suffix):
+            negative = True
+        elif (_REFERENCE.search(prefix) or _EXAMPLE.search(prefix)
+              or _REFERENCE_AFTER.search(suffix)):
+            continue
+        elif (_DIRECT_TARGET.search(prefix) or _TARGET.search(prefix)
+              or not (prefix.strip() or suffix.strip())):
+            positive = True
+        else:
+            ambiguous = True
+    return positive, negative, ambiguous
+
+
+def resolve_ppa(objective, selected, *, text_allowed):
+    """Resolve only a fresh request. Replays take the original frozen flag."""
+    if selected is not None and type(selected) is not bool:
+        raise ValueError("PPA 开关必须为布尔值")
+    positive, negative, ambiguous = _objective_signals(objective)
+    if (positive and (negative or selected is False)) or (negative and selected is True):
+        raise ValueError("PPA 目标与开关或其他要求冲突，请明确是否探索 PPA")
+    if selected is not None:
+        return selected
+    if ambiguous or (positive and not text_allowed):
+        raise ValueError("请显式选择是否探索 PPA")
+    return positive
 
 
 def ppa_requested(objective):
-    """Recognize an explicit PPA target; negated mentions do not select it."""
+    """Read legacy objectives without authorizing examples, negations or ambiguous targets."""
     if not isinstance(objective, str):
         return False
-    matches = list(_PPA.finditer(objective))
-    for match in matches:
-        prefix = objective[max(0, match.start() - 40):match.start()]
-        suffix = objective[match.end():match.end() + 40]
-        if (_NEGATION.search(prefix) or _REFERENCE.search(prefix) or _NOT_TARGET.search(suffix)
-                or (_REFERENCE_AFTER.search(suffix) and not _DIRECT_TARGET.search(prefix))):
-            continue
-        return True
-    return False
+    positive, negative, ambiguous = _objective_signals(objective)
+    return positive and not negative and not ambiguous
 
 
 def evaluate_ppa(operator_count, field_count, sharpe):

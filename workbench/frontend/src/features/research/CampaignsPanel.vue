@@ -12,43 +12,48 @@ import {attributionLabel} from './research-evidence.js'
 import FilterBar from '../../shared/ui/FilterBar.vue'
 import PaginationControls from '../../shared/ui/PaginationControls.vue'
 import { usePagedQuery } from '../../shared/state/usePagedQuery.js'
+import { useLatestRead } from '../../shared/state/useLatestRead.js'
 
 const props=defineProps({taskId:{type:String,default:''}})
 const store=useWorkbenchStore()
-const busy=ref(false),error=ref(''),summary=ref(null),summaryId=ref(''),summaryTaskId=ref('')
-const summaryPageSize=ref(20),summaryLoading=ref(false)
-const detailTarget=ref(null),detailView=ref('subtasks'),detailResult=ref(null),detailPageSize=ref(20),detailLoading=ref(false),detailError=ref('')
+const busy=ref(false),summaryId=ref(''),summaryTaskId=ref('')
+const summaryPageSize=ref(20),reviewPageSize=ref(20)
+const {result:summary,loading:summaryLoading,error,read:readFunnel,reset:resetFunnel}=useLatestRead()
+const detailTarget=ref(null),detailView=ref('subtasks'),detailPageSize=ref(20)
+const {result:detailResult,loading:detailLoading,error:detailError,read:readDetail,reset:resetDetail}=useLatestRead()
 const {result:campaignPage,items:campaigns,error:queryError,loading:queryLoading,query,pageSize,direction,go,search,resize,order,refresh}=usePagedQuery(args=>readCampaignPage({...args,taskId:props.taskId||undefined,owner:props.taskId?'all':'unassigned'}),{key:props.taskId?'':'unassigned-campaigns',interval:30000,canRefresh:()=>!busy.value})
 watch(()=>store.refreshVersion,()=>{if(!queryLoading.value)refresh()})
 function campaignId(row){return row.campaign_id||row.id||''}
 function detail(row){return JSON.stringify({request:row.request,coverage:row.coverage,budget:row.budget,active_scope:row.active_scope,subtasks_count:row.subtasks_count,unresolved_count:row.unresolved_count,unselected_dataset_count:row.unselected_dataset_count},null,2)}
-async function loadDetail(row=null,view=detailView.value,page=1){
-  const previousTarget=detailTarget.value
+async function loadDetail(row=null,view=detailView.value,page=1,retainVersion=false){
   if(row)detailTarget.value=row
   const target=detailTarget.value
   if(!target||!campaignId(target)||['ownership_ambiguous','unreadable'].includes(target.status)||detailLoading.value)return
-  if((row&&row!==previousTarget)||view!==detailView.value)detailResult.value=null
-  detailView.value=view;detailLoading.value=true;detailError.value=''
-  try{detailResult.value=await readCampaignDetail(campaignId(target),target.task_id,{view,page,pageSize:detailPageSize.value})}
-  catch(e){detailError.value=e.message;detailResult.value=null}
-  finally{detailLoading.value=false}
+  const pageVersion=retainVersion ? detailResult.value?.page_version : undefined
+  detailView.value=view
+  await readDetail(signal=>readCampaignDetail(campaignId(target),target.task_id,
+    {view,page,pageSize:detailPageSize.value,pageVersion,signal}))
 }
-function changeDetailPage(page){loadDetail(null,detailView.value,page)}
+function changeDetailPage(page){loadDetail(null,detailView.value,page,true)}
 function changeDetailPageSize(size){detailPageSize.value=size;loadDetail(null,detailView.value,1)}
-async function loadSummaryPage(page=1){
+async function loadSummaryPage(collection='research_attempts',number=1,size){
   if(!summaryId.value||!summaryTaskId.value||summaryLoading.value)return
-  summaryLoading.value=true;error.value=''
-  try{summary.value=await readSummary(summaryId.value,summaryTaskId.value,{page,pageSize:summaryPageSize.value})}
-  catch(e){error.value=e.message}
-  finally{summaryLoading.value=false}
+  function options(name,limit){
+    const previous=summary.value?.[name+'_page']
+    const changed=collection===name
+    if(changed && size)limit.value=size
+    return {page:changed?number:previous?.page??1,pageSize:limit.value,
+      pageVersion:changed && size ? undefined : previous?.page_version}
+  }
+  const attempts=options('research_attempts',summaryPageSize)
+  const reviews=options('dataset_reviews',reviewPageSize)
+  await readFunnel(signal=>readSummary(summaryId.value,summaryTaskId.value,{...attempts,reviews,signal}))
 }
 async function openSummary(row){
   if(busy.value||summaryLoading.value||!row||!campaignId(row)||!row.task_id)return
-  summary.value=null;summaryId.value=campaignId(row);summaryTaskId.value=row.task_id
-  await loadSummaryPage(1)
+  resetFunnel();summaryId.value=campaignId(row);summaryTaskId.value=row.task_id
+  await loadSummaryPage()
 }
-function changeSummaryPage(page){loadSummaryPage(page)}
-function changeSummaryPageSize(size){summaryPageSize.value=size;loadSummaryPage(1)}
 const viewLabels={subtasks:'数据集进度',combinations:'冻结组合',unresolved:'未解决项',unselected_datasets:'未选来源及原因',selected_datasets:'已选优化来源',reviews:'Dataset 复盘',batches:'批次与归因'}
 const campaignColumns=[{"key":"c0","label":"研究范围","required":true,"class":"wrap"},{"key":"c1","label":"状态"},{"key":"c2","label":"批次完成 / 尝试"},{"key":"c3","label":"覆盖率"},{"key":"c4","label":"任务回测预算"},{"key":"c5","label":"操作","required":true}]
 </script>
@@ -82,8 +87,9 @@ const campaignColumns=[{"key":"c0","label":"研究范围","required":true,"class
     </DataTable>
     <PaginationControls :result="campaignPage" :page-size="pageSize" :busy="busy||queryLoading" @page="go" @size="resize" />
     <section v-if="detailTarget" class="panel" aria-label="Campaign 分页详情">
-      <div class="panel-head"><h3>{{ viewLabels[detailView] }} · {{ campaignId(detailTarget).slice(0,8) }}</h3><ElButton :disabled="detailLoading" @click="detailTarget=null;detailResult=null">关闭</ElButton></div>
+      <div class="panel-head"><h3>{{ viewLabels[detailView] }} · {{ campaignId(detailTarget).slice(0,8) }}</h3><ElButton @click="resetDetail();detailTarget=null">关闭</ElButton></div>
       <ElAlert v-if="detailError" type="error" :closable="false" show-icon :title="detailError" />
+      <ElButton v-if="detailError" @click="loadDetail()">从第一页重读</ElButton>
       <p v-if="detailLoading" class="notice">正在读取 Campaign 详情页…</p>
       <div v-if="detailResult?.items?.length" class="cards">
         <article v-for="(item,index) in detailResult.items" :key="index" class="card">
@@ -104,8 +110,11 @@ const campaignColumns=[{"key":"c0","label":"研究范围","required":true,"class
       <PaginationControls :result="detailResult" :page-size="detailPageSize" :busy="detailLoading" :sizes="[10,20,50,100]" @page="changeDetailPage" @size="changeDetailPageSize" />
     </section>
     <ElAlert v-if="error" type="error" :closable="false" show-icon :title="error" />
+    <ElButton v-if="error" @click="loadSummaryPage()">从第一页重读复盘</ElButton>
     <p v-if="summaryLoading" class="notice">正在读取研究漏斗分页…</p>
-    <ResearchFunnelPanel :summary="summary" :attempts-page-size="summaryPageSize" :attempts-busy="summaryLoading" @page="changeSummaryPage" @size="changeSummaryPageSize" />
+    <ResearchFunnelPanel :summary="summary" :attempts-page-size="summaryPageSize" :reviews-page-size="reviewPageSize"
+      :attempts-busy="summaryLoading" @page="loadSummaryPage('research_attempts',$event)" @size="loadSummaryPage('research_attempts',1,$event)"
+      @review-page="loadSummaryPage('dataset_reviews',$event)" @review-size="loadSummaryPage('dataset_reviews',1,$event)" />
     <OnDemandDetails v-if="summary" :label="'原始复盘记录 · '+summaryId.slice(0,8)"><pre class="detail">{{ JSON.stringify(summary,null,2) }}</pre></OnDemandDetails>
   </StatePanel>
 </template>

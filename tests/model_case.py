@@ -7,6 +7,7 @@ import os
 from unittest.mock import Mock, patch
 
 from alpha_research.agents.model_contracts import ProviderResponse
+from alpha_research.application.database_model import ModelDelivery
 from alpha_research.application.database_execution import DatabaseExecution
 from alpha_research.application.task_composition import open_database_calls
 from alpha_research.domain.task_execution import TaskStorageError
@@ -37,6 +38,8 @@ class ModelCase(DatabaseCase):
 
     def invoke(self, provider, *, model=None, request=None, position=None):
         worker = DatabaseExecution(model or self.model, None)
+        if not isinstance(provider, ModelDelivery):
+            provider = ModelDelivery(lambda: False, provider)
         return worker.decision(self.grant, self.batch, request or self.request,
                                position=position or self.position, invoke=provider)
 
@@ -180,16 +183,18 @@ with open_database_calls(configuration=config) as calls:
     def fail_write(self, kind):
         """Abort the chosen evidence insertion for this account only, inside the real transaction."""
         from psycopg import sql
+        from tests.postgresql_instance import approved_fault_trigger
         name = sql.Identifier("fault_" + self.account.hex)
         self.admin.execute(sql.SQL("""
-            CREATE FUNCTION ar.{}() RETURNS trigger LANGUAGE plpgsql AS $$
+            CREATE FUNCTION public.{}() RETURNS trigger LANGUAGE plpgsql AS $$
             BEGIN RAISE EXCEPTION 'Injected evidence failure' USING ERRCODE='23514'; END $$""").format(name))
-        self.addCleanup(self.admin.execute, sql.SQL("DROP FUNCTION ar.{}()").format(name))
+        self.addCleanup(self.admin.execute, sql.SQL("DROP FUNCTION public.{}()").format(name))
         self.admin.execute(sql.SQL("""
             CREATE TRIGGER {} BEFORE INSERT ON ar.research_evidence FOR EACH ROW
-            WHEN (NEW.account_id = {} AND NEW.kind = {}) EXECUTE FUNCTION ar.{}()""").format(
+            WHEN (NEW.account_id = {} AND NEW.kind = {}) EXECUTE FUNCTION public.{}()""").format(
                 name, sql.Literal(self.account), sql.Literal(kind), name))
         self.addCleanup(self.admin.execute, sql.SQL("DROP TRIGGER {} ON ar.research_evidence").format(name))
+        self.enterContext(approved_fault_trigger(self.admin, "fault_" + self.account.hex))
 
     def abort_reservation(self):
         self.fail_write("model_context")

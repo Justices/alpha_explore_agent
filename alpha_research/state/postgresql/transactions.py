@@ -1,145 +1,217 @@
-"""Bounded process-local connections. The use case owns the transaction boundary."""
+"""Research transactions bind the project and account on every checkout."""
 
 from contextlib import contextmanager
-from dataclasses import dataclass
-import os
+from dataclasses import dataclass, field
+from threading import Lock
 from uuid import UUID
 
 from alpha_research.domain.catalog_storage import CatalogStorageError
+from .pool import DatabaseError, Queries, ServicePool, role_probe, transaction
+from .roles import LOGINS
+from .sql import session as sql
+from .sql.inventory import REGISTRY_TRUSTED
+
+SCHEMA_VERSION = 3
+
+
+@dataclass(frozen=True)
+class RoleTarget:
+    deployment: UUID
+    login: str
+
+    @classmethod
+    def configured(cls, expected, role):
+        if role not in LOGINS:
+            raise CatalogStorageError("DATABASE_NOT_CONFIGURED")
+        try:
+            return cls(UUID(str(expected)), LOGINS[role])
+        except ValueError:
+            raise CatalogStorageError("DATABASE_TARGET_REQUIRED") from None
+
+    def verify(self, queries):
+        queries.run(sql.RESEARCH_PATH)
+        if (not queries.one(REGISTRY_TRUSTED)["ok"] or
+                not queries.one(sql.TARGET, (self.deployment, self.login, SCHEMA_VERSION))["ok"]):
+            raise CatalogStorageError("DATABASE_ACCESS_DENIED", "42501")
 
 
 @dataclass(frozen=True)
 class BoundSession:
-    connection: object
+    queries: Queries = field(repr=False)
     project_id: UUID
     account_id: UUID
     source_type: str
 
     def catalog_row(self, version, statement, parameters):
-        """Bind every catalog operation carrying an external version to this transaction's owner."""
         if (version.project_id != self.project_id or version.account_id != self.account_id
                 or version.source_type != self.source_type):
             raise CatalogStorageError("CATALOG_BINDING_MISMATCH")
-        return self.connection.execute(statement, parameters).fetchone()
+        return self.queries.one(statement, parameters)
 
 
-def _bind(connection, binding):
-    identity = connection.execute(
-        """SELECT p.project_id, a.account_id, a.source_type
-           FROM ar.project p CROSS JOIN ar.platform_account a
-           WHERE p.project_key=%s AND a.origin=%s
-             AND a.account_namespace=%s AND a.source_type=%s""",
-        (binding.project_key, binding.origin, binding.account_namespace, binding.source_type),
-    ).fetchone()
+def _bind(queries, binding, target):
+    queries.run(sql.UTC)
+    target.verify(queries)
+    identity = queries.one(sql.BINDING, (
+        binding.project_key, binding.origin, binding.account_namespace, binding.source_type,
+    ))
     if identity is None:
         raise CatalogStorageError("CATALOG_BINDING_NOT_FOUND")
-    return BoundSession(connection, **identity)
+    return BoundSession(queries, **identity)
 
 
 def _failure(exc):
-    state = getattr(exc, "sqlstate", None)
-    if state == "40001":
+    state = exc.sqlstate
+    if state == "55P03":
+        return CatalogStorageError("CATALOG_BUSY", state)
+    if exc.code == "REVISION_CONFLICT":
         return CatalogStorageError("CATALOG_CHANGED", state)
+    if state in ("40001", "40P01"):
+        return CatalogStorageError("TRANSACTION_ABORTED", state)
     if state == "42501":
         return CatalogStorageError("DATABASE_ACCESS_DENIED", state)
     if state and state.startswith(("22", "23", "P0")):
         return CatalogStorageError("CATALOG_REJECTED", state)
-    return CatalogStorageError("DATABASE_UNAVAILABLE", state)
+    return CatalogStorageError(exc.code, state)
 
 
-class Transactions:
-    """One pool per deployment identity, never shared across fork boundaries."""
-
-    def __init__(self, dsn, binding, *, max_size=4):
-        if not isinstance(dsn, str) or not dsn.strip():
-            raise CatalogStorageError("DATABASE_NOT_CONFIGURED")
+def verify_roles(dsns, deployment):
+    """Probe all configured services before admission, including the lazy ones."""
+    for role, dsn in dsns.items():
+        if not dsn:
+            continue
+        target = RoleTarget.configured(deployment, role)
         try:
-            from psycopg import Connection, Error, OperationalError
-            from psycopg.conninfo import conninfo_to_dict
-            from psycopg.rows import dict_row
-            from psycopg_pool import ConnectionPool, PoolClosed, PoolTimeout, TooManyRequests
-        except ImportError:
-            raise CatalogStorageError("POSTGRESQL_DRIVER_REQUIRED") from None
+            with role_probe(dsn, readonly=True) as queries:
+                target.verify(queries)
+        except (CatalogStorageError, DatabaseError):
+            raise CatalogStorageError("DATABASE_TARGET_MISMATCH_" + role) from None
 
-        class ServiceConnection(Connection):
-            # Pool workers log connector exceptions and broken connection reprs
-            # outside our transaction handler. Keep deployment identities private.
-            @classmethod
-            def connect(cls, *args, **kwargs):
-                try:
-                    return super().connect(*args, **kwargs)
-                except (Error, ValueError, TypeError, OSError):
-                    raise OperationalError("database connection unavailable") from None
 
-            def __repr__(self):
-                return "<PostgreSQL service connection>"
+def open_brain_workspace(dsn, base, namespace, *, target):
+    """Use the supervisor's restricted admission function before borrowing bound roles."""
+    try:
+        with role_probe(dsn, readonly=False) as queries:
+            target.verify(queries)
+            return queries.one(sql.OPEN_BRAIN_WORKSPACE, (base, namespace))["project_key"]
+    except DatabaseError as exc:
+        raise _failure(exc) from None
 
-        self._errors = (Error, PoolClosed, PoolTimeout, TooManyRequests)
-        self._pid = os.getpid()
+
+class _HeldSession:
+    """A revoked handle cannot borrow another session or cross an ownership epoch."""
+
+    def __init__(self, pool, connection, binding, target, key):
+        self._pool = pool
+        self._connection = connection
         self._binding = binding
-        try:
-            # Parse before starting pool workers. Never log malformed connection strings.
-            options = conninfo_to_dict(dsn)
-            self._pool = ConnectionPool(
-                connection_class=ServiceConnection,
-                kwargs={**options, "row_factory": dict_row, "connect_timeout": 5},
-                min_size=0, max_size=max_size, max_waiting=max_size * 2,
-                timeout=6, reconnect_timeout=5, open=False,
-            )
-            self._pool.open()
-        except (Error, ValueError, TypeError):
-            raise CatalogStorageError("INVALID_DATABASE_CONFIGURATION") from None
+        self._target = target
+        self._key = key
+        self._serial = Lock()
+
+    @property
+    def revoked(self):
+        connection = self._connection
+        return connection is None or connection.closed
 
     @contextmanager
     def transaction(self, *, readonly):
-        if self._pid != os.getpid():
-            raise CatalogStorageError("DATABASE_PROCESS_CHANGED")
+        with self._serial:
+            if self._connection is None:
+                raise CatalogStorageError("ACCOUNT_RUNTIME_LOST")
+            try:
+                with self._pool.pinned(self._connection, readonly=readonly) as queries:
+                    session = _bind(queries, self._binding, self._target)
+                    key = queries.one(sql.LOCK_KEY, (session.account_id,))["key"]
+                    if self._key != key or not queries.one(sql.HOLDS_LOCK, (key, key))["ok"]:
+                        self._connection = None
+                        raise CatalogStorageError("ACCOUNT_RUNTIME_LOST")
+                    yield session
+            except CatalogStorageError:
+                self._connection = None
+                raise
+            except DatabaseError as exc:
+                if exc.code == "COMMIT_UNKNOWN":
+                    self._connection = None
+                    raise _failure(exc) from None
+                if not exc.sqlstate or exc.sqlstate.startswith(("08", "57")):
+                    self._connection = None
+                    raise CatalogStorageError("ACCOUNT_RUNTIME_LOST") from None
+                raise _failure(exc) from None
+
+    def revoke(self):
+        with self._serial:
+            self._connection = None
+
+
+class Transactions:
+    def __init__(self, dsn, binding, *, target=None, max_size=4):
+        self._binding = binding
+        self._target = target
+        self._control = None
         try:
-            with self._pool.connection() as connection:
-                with connection.transaction():
-                    if readonly:
-                        connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
-                    else:
-                        connection.execute("SET TRANSACTION ISOLATION LEVEL READ COMMITTED READ WRITE")
-                    connection.execute("SET LOCAL search_path = pg_catalog, ar, pg_temp")
-                    connection.execute("SET LOCAL TIME ZONE 'UTC'")
-                    yield _bind(connection, self._binding)
-        except self._errors as exc:
-            # Includes errors from deferred constraints at COMMIT. No implicit reissue.
+            self._pool = ServicePool(dsn, max_size=max_size)
+        except DatabaseError as exc:
             raise _failure(exc) from None
 
     @contextmanager
+    def transaction(self, *, readonly):
+        try:
+            with self._pool.transaction(readonly=readonly) as queries:
+                yield _bind(queries, self._binding, self.target)
+        except DatabaseError as exc:
+            raise _failure(exc) from None
+
+    @property
+    def target(self):
+        if self._target is None:
+            raise CatalogStorageError("DATABASE_TARGET_REQUIRED")
+        return self._target
+
+    @property
+    def control(self):
+        held = self._control
+        if held is None:
+            raise CatalogStorageError("ACCOUNT_RUNTIME_LOST")
+        return held
+
+    @contextmanager
     def owner(self, *, scope=None):
-        """Hold only a session lock between transactions. Never pool a connection with a lock."""
-        if self._pid != os.getpid():
-            raise CatalogStorageError("DATABASE_PROCESS_CHANGED")
+        """Pin a session lock without leaving a transaction open during work."""
         try:
             with self._pool.connection() as connection:
                 key = None
+                held = None
                 try:
-                    with connection.transaction():
-                        session = _bind(connection, self._binding)
+                    with transaction(connection, readonly=False) as queries:
+                        session = _bind(queries, self._binding, self.target)
                         lock_id = (session.account_id if scope is None else
                                    f"{session.project_id}:{session.account_id}:{scope!r}")
-                        value = connection.execute(
-                            "SELECT hashtextextended(%s::text,0) AS key", (lock_id,)
-                        ).fetchone()["key"]
-                        if not connection.execute(
-                            "SELECT pg_try_advisory_lock(%s::bigint) AS ok", (value,)
-                        ).fetchone()["ok"]:
+                        value = queries.one(sql.LOCK_KEY, (lock_id,))["key"]
+                        if not queries.one(sql.TRY_LOCK, (value,))["ok"]:
                             raise CatalogStorageError("ACCOUNT_RUNTIME_BUSY")
                         key = value
-                    yield
+                    if scope is None:
+                        held = _HeldSession(self._pool, connection, self._binding, self.target, key)
+                        self._control = held
+                    yield held
                 finally:
+                    if held is not None:
+                        held.revoke()
+                        if self._control is held:
+                            self._control = None
                     if key is not None:
                         try:
-                            connection.execute("SELECT pg_advisory_unlock(%s::bigint)", (key,))
-                        except self._errors:
+                            with transaction(connection, readonly=False) as queries:
+                                if not queries.one(sql.UNLOCK, (key,))["ok"]:
+                                    raise CatalogStorageError("DATABASE_UNAVAILABLE")
+                        except BaseException:
                             connection.close()
                             raise
-        except self._errors as exc:
+        except DatabaseError as exc:
             raise _failure(exc) from None
 
     def close(self):
-        if os.getpid() == self._pid:
-            self._pool.close()
+        if self._control is not None:
+            self._control.revoke()
+        self._pool.close()

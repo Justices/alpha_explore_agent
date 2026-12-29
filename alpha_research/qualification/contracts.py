@@ -56,6 +56,7 @@ class QualificationEvidence:
         external_failures=None,
         external_pending=None,
         external_status=None,
+        ppa=None,
     ):
         values = dict(
             details=details,
@@ -66,6 +67,7 @@ class QualificationEvidence:
             external_failures=external_failures,
             external_pending=external_pending,
             external_status=external_status,
+            ppa=ppa,
         )
         return cls(
             workflow,

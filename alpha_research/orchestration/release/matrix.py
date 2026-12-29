@@ -5,9 +5,9 @@ responsibility, not historical delivery phase.
 """
 from alpha_research.errors import ResearchControlError
 from alpha_research.orchestration.release.readiness import inspect_readiness_release
-from alpha_research.orchestration.release.evidence import _check_billing
-from alpha_research.orchestration.release.evidence import _check_brain
-from alpha_research.orchestration.release.evidence import _check_canary
+from alpha_research.orchestration.release.evidence import check_billing
+from alpha_research.orchestration.release.evidence import check_brain
+from alpha_research.orchestration.release.evidence import check_canary
 from alpha_research.state.fingerprint import fingerprint_json
 
 def inspect_research_release(orchestrator, task_id, *, billing_report=None,
@@ -37,21 +37,21 @@ def inspect_research_release(orchestrator, task_id, *, billing_report=None,
         "production_acceptance": "PRODUCTION_BLOCKED",
     }
     if billing_report is not None:
-        _check_billing(billing_report, task_id)
+        check_billing(billing_report, task_id)
         milestones["billing"] = billing_report["status"]
         if billing_report["status"] == "RELEASE_RECONCILIATION_REQUIRED":
             blockers.add("RELEASE_BILLING_RECONCILIATION_REQUIRED")
     else:
         blockers.add("RELEASE_BILLING_EVIDENCE_MISSING")
     if brain_report is not None:
-        _check_brain(brain_report, task_id, task)
+        check_brain(brain_report, task_id, task)
         milestones["platform_read"] = brain_report["status"]
         if brain_report["status"] != "RELEASE_BRAIN_READ_FRAME_AUDITED_NO_LIVE":
             blockers.add("RELEASE_BRAIN_SCOPE_OR_STOP_DENIED")
     else:
         blockers.add("RELEASE_BRAIN_SESSION_EVIDENCE_MISSING")
     if canary_report is not None:
-        _check_canary(canary_report, task_id)
+        check_canary(canary_report, task_id)
         milestones["canary_supervision"] = canary_report["status"]
         if billing_report is not None and (canary_report.get(
                 "billing_report_sha256") != fingerprint_json(billing_report)):

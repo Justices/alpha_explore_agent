@@ -4,7 +4,8 @@ import os
 import shutil
 from urllib.parse import urlsplit
 
-from alpha_research.agents.configuration import RoleRoutingConfig, backend_kind
+from alpha_research.agents.backend_validation import PROVIDERS
+from alpha_research.agents.configuration import RoleRoutingConfig
 from alpha_research.integrations.model.providers.executable import CliModelError
 from alpha_research.integrations.model.providers.executable import resolve_cli_executable
 from alpha_research.integrations.model.providers.cli_environment import (
@@ -41,16 +42,14 @@ def check_registered_roles(model_config, *, environ=None,
         backend_id = routing.roles[role]["backend"]
         spec = routing.backends[backend_id]
         provider = spec["provider"]
-        kind = backend_kind(provider)
+        declaration = PROVIDERS[provider]
         reason = None
         ready = False
-        if provider == "mock":
+        if declaration.transport == "fixture":
             ready = True
             reason = "offline fixture backend"
-        elif provider in {"codex_cli", "claude_cli"}:
-            executable = spec.get("executable") or (
-                "codex" if provider == "codex_cli" else "claude"
-            )
+        elif declaration.transport == "cli":
+            executable = spec.get("executable") or declaration.executable
             try:
                 ready = bool(resolve_cli_executable(
                     provider, executable, environment, which=find_cli))
@@ -68,14 +67,14 @@ def check_registered_roles(model_config, *, environ=None,
                     ready = route != "CUSTOM_ENDPOINT_MISSING_AUTH"
                     reason = (route + "; remote authentication and behavior unverified" if ready
                               else route + "; check Claude user settings or ANTHROPIC_API_KEY / ANTHROPIC_AUTH_TOKEN")
-        elif provider == "antigravity_sdk":
+        elif declaration.transport == "antigravity":
             env_name = spec["api_key_env"]
             has_key = bool(environment.get(env_name))
             installed = bool(has_sdk())
             ready = has_key and installed
             reason = ("SDK package and credential environment detected; remote access unverified"
                       if ready else "SDK package or API credential environment missing")
-        elif provider == "openai_sdk":
+        elif declaration.transport == "openai":
             url = urlsplit(spec["base_url"])
             env_name = spec["api_key_env"]
             has_key = bool(environment.get(env_name))
@@ -96,7 +95,7 @@ def check_registered_roles(model_config, *, environ=None,
             reason = "unsupported model provider"
         rows[role] = {
             "registered_backend": backend_id,
-            "kind": kind,
+            "kind": declaration.kind,
             "provider": provider,
             "ready_local": bool(ready),
             "reason": reason,

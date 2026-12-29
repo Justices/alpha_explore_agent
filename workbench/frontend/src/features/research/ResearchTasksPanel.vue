@@ -21,7 +21,7 @@ const {result,items,error,loading,query,pageSize,direction,go,search,resize,orde
   usePagedQuery(args=>readTaskPage({...args,kind:kind.value}),{
     key:'tasks',interval:2500,canRefresh:()=>!deleting.value
   })
-watch(kind,value=>{rememberQuery('task-kind',value);go(1)})
+watch(kind,value=>{rememberQuery('task-kind',value);invalidate();go(1)})
 watch(()=>store.refreshVersion,()=>{if(!loading.value && !deleting.value)refresh()})
 const lifecycle=new AbortController()
 onBeforeUnmount(()=>lifecycle.abort())
@@ -31,7 +31,7 @@ async function requestDeletion(row) {
   checking.value=row.task_id
   deleteError.value=notice.value=''
   try {
-    const detail=await readTaskDetail(row.task_id,{signal:lifecycle.signal})
+    const detail=await readTaskDetail(row.task_id,{signal:lifecycle.signal,overview:true})
     if (lifecycle.signal.aborted) return
     if (!detail.available_actions.includes('delete') ||
         !row.launch_id || !row.revision || detail.action_launch_id !== row.launch_id ||

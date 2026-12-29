@@ -2,8 +2,7 @@
 
 import math
 import time
-from datetime import datetime, timezone
-from email.utils import parsedate_to_datetime
+from alpha_research.integrations.brain.retry import retry_seconds
 from threading import Condition, Lock
 import requests
 from alpha_research.integrations.brain.common import PlatformError, PlatformNetworkError
@@ -21,22 +20,8 @@ _CATALOG_PAGE_INTERVAL_SECONDS = 1.0
 
 
 def _catalog_retry_after(response):
-    """Respect delta-seconds or HTTP-date; avoid tight loops on short 429s."""
-    raw = response.headers.get("Retry-After")
-    try:
-        seconds = float(raw)
-    except (TypeError, ValueError, OverflowError):
-        try:
-            date = parsedate_to_datetime(raw)
-            if date.tzinfo is None:
-                date = date.replace(tzinfo=timezone.utc)
-            seconds = (date - datetime.now(timezone.utc)).total_seconds()
-        except (TypeError, ValueError, OverflowError, AttributeError):
-            seconds = 0
-    if not math.isfinite(seconds):
-        seconds = 0
-    return max(_CATALOG_COOLDOWN_SECONDS, math.ceil(seconds))
-
+    wait = retry_seconds(response.headers.get("Retry-After"), default=0)
+    return max(_CATALOG_COOLDOWN_SECONDS, math.ceil(wait))
 
 
 def _json_failure_metadata(response):
@@ -79,6 +64,11 @@ class BrainTransport:
     @property
     def origin(self):
         return self.client.base_url
+
+    def verified(self, namespace, closing, *, login, handoff=None):
+        from alpha_research.integrations.brain.runtime.delivery import verified_channel
+
+        return verified_channel(self.client, namespace, closing, login=login, handoff=handoff)
 
     def request(self, method, path, *, retry_stop=None, **kwargs):
         with self._idle:
@@ -142,16 +132,15 @@ class BrainTransport:
                                                lambda: self.client.request(method, path, **kwargs))
             except Exception as exc:
                 cause = exc.__cause__ if isinstance(exc, PlatformError) else exc
-                # Only the typed requests connect failure proves a write did
-                # not reach HTTP submission. A generic Timeout/ConnectionError
-                # never authorizes another POST.
+                # This diagnostic may come from authentication. Only the bound
+                # delivery channel can supply proof for the original POST.
                 unconnected = isinstance(cause, requests.ConnectTimeout)
                 transient_read = read_only and isinstance(
                     cause, (requests.Timeout, requests.ConnectionError)
                 )
                 if unconnected or transient_read:
                     code = "CONNECTION_UNAVAILABLE" if unconnected else "NETWORK_READ_UNAVAILABLE"
-                    if attempt == len(self.retry_delays) or (retry_stop and retry_stop()):
+                    if not read_only or attempt == len(self.retry_delays) or (retry_stop and retry_stop()):
                         raise PlatformNetworkError(code) from cause
                     delay = self.retry_delays[attempt]
                     logger.warning("BRAIN 网络重试 reason=%s attempt=%s delay_s=%s", code, attempt + 1, delay)

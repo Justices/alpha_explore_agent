@@ -3,7 +3,7 @@
 These assets are advisory and cannot be executed as expressions or used as
 qualification evidence. Publication is owned by the research cognition use case.
 """
-from alpha_research.knowledge.cognition_discovery import _result, _limitations, sample_context
+from alpha_research.knowledge.cognition_discovery import discovery_result, evidence_limitations, sample_context
 from alpha_research.knowledge.intelligence_contracts import text_value
 from alpha_research.state.fingerprint import canonical_json_bytes
 
@@ -23,10 +23,10 @@ class ResearchPatternDiscovery:
             for row in directions[:16]]}
         if len(canonical_json_bytes(context)) > 60000:
             raise ValueError("research pattern context exceeds evidence budget")
-        decision, lineage = _result(self.decisions, "discover_research_patterns_v1", context)
+        decision, lineage = discovery_result(self.decisions, "discover_research_patterns_v1", context)
         if set(decision) != {"methods", "patterns", "limitations"}:
             raise ValueError("invalid research pattern decision")
-        _limitations(decision["limitations"])
+        evidence_limitations(decision["limitations"])
         methods, patterns = decision["methods"], decision["patterns"]
         if (not isinstance(methods, list) or len(methods) > 16
                 or not isinstance(patterns, list) or len(patterns) > 16):

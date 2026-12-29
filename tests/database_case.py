@@ -1,6 +1,6 @@
 """Shared integration fixture. A new account, project, session and synthetic transport per case."""
 
-from contextlib import closing
+from contextlib import ExitStack, closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -23,7 +23,7 @@ from alpha_research.application.task_composition import (
 from alpha_research.domain.catalog_storage import CatalogKey
 from alpha_research.domain.requests import RegularRequest, SuperRequest, OptimizationRequest
 from alpha_research.domain.task_execution import ExecutionGrant, TaskStorageError
-from tests.postgresql_instance import fixture_runtime
+from tests.postgresql_instance import fixture_runtime, fixture_target
 from tests.postgresql_instance import regression_cluster
 from tests.test_postgresql_catalog import SyntheticClient
 
@@ -57,6 +57,13 @@ def options():
     )
 
 
+def occupancy_snapshot(account, summary, deadlines):
+    return dict(summary=summary, account_id=str(account), contract="brain_occupancy_check_v2",
+                coverage=dict(complete=True, disjoint=True, manifest_id=uuid4().hex,
+                              requests=[dict(request_id=uuid4().hex, active_until=end) for end in deadlines]),
+                active_until=deadlines)
+
+
 class DatabaseCase(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -78,14 +85,19 @@ class DatabaseCase(unittest.TestCase):
         )
         self.env = {
             "ALPHA_RESEARCH_DB_PROJECT": self.project.hex,
+            "ALPHA_RESEARCH_DB_TARGET": fixture_target(self.admin),
             "ALPHA_RESEARCH_DB_ACCOUNT_NAMESPACE": self.namespace,
             "ALPHA_RESEARCH_DB_ORIGIN": self.client.base_url,
             "ALPHA_RESEARCH_DB_SOURCE": "LIVE",
             "ALPHA_RESEARCH_DB_CATALOG_DSN": self.dsn + " user=catalog_writer",
             "ALPHA_RESEARCH_DB_TASK_READ_DSN": self.dsn + " user=task_reader",
+            "ALPHA_RESEARCH_DB_CONTROL_DSN": self.dsn + " user=task_control",
+            "ALPHA_RESEARCH_DB_OBSERVER_DSN": self.dsn + " user=task_observer",
+            "ALPHA_RESEARCH_DB_DISPOSITION_DSN": self.dsn + " user=task_disposition",
             "ALPHA_RESEARCH_DB_SUPERVISOR_DSN": self.dsn + " user=task_supervisor",
             "ALPHA_RESEARCH_DB_DISPATCH_DSN": self.dsn + " user=task_dispatcher",
             "ALPHA_RESEARCH_DB_MODEL_DSN": self.dsn + " user=task_model",
+            "ALPHA_RESEARCH_DB_TAGS_DSN": self.dsn + " user=task_tags",
             "ALPHA_RESEARCH_DB_RUNTIME_DSN": self.dsn + " user=task_runtime",
         }
         self.writer = self.enterContext(open_database_supervisor(environment=self.env))
@@ -98,8 +110,33 @@ class DatabaseCase(unittest.TestCase):
     def register(self, req=None, **kw):
         return register_research(self.writer, req or self.request, **{**options(), **kw})
 
+    def external_occupancy(self, slots):
+        """A later observation may exhaust capacity while the current task holds its allocation."""
+        from alpha_research.state.fingerprint import canonical_json_bytes
+
+        stamp = "2025-12-01T11:22:33.000000Z"
+        body = canonical_json_bytes(occupancy_snapshot(self.account, {"checked_at": stamp},
+                                                       ["2099-01-01T00:00:00Z"] * slots))
+        self.admin.execute("""SELECT ar.task_proof(%s,%s,'platform_account',%s,%s,'brain_occupancy_check',%s,
+            protocol=>'brain_occupancy_check_v2',metadata=>%s::jsonb)""",
+            (self.account, self.project, str(self.account), stamp, body, body.decode()))
+
+    def action(self, task_id):
+        row = self.reader.inspect(task_id)
+        return dict(launch_id=row["launch_id"], revision=row["revision"], action_id=uuid4().hex)
+
+    def recovery_target(self, task_id, batch_id, *, steps=None):
+        options = self.reader.recovery(self.reader.inspect(task_id))["recovery_actions"]
+        matches = [item["target"] for item in options if item["target"]["batch_id"] == batch_id
+                   and (item["target"]["steps"] == steps if steps else "reconcile" in item["target"]["steps"])]
+        self.assertEqual(len(matches), 1, options)
+        return matches[0]
+
     def claim(self, task):
-        return self.writer.claim(task, runtime_id="test-runtime", runtime_epoch=1, lease=self.lease)
+        if not hasattr(self, "owner_epoch"):
+            self.ownership = self.enterContext(ExitStack())
+            self.owner_epoch = self.ownership.enter_context(self.writer.runtime("test-runtime"))
+        return self.writer.claim(task, runtime_id="test-runtime", runtime_epoch=self.owner_epoch, lease=self.lease)
 
     def start(self, queued=None):
         prepared = self.writer.prepare(self.claim(queued or self.register()), self.lease, process_id=101)
@@ -112,7 +149,7 @@ class DatabaseCase(unittest.TestCase):
             "launch_id": task["launch_id"],
             "process_id": 101,
             "runtime_id": "test-runtime",
-            "runtime_epoch": 1,
+            "runtime_epoch": getattr(self, "owner_epoch", 1),
             "kind": "launch_exit",
             "exit_code": 0,
             "reason": "supervisor witnessed exit",
@@ -125,7 +162,13 @@ class DatabaseCase(unittest.TestCase):
             draining, self.lease, status=status, reason="verified", unresolved_refs=[]
         )
         self.assertEqual(ended["launch_status"], "running")
-        return self.writer.close(ended, self.lease, receipt=self.receipt(ended))
+        receipt = self.writer.close(ended, self.lease, receipt=self.receipt(ended))
+        if hasattr(self, "owner_epoch") and not self.sql(
+            "SELECT count(*) FROM ar.task_execution WHERE account_id=%s AND closed_at IS NULL AND reserved_slots IS NOT NULL"
+        ):
+            self.ownership.close()
+            del self.owner_epoch
+        return receipt
 
     def sql(self, query, *args):
         return self.admin.execute(query, (self.account, *args)).fetchone()[0]
@@ -185,7 +228,9 @@ class DatabaseCase(unittest.TestCase):
         self.client.data["/operators"] = [{"name": "rank", "scope": ["REGULAR"], "definition": "rank(x)"}]
         self.refresh(CatalogKey("operators"))
         self.groups = self.enterContext(
-            open_database_simulations(runtime=self.runtime, environment=self.env)
+            open_database_simulations(runtime=self.runtime, environment=self.env,
+                                      approve_submission=self.writer.approve_submission,
+                                      revoked=self.writer.delivery_revoked)
         )
         self.settings = dict(
             instrument_type="EQUITY",
@@ -284,7 +329,7 @@ class DatabaseCase(unittest.TestCase):
         packet = self.groups.reconcile(grant.research_id, "one")
         self.assertEqual(packet["status"], "READ_BACK")
         self.assertEqual(packet["readback"]["members"][0]["metrics"], {"sharpe": 0})
-        verified = self.groups.verify_tags(grant.research_id, "one")
+        verified = self.groups.verify_tags(grant, "one")
         self.assertIsNotNone(verified["results"][0]["tag_receipt_id"])
         self.assertEqual(self.alphas["/alphas/AA"]["tags"], ["existing", "DS:demo", "ORG_ALPHA"])
         self.assertEqual(self.groups.reconcile(grant.research_id, "one"), verified)
@@ -452,13 +497,13 @@ class DatabaseCase(unittest.TestCase):
                 from alpha_research.application.database_reviews import RecordedReviews
                 with patch.object(RecordedReviews, "assess", side_effect=RuntimeError("interrupted before review")):
                     app.supervisor.dispatch()
-                    self.assertEqual(app.supervisor.wait(tid)["status"], "unresolved")
+                    self.assertEqual(app.supervisor.wait(tid, external_timeout=60)["status"], "unresolved")
                 self.assertEqual(len(self.posts), 1)
                 bid = self.reader.batches(tid)["rows"][0]["batch_id"]
-                app.supervisor.resume(tid, command="batch", target=bid)
+                app.supervisor.resume(tid, command="batch", target=self.recovery_target(tid, bid), **self.action(tid))
             else:
                 app.supervisor.dispatch()
-            receipt = app.supervisor.wait(tid)
+            receipt = app.supervisor.wait(tid, external_timeout=60)
             self.assertEqual(receipt["status"], "completed", receipt)
             self.assertEqual(len(self.posts), 1)
             self.assertTrue(self.reader.report("reviews")["rows"])

@@ -37,6 +37,20 @@ def probe_identity(*, account, dataset, scope, field, probe, settings, operator_
                 if operator_definitions_sha256 is not None else fingerprint_json(operator_catalog))}
 
 
+def probe_condition(*, account, dataset, field, probe, settings, operators, ttl_days, operator_digest=None):
+    """The exact identity, field definition and plan used by both preview and claim."""
+    identity = probe_identity(account=account, dataset=dataset, field=field, scope=settings,
+                              probe=probe, settings=settings, operator_catalog=operators, shared_scope=True,
+                              operator_definitions_sha256=operator_digest)
+    doc = {k: probe.get(k) for k in ("dimension", "parameter", "adapter", "expression",
+                                     "method", "window_key", "unit_name", "sample_key")}
+    if doc["adapter"] is None and field["type"] == "MATRIX":
+        doc["adapter"] = "matrix"
+    doc.update(parameters=probe.get("parameters", {}), field_id=field["id"], settings_sha=fingerprint_json(settings),
+               operator_sha=identity["operator_definitions_sha256"], ttl_days=ttl_days)
+    return fingerprint_json(identity), identity["field_definition_sha256"], doc
+
+
 def _stamp(value):
     try:
         stamp = datetime.fromisoformat(value)

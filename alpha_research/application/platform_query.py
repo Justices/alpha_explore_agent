@@ -1,5 +1,6 @@
 """Open the account only for an explicitly authorized catalog refresh."""
 
+from alpha_research.application.database import ResearchDatabases
 from alpha_research.integrations.brain.runtime.database_account import DatabaseAccount
 
 
@@ -7,6 +8,7 @@ class PlatformQuery:
     """The diagnostic bridge cannot launch a research job or issue a simulation."""
 
     def __init__(self, account):
+        self._databases = ResearchDatabases(roles=("READ",))
         self.account = account
         self.runtime = self
 
@@ -32,7 +34,7 @@ class PlatformQuery:
                         raise CatalogStorageError("INVALID_CATALOG_IDENTITY")
                     key = CatalogKey("fields" if fields else "datasets", params.get("region"), params.get("delay"),
                                      params.get("universe"), params.get("dataset_id") if fields else None)
-            with catalog_stage("CATALOG_SNAPSHOT_READ"), open_catalog_queries() as reader:
+            with catalog_stage("CATALOG_SNAPSHOT_READ"), open_catalog_queries(databases=self._databases) as reader:
                 _, doc = reader.document(key)
             if command == "get_dataset_details":
                 return next((row for row in doc[key.rows_key] if row.get("id") == params["dataset_id"]), None)
@@ -44,7 +46,10 @@ class PlatformQuery:
         raise ValueError("Operation requires the database research service")
 
     def close(self):
-        self.account.close()
+        try:
+            self.account.close()
+        finally:
+            self._databases.close()
 
 
 def build_platform_query(*, credentials=None):

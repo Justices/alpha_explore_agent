@@ -28,6 +28,7 @@ function pairwiseText(values){
 }
 function refs(row){
   return JSON.stringify({
+    review_id:row.id,current_review_id:row.current_review_id,current_reviewed_at:row.current_reviewed_at,
     policy_sha256:row.policy_sha256,evidence_sha256:row.evidence_sha256,
     source_ref:row.source_ref,candidate_ref:row.candidate_ref,preferred_ref:row.preferred_ref,
     metrics:row.metrics,correlations:row.correlations,gate_evidence:row.gate_evidence,
@@ -38,9 +39,10 @@ function refs(row){
 async function load(){
   const seq=++request
   controller?.abort();controller=new AbortController()
+  const pageVersion=page.value>1 && rows.value?.page!==page.value ? rows.value?.page_version : undefined
   busy.value=true;error.value='';rows.value=null
   try {
-    const next=await readEvaluations({kind:props.kind,page:page.value,pageSize:pageSize.value,sort:sort.value,direction:direction.value,signal:controller.signal})
+    const next=await readEvaluations({pageVersion,kind:props.kind,page:page.value,pageSize:pageSize.value,sort:sort.value,direction:direction.value,signal:controller.signal})
     if(seq===request) rows.value=next
   } catch(e){if(seq===request && e.name!=='AbortError') error.value=e.message}
   finally{if(seq===request){busy.value=false;initialLoadSettled=true}}
@@ -73,7 +75,10 @@ const evaluationColumns=[{"key":"c0","label":"Alpha","required":true,"class":"mo
       <template #cell-c1="{row,index}">{{ time(row) }}</template>
       <template #cell-c2="{row,index}">{{ workflowLabel(row) }}</template>
       <template #cell-c3="{row,index}">{{ evidenceOrigin(row) }}</template>
-      <template #cell-c4="{row,index}"><ElTag round type="info">{{ text(isCandidate ? row.candidate_status || row.status : row.preferred_status || row.status) }}</ElTag></template>
+      <template #cell-c4="{row,index}">
+        <div>原结论 <ElTag round type="info">{{ text(isCandidate ? row.candidate_status || row.status : row.preferred_status || row.status) }}</ElTag></div>
+        <div>当前资格 {{ text(isCandidate ? row.current_candidate_status : row.current_preferred_status) }}</div>
+      </template>
       <template #cell-c5="{row,index}">{{ text(row.ra_fail_count) }}</template>
       <template #cell-c6="{row,index}">{{ text(row.metrics?.sharpe) }} / {{ text(row.metrics?.fitness) }} / {{ text(row.metrics?.turnover) }}</template>
       <template #cell-c7="{row,index}">{{ text(row.metrics?.drawdown) }} / {{ text(row.metrics?.coverage) }} / {{ text(row.metrics?.robustness) }} / {{ text(row.metrics?.costs) }}</template>

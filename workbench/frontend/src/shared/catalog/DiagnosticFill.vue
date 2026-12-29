@@ -1,10 +1,12 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ElButton } from 'element-plus'
-import { previewDiagnosticFill, startDiagnosticFill } from '../api/prestudy.js'
+import { previewDiagnosticFill, startDiagnosticFill, readPrestudyReceipt } from '../api/prestudy.js'
 import { useWorkbenchStore } from '../state/workbench.js'
+import { rejectedSubmission } from '../api/http.js'
 import OnDemandDetails from '../ui/OnDemandDetails.vue'
-import { conditionText, dimensions } from './field-diagnostics.js'
+import { diagnosticPending, confirmedDiagnostic } from './diagnostic-pending.js'
+import { conditionText, dimensions, reasonText, statusText } from './field-diagnostics.js'
 
 const props=defineProps({row:{type:Object,required:true},scope:Object})
 const store=useWorkbenchStore()
@@ -13,18 +15,36 @@ const location=props.row.scope??props.scope??props.row
 const target={
   region:location.region,delay:Number(location.delay),universe:location.universe,
   dataset_id:props.row.dataset_id,field_id:props.row.field_id??props.row.id,
-  target_sha256:progress.target_sha256,requested:progress.missing.map(item=>item.key).join(','),
+  target_sha256:progress.target_sha256,requested:progress.missing.map(item=>item.key).sort().join(','),
 }
 const plan=ref(null),busy=ref(false),error=ref(''),taskId=ref(''),uncertain=ref(false)
+const pending=diagnosticPending(store)
+const operationId=ref(null)
 const controller=new AbortController()
+async function lookup(){
+  if(busy.value)return
+  busy.value=true
+  try {
+    const receipt=await readPrestudyReceipt(operationId.value,{signal:controller.signal})
+    const original=confirmedDiagnostic(pending.find(target),receipt)
+    if(!original.accepted || (!original.task_id&&!original.deleted))throw new Error('补测目标尚未确认受理')
+    taskId.value=original.task_id
+    error.value=original.deleted?'原补测任务已删除。':'';uncertain.value=false
+    pending.resolve(operationId.value)
+  }catch(e){if(!controller.signal.aborted){error.value=e.message;uncertain.value=true}}
+  finally{busy.value=false}
+}
 const groups=computed(()=>dimensions.map(({key,name})=>({
   name,conditions:(plan.value?.missing||[]).filter(item=>item.dimension===key)
     .map(item=>conditionText(key,item.parameter))
 })).filter(group=>group.conditions.length))
-const canStart=computed(()=>plan.value?.missing.length>0 && store.credentials?.configured &&
-  !busy.value && !error.value && !taskId.value)
+const canStart=computed(()=>plan.value?.missing.length>0 && store.credentials?.configured && store.credentials.pending_scope &&
+  !busy.value && !uncertain.value && !error.value && !taskId.value)
 
 onMounted(async()=>{
+  try{operationId.value=pending.find(target)?.operation_id}
+  catch(e){error.value=e.message;return}
+  if(operationId.value)return lookup()
   if(!target.target_sha256 || !store.credentials?.configured)return
   busy.value=true
   try{
@@ -43,13 +63,15 @@ async function submit(){
       '已测条件不重跑，原任务保留。不会调用研究模型或提交 Alpha。'))return
   busy.value=true
   try{
-    const receipt=await startDiagnosticFill(target,plan.value)
+    operationId.value=pending.begin(target,plan.value)
+    const receipt=await startDiagnosticFill(target,{...plan.value,operation_id:operationId.value})
+    pending.resolve(operationId.value)
     taskId.value=receipt.task_id
   }catch(e){
     error.value=e.message
-    if(![400,401,403,409].includes(e.status)){
-      uncertain.value=true
-      taskId.value=plan.value.operation_id
+    if(operationId.value){
+      if(!rejectedSubmission(e))uncertain.value=true
+      else pending.resolve(operationId.value)
     }
   }finally{busy.value=false}
 }
@@ -68,6 +90,17 @@ async function submit(){
     </div>
     <p v-if="busy" role="status">{{plan?'正在提交补测，请勿重复操作…':'正在核对本地历史观测和在途提交…'}}</p>
     <p v-if="error" role="alert" class="fd-warning">{{error}}</p>
+    <OnDemandDetails v-if="progress.conditions?.length" label="核对每项条件的复用与补测依据">
+      <p v-for="condition in plan?.conditions??progress.conditions" :key="condition.key">
+        {{ conditionText(condition.dimension,condition.parameter) }}
+        <span v-if="condition.original_status"> · 原观测 {{statusText(condition.original_status)}}{{condition.original_fresh===false?'（已过期）':''}}</span>
+        · {{reasonText(condition.current_reason)}}
+      </p>
+    </OnDemandDetails>
+    <p v-if="uncertain">
+      <ElButton :disabled="busy" @click="lookup">核对补测回执</ElButton>
+      <RouterLink to="/prestudy">查看全部补测待办</RouterLink>
+    </p>
     <p v-if="taskId" role="status">
       {{uncertain?'受理状态未确认，请先核对任务，避免重复提交。':'补测任务已受理，完成后请查看新任务的诊断结果。'}}
       <RouterLink :to="{name:'task-detail',params:{taskId}}">{{uncertain?'核对补测任务':'查看补测任务'}}</RouterLink>

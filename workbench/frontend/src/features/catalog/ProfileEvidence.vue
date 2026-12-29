@@ -3,7 +3,7 @@ import { ElAlert, ElButton, ElInput } from 'element-plus'
 import 'element-plus/es/components/input/style/css'
 import OnDemandDetails from '../../shared/ui/OnDemandDetails.vue'
 import {ref,watch,onUnmounted} from 'vue'
-import {profileHistory,reviseTaxonomy} from '../../shared/api/data-intelligence.js'
+import {profileHistory,reviseTaxonomy,taxonomyPredecessor} from '../../shared/api/data-intelligence.js'
 const props=defineProps({scope:{type:Object,required:true},target:{type:Object,required:true}})
 const result=ref(null),detail=ref(null),view=ref('versions'),error=ref(''),busy=ref(false)
 const impact=ref(null),reason=ref(''),rules=ref(''),reviews=ref('[]'),notice=ref('')
@@ -16,7 +16,8 @@ function reset(){
 watch(()=>JSON.stringify([props.scope,props.target]),reset)
 watch([rules,reviews,reason],()=>{impact.value=null})
 onUnmounted(reset)
-async function load(nextView,offset=0,sha=null){
+async function load(nextView,offset=0,selected=null){
+  const sha=selected?.proposed||selected?.sha256
   const gen=++generation
   controller?.abort();controller=new AbortController()
   busy.value=true;error.value='';notice.value='';detail.value=null;impact.value=null
@@ -24,18 +25,23 @@ async function load(nextView,offset=0,sha=null){
     const data=await profileHistory(props.scope,props.target,{signal:controller.signal,view:nextView,offset,sha})
     if(gen!==generation)return
     if(sha){
-      detail.value=data;rules.value=JSON.stringify(data.record.body.specification||{},null,2)
+      const publicationNo=selected.publication_no??data.publication_no
+      const current=nextView==='versions' && sha===result.value.current && selected.current!==false &&
+        (result.value.current_publication_no==null || publicationNo===result.value.current_publication_no)
+      detail.value={...data,publication_no:publicationNo,current}
+      rules.value=JSON.stringify(data.record.body.specification||{},null,2)
       reviews.value='[]';reason.value=''
     }else{result.value=data;view.value=nextView}
   }catch(e){if(gen===generation&&e.name!=='AbortError')error.value=e.message}
   finally{if(gen===generation)busy.value=false}
 }
 async function revise(publish){
-  if(busy.value||!detail.value||!reason.value.trim())return
+  if(busy.value||!detail.value?.current||!reason.value.trim())return
   const gen=++generation
   busy.value=true;error.value=''
   try{
-    const data=await reviseTaxonomy(props.scope,props.target,detail.value.sha256,JSON.parse(rules.value),
+    const expected=taxonomyPredecessor(detail.value.sha256,detail.value.publication_no)
+    const data=await reviseTaxonomy(props.scope,props.target,expected,JSON.parse(rules.value),
       JSON.parse(reviews.value),reason.value.trim(),publish?impact.value.impact_sha256:null)
     if(gen!==generation)return
     if(publish){
@@ -55,8 +61,9 @@ async function revise(publish){
     <p v-if="notice" role="status">{{notice}}</p>
     <template v-if="result">
       <p>{{view==='versions'?'历史版本':'发布冲突'}} {{result.total}} 条</p>
-      <div v-for="row in result.items" :key="row.sha256">
-        <ElButton :disabled="busy||row.evidence_status!=='VERIFIED_HISTORICAL'" @click="load(view,0,row.proposed||row.sha256)">
+      <div v-for="row in result.items" :key="row.publication_no??row.sha256">
+        <ElButton :disabled="busy||row.evidence_status!=='VERIFIED_HISTORICAL'" @click="load(view,0,row)">
+          <span v-if="row.publication_no">第 {{ row.publication_no }} 次发布 · </span>
           {{row.current?'当前':''}} {{(row.proposed||row.sha256).slice(0,12)}} · {{row.producer||'冲突提案'}}
         </ElButton> {{row.evidence_status}}
         <p v-if="row.proposed">预期 {{row.expected||'无'}} · 冲突时 {{row.current_at_conflict}} · 当前 {{row.latest}}</p>
@@ -65,8 +72,9 @@ async function revise(publish){
     </template>
     <template v-if="detail">
       <pre class="detail">{{JSON.stringify(detail.record,null,2)}}</pre>
-      <fieldset v-if="target.kind.endsWith('_taxonomy')&&detail.sha256===result.current" :disabled="busy">
+      <fieldset v-if="target.kind.endsWith('_taxonomy')&&detail.current" :disabled="busy">
         <legend>抽查和修订当前规则</legend>
+        <p v-if="detail.publication_no">当前发布序号 {{detail.publication_no}} · {{detail.sha256}}</p>
         <p>用原目录抽查分类。修订标签时同时维护词表，保留同一概念的 label_id。</p>
         <label>规则与词表 JSON<ElInput :disabled="busy" type="textarea" resize="vertical" :rows="10" v-model="rules" /></label>
         <label>抽查记录 JSON<ElInput :disabled="busy" type="textarea" resize="vertical" :rows="3" v-model="reviews" /></label>

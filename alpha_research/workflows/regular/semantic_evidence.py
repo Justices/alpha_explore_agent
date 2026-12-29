@@ -6,7 +6,7 @@ or an additional model invocation.
 """
 import copy
 
-from alpha_research.domain.text import nonempty_text as _text
+from alpha_research.domain.text import nonempty_text as semantic_text
 from alpha_research.workflows.regular.errors import ResearchError
 
 
@@ -20,28 +20,28 @@ SEMANTIC_ROLES = frozenset((
 
 def require_source_descriptions(dataset_description, fields, *, allow_missing=False):
     """Require field identities; new enrichment policy permits unknown descriptions."""
-    if not allow_missing and not _text(dataset_description):
+    if not allow_missing and not semantic_text(dataset_description):
         raise ResearchError("Dataset description is missing; economic hypotheses are unresolved")
     if (not isinstance(fields, list) or not fields
-            or any(not isinstance(row, dict) or not _text(row.get("id"))
-                   or (not allow_missing and not _text(row.get("description"))) for row in fields)):
+            or any(not isinstance(row, dict) or not semantic_text(row.get("id"))
+                   or (not allow_missing and not semantic_text(row.get("description"))) for row in fields)):
         raise ResearchError("captured field description evidence is incomplete")
     if len({row["id"] for row in fields}) != len(fields):
         raise ResearchError("captured field description identities are not unique")
     return {row["id"]: row.get("description") for row in fields}
 
 
-def _check_semantic_row(row, description):
+def check_semantic_row(row, description):
     if not isinstance(row, dict):
         raise ResearchError("semantic evidence row is missing")
     excerpt = row.get("description_excerpt")
     uncertainties = row.get("uncertainties")
-    source_present = _text(description)
-    if ((source_present and (not _text(excerpt) or excerpt not in description))
+    source_present = semantic_text(description)
+    if ((source_present and (not semantic_text(excerpt) or excerpt not in description))
             or (not source_present and (excerpt is not None or not uncertainties))
-            or not _text(row.get("interpretation"))
+            or not semantic_text(row.get("interpretation"))
             or not isinstance(uncertainties, list)
-            or any(not _text(value) for value in uncertainties)):
+            or any(not semantic_text(value) for value in uncertainties)):
         raise ResearchError("semantic interpretation lacks a verbatim source excerpt or uncertainty declaration")
 
 
@@ -51,7 +51,7 @@ def validate_semantic_profile(plan, dataset_description, fields, *, full_pool=Fa
     profile = plan.get("semantic_profile")
     if not isinstance(profile, dict) or not isinstance(profile.get("fields"), list):
         raise ResearchError("Dataset semantic profile is required")
-    _check_semantic_row(profile.get("dataset"), dataset_description)
+    check_semantic_row(profile.get("dataset"), dataset_description)
     used = {field for hypothesis in plan["relationships"] for field in hypothesis["field_ids"]}
     required = set(descriptions) if full_pool else used
     seen = set()
@@ -63,14 +63,14 @@ def validate_semantic_profile(plan, dataset_description, fields, *, full_pool=Fa
         if (field in seen or field not in descriptions or field not in required
                 or not isinstance(role, str) or role not in SEMANTIC_ROLES):
             raise ResearchError("semantic profile contains a duplicate, unknown or unselected field")
-        _check_semantic_row(row, descriptions[field])
+        check_semantic_row(row, descriptions[field])
         seen.add(field)
     if seen != required:
         raise ResearchError("semantic profile does not cover the required field pool")
     for hypothesis in plan["relationships"]:
         usage = hypothesis.get("field_usage")
         if (not isinstance(usage, dict) or set(usage) != set(hypothesis["field_ids"])
-                or any(not _text(value) for value in usage.values())):
+                or any(not semantic_text(value) for value in usage.values())):
             raise ResearchError("hypothesis must explain the economic role of every declared field")
     return profile
 

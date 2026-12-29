@@ -60,6 +60,29 @@ RETURNS jsonb LANGUAGE sql STABLE SET search_path=pg_catalog,ar,pg_temp AS $$
     FROM (VALUES ('queue')) AS family(name) LEFT JOIN counted q ON q.family=family.name
 $$;
 
+-- Read-only action facts use the same launch and queue predicates as the writer.
+CREATE FUNCTION ar.workbench_task_facts(t research_task,r research_run,l task_execution) RETURNS jsonb
+LANGUAGE plpgsql STABLE SET search_path=pg_catalog,ar,pg_temp AS $$
+DECLARE facts jsonb; command text; allowed text[]:='{}';
+BEGIN
+    facts:=jsonb_build_object('queue_eligible',CASE WHEN l.status='queued' THEN queue_eligible(t,l) END,
+        'reserved_slots',CASE WHEN l.closed_at IS NULL THEN l.reserved_slots END);
+    IF l.status IN ('exited','isolated') AND t.status<>'completed' AND r.status<>'completed'
+       AND r.parent_research_id IS NULL AND t.contract_version=executable_contract()
+       AND EXISTS (SELECT FROM task_execution prev WHERE prev.account_id=t.account_id AND prev.task_id=t.task_id
+            AND prev.command_kind='start' AND (prev.session_status<>'prepared'
+                OR (t.mode='profile' AND prev.started_at IS NOT NULL))) THEN
+        l.target_ref:=NULL;
+        l.research_id:=r.research_id;
+        FOREACH command IN ARRAY ARRAY['resume','continue','attribution'] LOOP
+            l.command_kind:=command;
+            IF execution_scope_permitted(l,r,'bind') IS NOT TRUE THEN CONTINUE; END IF;
+            allowed:=array_append(allowed,command);
+        END LOOP;
+    END IF;
+    RETURN facts||jsonb_build_object('allowed_commands',allowed);
+END $$;
+
 CREATE FUNCTION ar.workbench_page(a uuid,p uuid,area text,tid text,skip_rows bigint,take_rows integer)
 RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path=pg_catalog,ar,pg_temp AS $$
 DECLARE packet jsonb;
@@ -72,7 +95,7 @@ BEGIN
     IF area='tasks' THEN
         WITH records(task,stamp,identity,label,state,attrs,proof) AS (
             SELECT s.task_id,s.updated_at,s.task_id,coalesce(s.task_name,s.workflow),s.status,
-                jsonb_build_object('workflow',s.workflow,'mode',s.mode,'generation',s.generation,'slots',t.slots,
+                workbench_task_facts(t,r,l)||jsonb_build_object('workflow',s.workflow,'mode',s.mode,'generation',s.generation,'slots',t.slots,
                     'revision',s.revision,'launch_id',s.launch_id,'operation_id',t.operation_id,'contract_version',t.contract_version,
                     'session_status',s.session_status,'pending_groups',coalesce(c.pending_groups,0),'reason',t.stop_reason,
                     'task_name',t.task_name,'task_kind',t.kind,'launch_status',s.launch_status,
@@ -85,6 +108,7 @@ BEGIN
                         AND NOT task_has_unsettled_external(a,s.task_id)),NULL::uuid
                 FROM task_summary s JOIN research_task t USING(account_id,project_id,task_id)
                 JOIN research_run r ON r.account_id=t.account_id AND r.task_id=t.task_id AND r.parent_research_id IS NULL
+                JOIN task_execution l ON l.account_id=s.account_id AND l.launch_id=s.launch_id
                 LEFT JOIN pending_capacity c ON c.account_id=s.account_id AND c.task_id=s.task_id
                 WHERE s.account_id=a AND s.project_id=p
         ), page AS (
@@ -285,13 +309,43 @@ DECLARE rid text; payload jsonb; number bigint:=(opts->>'page')::bigint; size in
         ordering text:=opts->>'sort'; direction text:=opts->>'direction'; needle text:=lower(coalesce(opts->>'q',''));
 BEGIN
     IF size NOT BETWEEN 1 AND 100 OR number<1 OR direction NOT IN ('asc','desc') OR length(needle)>200
-        OR area NOT IN ('tasks','campaigns','runtime','evaluations','simulations','diagnostics','batches','subtasks','combinations','reviews','selected_datasets','unselected_datasets','unresolved')
+        OR area NOT IN ('tasks','campaigns','runtime','evaluations','simulations','diagnostics','events','scopes','datasets','batches','subtasks','combinations','reviews','selected_datasets','unselected_datasets','unresolved')
         THEN RAISE EXCEPTION 'Invalid query' USING ERRCODE='22023'; END IF;
-    IF area NOT IN ('tasks','campaigns','runtime','evaluations','simulations','diagnostics') THEN
+    IF area NOT IN ('tasks','campaigns','runtime','evaluations','simulations','diagnostics','events','scopes','datasets') THEN
         SELECT r.research_id INTO STRICT rid FROM visible_run r WHERE r.account_id=a AND r.project_id=p
             AND (ref IN (r.campaign_id,r.research_id)) AND (tid IS NULL OR r.task_id=tid) AND r.parent_research_id IS NULL;
     END IF;
-    WITH records(id,doc) AS (
+    WITH current_pool AS MATERIALIZED (
+        SELECT * FROM effective_assessments(a,p,opts->>'policy',saved_review_checks(a,p))
+        WHERE area='evaluations'
+    ), records(id,doc) AS (
+        SELECT e.event_id,jsonb_build_object('id',e.event_id,'task_id',r.task_id,'updated_at',e.occurred_at,
+            'occurred_at',e.occurred_at,'status',coalesce(e.status,e.stream_kind),'label',e.kind,'kind',e.kind,
+            'seq',e.seq,'stage',e.stage,'reason',e.reason_code,'batch_id',e.batch_id,'evidence_id',e.proof_id)
+        FROM research_event e JOIN visible_run r USING(account_id,research_id)
+        WHERE area='events' AND e.account_id=a AND r.project_id=p AND r.task_id=tid
+        UNION ALL
+        SELECT s.scope_id::text,jsonb_build_object('id',s.scope_id,'updated_at',s.observed_at,
+            'label',s.region||' · '||s.universe,'status',CASE WHEN s.scope_fresh THEN 'current' ELSE 'expired' END,
+            'instrument_type',s.instrument_type,'region',s.region,'delay',s.delay,'universe',s.universe,
+            'neutralizations',s.neutralizations,'expires_at',s.expires_at)
+        FROM current_scope_options s WHERE area='scopes' AND s.account_id=a
+        UNION ALL
+        SELECT d.dataset_key::text,jsonb_build_object('id',d.dataset_id,'label',d.dataset_id,'updated_at',d.fields_at,
+            'status',CASE WHEN d.dataset_fresh AND d.scope_fresh THEN 'current' ELSE 'expired' END,
+            'region',d.region,'delay',d.delay,'universe',d.universe,'name',d.name,
+            'category',coalesce(d.category_name,d.category_id),'field_count',d.field_count,'description',d.description,
+            'coverage',d.coverage,'alpha_count',d.alpha_count,'observed_at',d.datasets_at,'fields_observed_at',d.fields_at,
+            'fields_status',CASE WHEN d.fields_at IS NOT NULL THEN
+                CASE WHEN d.fields_fresh AND d.source_consistent THEN 'CACHED' ELSE 'EXPIRED' END END,
+            'cached_field_count',CASE WHEN d.fields_at IS NOT NULL THEN
+                (SELECT count(*) FROM platform_field f WHERE f.dataset_key=d.dataset_key) END)
+        FROM current_dataset d WHERE area='datasets' AND d.account_id=a
+            AND (d.region,d.delay,d.universe)=(opts#>>'{scope,region}',(opts#>>'{scope,delay}')::int,opts#>>'{scope,universe}')
+            AND (ref IS NULL OR d.dataset_id=ref)
+            AND (opts->>'cached' IS DISTINCT FROM 'true' OR
+                 (d.fields_at IS NOT NULL AND d.fields_fresh AND d.source_consistent))
+        UNION ALL
         SELECT v.id,v.doc||jsonb_build_object('ordinal',v.ordinal) FROM campaign_rows(a,p,rid,area) v WHERE rid IS NOT NULL
         UNION ALL
         SELECT coalesce(x.result_id,i.unit_id)::text,jsonb_build_object('id',coalesce(x.result_id,i.unit_id),'result_id',coalesce(x.result_id,i.unit_id),
@@ -315,22 +369,30 @@ BEGIN
         WHERE area='diagnostics' AND z.account_id=a AND r.project_id=p AND (tid IS NULL OR r.task_id=tid)
         UNION ALL
         SELECT h.review_id::text,jsonb_build_object('id',h.review_id,'alpha_id',h.alpha_id,'task_id',r.task_id,'updated_at',h.reviewed_at,
+            'policy_sha256',h.policy_sha,'evidence_sha256',h.evidence_sha,'source_ref',h.source_ref,'candidate_ref',h.candidate_ref,
+            'recorded_candidate',h.candidate_status,'recorded_preferred',h.preferred_status,
+            'current_review_id',c.review_id,'current_candidate_status',c.candidate_status,
+            'current_preferred_status',c.preferred_status,'current_reviewed_at',c.reviewed_at,
+            'qualified',CASE WHEN c.review_id IS NOT NULL THEN c.review_id=h.review_id AND c.candidate_status='CANDIDATE'
+                AND (opts->>'kind'<>'preferred' OR c.preferred_status='PREFERRED') END,
             'candidate_id',h.candidate_id,'candidate_status',h.candidate_status,'preferred_status',h.preferred_status,
             'status',CASE WHEN opts->>'kind'='preferred' THEN h.preferred_status ELSE h.candidate_status END,
-            'workflow',r.workflow,'region',h.region,'policy_current',h.policy_sha=opts->>'policy','evidence_id',h.audit_id,
+            'workflow',r.workflow,'region',h.region,'policy_current',h.policy_sha=review_policy(opts->>'policy',r.workflow),'evidence_id',h.audit_id,
             'evidence_origin','PLATFORM_READBACK','ra_fail_count',h.ra_fail_count,'sharpe',h.sharpe,'fitness',h.fitness,
             'turnover',h.turnover,'drawdown',h.drawdown,'coverage',h.coverage,'weight',h.weight,'prod',h.prod_corr,'self',h.self_corr,
             'pairwise',h.pairwise_max_abs,'correlations',jsonb_build_object('prod',h.prod_corr,'self',h.self_corr,'pairwise',original.audit#>'{request,evidence,pairwise}'),
             'failures',original.audit#>'{request,assessment,audit,gate,failures}','pending',original.audit#>'{request,assessment,audit,gate,pending}',
             'evidence_refs',jsonb_build_object('local_self_correlation',original.audit#>'{request,evidence,evidence_refs,local_self_correlation}'))
         FROM assessment_history h JOIN visible_run r USING(account_id,project_id,research_id)
+        LEFT JOIN current_pool c ON c.alpha_id=h.alpha_id
         CROSS JOIN LATERAL (SELECT evidence_json(a,h.audit_id) AS audit) original
         WHERE area='evaluations' AND h.account_id=a AND h.project_id=p AND (tid IS NULL OR r.task_id=tid)
         UNION ALL
-        SELECT r.research_id,jsonb_build_object('id',s.task_id,'task_id',s.task_id,'task_name',s.task_name,'status',s.status,
+        SELECT r.research_id,workbench_task_facts(t,ROW(r.*)::research_run,l)||jsonb_build_object('id',s.task_id,
+            'generation',s.generation,'session_status',s.session_status,'label',coalesce(s.task_name,s.workflow),'task_id',s.task_id,'task_name',s.task_name,'status',s.status,
             'launch_id',s.launch_id,'launch_status',s.launch_status,'revision',s.revision,'task_kind',s.kind,'contract_version',t.contract_version,
             'stop_requested_at',s.stop_requested_at,'operation_id',t.operation_id,'slots',t.slots,'workflow',r.workflow,'mode',r.mode,'research_id',r.research_id,
-            'created_at',s.created_at,'updated_at',r.updated_at,'campaign_id',r.campaign_id,'source_alpha_id',r.source_alpha_id,
+            'created_at',s.created_at,'updated_at',CASE WHEN area='tasks' THEN s.updated_at ELSE r.updated_at END,'campaign_id',r.campaign_id,'source_alpha_id',r.source_alpha_id,
             'parent_research_id',r.parent_research_id,'region',r.request_region,'reason',t.stop_reason,'objective',r.objective,
             'has_summary',EXISTS (SELECT FROM dataset_subtask d JOIN research_evidence e ON e.account_id=d.account_id AND e.owner_kind='subtask'
                 AND e.owner_id=d.subtask_id AND e.kind='dataset_selection' WHERE d.account_id=a AND d.research_id=r.research_id AND e.project_id=p),
@@ -349,6 +411,7 @@ BEGIN
             'can_delete',s.status NOT IN ('running','recovering','execution_unknown') AND s.launch_status IN ('queued','exited','isolated','cancelled')
               AND NOT task_has_unsettled_external(a,s.task_id))
         FROM visible_run r JOIN task_summary s USING(account_id,project_id,task_id) JOIN research_task t USING(account_id,project_id,task_id)
+        JOIN task_execution l ON l.account_id=s.account_id AND l.launch_id=s.launch_id
         LEFT JOIN pending_capacity c ON c.account_id=r.account_id AND c.task_id=s.task_id
         WHERE r.account_id=a AND r.project_id=p AND (tid IS NULL OR s.task_id=tid) AND opts->>'owner'<>'unassigned'
             AND ((area='tasks' AND r.parent_research_id IS NULL) OR (area='campaigns' AND r.campaign_id IS NOT NULL)
@@ -362,19 +425,27 @@ BEGIN
         SELECT *,row_number() OVER(ORDER BY CASE WHEN direction='asc' THEN sort_value END ASC NULLS LAST,
             CASE WHEN direction='desc' THEN sort_value END DESC NULLS LAST,id COLLATE "C") AS n FROM filtered
     ), stats AS (
-        SELECT count(*) AS total,greatest(1,(count(*)+size-1)/size) AS pages FROM filtered
+        SELECT count(*) AS total,greatest(1,(count(*)+size-1)/size) AS pages,
+            encode(sha256(convert_to(jsonb_build_array(area,tid,ref,opts-'page'-'progress')::text ||
+                coalesce(string_agg(encode(sha256(convert_to(doc::text,'UTF8')),'hex'),
+                '' ORDER BY id COLLATE "C"),''),'UTF8')),'hex') AS version FROM filtered
     )
-    SELECT jsonb_build_object('total',total,'total_pages',pages,'page',least(number,pages),'page_size',size,
-        'items',coalesce((SELECT jsonb_agg(doc ORDER BY n) FROM ranked WHERE n>(least(number,pages)-1)*size
-            AND n<=least(number,pages)*size),'[]')) INTO payload FROM stats;
+    SELECT jsonb_build_object('page_version',version,'total',total,'total_pages',pages,'page',least(number,pages),'page_size',size,
+        'items',coalesce((SELECT jsonb_agg(CASE WHEN area='tasks' AND opts->>'progress'='true'
+            THEN doc||task_progress(a,p,doc->>'task_id',doc->>'mode') ELSE doc END ORDER BY n)
+            FROM ranked WHERE n>(least(number,pages)-1)*size AND n<=least(number,pages)*size),'[]'))
+        || CASE WHEN area='events' THEN jsonb_build_object('task_missing',NOT EXISTS (
+            SELECT FROM research_task t WHERE t.account_id=a AND t.project_id=p AND t.task_id=tid AND t.deleted_at IS NULL))
+            WHEN area='scopes' THEN jsonb_build_object('scopes',coalesce((SELECT jsonb_agg(
+            jsonb_build_object('region',s.region,'delay',s.delay,'universe',s.universe)
+            ORDER BY s.observed_at DESC,s.scope_id) FROM current_scope_options s WHERE s.account_id=a),'[]'))
+            ELSE '{}'::jsonb END INTO payload FROM stats;
     RETURN payload;
 END $$;
 
 CREATE FUNCTION ar.operation_receipt(a uuid,p uuid,op text) RETURNS jsonb
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,ar,pg_temp AS $$
-    SELECT coalesce((SELECT jsonb_build_object('operation_id',op,'accepted',true,'deleted',t.deleted_at IS NOT NULL,
-        'task_id',CASE WHEN t.deleted_at IS NULL THEN t.task_id END) FROM research_task t
-        WHERE t.account_id=a AND t.project_id=p AND t.operation_id=op),jsonb_build_object('operation_id',op,'accepted',false))
+    SELECT coalesce(original_operation(a,p,op)-'admission',jsonb_build_object('operation_id',op,'accepted',false))
 $$;
 
 CREATE FUNCTION ar.export_record(a uuid,p uuid,id uuid) RETURNS TABLE(body bytea,bytes_sha text)
@@ -424,7 +495,7 @@ BEGIN
         RETURN jsonb_build_object('task_id',tid,'cleanup',t.cleanup_status,'cleanup_id',t.cleanup_id,'reason',t.retention_reason);
     END IF;
     IF t.cleanup_id IS DISTINCT FROM previous OR t.cleanup_status='completed' THEN
-        RAISE EXCEPTION 'Stale cleanup' USING ERRCODE='40001';
+        RAISE EXCEPTION 'Stale cleanup' USING ERRCODE='40001', CONSTRAINT='ar_revision_mismatch';
     END IF;
     IF t.cleanup_status IN ('retained','failed') THEN state:='pending';
     ELSIF task_has_unsettled_external(a,tid) THEN state:='retained'; reason:='UNSETTLED_EXTERNAL';
@@ -459,7 +530,7 @@ RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,ar
         SELECT c.*,l.candidate_id,l.region,l.workflow,l.turnover,l.fitness,l.drawdown,l.coverage,
                l.weight,l.local_corr,l.pairwise_max_abs,l.ra_fail_count,l.ppa_eligible,
                l.recorded_candidate,l.recorded_preferred,l.policy_sha AS latest_policy_sha256,l.evidence_sha AS latest_evidence_sha256,r.task_id
-        FROM assessed_alphas(a,p,policy::digest_hex,saved_review_checks(a,p)) c
+        FROM effective_assessments(a,p,policy,saved_review_checks(a,p)) c
         JOIN alpha_latest l ON l.account_id=a AND l.project_id=p AND l.review_id=c.review_id
         JOIN visible_run r ON r.account_id=a AND r.project_id=p AND r.research_id=l.research_id
         ORDER BY c.reviewed_at DESC,c.review_id OFFSET skip_rows LIMIT least(take_rows,100)
@@ -468,7 +539,7 @@ $$;
 
 CREATE FUNCTION ar.alpha_browser(a uuid,p uuid,policy text,tid text,opts jsonb) RETURNS jsonb
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,ar,pg_temp AS $$
-    WITH current_pool AS (SELECT * FROM assessed_alphas(a,p,policy::digest_hex,saved_review_checks(a,p))),
+    WITH current_pool AS (SELECT * FROM effective_assessments(a,p,policy,saved_review_checks(a,p))),
     scoped AS (
         SELECT DISTINCT ON (h.alpha_id) h.*,r.task_id FROM assessment_history h JOIN visible_run r USING(account_id,project_id,research_id)
         WHERE h.account_id=a AND h.project_id=p AND (tid IS NULL OR r.task_id=tid)
@@ -496,6 +567,10 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,ar,pg_temp AS $$
         SELECT count(*) total,(opts->>'page_size')::int size,greatest(1,ceil(count(*)::numeric/(opts->>'page_size')::int)::bigint) pages FROM matching
     )
     SELECT jsonb_build_object('page',least((opts->>'page')::bigint,pages),'total',total,'page_size',size,'total_pages',pages,
+        'page_version',(SELECT encode(sha256(convert_to(jsonb_build_array(a,p,policy,tid,opts-'page'-'page_version')::text ||
+            coalesce(string_agg(jsonb_build_array(alpha_id,review_id,effective,preferred,current_review_id,
+                current_candidate_status,current_preferred_status)::text,'' ORDER BY alpha_id COLLATE "C"),''),'UTF8')),'hex')
+            FROM entries),
         'items',coalesce((SELECT jsonb_agg((to_jsonb(m)-ARRAY['account_id','project_id','n'])||
             jsonb_build_object('recorded_candidate',m.candidate_status,'recorded_preferred',m.preferred_status,'candidate_status',effective,
                 'preferred_status',preferred,'latest_updated_at',m.reviewed_at,'latest_policy_sha256',m.policy_sha,'latest_evidence_sha256',m.evidence_sha)
@@ -509,7 +584,27 @@ $$;
 
 CREATE FUNCTION ar.diagnostic_facts(a uuid,p uuid,scope jsonb,dataset text) RETURNS jsonb
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,ar,pg_temp AS $$
-    SELECT coalesce(jsonb_agg(to_jsonb(row) ORDER BY row.observed_at DESC NULLS FIRST),'[]') FROM (
+    -- The browser receives raw observations only from this project. Account-wide
+    -- lookups return a decision for the supplied plan, never a foreign receipt.
+    WITH requested AS (
+        SELECT value AS entry FROM jsonb_array_elements(coalesce(scope->'conditions','[]'))
+    ), available AS (
+        SELECT entry, v.competing, v.cached IS NOT NULL AS reusable,
+            EXISTS (SELECT FROM research_expression m WHERE m.account_id=a
+                    AND m.key_sha=entry->>'submission' AND m.key_held)
+            OR EXISTS (SELECT FROM backtest_fingerprint h WHERE h.account_id=a AND h.domain_key='PLATFORM_REGULAR'
+                    AND h.contract='backtest_v2' AND h.fingerprint=entry->>'history') AS blocked
+        FROM requested
+        LEFT JOIN LATERAL (SELECT z.pool_id FROM probe_observation z JOIN research_evidence e
+            ON e.account_id=a AND e.evidence_id=z.pool_id
+            WHERE z.account_id=a AND z.condition_sha=entry->>'condition' AND e.dataset_id=dataset
+                AND e.region=scope->>'region' AND e.delay=(scope->>'delay')::smallint
+                AND e.universe=scope->>'universe' AND e.instrument_type='EQUITY'
+            LIMIT 1) matched ON true
+        CROSS JOIN LATERAL probe_availability(a,matched.pool_id,entry->>'condition',entry->>'definition',
+                                            entry->'plan',statement_timestamp()) v
+    ), observations AS (
+
         SELECT z.field_id,z.definition_sha,z.dimension,z.status,z.observed_at,z.expires_at,z.reason,z.condition_sha,
                coalesce(to_jsonb(z.parameter_number),to_jsonb(z.parameter_code)) AS parameter,
                nullif(z.adapter,'matrix') AS adapter,z.expression,z.operator_sha,z.settings_sha,
@@ -521,9 +616,17 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,ar,pg_temp AS $$
         JOIN visible_run r ON r.account_id=a AND r.project_id=p AND r.research_id=b.research_id
         LEFT JOIN alpha_result x ON x.account_id=a AND x.result_id=z.result_id
         LEFT JOIN research_evidence proof ON proof.account_id=a AND proof.project_id=p AND proof.evidence_id=z.proof_id
-        WHERE z.account_id=a AND z.status<>'REUSED' AND e.dataset_id=dataset AND e.region=scope->>'region'
+        WHERE z.account_id=a AND e.dataset_id=dataset AND e.region=scope->>'region'
             AND e.delay=(scope->>'delay')::smallint AND e.universe=scope->>'universe'
-    ) row
+            AND (NOT scope ? 'field_ids' OR scope->'field_ids' ? z.field_id)
+    )
+    SELECT coalesce((SELECT jsonb_agg(to_jsonb(o) ORDER BY o.observed_at DESC NULLS LAST,o.condition_sha)
+                     FROM observations o),'[]')
+        || coalesce((SELECT jsonb_agg(jsonb_build_object('key',entry->>'key','condition_sha',entry->>'condition',
+            'field_id',entry#>>'{plan,field_id}','reusable',reusable,'current_reason',CASE
+                WHEN competing THEN 'CLAIM_PENDING' WHEN reusable THEN 'REUSABLE'
+                WHEN entry->'supported' IS DISTINCT FROM 'true'::jsonb THEN 'UNSUPPORTED'
+                WHEN blocked THEN 'DUPLICATE_UNRESOLVED' ELSE 'MISSING' END)) FROM available),'[]')
 $$;
 
 REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA ar FROM PUBLIC;

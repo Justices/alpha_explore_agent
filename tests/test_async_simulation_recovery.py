@@ -53,13 +53,11 @@ class AsyncSimulationRecoveryTests(SimulationCase):
         environment = {**self.env, "ALPHA_RESEARCH_DB_RUNTIME_DSN": self.dsn + " user=task_reader"}
         with open_database_simulations(runtime=self.runtime, environment=environment) as readonly:
             with patch.object(self.client, "request") as network:
-                for operation in (
-                    lambda: readonly.submit(self.grant, packet),
-                    lambda: readonly.reconcile(self.grant.research_id, "one"),
-                ):
-                    with self.assertRaises(TaskStorageError) as denied:
-                        operation()
-                    self.assertEqual(denied.exception.sqlstate, "42501")
+                with self.assertRaisesRegex(TaskStorageError, "SUBMISSION_NOT_AUTHORIZED"):
+                    readonly.submit(self.grant, packet)
+                with self.assertRaises(TaskStorageError) as denied:
+                    readonly.reconcile(self.grant.research_id, "one")
+                self.assertEqual(denied.exception.sqlstate, "42501")
                 network.assert_not_called()
         self.assertFalse(guarded_request_allowed("enqueue_simulation_resume", {}))
         self.assertFalse(guarded_request_allowed("get_alpha_details", {"allow": True}))

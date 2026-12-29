@@ -2,7 +2,10 @@
 
 import math
 
-from alpha_research.qualification.gates import RA_CHECK_NAMES, evaluate_candidate, parse_correlations
+from alpha_research.domain.policy import ResearchPolicySnapshot
+from alpha_research.qualification.contracts import QualificationEvidence
+from alpha_research.qualification.gates import parse_correlations
+from alpha_research.qualification.policy import CandidatePolicy
 from alpha_research.simulation.matching import SETTING_KEYS
 from alpha_research.qualification.ppa import ppa_gate_kwargs
 
@@ -53,24 +56,6 @@ def reconcile_audit_evidence(alpha_id, result, local_gate, readback, prereg, con
             pending + ["canonical_audit:readback_unavailable"]))}
     if details.get("type") != "REGULAR":
         pending.append("canonical_audit:regular_alpha_type_unverified")
-    checks = is_data.get("checks")
-    if not isinstance(checks, list):
-        pending.append("canonical_audit:platform_checks_unavailable")
-    else:
-        for check in checks:
-            if not isinstance(check, dict) or not isinstance(check.get("name"), str) or not check["name"]:
-                pending.append("canonical_audit:platform_check_unreadable")
-                continue
-            name = check["name"]
-            if name in RA_CHECK_NAMES:
-                continue
-            state = str(check.get("result") or "").upper()
-            if state == "FAIL":
-                failures.append("platform_check:" + name)
-            elif state in {"PENDING", "WARNING"}:
-                pending.append("platform_check_pending:" + name)
-            elif state != "PASS":
-                pending.append("platform_check_unreadable:" + name)
     scope = prereg.get("scope") if isinstance(prereg.get("scope"), dict) else {}
     expected_settings = prereg.get("simulation_settings")
     observed_settings = details.get("settings")
@@ -190,13 +175,15 @@ def reconcile_audit_evidence(alpha_id, result, local_gate, readback, prereg, con
         if not isinstance(validation, dict) or validation.get("operator_count") != operator_count:
             operator_count = None
 
-    latest = evaluate_candidate(
-        details, {"checks": is_data.get("checks")},
-        (prereg.get("scope") or {}).get("region"), config,
-        correlations=combined, pairwise=pairs, expected_pairwise_ids=list(pairs),
-        operator_count=operator_count, **ppa_args,
-        local_self=(result.get("local_self_correlation") or {}
-                    if result.get("audit_kind") == "local_evidence" else None))
+    if details.get("id") != alpha_id:
+        return {"failures": [], "pending": ["canonical_audit:subject_changed"]}
+    evidence = QualificationEvidence.collect(
+        workflow="regular", alpha_id=alpha_id, candidate_ref=alpha_id, source_ref=expected_expression,
+        details=details, correlations=combined, pairwise=pairs, expected_pairwise_ids=list(pairs),
+        evidence_refs={"local_self_correlation": result.get("local_self_correlation")},
+        ppa=dict(enabled=ppa_args["ppa"], operator_count=operator_count, field_count=ppa_args["field_count"],
+                 expression=ppa_args["ppa_expression"]))
+    latest = CandidatePolicy(ResearchPolicySnapshot.capture(config)).evaluate(evidence)
     failures.extend(latest.get("failures", []))
     pending.extend(latest.get("pending", []))
 
@@ -213,8 +200,6 @@ def reconcile_audit_evidence(alpha_id, result, local_gate, readback, prereg, con
 
 def reconcile_audit_rows(alpha_id, rows, gate, readback, prereg, config, expression):
     """Combine one canonical audit with local policy. An ambiguous result is never a pass."""
-    from alpha_research.domain.policy import ResearchPolicySnapshot
-    from alpha_research.qualification.policy import CandidatePolicy
 
     matching = [r for r in rows if isinstance(r,dict) and r.get("alpha_id")==alpha_id]
     audit = matching[0] if len(matching)==1 else {}

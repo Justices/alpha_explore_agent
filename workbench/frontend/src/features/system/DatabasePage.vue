@@ -80,8 +80,9 @@ function jump(next, row){
 }
 async function download(id){
   actionError.value = ''
-  try {await exportDatabaseRecord(id)}
-  catch (e) {actionError.value = e.message}
+  const signal=controller.signal
+  try {await exportDatabaseRecord(id, undefined, signal)}
+  catch (e) {if(!signal.aborted)actionError.value = e.message}
 }
 async function remove(){
   deleting.value = true

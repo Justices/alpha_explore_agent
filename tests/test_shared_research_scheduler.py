@@ -1,5 +1,7 @@
 """Regression contracts for shared research scheduler."""
 
+from uuid import uuid4
+
 from alpha_research.domain.task_execution import TaskStorageError
 from tests.campaign_case import CampaignCase
 
@@ -20,7 +22,7 @@ class SharedSchedulerTests(CampaignCase):
         self.assertEqual(admitted["reserved_slots"], 2)
         self.assertEqual(self.occupied(), 6)
         self.assertEqual(self.reader.inspect(second["task_id"])["reserved_slots"], 4)
-        self.writer.pause(True)
+        self.writer.control_queue("pause", self.lease.hex)
         with self.assertRaises(TaskStorageError):
             self.claim(self.register(slots=1))
         self.assertEqual(self.occupied(), 6)
@@ -34,7 +36,11 @@ class SharedSchedulerTests(CampaignCase):
         waiting = self.register(slots=2)
         with self.assertRaises(TaskStorageError):
             self.claim(waiting)
-        recovered = self.claim(self.writer.requeue(closed, command="reconcile"))
+        with self.assertRaises(TaskStorageError):
+            self.writer.requeue(closed, action_id=uuid4().hex, command="reconcile")
+        self.assertEqual(self.reader.recovery(closed)["pending_groups"], 1)
+        self.assertEqual(self.occupied(), 7)
+        recovered = self.claim(self.writer.requeue(closed, action_id=uuid4().hex, command="resume"))
         self.assertEqual(recovered["reserved_slots"], 2)
         self.assertEqual(self.occupied(), 8)
         self.assertEqual(self.current()["attempt_id"], original["attempt_id"])

@@ -25,6 +25,8 @@ class TaxonomyQuery:
             result["taxonomy_status"] = saved["status"]
             if saved["status"] == "AVAILABLE":
                 result["taxonomy_sha256"] = saved["sha256"]
+                if "publication_no" in saved:
+                    result["taxonomy_publication_no"] = saved["publication_no"]
                 record = saved["record"]
                 if (kind == "scope_dataset_taxonomy" or "key" in record) and record["key"] != key.payload():
                     raise ValueError("scope taxonomy version identity mismatch")

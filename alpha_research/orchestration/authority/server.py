@@ -6,6 +6,7 @@ For a production deployment use OS secrets custody, independently operated
 authentication and a reviewed TLS/mTLS proxy outside this pilot.
 """
 import argparse
+from contextlib import closing
 import json
 import os
 import stat
@@ -167,29 +168,29 @@ def main(argv=None):
             require_files=opts.require_file_secrets)
         if opts.require_mtls and not _TLS_CONFIG_FIELDS.issubset(config):
             raise ResearchControlError("authority deployment requires mTLS")
-        application = _application_from_config(config)
-        tls = (
-            make_protected_authority_mtls_context(config)
-            if opts.require_mtls else
-            make_authority_mtls_server_context(
-                certificate_file=config["server_certificate_file"],
-                private_key_file=config["server_private_key_file"],
-                client_ca_file=config["client_ca_file"])
-            if _TLS_CONFIG_FIELDS.issubset(config) else None)
-        server = make_loopback_authority_server(
-            application, api_token=api, admin_token=admin,
-            port=opts.port, tls_context=tls)
-        try:
-            application.initialize_schema()
-            print("Research authority LOCAL PILOT: 127.0.0.1:"
-                  + str(server.server_address[1]) + "; no live dispatch",
-                  flush=True)
+        with closing(_application_from_config(config)) as application:
+            tls = (
+                make_protected_authority_mtls_context(config)
+                if opts.require_mtls else
+                make_authority_mtls_server_context(
+                    certificate_file=config["server_certificate_file"],
+                    private_key_file=config["server_private_key_file"],
+                    client_ca_file=config["client_ca_file"])
+                if _TLS_CONFIG_FIELDS.issubset(config) else None)
+            server = make_loopback_authority_server(
+                application, api_token=api, admin_token=admin,
+                port=opts.port, tls_context=tls)
             try:
-                server.serve_forever(poll_interval=0.2)
-            except KeyboardInterrupt:
-                pass
-        finally:
-            server.server_close()
+                application.initialize_schema()
+                print("Research authority LOCAL PILOT: 127.0.0.1:"
+                      + str(server.server_address[1]) + "; no live dispatch",
+                      flush=True)
+                try:
+                    server.serve_forever(poll_interval=0.2)
+                except KeyboardInterrupt:
+                    pass
+            finally:
+                server.server_close()
     except Exception:
         # Intentionally no exception traceback or private file/credential data.
         print("Research authority local pilot refused startup", file=sys.stderr)

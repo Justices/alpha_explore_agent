@@ -4,7 +4,7 @@ import unittest
 from contextlib import closing
 from uuid import uuid4
 
-from tests.postgresql_instance import temporary_postgres
+from tests.postgresql_instance import fixture_target, temporary_postgres
 from workbench.application.database import DatabaseWorkbench
 from workbench.application.record_queries import record_page
 from workbench.persistence.records import WorkbenchRecordConflict
@@ -19,6 +19,7 @@ class ManualRecordPageTests(unittest.TestCase):
             admin.execute("""INSERT INTO ar.platform_account(account_id,origin,account_namespace,source_type)
                              VALUES(%s,'https://fixture.invalid',%s,'SYNTHETIC')""", (account, account.hex*2))
             db = DatabaseWorkbench({"ALPHA_RESEARCH_DB_PROJECT": project.hex,
+                                    "ALPHA_RESEARCH_DB_TARGET": fixture_target(admin),
                                     "ALPHA_RESEARCH_DB_ACCOUNT_NAMESPACE": account.hex*2,
                                     "ALPHA_RESEARCH_DB_ORIGIN": "https://fixture.invalid",
                                     "ALPHA_RESEARCH_DB_SOURCE": "SYNTHETIC",

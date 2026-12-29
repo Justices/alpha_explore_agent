@@ -113,6 +113,8 @@ LANGUAGE sql STABLE SET search_path=pg_catalog,ar,pg_temp AS $$
         'case_key',k.case_key,'platform_run_id',k.platform_run_id,
         'item_index',c.item_index,'dataset_id',coalesce(c.dataset_id,k.dataset_id),
         'universe',coalesce(c.universe,k.universe),'region',coalesce(c.region,k.region,b.region),'native_run_id',b.native_run_id,'platform_batch_id',b.platform_batch_id,'delay',coalesce(c.delay,k.delay),
+        'has_closed_groups',EXISTS(SELECT FROM simulation_intent i WHERE i.account_id=b.account_id
+            AND i.research_id=b.research_id AND i.batch_id=b.batch_id AND i.status IN ('BLOCKED','CANCELLED_UNSENT')),
         'dispatch_id',ev.dispatch_id,'launch_id',ev.launch_id,'execution_id',ev.execution_id,
         'cursor',b.generation_cursor,'attribution',effective_attribution(b),'attribution_snapshot',b.attribution_status,
         'case_closed',k.status='completed',
@@ -307,7 +309,7 @@ BEGIN
         END IF;
         RETURN batch_view(b);
     END IF;
-    IF b.revision IS DISTINCT FROM rev THEN RAISE EXCEPTION 'Batch changed' USING ERRCODE='40001'; END IF;
+    IF b.revision IS DISTINCT FROM rev THEN RAISE EXCEPTION 'Batch changed' USING ERRCODE='40001', CONSTRAINT='ar_revision_mismatch'; END IF;
     IF pool IS NOT NULL THEN
         IF b.status<>'reserved' OR b.case_id IS NOT NULL OR nullif(btrim(business_case),'') IS NULL
            OR nullif(btrim(platform_run),'') IS NULL THEN
@@ -366,7 +368,7 @@ RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,ar,pg
 DECLARE r research_run:=authorized_run(a,p,worker,'batch',bid); b research_batch%ROWTYPE;
 BEGIN
     SELECT * INTO STRICT b FROM research_batch WHERE account_id=a AND batch_id=bid AND research_id=r.research_id FOR UPDATE;
-    IF b.revision IS DISTINCT FROM rev THEN RAISE EXCEPTION 'Position changed' USING ERRCODE='40001'; END IF;
+    IF b.revision IS DISTINCT FROM rev THEN RAISE EXCEPTION 'Position changed' USING ERRCODE='40001', CONSTRAINT='ar_revision_mismatch'; END IF;
     IF (r.workflow<>'regular' AND destination NOT IN ('failed','stopped','pending')) OR destination IS NULL OR destination NOT IN ('held','reserved','pending','failed','stopped')
        OR (destination='reserved' AND (b.status<>'held' OR reason IS NOT NULL))
        OR (destination<>'reserved' AND nullif(btrim(reason),'') IS NULL) THEN
@@ -659,6 +661,20 @@ BEGIN
         WHERE b.account_id=a AND b.research_id=child.research_id),'[]'));
 END $$;
 
+CREATE FUNCTION ar.recovery_child(a uuid,p uuid,w jsonb,bid text) RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,ar,pg_temp AS $$
+DECLARE l task_execution%ROWTYPE; child text; r research_run%ROWTYPE;
+BEGIN
+    SELECT * INTO STRICT l FROM task_execution WHERE account_id=a AND task_id=w->>'task_id'
+        AND launch_id=w->>'launch_id' AND research_id=w->>'research_id' AND command_kind='batch' AND target_ref=bid;
+    child:=authorized_child_target(l);
+    IF child IS NULL THEN RETURN '{}'::jsonb; END IF;
+    r:=authorized_run(a,p,w||jsonb_build_object('research_id',child),'dispatch',bid);
+    RETURN (SELECT jsonb_build_object('research_id',child,'business',r.business_research_id,
+        'source_alpha_id',r.source_alpha_id,'batch',batch_view(b))
+        FROM research_batch b WHERE b.account_id=a AND b.research_id=child AND b.batch_id=bid);
+END $$;
+
 CREATE FUNCTION ar.open_child(a uuid,p uuid,w jsonb,bid text,chosen uuid,business_id text,iterations integer)
 RETURNS text LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,ar,pg_temp AS $$
 DECLARE r research_run:=authorized_run(a,p,w,'batch',bid); previous research_run%ROWTYPE;
@@ -766,12 +782,22 @@ BEGIN
     SELECT evidence_json(a,evidence_id) INTO original FROM research_evidence WHERE account_id=a AND project_id=p
         AND owner_kind='batch' AND owner_id=bid AND usage_key=key AND parent_id=b.pool_id;
     IF original IS NOT NULL THEN
+        IF pos=-1 AND NOT doc ? 'evidence' THEN
+            doc:=doc||jsonb_build_object('evidence',original->'evidence','knowledge_sources',original->'knowledge_sources');
+        END IF;
         IF original IS DISTINCT FROM doc THEN RAISE EXCEPTION 'Generation position changed' USING ERRCODE='23514'; END IF;
         RETURN original;
     END IF;
     IF EXISTS (SELECT FROM research_evidence WHERE account_id=a AND project_id=p AND owner_kind='batch'
         AND owner_id=bid AND kind='generation_plan') THEN RAISE EXCEPTION 'Plan sealed' USING ERRCODE='23514'; END IF;
     IF pos=-1 THEN
+        IF doc ?| ARRAY['evidence','knowledge_sources'] OR EXISTS (
+            SELECT FROM profile_relation WHERE account_id=a AND batch_id=bid AND relation='consumed_by'
+        ) THEN RAISE EXCEPTION 'Unbound field inputs' USING ERRCODE='23514'; END IF;
+        -- Selection, version references (including an empty selection), consumption
+        -- and the first recoverable input share the original dispatch transaction.
+        doc:=doc||consume_fields(a,p,w,bid);
+        body:=convert_to(doc::text,'UTF8');
         SELECT t.expression_limit-(SELECT coalesce(sum(i.member_count),0) FROM simulation_intent i
             JOIN research_run rr USING(account_id,research_id) WHERE i.account_id=a AND rr.task_id=t.task_id
               AND i.charged_at IS NOT NULL) INTO quota FROM research_task t WHERE t.account_id=a AND t.task_id=r.task_id;

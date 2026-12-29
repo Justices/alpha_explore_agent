@@ -30,6 +30,27 @@ class StorageBoundaryTests(unittest.TestCase):
             with self.subTest(statement=statement):
                 self.assertTrue(list(violations("alpha_research/worker.py", statement)))
 
+    def test_database_driver_transactions_and_sql_stay_in_storage(self):
+        for source in (
+            "import psycopg as pg",
+            "from psycopg_pool import ConnectionPool",
+            "from alpha_research.state.postgresql import sql",
+            "from ..state.postgresql.sql import tasks",
+            "from alpha_research.state.postgresql.pool import ServicePool",
+            "connection.cursor()",
+            "db.execute(query, params)",
+            "session.connection.execute(statement)",
+            "cursor.fetchall()",
+            "with database.transaction(readonly=False): pass",
+            "query = 'select a from ar.project where x=%s'",
+            "query = f'INSERT INTO {table} VALUES (%s)'",
+            "ddl = 'CREATE TABLE IF NOT EXISTS records (name text)'",
+        ):
+            with self.subTest(source=source):
+                self.assertTrue(list(violations("alpha_research/application/service.py", source)))
+        self.assertTrue(list(violations("alpha_research/state/postgresql/tasks.py", "query = 'SELECT 1'")))
+        self.assertEqual(list(violations("alpha_research/state/postgresql/sql/tasks.py", "query = 'SELECT 1'")), [])
+
     def test_explicit_inputs_are_read_only(self):
         path = "alpha_research/config.py"
         self.assertEqual(list(violations(path, "config.read_text(encoding='utf-8')")), [])

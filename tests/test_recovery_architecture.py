@@ -11,7 +11,7 @@ from alpha_research.state.postgresql.tasks import TaskQueries, TaskSupervisorSto
 class RecoveryArchitectureTests(unittest.TestCase):
     def test_recovery_is_a_composition_package(self):
         for owner, methods in (
-            (DatabaseSupervisor, ("current", "resume", "stop")),
+            (DatabaseSupervisor, ("current", "resume", "stop", "rename")),
             (DatabaseExecution, ("decision", "reconcile")),
             (SimulationStore, ("read", "admit", "mark", "unsent", "receipt", "settle")),
         ):

@@ -55,7 +55,10 @@ class TestGateway(AuditCase):
 
     def test_correlation_fails_closed_without_alpha_state(self):
         self.observed(checks=None)
-        self.assertEqual(self.runtime.qualification(self.record, 0, 0.7, []), {"expected_pairwise_ids": []})
+        result = self.runtime.qualification(self.record, 0, 0.7, [])
+        self.assertEqual(result["expected_pairwise_ids"], [])
+        self.assertNotIn("correlations", result)
+        self.assertNotIn("checked_at", result["evidence_refs"])
 
     def test_correlation_rejects_state_label_without_ra_evidence(self):
         self.observed(checks="PENDING")

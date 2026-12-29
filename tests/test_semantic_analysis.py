@@ -6,7 +6,7 @@ from alpha_research.agents.model_contracts import ModelError
 from alpha_research.workflows.regular import semantic_field_plan as packets
 from alpha_research.workflows.regular.errors import FieldPacketModelError, ResearchError
 from alpha_research.workflows.regular.semantic_contracts import (
-    _fields,
+    validated_semantic_fields,
 )
 from tests.catalog_case import FIELDS
 from tests.postgresql_instance import checkpoint_evidence
@@ -107,7 +107,7 @@ class SemanticAnalysisTests(ProfileCase):
         self.assertIsNone(answer[0]["attributes"]["publication_lag"])
         answer[0]["attributes"]["unit"]["value"] = "invented"
         with self.assertRaises(ResearchError):
-            _fields(answer, data["fields"])
+            validated_semantic_fields(answer, data["fields"])
 
     def test_exact_identity_reordering_needs_no_extra_call(self):
         self.reuse(lambda fields: fields.reverse())
@@ -116,8 +116,8 @@ class SemanticAnalysisTests(ProfileCase):
         data = self.inputs(2)
         answer = decision("analyze_field_semantics", data).decision["fields"]
         with self.assertRaises(ResearchError):
-            _fields(answer[:1], data["fields"])
-        _fields(answer, data["fields"])
+            validated_semantic_fields(answer[:1], data["fields"])
+        validated_semantic_fields(answer, data["fields"])
         self.assertEqual([row["field_id"] for row in answer], ["f0", "f1"])
 
     def test_exhausted_repair_preserves_accepted_prefix(self):

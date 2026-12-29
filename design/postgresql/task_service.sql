@@ -18,6 +18,14 @@ BEGIN
     IF jsonb_typeof(convert_from(body_bytes,'UTF8')::jsonb) IS DISTINCT FROM 'object' THEN
         RAISE EXCEPTION 'Structured evidence required' USING ERRCODE='23514';
     END IF;
+    IF proof_kind='brain_occupancy_check' AND protocol='brain_occupancy_check_v2' THEN
+        -- Issuing evidence and authorizing the next delivery share the account lock.
+        PERFORM require_read_committed();
+        PERFORM FROM platform_account WHERE account_id=a FOR UPDATE;
+        IF NOT FOUND OR owner_type IS DISTINCT FROM 'platform_account' OR ref IS DISTINCT FROM a::text THEN
+            RAISE EXCEPTION 'Wrong capacity owner' USING ERRCODE='23514';
+        END IF;
+    END IF;
     INSERT INTO evidence_blob(account_id,retention_key,bytes_sha,body,byte_count)
     VALUES(a,bucket,digest,body_bytes,octet_length(body_bytes)) ON CONFLICT DO NOTHING;
     INSERT INTO research_evidence(account_id,evidence_id,project_id,owner_kind,owner_id,usage_key,
@@ -30,21 +38,96 @@ BEGIN
     RETURN id;
 END $$;
 
+-- Waiting and queue arbitration share exactly the same eligibility test. Never re-sign a legacy command.
+CREATE FUNCTION ar.queue_eligible(t research_task,l task_execution) RETURNS boolean
+LANGUAGE plpgsql STABLE SET search_path=pg_catalog,ar,pg_temp AS $$
+DECLARE m jsonb; r research_run%ROWTYPE;
+BEGIN
+    IF t.status<>'queued' OR t.deleted_at IS NOT NULL OR t.contract_version<>executable_contract()
+       OR l.status<>'queued' OR l.closed_at IS NOT NULL OR l.task_id<>t.task_id OR l.account_id<>t.account_id
+       OR t.stop_requested_at IS NOT NULL THEN RETURN false; END IF;
+    SELECT evidence_json(t.account_id,e.evidence_id) INTO m FROM research_evidence e
+        WHERE e.account_id=t.account_id AND e.project_id=t.project_id AND e.evidence_id=l.manifest_id
+          AND e.owner_kind='launch' AND e.owner_id=l.launch_id AND e.kind='launch_manifest'
+          AND e.parent_id=t.request_id AND e.source_sha=t.request_sha;
+    SELECT * INTO r FROM research_run WHERE account_id=t.account_id AND task_id=t.task_id
+        AND research_id=m->>'research_id' AND parent_research_id IS NULL AND deleted_at IS NULL;
+    IF NOT FOUND OR (m->>'task_id',m->>'operation_id',m->>'launch_id',m->>'generation',
+        m->>'request_id',m->>'policy_id',m->>'configuration_id',m->>'contract_version')
+        IS DISTINCT FROM (t.task_id,t.operation_id,l.launch_id,l.generation::text,
+            r.request_id::text,r.policy_id::text,t.configuration_id::text,t.contract_version::text)
+        OR m->>'command' IS NULL OR m->>'command'='reconcile'
+        OR (m->>'command' IN ('batch','intent','prestudy'))<>(m->>'target' IS NOT NULL)
+        OR (m ? 'command_version' AND (m->>'command_version' IS DISTINCT FROM '1'
+           OR (l.generation>1 AND (m#>>'{action,action_id}' IS NULL OR m#>>'{action,command}' IS DISTINCT FROM m->>'command'
+               OR m#>>'{action,target}' IS DISTINCT FROM m->>'target'))))
+        OR (NOT m ? 'command_version' AND (m ? 'action' OR NOT m ?& ARRAY['prior_revision','target','prior_stop_reason']
+           OR m->>'command' NOT IN ('start','resume','continue','batch','prestudy','intent','attribution'))) THEN
+        RETURN false;
+    END IF;
+    l.command_kind:=m->>'command'; l.target_ref:=m->>'target'; l.research_id:=r.research_id;
+    RETURN execution_scope_permitted(l,r,'bind') IS TRUE;
+END $$;
+
 CREATE FUNCTION ar.task_snapshot(a uuid,p uuid,tid text) RETURNS jsonb
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,ar,pg_temp AS $$
     SELECT to_jsonb(s) - 'account_id' - 'project_id' || jsonb_build_object(
         'research_id',r.research_id,'business_research_id',r.business_research_id,
         'research_status',r.status,'stop_reason',t.stop_reason,'operation_id',t.operation_id,
+        'accepted_at',t.created_at,'request_sha256',t.request_sha,
+        'queue_eligible',CASE WHEN l.status='queued' THEN queue_eligible(t,l) END,
+        'initial_launch_id',(SELECT initial.launch_id FROM task_execution initial WHERE initial.account_id=a
+            AND initial.task_id=tid AND initial.generation=1),
         'slots',t.slots,'reserved_slots',CASE WHEN l.closed_at IS NULL THEN l.reserved_slots END,
         'command_kind',coalesce(l.command_kind,evidence_json(a,l.manifest_id)->>'command'),
         'target_ref',coalesce(l.target_ref,evidence_json(a,l.manifest_id)->>'target'),
         'contract_version',t.contract_version,'closed_at',l.closed_at,
         'unsettled',task_has_unsettled(a,tid),'pending_groups',coalesce(o.pending_groups,0))
+        || CASE WHEN t.mode='profile' THEN jsonb_build_object('publication',profile_outcome(a,tid)) ELSE '{}'::jsonb END
     FROM task_summary s JOIN research_task t USING(account_id,project_id,task_id)
     JOIN research_run r USING(account_id,project_id,task_id)
     JOIN task_execution l ON l.account_id=s.account_id AND l.launch_id=s.launch_id
     LEFT JOIN pending_capacity o ON o.account_id=s.account_id AND o.task_id=s.task_id
     WHERE s.account_id=a AND s.project_id=p AND s.task_id=tid AND r.parent_research_id IS NULL
+$$;
+
+-- A read never infers a past command from the current task name, configuration or generation.
+CREATE FUNCTION ar.original_operation(a uuid,p uuid,op text) RETURNS jsonb
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,ar,pg_temp AS $$
+    SELECT jsonb_build_object('operation_id',op,'accepted',true,'deleted',t.deleted_at IS NOT NULL)
+      || CASE WHEN t.deleted_at IS NOT NULL THEN jsonb_build_object('task_id',NULL) ELSE jsonb_build_object(
+        'task_id',t.task_id,'initial_launch_id',l.launch_id,'accepted_at',t.created_at,
+        'request_kind',CASE WHEN e.evidence_id IS NOT NULL THEN evidence_json(a,e.evidence_id)->>'category' END,
+        'admission',CASE WHEN e.evidence_id IS NOT NULL THEN evidence_json(a,e.evidence_id) END,
+        'request_sha256',t.request_sha,
+        'current',task_snapshot(a,p,t.task_id)) END
+    FROM research_task t JOIN task_execution l USING(account_id,task_id)
+    LEFT JOIN research_evidence e ON e.account_id=a AND e.project_id=p AND e.owner_kind='task'
+        AND e.owner_id=t.task_id AND e.kind='task_admission' AND e.usage_key='admission'
+        AND e.parent_id=t.request_id AND e.source_sha=t.request_sha
+    WHERE t.account_id=a AND t.project_id=p AND t.operation_id=op AND l.generation=1
+$$;
+
+CREATE FUNCTION ar.check_operation(a uuid,p uuid,op text) RETURNS void
+LANGUAGE plpgsql SET search_path=pg_catalog,ar,pg_temp AS $$
+BEGIN
+    PERFORM FROM platform_account WHERE account_id=a FOR UPDATE;
+    IF NOT FOUND OR nullif(btrim(op),'') IS NULL OR NOT EXISTS (SELECT FROM project WHERE project_id=p)
+        OR EXISTS (SELECT FROM research_task WHERE account_id=a AND operation_id=op)
+        OR EXISTS (SELECT FROM research_plan WHERE account_id=a AND operation_id=op)
+        OR EXISTS (SELECT FROM plan_target WHERE account_id=a AND operation_id=op)
+        OR EXISTS (SELECT FROM research_evidence WHERE account_id=a
+            AND kind IN ('queue_action','group_disposition') AND usage_key=op) THEN
+        RAISE EXCEPTION 'Operation conflict' USING ERRCODE='P0409';
+    END IF;
+END $$;
+
+CREATE FUNCTION ar.holds_runtime_lock(a uuid) RETURNS boolean
+LANGUAGE sql STABLE SET search_path=pg_catalog,ar,pg_temp AS $$
+    SELECT EXISTS (SELECT FROM pg_locks lk WHERE lk.locktype='advisory' AND lk.granted AND lk.objsubid=1
+        AND lk.pid=pg_backend_pid() AND lk.database=(SELECT oid FROM pg_database WHERE datname=current_database())
+        AND lk.classid::bigint=((hashtextextended(a::text,0)>>32) & 4294967295)
+        AND lk.objid::bigint=(hashtextextended(a::text,0) & 4294967295))
 $$;
 
 -- A waiter must never follow a later generation of the same task.
@@ -78,23 +161,23 @@ BEGIN
     IF t.revision IS DISTINCT FROM expected->>'revision' OR
        (SELECT launch_id FROM task_execution WHERE account_id=a AND task_id=t.task_id
         ORDER BY generation DESC LIMIT 1) IS DISTINCT FROM expected->>'launch_id' THEN
-        RAISE EXCEPTION 'Task changed' USING ERRCODE='40001';
+        RAISE EXCEPTION 'Task changed' USING ERRCODE='40001', CONSTRAINT='ar_revision_mismatch';
     END IF;
     RETURN t;
 END $$;
 
-CREATE FUNCTION ar.bump_task(t research_task,next_status text,reason text DEFAULT NULL)
+CREATE FUNCTION ar.bump_task(t research_task,next_status text,reason text DEFAULT NULL,user_stop boolean DEFAULT false)
 RETURNS void LANGUAGE sql SET search_path=pg_catalog,ar,pg_temp AS $$
     UPDATE research_task SET status=next_status,updated_at=clock_timestamp(),
         revision=encode(sha256(convert_to(t.revision||gen_random_uuid()::text,'UTF8')),'hex'),
         stop_requested_at=CASE WHEN next_status='queued' THEN NULL
-                               WHEN reason IS NOT NULL THEN coalesce(t.stop_requested_at,clock_timestamp())
+                               WHEN user_stop THEN coalesce(t.stop_requested_at,clock_timestamp())
                                ELSE t.stop_requested_at END,
         stop_reason=CASE WHEN next_status<>'queued' THEN coalesce(t.stop_reason,reason) END
     WHERE account_id=t.account_id AND task_id=t.task_id
 $$;
 
-CREATE FUNCTION ar.queue_generation(t research_task,r research_run,cmd text,target text)
+CREATE FUNCTION ar.queue_generation(t research_task,r research_run,cmd text,target text,action jsonb DEFAULT NULL)
 RETURNS void LANGUAGE plpgsql SET search_path=pg_catalog,ar,pg_temp AS $$
 DECLARE l task_execution%ROWTYPE; manifest jsonb;
 BEGIN
@@ -102,20 +185,32 @@ BEGIN
     l.research_id:=r.research_id; l.command_kind:=cmd; l.target_ref:=target;
     SELECT coalesce(max(generation),0)+1 INTO l.generation FROM task_execution
         WHERE account_id=t.account_id AND task_id=t.task_id;
-    IF cmd IS NULL OR cmd NOT IN ('start','resume','continue','attribution','reconcile','batch','intent','prestudy')
+    IF cmd IS NULL OR cmd NOT IN ('start','resume','continue','attribution','batch','intent','prestudy')
        OR (target IS NOT NULL)<>(cmd IN ('batch','intent','prestudy')) OR btrim(target)=''
-       OR execution_scope_permitted(l,r,'bind') IS NOT TRUE
        OR (cmd<>'start' AND NOT EXISTS (SELECT FROM task_execution prev
            WHERE prev.account_id=t.account_id AND prev.task_id=t.task_id
            AND prev.command_kind='start' AND (prev.session_status<>'prepared' OR (t.mode='profile' AND prev.started_at IS NOT NULL)))) THEN
         RAISE EXCEPTION 'Unauthorized command or target' USING ERRCODE='23514';
     END IF;
     manifest:=jsonb_build_object('launch_id',l.launch_id,'task_id',t.task_id,'operation_id',t.operation_id,
-        'generation',l.generation,'command',cmd,'target',target,'research_id',r.research_id,
+        'generation',l.generation,'command_version',1,'command',cmd,'target',target,'research_id',r.research_id,
         'contract_version',t.contract_version,'request_id',r.request_id,'policy_id',r.policy_id,
         'configuration_id',t.configuration_id,'prior_revision',t.revision,'prior_stop_reason',t.stop_reason);
+    IF action IS NOT NULL THEN
+        manifest:=manifest||jsonb_build_object('action',action,'accepted_at',clock_timestamp());
+    END IF;
     l.manifest_id:=task_proof(t.account_id,t.project_id,'launch',l.launch_id,'manifest','launch_manifest',
         convert_to(manifest::text,'UTF8'),t.request_id,t.request_sha);
+    IF execution_scope_permitted(l,r,'bind') IS NOT TRUE THEN
+        IF cmd IN ('batch','prestudy') THEN
+            RAISE EXCEPTION 'Recovery authorization changed' USING ERRCODE='P0409';
+        END IF;
+        RAISE EXCEPTION 'Unauthorized command or target' USING ERRCODE='23514';
+    END IF;
+    IF action IS NOT NULL THEN
+        PERFORM task_proof(t.account_id,t.project_id,'task',t.task_id,'action:'||(action->>'action_id'),
+            'action_receipt',convert_to(jsonb_build_object('launch_id',l.launch_id)::text,'UTF8'),l.manifest_id,t.request_sha);
+    END IF;
     INSERT INTO task_execution(account_id,task_id,launch_id,generation,status,manifest_id,created_at)
     VALUES(t.account_id,t.task_id,l.launch_id,l.generation,'queued',l.manifest_id,clock_timestamp());
 END $$;
@@ -141,6 +236,13 @@ BEGIN
     SELECT * INTO t FROM research_task WHERE account_id=a AND project_id=p
         AND operation_id=spec->>'operation_id' FOR UPDATE;
     IF FOUND THEN
+        IF spec ? 'admission' THEN
+            IF t.deleted_at IS NULL AND (original_operation(a,p,t.operation_id)->'admission')-'entry'
+                    IS DISTINCT FROM (spec->'admission')-'entry' THEN
+                RAISE EXCEPTION 'Operation conflict' USING ERRCODE='P0409';
+            END IF;
+            RETURN original_operation(a,p,t.operation_id)-'admission'||'{"new_admission":false}'::jsonb;
+        END IF;
         SELECT * INTO STRICT r FROM research_run WHERE account_id=a AND task_id=t.task_id AND parent_research_id IS NULL;
         IF t.deleted_at IS NOT NULL OR r.deleted_at IS NOT NULL
            OR (t.request_sha,t.configuration_sha,t.workspace_id,t.layout,t.slots,t.contract_version,t.mode,t.task_name,
@@ -154,6 +256,7 @@ BEGIN
         END IF;
         RETURN task_snapshot(a,p,t.task_id);
     END IF;
+    PERFORM check_operation(a,p,spec->>'operation_id');
     IF flow='regular' AND (req->>'diagnosis_id' IS NOT NULL OR req->>'remedy_id' IS NOT NULL
         OR coalesce(req->'allow_remedy_round_overrun','false'::jsonb)<>'false'::jsonb) THEN
         RAISE EXCEPTION 'Original diagnosis and remedy binding not supported for new research' USING ERRCODE='23514';
@@ -179,13 +282,57 @@ BEGIN
         CASE mode_name WHEN 'batch' THEN 1 WHEN 'case' THEN (req->>'max_batches')::bigint END)
         RETURNING * INTO r;
     PERFORM queue_generation(t,r,'start',NULL);
+    IF spec ? 'admission' THEN
+        PERFORM task_proof(a,p,'task',tid,'admission','task_admission',convert_to((spec->'admission')::text,'UTF8'),req_id,req_sha);
+        RETURN task_snapshot(a,p,tid)||jsonb_build_object('new_admission',true,'request_kind',spec->'admission'->>'category');
+    END IF;
     RETURN task_snapshot(a,p,tid);
 END $$;
 
+CREATE FUNCTION ar.action_receipt(a uuid,p uuid,tid text,aid text) RETURNS jsonb
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,ar,pg_temp AS $$
+    SELECT jsonb_build_object('action_id',aid,'accepted',true,'deleted',t.deleted_at IS NOT NULL)
+      || CASE WHEN t.deleted_at IS NOT NULL THEN '{}'::jsonb ELSE
+          jsonb_build_object('task_id',tid,'action',m.doc->'action','accepted_at',m.doc->'accepted_at',
+              'accepted_launch_id',l.launch_id,'generation',l.generation,'command',m.doc->>'command',
+              'target',m.doc->>'target','current',task_snapshot(a,p,tid)) END
+    FROM research_task t JOIN research_evidence e ON e.account_id=a AND e.project_id=p AND e.owner_id=tid
+        AND e.owner_kind='task' AND e.usage_key='action:'||aid AND e.kind='action_receipt' AND e.source_sha=t.request_sha
+    JOIN task_execution l ON l.account_id=a AND l.task_id=tid AND l.manifest_id=e.parent_id
+    CROSS JOIN LATERAL (SELECT evidence_json(a,l.manifest_id) doc) m
+    WHERE t.account_id=a AND t.project_id=p AND t.task_id=tid AND m.doc#>>'{action,action_id}'=aid
+$$;
+
 CREATE FUNCTION ar.requeue_task(a uuid,p uuid,expected jsonb,cmd text,target text) RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,ar,pg_temp AS $$
-DECLARE t research_task:=checked_task(a,p,expected); r research_run%ROWTYPE;
+DECLARE t research_task%ROWTYPE; r research_run%ROWTYPE; prior jsonb; action jsonb;
 BEGIN
+    PERFORM require_read_committed();
+    PERFORM FROM platform_account WHERE account_id=a FOR UPDATE;
+    IF (expected->>'action_id' ~ '^[a-f0-9]{32}$') IS NOT TRUE OR expected->>'launch_id' IS NULL
+        OR expected->>'revision' IS NULL THEN
+        RAISE EXCEPTION 'Original action and version required' USING ERRCODE='P0428';
+    END IF;
+    action:=jsonb_build_object('action_id',expected->>'action_id','task_id',expected->>'task_id',
+        'launch_id',expected->>'launch_id','revision',expected->>'revision','command',cmd,'target',target,
+        'version',1,'contract_version',expected->'contract_version');
+    IF cmd IN ('batch','prestudy') THEN
+        IF jsonb_typeof(expected->'authorization') IS DISTINCT FROM 'object' THEN
+            RAISE EXCEPTION 'Original recovery authorization required' USING ERRCODE='P0428';
+        END IF;
+        action:=action||jsonb_build_object('authorization',expected->'authorization');
+    END IF;
+    prior:=action_receipt(a,p,expected->>'task_id',expected->>'action_id');
+    IF prior IS NOT NULL THEN
+        IF prior->'deleted'='false' AND prior->'action' IS DISTINCT FROM action THEN
+            RAISE EXCEPTION 'Conflicting action' USING ERRCODE='P0409';
+        END IF;
+        RETURN prior||'{"replayed":true}'::jsonb;
+    END IF;
+    IF expected->'replay_only'='true'::jsonb THEN
+        RAISE EXCEPTION 'Required task service unavailable' USING ERRCODE='42501';
+    END IF;
+    t:=checked_task(a,p,expected);
     IF t.contract_version<>executable_contract() OR t.status='completed' OR EXISTS (SELECT FROM task_execution WHERE account_id=a
             AND task_id=t.task_id AND closed_at IS NULL) THEN
         RAISE EXCEPTION 'Task not closed or already complete' USING ERRCODE='23514';
@@ -193,25 +340,29 @@ BEGIN
     SELECT * INTO STRICT r FROM research_run WHERE account_id=a AND task_id=t.task_id
         AND deleted_at IS NULL AND parent_research_id IS NULL AND status<>'completed' FOR UPDATE;
     PERFORM bump_task(t,'queued');
-    PERFORM queue_generation(t,r,cmd,target);
-    RETURN task_snapshot(a,p,t.task_id);
+    PERFORM queue_generation(t,r,cmd,target,action);
+    RETURN task_snapshot(a,p,t.task_id)||action_receipt(a,p,t.task_id,expected->>'action_id')||'{"replayed":false}'::jsonb;
 END $$;
 
 CREATE FUNCTION ar.claim_launch(a uuid,p uuid,expected jsonb,runtime text,epoch bigint,lease uuid)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,ar,pg_temp AS $$
 DECLARE t research_task:=checked_task(a,p,expected);
 BEGIN
+    IF NOT holds_runtime_lock(a) OR NOT EXISTS (SELECT FROM task_execution l
+        WHERE l.account_id=a AND l.launch_id=expected->>'launch_id' AND queue_eligible(t,l)) THEN
+        RAISE EXCEPTION 'Binding or manifest unavailable' USING ERRCODE='P0411';
+    END IF;
     IF t.contract_version<>executable_contract() OR lease IS NULL OR nullif(btrim(runtime),'') IS NULL OR epoch IS NULL OR t.status<>'queued' THEN
         RAISE EXCEPTION 'Invalid claim' USING ERRCODE='23514';
     END IF;
     -- A recovery reclaiming its own unresolved occupancy may bypass an earlier blocked task.
     IF t.slots>0 AND NOT EXISTS (SELECT FROM pending_capacity o WHERE o.account_id=a AND o.task_id=t.task_id)
        AND EXISTS (SELECT FROM task_execution q JOIN research_task peer USING(account_id,task_id)
-           WHERE q.account_id=a AND peer.project_id=p AND q.status='queued' AND peer.slots>0
+           WHERE q.account_id=a AND peer.project_id=p AND queue_eligible(peer,q) AND peer.slots>0
              AND peer.contract_version=t.contract_version
              AND (q.created_at,q.task_id)<(SELECT me.created_at,me.task_id FROM task_execution me
                  WHERE me.account_id=a AND me.launch_id=expected->>'launch_id')) THEN
-        RAISE EXCEPTION 'Earlier queued task' USING ERRCODE='23514';
+        RAISE EXCEPTION 'Earlier queued task' USING ERRCODE='P0410';
     END IF;
     UPDATE task_execution SET status='starting',lease_token=lease,runtime_id=runtime,
         runtime_epoch=epoch,reserved_slots=t.slots
@@ -228,7 +379,7 @@ BEGIN
     SELECT * INTO STRICT l FROM task_execution WHERE account_id=t.account_id AND task_id=t.task_id
         AND launch_id=expected->>'launch_id' AND lease_token=lease AND closed_at IS NULL FOR UPDATE;
     IF l.session_revision IS DISTINCT FROM expected->>'session_revision' THEN
-        RAISE EXCEPTION 'Session changed' USING ERRCODE='40001';
+        RAISE EXCEPTION 'Session changed' USING ERRCODE='40001', CONSTRAINT='ar_revision_mismatch';
     END IF;
     RETURN l;
 END $$;
@@ -239,7 +390,7 @@ DECLARE t research_task:=checked_task(a,p,expected); l task_execution:=leased_la
         r research_run%ROWTYPE; m jsonb; auth uuid; doc jsonb; eid text:=replace(gen_random_uuid()::text,'-','');
         next_status text;
 BEGIN
-    IF l.status<>'starting' OR pid IS NULL OR pid<1 OR t.stop_requested_at IS NOT NULL THEN
+    IF NOT holds_runtime_lock(a) OR l.status<>'starting' OR pid IS NULL OR pid<1 OR t.stop_requested_at IS NOT NULL THEN
         RAISE EXCEPTION 'Cannot prepare launch' USING ERRCODE='23514';
     END IF;
     SELECT evidence_json(a,e.evidence_id) INTO STRICT m FROM research_evidence e WHERE e.account_id=a
@@ -276,7 +427,7 @@ RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,ar,pg
 DECLARE t research_task:=checked_task(a,p,expected); l task_execution:=leased_launch(t,expected,lease);
         result_id uuid; doc jsonb:=convert_from(outcome,'UTF8')::jsonb;
 BEGIN
-    IF l.status<>'running' OR l.execution_id IS NULL OR destination IS NULL
+    IF NOT holds_runtime_lock(a) OR l.status<>'running' OR l.execution_id IS NULL OR destination IS NULL
        OR (destination IN ('running','draining'))<>(outcome IS NULL) THEN
         RAISE EXCEPTION 'Session transition unavailable' USING ERRCODE='23514';
     END IF;
@@ -314,7 +465,7 @@ BEGIN
             session_revision=encode(sha256(convert_to(l.session_revision||'stop','UTF8')),'hex')
             WHERE account_id=a AND launch_id=l.launch_id;
     END IF;
-    PERFORM bump_task(t,CASE WHEN l.status='queued' THEN 'cancelled' ELSE t.status END,reason);
+    PERFORM bump_task(t,CASE WHEN l.status='queued' THEN 'cancelled' ELSE t.status END,reason,true);
     RETURN task_snapshot(a,p,t.task_id);
 END $$;
 
@@ -337,7 +488,7 @@ DECLARE t research_task:=checked_task(a,p,expected); l task_execution:=leased_la
         doc jsonb:=convert_from(receipt,'UTF8')::jsonb; id uuid; ts timestamptz;
         fenced boolean:=doc->>'kind'='launch_isolation'; final_status text; reason text;
 BEGIN
-    IF doc->>'kind' IS NULL OR doc->>'kind' NOT IN ('launch_exit','launch_isolation')
+    IF NOT holds_runtime_lock(a) OR doc->>'kind' IS NULL OR doc->>'kind' NOT IN ('launch_exit','launch_isolation')
        OR (doc->>'task_id',doc->>'launch_id',doc->>'runtime_id',(doc->>'runtime_epoch')::bigint,
            (doc->>'process_id')::int) IS DISTINCT FROM
           (t.task_id,l.launch_id,l.runtime_id,l.runtime_epoch,l.process_id)
@@ -349,9 +500,10 @@ BEGIN
     final_status:=CASE
         WHEN NOT fenced AND t.mode='profile' THEN CASE
             WHEN t.stop_requested_at IS NOT NULL THEN 'stopped'
+            WHEN task_has_unsettled_external(a,t.task_id) THEN 'unresolved'
             WHEN (doc->>'exit_code')::int<>0 THEN 'failed'
             WHEN task_has_unsettled(a,t.task_id) THEN 'unresolved'
-            ELSE 'completed' END
+            ELSE coalesce(profile_outcome(a,t.task_id)->>'task_status','completed') END
         WHEN fenced OR l.session_outcome_id IS NULL THEN 'unresolved'
         WHEN (doc->>'exit_code')::int<>0 THEN 'failed'
         WHEN l.session_status='completed' AND (task_has_unsettled(a,t.task_id) OR t.stop_requested_at IS NOT NULL)
@@ -376,7 +528,7 @@ CREATE FUNCTION ar.waiting_tasks(a uuid,p uuid) RETURNS TABLE(task_id text,launc
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,ar,pg_temp AS $$
     SELECT t.task_id,l.launch_id,t.revision::text,l.generation::bigint,t.contract_version,t.slots,l.created_at
     FROM research_task t JOIN task_execution l USING(account_id,task_id)
-    WHERE t.account_id=a AND t.project_id=p AND t.status='queued' AND l.status='queued'
+    WHERE t.account_id=a AND t.project_id=p AND queue_eligible(t,l)
     ORDER BY l.created_at,t.task_id
 $$;
 
@@ -385,14 +537,17 @@ CREATE FUNCTION ar.bind_runtime(a uuid,p uuid,runtime text) RETURNS bigint
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,ar,pg_temp AS $$
 DECLARE epoch bigint;
 BEGIN
-    IF nullif(btrim(runtime),'') IS NULL OR NOT EXISTS(SELECT FROM project WHERE project_id=p) THEN
+    IF NOT holds_runtime_lock(a) OR nullif(btrim(runtime),'') IS NULL OR NOT EXISTS(SELECT FROM project WHERE project_id=p) THEN
         RAISE EXCEPTION 'Invalid binding' USING ERRCODE='23514';
     END IF;
-    SELECT runtime_epoch INTO STRICT epoch FROM platform_account WHERE account_id=a
-        AND source_type='LIVE' AND reconciled FOR UPDATE;
+    SELECT runtime_epoch INTO epoch FROM platform_account WHERE account_id=a
+        AND source_type='LIVE' AND reconciled AND NOT stop_requested FOR UPDATE;
+    IF NOT FOUND OR NOT capacity_valid(a) THEN
+        RAISE EXCEPTION 'Runtime unavailable' USING ERRCODE='P0410';
+    END IF;
     IF EXISTS(SELECT FROM task_execution WHERE account_id=a AND closed_at IS NULL
               AND reserved_slots IS NOT NULL) THEN
-        RAISE EXCEPTION 'Previous Runtime has open launches' USING ERRCODE='23514';
+        RAISE EXCEPTION 'Previous Runtime has open launches' USING ERRCODE='P0411';
     END IF;
     UPDATE platform_account SET runtime_id=runtime,runtime_epoch=epoch+1,changed_at=clock_timestamp()
         WHERE account_id=a;
@@ -402,18 +557,87 @@ END $$;
 CREATE FUNCTION ar.runtime_status(a uuid,p uuid) RETURNS jsonb
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,ar,pg_temp AS $$
     SELECT jsonb_build_object('reconciled',x.reconciled,'stop_requested',x.stop_requested,
-        'occupied',c.occupied,'zero_slot_tasks',c.zero_slot_tasks,'runtime_epoch',x.runtime_epoch,
+        'queue_revision',x.queue_revision,'queue_paused',x.stop_requested,
+        'capacity_basis',peer.basis,'basis_checked_at',peer.observed,'next_expiry',peer.next_expiry,
+        'capacity_valid',capacity_valid(a),
+        'unconfirmed',(SELECT coalesce(jsonb_agg(jsonb_build_object('task_id',u.task_id,'launch_id',u.launch_id,
+            'stage',u.status,'reserved_slots',u.reserved_slots) ORDER BY u.created_at,u.task_id),'[]')
+            FROM task_execution u JOIN research_task v USING(account_id,task_id)
+            WHERE u.account_id=a AND v.project_id=p AND u.closed_at IS NULL AND u.reserved_slots IS NOT NULL),
+        'occupied',c.occupied,'managed_occupied',c.managed_occupied,'external_occupied',c.external_occupied,
+        'zero_slot_tasks',c.zero_slot_tasks,'runtime_epoch',x.runtime_epoch,
         'queued',(SELECT count(*) FROM task_summary WHERE account_id=a AND project_id=p AND status='queued'))
+        || coalesce((
+            SELECT jsonb_build_object('last_capacity_check',jsonb_build_object(
+                'checked_at',e.provenance#>'{summary,checked_at}',
+                'processing',e.provenance#>'{summary,processing}',
+                'unreadable',e.provenance#>'{summary,unreadable}',
+                'missing_location',e.provenance#>'{summary,missing_location}'))
+            FROM research_evidence e
+            WHERE e.account_id=a AND e.project_id=p AND e.owner_kind='platform_account'
+              AND e.owner_id=a::text AND e.kind='brain_occupancy_check'
+              AND e.contract IN ('brain_occupancy_check_v1','brain_occupancy_check_v2')
+            ORDER BY occupancy_instant(e.usage_key) DESC NULLS LAST,e.saved_at DESC LIMIT 1
+        ),'{}'::jsonb)
     FROM platform_account x JOIN account_capacity c USING(account_id)
+    CROSS JOIN LATERAL external_capacity(a,statement_timestamp()) peer
     WHERE x.account_id=a AND EXISTS(SELECT FROM project WHERE project_id=p)
 $$;
 
-CREATE FUNCTION ar.pause_runtime(a uuid,p uuid,paused boolean) RETURNS jsonb
+CREATE FUNCTION ar.queue_receipt(a uuid,p uuid,op text) RETURNS jsonb
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,ar,pg_temp AS $$
+    SELECT evidence_json(a,e.evidence_id)||jsonb_build_object('current',runtime_status(a,p))
+    FROM research_evidence e WHERE e.account_id=a AND e.project_id=p AND e.owner_kind='platform_account'
+        AND e.owner_id=a::text AND e.kind='queue_action' AND e.usage_key=op
+$$;
+
+CREATE FUNCTION ar.control_queue(a uuid,p uuid,op text,cmd text,expected bigint) RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,ar,pg_temp AS $$
+DECLARE x platform_account%ROWTYPE; prior jsonb; doc jsonb;
 BEGIN
-    UPDATE platform_account SET stop_requested=paused,changed_at=clock_timestamp() WHERE account_id=a
-        AND EXISTS(SELECT FROM project WHERE project_id=p);
-    RETURN runtime_status(a,p);
+    PERFORM require_read_committed();
+    SELECT * INTO STRICT x FROM platform_account WHERE account_id=a FOR UPDATE;
+    IF (op ~ '^[0-9a-f]{32}$' AND cmd IN ('pause','resume','resume-queue')) IS NOT TRUE
+        OR (cmd<>'pause')<>(expected IS NOT NULL) THEN
+        RAISE EXCEPTION 'Operation or revision required' USING ERRCODE='P0428';
+    END IF;
+    prior:=queue_receipt(a,p,op);
+    IF prior IS NOT NULL THEN
+        IF (prior->>'command',(prior->>'expected_queue_revision')::bigint) IS DISTINCT FROM (cmd,expected) THEN
+            RAISE EXCEPTION 'Account action conflict' USING ERRCODE='P0409';
+        END IF;
+        RETURN prior||'{"replayed":true}'::jsonb;
+    END IF;
+    PERFORM check_operation(a,p,op);
+    IF cmd<>'pause' AND (NOT x.stop_requested OR x.queue_revision<>expected) THEN
+        RAISE EXCEPTION 'Another pause or already resumed' USING ERRCODE='P0409';
+    END IF;
+    UPDATE platform_account SET stop_requested=(cmd='pause'),queue_revision=x.queue_revision+1,
+        changed_at=clock_timestamp() WHERE account_id=a;
+    doc:=jsonb_build_object('command',cmd,'operation_id',op,'account_id',a,'project_id',p,
+        'accepted',true,'accepted_at',clock_timestamp(),'expected_queue_revision',expected,
+        'queue_revision',x.queue_revision+1,'previous_queue_revision',x.queue_revision);
+    PERFORM task_proof(a,p,'platform_account',a::text,op,'queue_action',convert_to(doc::text,'UTF8'));
+    RETURN doc||jsonb_build_object('replayed',false,'current',runtime_status(a,p));
+END $$;
+
+-- Only the original pinned supervisor can resolve a lost claim/prepare/close confirmation.
+CREATE FUNCTION ar.confirm_launch(a uuid,p uuid,tid text,lid text,runtime text,epoch bigint,lease uuid)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,ar,pg_temp AS $$
+DECLARE l task_execution%ROWTYPE;
+BEGIN
+    PERFORM require_read_committed();
+    IF NOT holds_runtime_lock(a) OR NOT EXISTS (SELECT FROM platform_account WHERE account_id=a
+            AND runtime_id=runtime AND runtime_epoch=epoch FOR UPDATE) THEN
+        RAISE EXCEPTION 'Lost holder' USING ERRCODE='P0411';
+    END IF;
+    SELECT q.* INTO STRICT l FROM task_execution q JOIN research_task t USING(account_id,task_id)
+        WHERE q.account_id=a AND t.project_id=p AND q.task_id=tid AND q.launch_id=lid FOR UPDATE OF q;
+    IF l.reserved_slots IS NOT NULL AND
+        (l.runtime_id,l.runtime_epoch,l.lease_token) IS DISTINCT FROM (runtime,epoch,lease) THEN
+        RAISE EXCEPTION 'Launch belongs to another holder' USING ERRCODE='P0411';
+    END IF;
+    RETURN observe_launch(a,p,tid,lid)||jsonb_build_object('process_id',l.process_id);
 END $$;
 
 CREATE FUNCTION ar.rename_task(a uuid,p uuid,expected jsonb,new_name text) RETURNS jsonb
@@ -433,7 +657,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,ar,pg_temp AS $$
         'mode',t.mode,'workflow',t.workflow,'slots',t.slots,'region',r.request_region,
         'expression_limit',t.expression_limit,'plan',(SELECT evidence_json(a,q.manifest_id)
             FROM research_plan q WHERE q.account_id=a AND q.plan_id=r.plan_id),
-        'command',l.command_kind,'target',l.target_ref)
+        'command',l.command_kind,'target',l.target_ref,'scope',evidence_json(a,l.manifest_id)#>'{action,authorization}')
     FROM research_task t JOIN research_run r USING(account_id,project_id,task_id)
         JOIN task_execution l ON l.account_id=t.account_id AND l.task_id=t.task_id AND l.research_id=r.research_id
     WHERE t.account_id=a AND t.project_id=p AND t.task_id=w->>'task_id' AND t.deleted_at IS NULL

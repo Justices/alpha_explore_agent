@@ -49,7 +49,8 @@ class KnowledgeContracts(ProfileCase):
     def test_publish_reuse_conflict_and_compare_and_set(self):
         first = self.publish()
         self.assertEqual(first["status"], "PUBLISHED")
-        self.assertEqual(self.publish()["status"], "UNCHANGED")
+        self.assertEqual(self.publish()["status"], "CONFLICT")
+        self.assertEqual(self.publish(expected=first["sha256"])["status"], "UNCHANGED")
         conflict = self.publish("Change")
         self.assertEqual(conflict["status"], "CONFLICT")
         self.assertEqual(self.repo.latest(self.key())["sha256"], first["sha256"])

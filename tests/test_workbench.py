@@ -1,6 +1,7 @@
 """Browser request translation, planning permission and manual record validation."""
 
 import unittest
+from contextlib import nullcontext
 from unittest.mock import Mock
 
 from workbench.api.requests import plan_arguments, research_arguments
@@ -9,6 +10,19 @@ from workbench.persistence.records import validate_workbench_records
 
 
 class WorkbenchArgumentTests(unittest.TestCase):
+    def test_explicit_empty_dataset_never_falls_back_to_all_datasets(self):
+        workspace = Mock()
+        commands = WorkbenchCommands(workspace)
+        for path, scope in (("/api/plan", {"region": "USA"}), ("/api/launch", {"region": "USA", "objective": "x"})):
+            for value in ([], None, [""], ["a", " a "]):
+                with self.subTest(path=path, value=value), self.assertRaises(ValueError):
+                    commands.execute(path, dict(scope, dataset_ids=value), None)
+        workspace.open.assert_not_called()
+        app = workspace.open.return_value
+        app.start.return_value = {"replayed": False}
+        commands.execute("/api/launch", dict(region="USA", objective="x"), None)
+        self.assertIsNone(app.start.call_args.args[0].dataset)
+
     def test_regular_arguments_preserve_user_scope_and_ppa_profile(self):
         workflow, args, primary = research_arguments(
             {
@@ -231,13 +245,17 @@ class WorkbenchPlanTests(unittest.TestCase):
             "lead": "one",
             "executor": "two",
         }
+        app.start.return_value = {"replayed": False}
         status, _ = WorkbenchCommands(workspace).execute("/api/launch", request, None)
         self.assertEqual(status, 202)
         self.assertEqual(app.start.call_args.args[1], {"lead": "one", "executor": "two"})
         args = app.start.call_args.args[0]
         self.assertEqual((args.region, args.dataset, args.max_batches), ("USA", ["demo"], 2))
+        self.assertEqual(args.simulation_slots, 3)
+        # The explicit value is part of the original request. The fallback applies only on omission.
         self.assertEqual(
-            app.start.call_args.kwargs, {"operation_id": "a" * 32, "task_name": "今日研究", "slots": 3}
+            app.start.call_args.kwargs,
+            {"operation_id": "a" * 32, "task_name": "今日研究", "slots": 8, "entry": "http"},
         )
 
 
@@ -257,18 +275,34 @@ class TaskAuthorizationTests(unittest.TestCase):
         app.start.assert_not_called()
 
     def test_stale_identity_prevents_every_task_action(self):
+        from alpha_research.application.database_supervisor import DatabaseSupervisor
         from alpha_research.domain.task_execution import TaskStorageError
 
         workspace = Mock()
-        supervisor = workspace.open.return_value.supervisor
-        supervisor.current.side_effect = TaskStorageError("TASK_CHANGED")
+        reader, writer = Mock(), Mock()
+        reader.inspect.return_value = {"launch_id": "current", "revision": "new"}
+        # A continuation checks the immutable action receipt before rejecting a stale generation.
+        writer.requeue.side_effect = TaskStorageError("TASK_CHANGED")
+        supervisor = DatabaseSupervisor(reader, writer, "fixture", Mock())
+        workspace.open.return_value.supervisor = supervisor
+        workspace.controls.side_effect = lambda: nullcontext(supervisor.controls)
+        workspace.observer.return_value = supervisor
+        workspace.database.reader = reader
         for action in ("stop", "resume", "recover", "delete", "rename"):
             request = dict(action=action, task_id="original", launch_id="previous", revision="stale")
+            if action == "resume":
+                request["action_id"] = "c" * 32
+            if action == "rename":
+                request["task_name"] = "new name"
             with self.subTest(action=action), self.assertRaisesRegex(TaskStorageError, "TASK_CHANGED"):
                 WorkbenchCommands(workspace).execute("/api/tasks", request, None)
-        supervisor.stop.assert_not_called()
-        supervisor.resume.assert_not_called()
-        supervisor.rename.assert_not_called()
+        self.assertEqual(workspace.controls.call_count, 2)
+        workspace.open.assert_called_once_with(None)
+        writer.stop.assert_not_called()
+        writer.rename.assert_not_called()
+        writer.requeue.assert_called_once()
+        self.assertEqual(writer.requeue.call_args.args[0]["revision"], "stale")
+        writer.claim.assert_not_called()
         workspace.database.remove.assert_not_called()
 
 

@@ -166,10 +166,10 @@ class CliBoundaryTests(unittest.TestCase):
             patch("alpha_research.application.cli.database_application", side_effect=AssertionError),
             redirect_stdout(io.StringIO()),
         ):
-            pause = supervisor.return_value.__enter__.return_value.pause
+            pause = supervisor.return_value.__enter__.return_value.control_queue
             pause.return_value = {}
-            self.assertEqual(main(["stop"]), 0)
-            pause.assert_called_once_with(True)
+            self.assertEqual(main(["stop", "--operation-id", "f"*32]), 0)
+            pause.assert_called_once_with("pause", "f"*32)
 
     def test_old_workspace_commands_are_unavailable(self):
         for command in (

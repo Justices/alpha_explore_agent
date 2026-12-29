@@ -9,6 +9,7 @@ export function mockDatasetPage(body,params){
   const needle=(params.get('q')||'').toLowerCase()
   const rows=body.datasets.filter(row=>[row.id,row.name,...(row.categories||[])].some(v=>String(v||'').toLowerCase().includes(needle)))
   rows.sort((a,b)=>a.id.localeCompare(b.id)*(params.get('direction')==='desc'?-1:1))
+  const page=mockPage(rows,params)
   return {region:params.get('region'),delay:Number(params.get('delay')),universe:params.get('universe'),
-    ...body,...mockPage(rows,params),datasets:body.datasets.map(({id,name})=>({id,name})),count_is_partial:!body.complete}
+    catalog_version:'c'.repeat(64),catalog_count:body.datasets.length,...body,...page,datasets:page.items,count_is_partial:!body.complete}
 }

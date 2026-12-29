@@ -8,15 +8,15 @@ import copy
 import json
 import secrets
 from datetime import datetime, timedelta, timezone
-from alpha_research.orchestration.authority.postgresql import authority_transaction
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from alpha_research.errors import ResearchControlError
+from alpha_research.orchestration.authority.postgresql import authority_store
 from alpha_research.orchestration.authority.grants import ReferenceExternalGrantLedger
 from alpha_research.orchestration.authority.spend import ReferenceExternalSpendLedger
 from alpha_research.orchestration.governance.cost import ceil_cost_usd_micros
-from alpha_research.orchestration.authority.model_recovery import RECOVERY_SCHEMA
+from alpha_research.orchestration.authority.model_recovery import initialize_recovery_schema
 from alpha_research.orchestration.authority.model_recovery import ReferenceExternalModelRecovery
 from alpha_research.orchestration.authority.canary import ReferenceResearchCanaryControl
 from alpha_research.state.fingerprint import canonical_json_bytes, fingerprint_json
@@ -50,8 +50,6 @@ class ResearchAuthorityApplication:
                     or any(ch not in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-"
                            for ch in value)):
                 raise ResearchControlError("research ledger identity invalid")
-        self._dsn = dsn
-        self.canary = ReferenceResearchCanaryControl(self._dsn)
         self.signer = ledger_signer
         self.ledger_issuer_id = ledger_issuer_id
         self.ledger_key_id = ledger_key_id
@@ -94,24 +92,28 @@ class ResearchAuthorityApplication:
                     raise ResearchControlError(
                         "remote recovery signer must be separate from Grant/ledger")
         self.recovery_trust = copy.deepcopy(recovery_trust)
+        self._store = authority_store(dsn)
+        self.canary = ReferenceResearchCanaryControl(self._store)
         self.grants = ReferenceExternalGrantLedger(
-            self._dsn, signer=consumer_signer, operator_trust=operator_trust,
+            self._store, signer=consumer_signer, operator_trust=operator_trust,
             consumer_id=consumer_id, key_id=consumer_key_id,
             ledger_id=ledger_id, require_canary_arm=True)
 
+    def close(self):
+        self._store.close()
+
     def initialize_schema(self):
         """Explicit migration. No network, provider or BRAIN initialization."""
-        self.grants.initialize_schema()
-        with authority_transaction(self._dsn, initialize=True) as db:
-            db.execute(RECOVERY_SCHEMA)
         self.canary.initialize_schema()
+        self.grants.initialize_schema()
+        initialize_recovery_schema(self._store)
 
     def _recovery(self, grant_id):
-        return ReferenceExternalModelRecovery(self._dsn, grant_id=grant_id)
+        return ReferenceExternalModelRecovery(self._store, grant_id=grant_id)
 
     def _spend(self, grant_id, claims):
         return ReferenceExternalSpendLedger(
-            self._dsn, grant_id=grant_id,
+            self._store, grant_id=grant_id,
             max_model_calls=claims["max_model_calls"],
             max_total_cost_usd_micros=claims["max_total_cost_usd_micros"],
             global_max_total_cost_usd_micros=self.global_max,
@@ -119,21 +121,15 @@ class ResearchAuthorityApplication:
 
     def _consumed(self, grant_id, *, allow_revoked=False):
         grant_id = _grant_id(grant_id)
-        with authority_transaction(self._dsn) as db:
-            row = db.execute(
-                "SELECT receipt_sha256,receipt_json,ack_json"
-                " FROM research_grant_consumptions WHERE grant_id=%s",
-                (grant_id,)).fetchone()
-            revoked = db.execute(
-                "SELECT 1 FROM research_grant_revocations WHERE grant_id=%s",
-                (grant_id,)).fetchone()
-        if not row or not row[2] or (revoked and not allow_revoked):
+        with self._store.grants() as db:
+            row, revoked = db.consumed(grant_id)
+        if not row or not row.ack or (revoked and not allow_revoked):
             raise ResearchControlError("external service Grant absent or revoked")
-        receipt = json.loads(row[1])
-        ack = json.loads(row[2])
-        if (fingerprint_json(receipt) != row[0]
+        receipt = json.loads(row.receipt)
+        ack = json.loads(row.ack)
+        if (fingerprint_json(receipt) != row.digest
                 or ack["claims"]["grant_id"] != grant_id
-                or ack["claims"]["research_receipt_sha256"] != row[0]):
+                or ack["claims"]["research_receipt_sha256"] != row.digest):
             raise ResearchControlError("external service Grant storage mismatch")
         return receipt, ack
 
@@ -149,7 +145,7 @@ class ResearchAuthorityApplication:
         # The local service emergency-stop is a veto, never permission.
         self.canary.assert_armed()
         # Validate issuer signature and fixed handoff *before* budgeting.
-        self.grants._grant(
+        self.grants.verify_grant(
             handoff, receipt, datetime.now(timezone.utc))
         spend = self._spend(grant_id, claims)
         spend.initialize_schema()
@@ -239,15 +235,12 @@ class ResearchAuthorityApplication:
                                  "ack_sha256"}):
             raise ResearchControlError("research quarantine payload invalid")
         grant_id = _grant_id(data["grant_id"])
-        with authority_transaction(self._dsn) as db:
-            row = db.execute(
-                "SELECT receipt_json,ack_json"
-                " FROM research_grant_consumptions WHERE grant_id=%s",
-                (grant_id,)).fetchone()
-        if not row or not row[0] or not row[1]:
+        with self._store.grants() as db:
+            row = db.quarantine_receipt(grant_id)
+        if not row or not row.receipt or not row.ack:
             raise ResearchControlError("research quarantine Grant unknown")
-        receipt = json.loads(row[0])
-        ack = json.loads(row[1])
+        receipt = json.loads(row.receipt)
+        ack = json.loads(row.ack)
         claims = receipt["claims"]
         if (data["task_id"] != claims["task_id"]
                 or data["ack_sha256"] != fingerprint_json(ack)):
@@ -321,12 +314,12 @@ class ResearchAuthorityApplication:
         if (not isinstance(data, dict)
                 or set(data) != {"grant_id", "task_id", "ack_sha256"}):
             raise ResearchControlError("canary mock preflight payload invalid")
-        from alpha_research.orchestration.admission.research import _utc
+        from alpha_research.orchestration.admission.research import parse_utc
         grant_id = _grant_id(data["grant_id"])
         receipt, ack = self._consumed(grant_id)
         if (data["task_id"] != receipt["claims"]["task_id"]
                 or data["ack_sha256"] != fingerprint_json(ack)
-                or _utc(ack["claims"]["expires_at"])
+                or parse_utc(ack["claims"]["expires_at"])
                    <= datetime.now(timezone.utc)):
             raise ResearchControlError("canary mock preflight Task/ACK expired")
         state = self.canary.snapshot()
@@ -356,5 +349,3 @@ class ResearchAuthorityApplication:
         self.grants.revoke(grant_id)
         return {"status": "REVOKED", "grant_id": grant_id,
                 "permission_to_dispatch": False}
-
-

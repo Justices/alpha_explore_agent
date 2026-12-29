@@ -1,5 +1,5 @@
 """Independent Dataset economic semantics from one retained platform partition."""
-from alpha_research.knowledge.cognition_discovery import _result, _limitations, sample_context
+from alpha_research.knowledge.cognition_discovery import discovery_result, evidence_limitations, sample_context
 from alpha_research.knowledge.intelligence_contracts import text_value
 from alpha_research.state.fingerprint import fingerprint_json, canonical_json_bytes
 from alpha_research.knowledge.semantic_inputs import dataset_input, dataset_definition
@@ -49,12 +49,12 @@ class DatasetSemanticDiscovery:
                    "total_count": sample["total_count"], "sample_complete": sample["sample_complete"]}
         if len(canonical_json_bytes(context)) > 60000:
             raise ValueError("Dataset semantic context exceeds model evidence budget")
-        decision, lineage = _result(self.decisions, "discover_dataset_semantics_v1", context)
+        decision, lineage = discovery_result(self.decisions, "discover_dataset_semantics_v1", context)
         if set(decision) != {"claims", "limitations"} or not isinstance(decision["claims"], list):
             raise ValueError("invalid Dataset semantic decision")
         if len(decision["claims"]) > len(DATASET_AXES):
             raise ValueError("Dataset semantic claim limit exceeded")
-        _limitations(decision["limitations"])
+        evidence_limitations(decision["limitations"])
         seen, claims = set(), []
         for claim in decision["claims"]:
             if not isinstance(claim, dict) or set(claim) != {"axis", "statement", "limitations"}:

@@ -28,3 +28,8 @@ def _passes_field_prefilter(row, *, allow_missing_metadata=False):
     return (coverage_ok(coverage) and coverage_ok(date_coverage)
             and ((allow_missing_metadata and alpha_count is None)
                  or (type(alpha_count) is int and 0 <= alpha_count <= 800)))
+
+
+def eligible_fields(fields, dataset_id):
+    rows = _admissible_field_rows(fields, dataset_id, allow_missing_metadata=True, allow_empty=True)
+    return [name for name, row in rows.items() if _passes_field_prefilter(row, allow_missing_metadata=True)]

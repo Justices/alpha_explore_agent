@@ -7,34 +7,19 @@ Neither settlement nor refund nor SDK retry exists in this reference module.
 """
 import re
 from datetime import datetime, timezone
-from alpha_research.orchestration.authority.postgresql import authority_transaction
 
 from alpha_research.errors import ResearchControlError
+from alpha_research.orchestration.authority.postgresql import authority_store
 from alpha_research.orchestration.recovery.remote import inspect_research_remote_reconciliation
 from alpha_research.state.fingerprint import canonical_json_bytes, fingerprint_json
 
 _HEX32 = re.compile(r"[0-9a-f]{32}\Z")
 _PROVIDER_ID = re.compile(r"[A-Za-z0-9_.:-]{1,160}\Z")
 
-RECOVERY_SCHEMA = """
-CREATE TABLE IF NOT EXISTS research_model_operations (
-    attempt_id TEXT PRIMARY KEY,
-    provider_operation_id TEXT NOT NULL UNIQUE,
-    source TEXT NOT NULL CHECK(source IN ('SDK_REPORTED','SIGNED_READBACK')),
-    recorded_at TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS research_model_recovery_observations (
-    seq bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    attempt_id TEXT NOT NULL,
-    evidence_id TEXT NOT NULL UNIQUE,
-    evidence_sha256 TEXT NOT NULL UNIQUE,
-    evidence_json TEXT NOT NULL,
-    verdict TEXT NOT NULL,
-    observed_at TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS research_model_recovery_attempt
-    ON research_model_recovery_observations(attempt_id);
-"""
+
+def initialize_recovery_schema(dsn):
+    with authority_store(dsn).recovery(initialize=True):
+        pass
 
 
 def _hex32(value):
@@ -47,21 +32,18 @@ class ReferenceExternalModelRecovery:
     def __init__(self, dsn, *, grant_id):
         if not _hex32(grant_id):
             raise ResearchControlError("model recovery Grant ID invalid")
-        self._dsn = dsn
+        self._transaction = authority_store(dsn).recovery
         self.grant_id = grant_id
 
     def initialize_schema(self):
         # Explicit deployment migration. Never performed by the research Agent.
-        with authority_transaction(self._dsn, initialize=True) as db:
-            db.execute(RECOVERY_SCHEMA)
+        with self._transaction(initialize=True):
+            pass
 
     def _attempt(self, db, task_id, attempt_id):
         if not _hex32(task_id) or not _hex32(attempt_id):
             raise ResearchControlError("model recovery Task/attempt ID invalid")
-        row = db.execute(
-            "SELECT reserved_usd_micros,status FROM research_model_spend"
-            " WHERE grant_id=%s AND task_id=%s AND attempt_id=%s",
-            (self.grant_id, task_id, attempt_id)).fetchone()
+        row = db.attempt(self.grant_id, task_id, attempt_id)
         if row is None:
             raise ResearchControlError("model recovery attempt not reserved")
         return row
@@ -77,15 +59,10 @@ class ReferenceExternalModelRecovery:
                 or not _PROVIDER_ID.fullmatch(provider_operation_id)
                 or source not in {"SDK_REPORTED", "SIGNED_READBACK"}):
             raise ResearchControlError("model recovery operation ID invalid")
-        with authority_transaction(self._dsn, write=True) as db:
+        with self._transaction(write=True) as db:
             try:
                 self._attempt(db, task_id, attempt_id)
-                db.execute(
-                    "INSERT INTO research_model_operations"
-                    " (attempt_id,provider_operation_id,source,recorded_at)"
-                    " VALUES (%s,%s,%s,%s)",
-                    (attempt_id, provider_operation_id, source,
-                     datetime.now(timezone.utc).isoformat()))
+                db.bind_operation(attempt_id, provider_operation_id, source, datetime.now(timezone.utc).isoformat())
             except ResearchControlError as exc:
                 raise ResearchControlError(
                     "model operation binding replay, conflict or unavailable"
@@ -99,30 +76,19 @@ class ReferenceExternalModelRecovery:
         }
 
     def snapshot(self, *, task_id, attempt_id):
-        with authority_transaction(self._dsn) as db:
-            reserved, state = self._attempt(db, task_id, attempt_id)
-            op = db.execute(
-                "SELECT provider_operation_id,source"
-                " FROM research_model_operations WHERE attempt_id=%s",
-                (attempt_id,)).fetchone()
-            observations = db.execute(
-                "SELECT COUNT(*),MAX(seq) FROM"
-                " research_model_recovery_observations WHERE attempt_id=%s",
-                (attempt_id,)).fetchone()
-            last = (db.execute(
-                "SELECT evidence_sha256,verdict FROM"
-                " research_model_recovery_observations WHERE seq=%s",
-                (observations[1],)).fetchone()
-                if observations[1] is not None else None)
+        with self._transaction() as db:
+            reservation = self._attempt(db, task_id, attempt_id)
+            op = db.operation(attempt_id)
+            count, last = db.observations(attempt_id)
         return {
             "schema_version": 1, "task_id": task_id, "attempt_id": attempt_id,
-            "grant_id": self.grant_id, "spend_state": state,
-            "reserved_usd_micros": reserved,
-            "provider_operation_id": op[0] if op else None,
-            "provider_operation_source": op[1] if op else None,
-            "signed_observation_count": observations[0],
-            "latest_reconciliation_evidence_sha256": last[0] if last else None,
-            "latest_reconciliation_verdict": last[1] if last else None,
+            "grant_id": self.grant_id, "spend_state": reservation.status,
+            "reserved_usd_micros": reservation.reserved,
+            "provider_operation_id": op.operation_id if op else None,
+            "provider_operation_source": op.source if op else None,
+            "signed_observation_count": count,
+            "latest_reconciliation_evidence_sha256": last.digest if last else None,
+            "latest_reconciliation_verdict": last.verdict if last else None,
             "billing_independently_settled": False,
             "reservation_released": False,
             "safe_to_retry": False, "automatic_retry_allowed": False,
@@ -155,37 +121,25 @@ class ReferenceExternalModelRecovery:
         if not _PROVIDER_ID.fullmatch(provider_id):
             raise ResearchControlError("model recovery provider operation ID invalid")
         digest = fingerprint_json(evidence)
-        with authority_transaction(self._dsn, write=True) as db:
+        with self._transaction(write=True) as db:
             try:
-                reserved, state = self._attempt(db, task_id, attempt_id)
+                reservation = self._attempt(db, task_id, attempt_id)
                 # Never convert a report into release/settlement. A charge
                 # greater than the committed reservation is an incident.
                 verdict = audit["status"]
-                if (signed_claims["charged_usd_micros"] > reserved
+                if (signed_claims["charged_usd_micros"] > reservation.reserved
                         and verdict == "REMOTE_SETTLED_SIGNATURE_VERIFIED_AUDIT_ONLY"):
                     verdict = "RECONCILIATION_REQUIRED_RESERVATION_EXCEEDED"
-                op = db.execute(
-                    "SELECT provider_operation_id"
-                    " FROM research_model_operations WHERE attempt_id=%s",
-                    (attempt_id,)).fetchone()
-                if op is not None and op[0] != provider_id:
+                op = db.operation(attempt_id)
+                if op is not None and op.operation_id != provider_id:
                     raise ResearchControlError(
                         "remote provider operation differs from durable SDK ID")
                 # A NOT_FOUND report is not proof of the operation's ID.
+                observed_at = clock.astimezone(timezone.utc).isoformat()
                 if op is None and signed_claims["remote_status"] != "NOT_FOUND":
-                    db.execute(
-                        "INSERT INTO research_model_operations"
-                        " (attempt_id,provider_operation_id,source,recorded_at)"
-                        " VALUES (%s,%s,'SIGNED_READBACK',%s)",
-                        (attempt_id, provider_id, clock.astimezone(
-                            timezone.utc).isoformat()))
-                db.execute(
-                    "INSERT INTO research_model_recovery_observations"
-                    " (attempt_id,evidence_id,evidence_sha256,evidence_json,"
-                    " verdict,observed_at) VALUES (%s,%s,%s,%s,%s,%s)",
-                    (attempt_id, signed_claims["evidence_id"], digest,
-                     canonical_json_bytes(evidence).decode("utf-8"),
-                     verdict, clock.astimezone(timezone.utc).isoformat()))
+                    db.bind_operation(attempt_id, provider_id, "SIGNED_READBACK", observed_at)
+                db.observe(attempt_id, signed_claims["evidence_id"], digest,
+                           canonical_json_bytes(evidence).decode("utf-8"), verdict, observed_at)
             except ResearchControlError as exc:
                 raise ResearchControlError(
                     "remote recovery evidence replay, drift or ledger unavailable"
@@ -195,8 +149,8 @@ class ReferenceExternalModelRecovery:
             "status": "REMOTE_OBSERVATION_COMMITTED_AUDIT_ONLY",
             "reconciliation_verdict": verdict,
             "remote_status": signed_claims["remote_status"],
-            "evidence_sha256": digest, "recorded_spend_state": state,
-            "reserved_usd_micros": reserved,
+            "evidence_sha256": digest, "recorded_spend_state": reservation.status,
+            "reserved_usd_micros": reservation.reserved,
             "provider_invoice_independently_verified": False,
             "spend_settled": False, "reservation_released": False,
             "safe_to_retry": False, "automatic_retry_allowed": False,

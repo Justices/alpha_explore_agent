@@ -13,7 +13,8 @@ const processTone = computed(()=>({
     <ElTag v-if="row.exit_confirmed" round type="info" title="已人工确认旧进程结束，缺少正式退出回执">已确认旧进程结束</ElTag>
     <ElTag v-else round :type="processTone">{{statusLabel(row.status)}}</ElTag>
     <ElTag v-if="row.stop_requested && !row.exit_confirmed" type="warning" round>已请求停止</ElTag>
-    <span class="outcome" :class="{error:['FAILED','ERROR','BLOCKED'].includes(String(result).toUpperCase())}">
+    <span v-if="row.queue_blocked_reason" class="outcome error">{{ row.queue_blocked_reason }}</span>
+    <span v-else class="outcome" :class="{error:['FAILED','ERROR','BLOCKED'].includes(String(result).toUpperCase())}">
       {{ result ? statusLabel(result) : '尚无结果' }}
     </span>
   </div>

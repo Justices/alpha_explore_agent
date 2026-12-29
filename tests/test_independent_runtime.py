@@ -331,9 +331,9 @@ class TestIndependentRuntime(AuditCase, CatalogCase):
         self.again()
         with patch.object(self.client, "request", side_effect=PlatformError("tag unavailable")):
             with self.assertRaises(PlatformError):
-                self.groups.verify_tags(self.grant.research_id, "one")
+                self.groups.verify_tags(self.grant, "one")
         self.reopen()
-        self.groups.verify_tags(self.grant.research_id, "one")
+        self.groups.verify_tags(self.grant, "one")
         self.assertEqual(len(self.posts), 1)
 
     def test_live_schema_is_translated_to_exact_scope_choices(self):
@@ -479,17 +479,17 @@ class TestIndependentRuntime(AuditCase, CatalogCase):
             patch.object(AlphaAuditReader, "check_local") as local,
             patch.object(AlphaAuditReader, "check_platform") as platform,
         ):
-            self.assertEqual(
-                self.runtime.qualification(self.record, 0, 0.7, ["BB"]),
-                {"expected_pairwise_ids": ["BB"]},
-            )
+            result = self.runtime.qualification(self.record, 0, 0.7, ["BB"])
+            self.assertEqual(result["expected_pairwise_ids"], ["BB"])
+            self.assertNotIn("checked_at", result["evidence_refs"])
+            self.assertNotIn("correlations", result)
             local.assert_not_called()
             platform.assert_not_called()
         row = self.assess()
         self.assertEqual(row["candidate_status"], "EVALUATION_PENDING")
         self.assertEqual(self.review.current()[0]["candidate_status"], "EVIDENCE_PENDING")
         checks = [self.check(row)]
-        self.assertEqual(self.review.current(checks)[0]["candidate_status"], "EVALUATION_PENDING")
+        self.assertEqual(self.review.current(checks)[0]["candidate_status"], "EVIDENCE_PENDING")
         self.assertFalse(self.review.current(checks, pool="candidate"))
 
     def test_new_ra_failure_during_prefilter_blocks_platform_correlation(self):
@@ -830,7 +830,7 @@ class TestIndependentRuntime(AuditCase, CatalogCase):
     def test_independent_audit_integrates_with_project_candidate_gate(self):
         self.observed()
         self.assertEqual(
-            self.review.current([self.check(saved := self.assess())])[0]["candidate_status"],
+            self.review.current([self.check(saved := self.assess(checked=True))])[0]["candidate_status"],
             saved["candidate_status"],
         )
 

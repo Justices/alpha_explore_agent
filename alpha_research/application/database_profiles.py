@@ -1,13 +1,11 @@
 """Feed database inputs and checkpoints into the existing profile planner and builder."""
 
 from collections import Counter
-import json
 
-from alpha_research.domain.prestudy import prestudy_manifest
-from alpha_research.domain.task_execution import TaskStorageError
-
+from alpha_research.application.prestudy_admission import admit_prestudy, replay_prestudy
+from alpha_research.application.database_model import ModelDelivery
 from alpha_research.application.database_discovery import admit_discovery, run_discovery
-from alpha_research.application.database_profile_steps import ProfileDecision, profile_configuration, profile_position
+from alpha_research.application.database_profile_steps import ProfileDecisions, profile_configuration, profile_position
 from alpha_research.application.profile_build import ProfileBuilder
 from alpha_research.application.profile_planning import ProfilePlanner, model_contract
 from alpha_research.domain.profile_build import (
@@ -50,52 +48,19 @@ class _Preview:
 
 
 class DatabaseProfiles:
-    def __init__(self, store, calls):
+    def __init__(self, store, calls, reader=None):
+        self._reader = reader
         self._store = store
         self._calls = calls
 
-    def prestudy(self, payload, configuration, workspace_id, *, prepare_fields=None):
-        refuse_inline_secrets(configuration)
-        manifest = prestudy_manifest(payload)
-        op = manifest["operation_id"]
-        if prepare_fields:
-            with self._store.planning(op) as source:
-                saved = source.load()
-            if not saved:
-                for group in manifest["groups"]:
-                    prepare_fields(dict(manifest["scope"], dataset_id=group["dataset_id"]))
-        with self._store.planning(op) as source:
-            plan = source.load()
-            if plan and plan["request"] != manifest:
-                raise ProfilePlanConflict("操作标识已绑定其他字段预研计划")
-            if not plan:
-                targets = []
-                for group in manifest["groups"]:
-                    dataset = group["dataset_id"]
-                    ref = "selection/" + dataset
-                    frozen = source.selection(manifest["scope"], dataset, ref,
-                                              [name for name, digest in group["field_refs"]])
-                    if [[row["id"], fingerprint_json(row)] for row in json.loads(frozen.raw)] != group["field_refs"]:
-                        raise ProfilePlanConflict("字段定义与预研请求不一致")
-                    targets.append({"target_id": dataset, "dataset_id": dataset, "operation_id": group["task_id"],
-                                    "input_id": str(frozen.evidence_id), "source": ref,
-                                    "simulation_limit": group["max_simulations"]})
-                plan = source.save({"kind": "prestudy", "plan_id": op, "targets": targets, "request": manifest,
-                                    "total_limit": manifest["max_simulations_total"], "slots": manifest.get("simulation_slots", 1)})
-        tasks = []
-        for target in plan["targets"]:
-            command = {"plan_id": op, "target_id": target["target_id"], "plan_sha256": plan["state_sha256"]}
-            try:
-                with self._store.planning(op) as source:
-                    row = source.accept(command, configuration, workspace_id)
-            except TaskStorageError as error:
-                row = {"status": "ADMISSION_PENDING", "reason": error.code}
-            tasks.append({**row, "dataset_id": target["dataset_id"], "operation_id": target["operation_id"],
-                          "max_simulations": target["simulation_limit"]})
-        return {"plan_id": op, "group_id": op, "tasks": tasks, "plan_sha256": plan["state_sha256"],
-                "simulation_slots": plan["slots"], "max_simulations_total": plan["total_limit"],
-                "field_count": sum(len(group["field_refs"]) for group in manifest["groups"]),
-                "status": "PARTIAL" if any(t.get("status") == "ADMISSION_PENDING" for t in tasks) else "ADMITTED"}
+    def prestudy(self, payload, configuration, workspace_id, *, prepare_fields=None, command=None):
+        return admit_prestudy(self._store, payload, configuration, workspace_id, prepare_fields, command=command)
+
+    def replay_prestudy(self, payload):
+        return replay_prestudy(self._store, payload)
+
+    def prestudy_receipt(self, operation):
+        return self._store.prestudy_receipt(operation)
 
     def discover(self, payload, snapshot, workspace_id):
         return admit_discovery(self._store, payload, snapshot, workspace_id)
@@ -122,49 +87,59 @@ class DatabaseProfiles:
             return source.accept({**authorization, "plan_id": plan["plan_id"]}, config, workspace_id)
 
     def run(self, grant, digest, snapshot, *, invoke, check_stop):
+        if not isinstance(invoke, ModelDelivery):
+            invoke = ModelDelivery(check_stop, invoke)
         plan, rows = self._store.frozen(grant.task_id, digest)
         state = _BuildState(self._store, grant)
         if plan.get("workflow") == "research_cognition":
-            return run_discovery(plan, rows, snapshot, state, self._calls, invoke, check_stop)
+            return run_discovery(plan, rows, snapshot, state, self._calls, self._reader, invoke, check_stop)
         request = ProfileBuildRequest.parse(plan["request"])
         if plan["model"] != model_contract(request, snapshot):
             raise ProfilePlanConflict("模型契约已变更")
-        with self._calls(configuration=profile_configuration(request, snapshot)) as calls:
-            def decisions(item, replay):
-                progress = state.progress(plan, item)
-                return ProfileDecision(calls, grant, progress, replay, invoke)
+        steps = ProfileDecisions(profile_configuration(request, snapshot), self._calls, self._reader, invoke)
 
-            return ProfileBuilder(state, self._store, state, decisions=decisions,
-                                  usage=state.usage, check_stop=check_stop).run(plan, rows)
+        def decisions(item, replay):
+            return steps.bind(grant, state.progress(plan, item), replay)
+
+        return ProfileBuilder(state, self._store, state, decisions=decisions,
+                              usage=state.usage, check_stop=check_stop).run(plan, rows)
 
 
 class _BuildState:
     def __init__(self, store, grant):
-        self.store, self.grant = store, grant
+        self._store, self.grant = store, grant
         self.expanded = []
 
     def usage(self):
-        return self.store.usage(self.grant)
+        return self._store.usage(self.grant)
+
+    def publication_outcome(self):
+        return self._store.progress(self.grant.task_id)
+
+    def extend(self, parent, items):
+        frozen = self._store.expand(self.grant, parent)
+        return frozen or self._store.expand(self.grant, parent, {"items": items})
 
     def progress(self, plan, item):
-        return self.store.step(self.grant, item["item_id"])
+        saved = self._store.progress(self.grant.task_id, item["item_id"])
+        return saved or self._store.step(self.grant, item["item_id"])
 
     def checkpoint(self, item, previous, state, **values):
         if "receipt" in values:
             # Publication already committed the matching receipt, version and final state atomically.
-            current = self.store.step(self.grant, item["item_id"])
+            current = self._store.progress(self.grant.task_id, item["item_id"])
             if current["state"] != state or current["receipt"] != values["receipt"]:
                 raise ProfilePlanConflict("发布回执不匹配")
             return current
-        return self.store.step(self.grant, item["item_id"], {
+        return self._store.step(self.grant, item["item_id"], {
             "previous": previous["state"], "revision": previous["revision"], "state": state, "values": values})
 
     def publish(self, key, record, *, expected):
-        return self.store.commit(self.grant, key, record)
+        return self._store.commit(self.grant, key, record)
 
     def expansion(self, plan, create):
         entries = plan["expansions"]
-        saved = [self.store.expand(self.grant, entry["depends_on"]) for entry in entries]
+        saved = [self._store.expand(self.grant, entry["depends_on"]) for entry in entries]
         generated = create() if any(not part for part in saved) else {"items": [], "blocked": []}
         for entry, part in zip(entries, saved):
             parent = entry["depends_on"]
@@ -173,7 +148,7 @@ class _BuildState:
                 items = [profile_position(i, source, plan["model"]) for i in generated["items"] if parent in i["depends_on"]]
                 if not items:
                     continue
-                part = self.store.expand(self.grant, parent, {"items": items})
+                part = self._store.expand(self.grant, parent, {"items": items})
             self.expanded.extend(part["items"])
         return {"items": self.expanded, "blocked": generated["blocked"]}
 

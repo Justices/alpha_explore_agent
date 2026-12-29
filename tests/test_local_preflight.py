@@ -95,7 +95,14 @@ class PreflightTests(unittest.TestCase):
                 patch("alpha_research.application.task_configuration.load_registry", side_effect=read_then_replace) as read,
                 patch("alpha_research.application.database_application.register_research") as register,
             ):
-                app.start(args, approved)
+                queued = dict(task_id="task", launch_id="original", new_admission=True,
+                              accepted_at="2026-01-01T00:00:00Z", request_sha256="a" * 64)
+                register.return_value = queued
+                app.supervisor.dispatch.return_value = dict(queued, status="queued")
+                receipt = app.start(args, approved)
+                app.supervisor.dispatch.assert_called_once_with(queued)
+                self.assertEqual(receipt["initial_launch_id"], "original")
+                self.assertEqual(receipt["request_sha256"], queued["request_sha256"])
                 read.assert_called_once_with(path)
                 saved = register.call_args.kwargs["configuration"]["model"]
                 self.assertEqual(fingerprint_json(saved), approved["profile_sha256"])

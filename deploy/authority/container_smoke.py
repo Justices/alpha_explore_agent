@@ -162,7 +162,7 @@ def _docker(args, *, capture=False, environment=None):
         stderr=subprocess.PIPE if capture else None)
 
 
-def _start(name, private, dsn):
+def _start(name, private, dsn, target):
     _docker([
         "run", "--detach", "--name", name, "--network", "host",
         "--read-only", "--cap-drop", "ALL",
@@ -173,9 +173,11 @@ def _start(name, private, dsn):
         "-e", "ALPHA_RESEARCH_AUTHORITY_ADMIN_TOKEN_FILE=/run/alpha-research/admin-token",
         "-v", f"{private}:/run/alpha-research:ro",
         "-e", "ALPHA_RESEARCH_DB_AUTHORITY_DSN",
+        "-e", "ALPHA_RESEARCH_DB_AUTHORITY_TARGET",
         "--tmpfs", "/tmp:rw,noexec,nosuid,nodev,size=16m",
         _IMAGE,
-    ], environment={**os.environ, "ALPHA_RESEARCH_DB_AUTHORITY_DSN": dsn})
+    ], environment={**os.environ, "ALPHA_RESEARCH_DB_AUTHORITY_DSN": dsn,
+                    "ALPHA_RESEARCH_DB_AUTHORITY_TARGET": target})
 
 
 def _request(client_dir, token_file, route):
@@ -242,7 +244,7 @@ def main():
         pg = name + "-postgres-" + secrets.token_hex(6)
         password = secrets.token_hex(32)
         _docker(["run", "--detach", "--name", pg, "-p", "127.0.0.1::5432",
-                 "-e", "POSTGRES_PASSWORD", "postgres:15"],
+                 "-e", "POSTGRES_PASSWORD", "postgres:15", "-c", "cluster_name=" + pg],
                 environment={**os.environ, "POSTGRES_PASSWORD": password})
         try:
             port = _docker(["port", pg, "5432/tcp"], capture=True).stdout.strip().rsplit(":", 1)[1]
@@ -254,7 +256,14 @@ def main():
             else:
                 raise RuntimeError("fixture PostgreSQL unavailable")
             dsn = f"host=127.0.0.1 port={port} user=postgres dbname=postgres password={password}"
-            _start(name, private, dsn)
+            # Pin the disposable server once, on the same network as the test service.
+            inspection = _docker([
+                "run", "--rm", "--network", "host", "--entrypoint", "python",
+                "-e", "ALPHA_RESEARCH_DB_AUTHORITY_DSN", _IMAGE,
+                "-I", "-m", "alpha_research.db_admin.postgresql_transfer", "inspect-authority",
+            ], capture=True, environment={**os.environ, "ALPHA_RESEARCH_DB_AUTHORITY_DSN": dsn})
+            target = json.loads(inspection.stdout)["authority_target"]
+            _start(name, private, dsn, target)
             _await_monitor(client, "ARMED")
             _check_readiness(name, "ARMED")
             stopped = _request(client, "admin-token", "/v1/canary/stop")
@@ -263,7 +272,7 @@ def main():
             _await_monitor(client, "STOPPED")
             _check_readiness(name, "STOPPED")
             _docker(["rm", "-f", name])
-            _start(name, private, dsn)
+            _start(name, private, dsn, target)
             _await_monitor(client, "STOPPED")
             _check_readiness(name, "STOPPED")
             print("RELEASE_OFFLINE_CONTAINER_MTLS_STOP_RESTART_VERIFIED")

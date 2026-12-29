@@ -58,11 +58,11 @@ def _counts_available(row):
                 for k in ("long_count", "short_count")))
 
 
-def diagnostic_progress(account, scope, dataset, field, diagnostics):
+def diagnostic_progress(account, scope, dataset, field, diagnostics, *, availability=None):
     """Count conditions, not parameters seen or tasks exited. Projection grants no execution rights."""
     target = target_key(account, scope, dataset, field) if account else None
     measured = catalog = blocked = 0
-    missing, incomplete, dimensions = [], set(), set()
+    missing, incomplete, dimensions, conditions = [], set(), set(), []
     # The nominal template set is independent of the current operator catalogue.
     # The worker must still check availability and validate every concrete expression.
     for probe in templates(field, {"vec_avg"}):
@@ -71,19 +71,36 @@ def diagnostic_progress(account, scope, dataset, field, diagnostics):
         part = diagnostics.get(name) or {}
         rows = [row for row in part.get("observations") or []
                 if row.get("parameter") == parameter and row.get("adapter") == probe["adapter"]]
-        if any(_counts_available(row) for row in rows):
+        key = condition_key(target, probe) if target else None
+        decision = (availability or {}).get(key, {})
+        reason = decision.get("current_reason", "MISSING_PLAN_EVIDENCE")
+        can_preview = False
+        if any(_counts_available(row) and row.get("fresh", True)
+               and (availability is None or (decision.get("reusable") and
+                    row.get("condition_sha") == decision.get("condition_sha"))) for row in rows):
             measured += 1
+            reason = "MEASURED"
         elif name == "nominal_coverage" and has_coverage(field):
             catalog += 1
+            reason = "CATALOG_ONLY"
         else:
             incomplete.add(name)
             reasons = set(part.get("unmeasured_reasons") or [])
-            if rows or reasons.intersection({"CLAIM_PENDING", "DUPLICATE_UNRESOLVED", "UNSUPPORTED",
-                                             "PREVIOUSLY_TESTED", "NOT_REQUESTED"}):
-                blocked += 1
+            if availability is not None:
+                can_preview = reason == "MISSING" and decision.get("reusable") is False
             else:
-                missing.append({"dimension": name, "parameter": parameter,
-                                "key": condition_key(target, probe) if target else None})
+                can_preview = not rows and not reasons.intersection({
+                    "CLAIM_PENDING", "DUPLICATE_UNRESOLVED", "UNSUPPORTED", "PREVIOUSLY_TESTED", "NOT_REQUESTED"})
+            if can_preview:
+                missing.append({"dimension": name, "parameter": parameter, "key": key})
+            else:
+                blocked += 1
+        if availability is not None:
+            conditions.append({"key": key, "dimension": name, "parameter": parameter,
+                               "current_reason": reason, "reusable": decision.get("reusable", False),
+                               "condition_sha": decision.get("condition_sha"),
+                               "original_status": rows[0].get("status") if rows else None,
+                               "original_fresh": rows[0].get("fresh") if rows else None})
     total = measured + catalog + blocked + len(missing)
     if not total:
         status = "UNSUPPORTED"
@@ -95,4 +112,4 @@ def diagnostic_progress(account, scope, dataset, field, diagnostics):
                 and field["description"].strip() and missing)
     return {"status": status, "total": total, "measured": measured, "catalog": catalog,
             "complete_dimensions": len(dimensions - incomplete), "blocked": blocked,
-            "missing": missing, "target_sha256": target if eligible else None}
+            "conditions": conditions, "missing": missing, "target_sha256": target if eligible else None}

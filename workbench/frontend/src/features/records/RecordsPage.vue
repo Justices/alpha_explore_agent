@@ -5,7 +5,7 @@ import 'element-plus/es/components/input/style/css'
 import 'element-plus/es/components/checkbox/style/css'
 import SelectField from '../../shared/ui/SelectField.vue'
 import DataTable from '../../shared/ui/DataTable.vue'
-import { computed, reactive, ref, toRaw, watch } from 'vue'
+import { computed, onBeforeUnmount, reactive, ref, toRaw, watch } from 'vue'
 import { useWorkbenchStore } from '../../shared/state/workbench.js'
 import { saveRecords,readRecordPage } from '../../shared/api/records.js'
 import {readRecords} from '../../shared/api/workbench.js'
@@ -19,6 +19,8 @@ import StatePanel from '../../shared/ui/StatePanel.vue'
 import './records.css'
 
 const store=useWorkbenchStore()
+const downloads=new AbortController()
+onBeforeUnmount(()=>downloads.abort())
 const cloneRecord=value=>JSON.parse(JSON.stringify(toRaw(value)))
 const snapshot=ref(null)
 const ready=computed(()=>!!snapshot.value?.records&&/^"[0-9a-f]{64}"$/.test(snapshot.value?.etag||''))
@@ -144,7 +146,7 @@ async function exportRecords(){
   busy.value=true;error.value=''
   try{
     await loadSnapshot()
-    if(snapshot.value.database)return await exportDatabaseRecord('manual',snapshot.value.etag)
+    if(snapshot.value.database)return await exportDatabaseRecord('manual',snapshot.value.etag,downloads.signal)
     const blob=new Blob([JSON.stringify(snapshot.value.records,null,2)],{type:'application/json'})
     const url=URL.createObjectURL(blob)
     const a=document.createElement('a')

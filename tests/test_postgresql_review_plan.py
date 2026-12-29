@@ -20,7 +20,7 @@ from workbench.application.database_views import DatabaseViews
 
 
 class DatasetReviewTests(DatabaseCase):
-    def run_campaign(self, *, authorized, budget, interrupt=False):
+    def run_campaign(self, *, authorized, budget, interrupt=False, targeted=False):
         runtime, config = self.production_fixture()
         self.alphas["/alphas/AA"]["is"].update(sharpe=2.1, fitness=1.4, sharpe_2y=2.0, turnover=.25,
             margin=.001, checks=[{"name": "LOW_SHARPE", "result": "PENDING"}])
@@ -57,7 +57,17 @@ class DatasetReviewTests(DatabaseCase):
                 app.supervisor.dispatch()
                 self.assertEqual(app.supervisor.wait(tid)["status"], "unresolved")
             self.assertEqual(len(self.posts), 2)
-            app.supervisor.resume(tid, command="resume")
+            if targeted:
+                targets = self.reader.recovery(self.reader.inspect(tid))["targets"]
+                pending, = [t for t in targets if t.get("parent_research_id")]
+                self.assertEqual(pending["status"], "READ_BACK")
+                before = list(calls), list(self.posts)
+                app.supervisor.resume(tid, command="batch", target=self.recovery_target(tid, pending["batch_id"]),
+                                      **self.action(tid))
+                self.assertEqual(app.supervisor.wait(tid)["status"], "completed")
+                self.assertEqual((calls, self.posts), before)
+            else:
+                app.supervisor.resume(tid, command="resume", **self.action(tid))
         else:
             app.supervisor.dispatch()
         receipt = app.supervisor.wait(tid)
@@ -94,6 +104,11 @@ class DatasetReviewTests(DatabaseCase):
         _, review = self.run_campaign(authorized=True, budget=1)
         self.assertEqual((len(self.posts), review["branch"]), (1, "budget_exhausted"))
 
+    def test_targeted_child_does_not_reopen_selection_or_generate(self):
+        _, review = self.run_campaign(authorized=True, budget=2, interrupt=True, targeted=True)
+        self.assertEqual(review["child_status"], "completed")
+        self.assertEqual(self.sql("SELECT count(*) FROM ar.optimization_branch WHERE account_id=%s"), 1)
+
     def test_resume_child_readback_and_review_both_feedback_sources(self):
         tid, review = self.run_campaign(authorized=True, budget=2, interrupt=True)
         self.assertEqual((review["child_status"], len(self.posts)), ("completed", 2))
@@ -108,7 +123,11 @@ class DatasetReviewTests(DatabaseCase):
                 break
         self.assertEqual({row["source"] for row in rows}, {"regular", "native"})
         self.assertEqual(len({row["items"][0]["sha256"] for row in rows}), len(rows))
-        commands = WorkbenchCommands(SimpleNamespace(arguments=[]))
+        from contextlib import closing
+        from workbench.application.database import DatabaseWorkbench
+
+        database = self.enterContext(closing(DatabaseWorkbench(self.env)))
+        commands = WorkbenchCommands(SimpleNamespace(arguments=[], database=database))
         with patch.dict("os.environ", self.env):
             for source in ("native", "regular"):
                 row = next(record for record in rows if record["source"] == source)
@@ -155,7 +174,7 @@ class AttributionQueryTests(DatabaseCase):
             self.reads["/simulations/" + location] = {"status": "COMPLETE", "alpha": alpha}
             self.alphas["/alphas/" + alpha] = {**self.posts[-1], "id": alpha, "tags": [], "is": {"sharpe": 1.25}}
             self.groups.reconcile(grant.research_id, key)
-            self.groups.verify_tags(grant.research_id, key)
+            self.groups.verify_tags(grant, key)
         closed = self.schedule.complete(grant, self.batch, cursor=2, report=dict(generation_complete=True,
             generation_outcome="admitted_families"))
         self.projections("pending")
@@ -209,15 +228,19 @@ class AssessmentBrowserTests(AuditCase):
                 sharpe=sharpe, fitness=1.4, sharpe_2y=2.0, turnover=.25,
                 margin=.001, checks=[{"name": "LOW_SHARPE", "result": "PASS"}])
         self.again()
-        record = self.groups.verify_tags(self.grant.research_id, "one")
+        record = self.groups.verify_tags(self.grant, "one")
         self.env["ALPHA_RESEARCH_DB_REVIEW_DSN"] = self.dsn + " user=task_review"
         self.review = self.open_review()
         for ordinal, detail in enumerate(record["readback"]["details"], 1):
-            self.detail = detail
-            evidence = self.evidence(alpha_id=detail["id"], evidence_refs={
+            self.record = record
+            self.detail = self.alphas["/alphas/" + detail["id"]]
+            rid = uuid4()
+            basis = self.review.basis(record, ordinal, review_id=rid)["basis"]
+            evidence = self.evidence(review_id=rid, ordinal=ordinal, alpha_id=detail["id"], evidence_refs={
+                "started_at": datetime.now(timezone.utc).isoformat(),
                 "checked_at": datetime.now(timezone.utc).isoformat(),
                 "local_self_correlation": self.local()})
-            self.review.assess(record, ordinal, evidence, review_id=uuid4())
+            self.review.assess(record, ordinal, evidence, review_id=rid, basis=basis)
         views = self.views()
         first = views.alpha_report({"page_size": 1})
         second = views.alpha_report({"page_size": 1, "page": 2})
@@ -270,9 +293,10 @@ class AssessmentBrowserTests(AuditCase):
         self.assertEqual(views.results("/api/alpha-results", dict(query, task_id=uuid4().hex))["total"], 0)
         with self.assertRaises(ValueError):
             views.results("/api/alpha-results", dict(query, unexpected=1))
-        self.assess(evidence_refs=dict(checked, checked_at="2000-01-01T00:00:00+00:00"))
-        self.assertEqual(self.review.current()[0]["candidate_status"], "EVIDENCE_PENDING")
-        self.assess(correlations={"prod": .98, "self": .3}, evidence_refs=checked)
+        with self.assertRaisesRegex(TaskStorageError, "OPERATION_CONFLICT"):
+            self.assess(evidence_refs=dict(checked, checked_at="2000-01-01T00:00:00+00:00"))
+        self.assertEqual(self.review.current()[0]["review_id"], first["review_id"])
+        self.assess(correlations={"prod": .98, "self": .3}, checked=True)
         latest = views.results("/api/alpha-results", query)["items"][0]["entry"]
         self.assertEqual((latest["recorded_candidate"], latest["candidate_status"]), ("CORR_REJECTED", "CORR_REJECTED"))
         self.assertEqual(views.status("overview")["global_alpha_pool"]["candidate_count"], 0)

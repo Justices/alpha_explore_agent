@@ -54,7 +54,7 @@ BEGIN
     SELECT evidence_json(a,proof_id)->'entry' INTO prior FROM research_event
         WHERE account_id=a AND stream_kind='remedy' AND stream_id=p::text||':'||rid ORDER BY seq DESC LIMIT 1;
     IF prior IS DISTINCT FROM nullif(doc->'previous','null'::jsonb) THEN
-        RAISE EXCEPTION 'Remedy revision changed' USING ERRCODE='40001';
+        RAISE EXCEPTION 'Remedy revision changed' USING ERRCODE='40001', CONSTRAINT='ar_revision_mismatch';
     END IF;
     IF act='add_remedy' AND prior IS NULL AND entry->>'status'='pending_review' THEN
         NULL;
@@ -191,7 +191,7 @@ BEGIN
     SELECT evidence_json(a,proof_id)->'value' INTO prior FROM research_event WHERE account_id=a
        AND stream_kind=topic AND stream_id=p::text||':'||k ORDER BY seq DESC LIMIT 1;
     IF prior IS DISTINCT FROM nullif(doc->'previous','null'::jsonb) THEN
-        RAISE EXCEPTION 'Annotation changed' USING ERRCODE='40001';
+        RAISE EXCEPTION 'Annotation changed' USING ERRCODE='40001', CONSTRAINT='ar_revision_mismatch';
     END IF;
     IF nullif(btrim(doc#>>'{event,operator}'),'') IS NULL OR (prior IS NOT NULL
        AND nullif(btrim(doc#>>'{event,reason}'),'') IS NULL)

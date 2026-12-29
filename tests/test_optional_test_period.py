@@ -5,7 +5,7 @@ from alpha_research.integrations.brain.common import PlatformError
 from alpha_research.integrations.brain.runtime.settings import SimulationSettings
 from alpha_research.simulation.platform_cache import history_payload, submission_key
 from alpha_research.workflows.regular.contracts import platform_settings
-from alpha_research.workflows.regular.settings_validation import _validate_test_period
+from alpha_research.workflows.regular.settings_validation import validate_test_period
 from alpha_research.workflows.regular.errors import ResearchError
 
 
@@ -47,7 +47,7 @@ class OptionalTestPeriodTests(unittest.TestCase):
         with self.assertRaises(PlatformError):
             SimulationSettings.validate(settings)
         with self.assertRaises(ResearchError):
-            _validate_test_period("P7Y0M0D", {
+            validate_test_period("P7Y0M0D", {
                 "type": "string", "minValue": "P0Y0M0D", "maxValue": "P6Y0M0D",
             })
 

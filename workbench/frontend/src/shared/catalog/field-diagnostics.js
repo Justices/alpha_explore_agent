@@ -12,6 +12,7 @@ export const dimensions = [
 
 const statuses = {
   OBSERVED:'已观测', VERIFIED:'已核验', PARTIAL:'部分证据', CATALOG_ONLY:'仅目录',
+  FAILED:'诊断失败', IN_FLIGHT:'诊断在途', REUSED:'已复用', PLANNED:'未执行',
   UNKNOWN:'未知', UNSUPPORTED:'暂不支持', BUDGET_SKIPPED:'预算不足', CLAIM_PENDING:'等待观测',
   DUPLICATE_UNRESOLVED:'重复记录待核对', OUTCOME_UNKNOWN:'提交结果待核对',
   POSTING:'提交中', PENDING:'待核验', UNRESOLVED:'待核验', READBACK_PENDING:'待读回',
@@ -23,6 +24,11 @@ const statuses = {
 }
 export const statusText = code => Object.hasOwn(statuses,code) ? statuses[code] : '未知'
 const reasons = {
+  MEASURED:'当前条件已有可核对的实测计数',
+  MISSING_PLAN_EVIDENCE:'缺少当前设置、算子或字段定义依据，暂不能补测',
+  REUSABLE:'当前计划可复用，是否有有效计数需核对原始观测',
+  NOT_REUSABLE:'当前计划无法复用，需重新预览',
+  MISSING:'当前缺失，可在确认后补测',
   CATALOG_ONLY:'目录已有该项数据，未追加探针',
   BUDGET_SKIPPED:'预算不足，部分条件未执行',
   UNSUPPORTED:'当前字段或设置不支持部分条件',
@@ -85,12 +91,12 @@ function catalogFacts(key,data,lag){
 
 function observation(key,item){
   const long=item?.counts?.long_count, short=item?.counts?.short_count
-  const measured=['PARTIAL','OBSERVED','VERIFIED'].includes(item?.status)
+  const measured=item?.fresh!==false && ['PARTIAL','OBSERVED','VERIFIED'].includes(item?.status)
     && validCount(long) && validCount(short)
   return {
     condition:conditionText(key,item?.parameter),
     long:measured?long:null, short:measured?short:null, measured,
-    status:statusText(item?.status), time:timeText(item?.observed_at),
+    status:statusText(item?.status)+(item?.fresh===false&&item?.expires_at?' · 已过期':''), time:timeText(item?.observed_at),
     vectorAverage:item?.adapter==='vec_avg',
     adapter:item?.adapter==='vec_avg'?'向量均值 · vec_avg':clean(item?.adapter)
       || (item?.adapter===null?'原字段':'未记录'),

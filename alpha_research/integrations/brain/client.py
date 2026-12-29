@@ -4,6 +4,8 @@ import json
 import os
 import time
 from concurrent.futures import Future
+from contextlib import contextmanager
+from dataclasses import dataclass, field
 from threading import Condition
 from urllib.parse import urljoin, urlsplit
 
@@ -17,6 +19,21 @@ from alpha_research.integrations.brain.runtime.observations import (
 )
 
 
+class AuthenticationError(PlatformError):
+    """HTTP status only. The authentication body can contain sensitive details."""
+
+    def __init__(self, status):
+        self.status = status
+        super().__init__(f"BRAIN authentication failed: HTTP {status}")
+
+
+@dataclass(frozen=True)
+class VerifiedSession:
+    subject: str
+    generation: int
+    session: RequestSessionView = field(repr=False)
+
+
 class BrainHttpClient:
     """One in-memory session using injected credentials or the selected file."""
 
@@ -25,6 +42,8 @@ class BrainHttpClient:
     def __init__(self, session=None, *, credentials=None):
         self._credentials = None
         self._account = None
+        self._verified_subject = None
+        self._verified_generation = None
         if credentials is not None:
             if not isinstance(credentials, dict) or not all(
                 isinstance(credentials.get(key), str) and credentials[key].strip()
@@ -69,12 +88,25 @@ class BrainHttpClient:
         with self._state:
             if self._closing or replacement[0] != self.catalog_account:
                 raise ValueError("当前工作区已绑定另一个 BRAIN 账号")
-            if replacement != self._credentials:
-                self._credentials = replacement
-                self._invalidate()
-                cookies = getattr(self.session, "cookies", None)
-                if cookies is not None:
-                    cookies.clear()
+            self._update_credentials(replacement)
+
+    def renew_login(self, verified):
+        """Accept a changed login name only from an independently verified session."""
+        with verified._state:
+            subject, replacement = verified._verified_subject, verified._credentials
+        with self._state:
+            if self._closing or not subject or subject != self._verified_subject or not replacement:
+                raise ValueError("无法确认相同的 BRAIN 登录身份")
+            self._update_credentials(replacement)
+
+    def _update_credentials(self, replacement):
+        if replacement != self._credentials:
+            self._account = replacement[0]
+            self._credentials = replacement
+            self._invalidate()
+            cookies = getattr(self.session, "cookies", None)
+            if cookies is not None:
+                cookies.clear()
 
     def _invalidate(self):
         self._generation += 1
@@ -84,6 +116,12 @@ class BrainHttpClient:
     def configured_account(cls):
         """Resolve the configured account without creating a transport session."""
         return cls._file_credentials()[0]
+
+    @classmethod
+    def configured_credentials(cls):
+        """Read the selected file for explicit import into the user's system vault."""
+        username, password = cls._file_credentials()
+        return {"username": username, "password": password}
 
     @staticmethod
     def _file_credentials():
@@ -131,9 +169,87 @@ class BrainHttpClient:
                 f"BRAIN authentication failed: {type(exc).__name__}"
             ) from exc
         if response.status_code not in (200, 201):
-            raise PlatformError(
-                f"BRAIN authentication failed: HTTP {response.status_code}"
-            )
+            raise AuthenticationError(response.status_code)
+
+    def verify_login(self):
+        with self._state:
+            generation = self._generation
+        response = self.request("GET", "/authentication")
+        with self._state:
+            if generation != self._generation:
+                generation = self._generation
+                retry = True
+            else:
+                retry = False
+        if retry:
+            response = self.request("GET", "/authentication")
+        if response.status_code != 200:
+            raise AuthenticationError(response.status_code)
+        try:
+            document = response.json()
+        except ValueError:
+            raise PlatformError("BRAIN authentication response is unreadable") from None
+        user = document.get("user") if isinstance(document, dict) else None
+        subject = user.get("id") if isinstance(user, dict) else None
+        if not isinstance(subject, str) or not subject.strip() or subject != subject.strip():
+            raise PlatformError("BRAIN authentication identity unavailable")
+        with self._state:
+            if generation != self._generation or self._closing:
+                raise PlatformError("BRAIN login was superseded")
+            if self._verified_subject is not None and self._verified_subject != subject:
+                raise PlatformError("BRAIN authentication identity changed")
+            self._verified_subject = subject
+            self._verified_generation = generation
+        return subject
+
+    @contextmanager
+    def verified_session(self, *, login):
+        """Authenticate before an attempt. Observation can only borrow an existing login."""
+        with self._state:
+            if self._closing:
+                raise PlatformError("platform session is closed")
+            self._inflight += 1
+        try:
+            if login:
+                self.verify_login()
+            with self._state:
+                if (not self.authenticated or not self._verified_subject or self._closing
+                        or self._generation != self._verified_generation):
+                    raise PlatformError("BRAIN login required")
+                ticket = VerifiedSession(self._verified_subject, self._generation, RequestSessionView(self.session))
+            yield ticket
+        finally:
+            with self._state:
+                self._inflight -= 1
+                self._state.notify_all()
+
+    def require_session(self, ticket):
+        with self._state:
+            if (self._closing or not self.authenticated or ticket.generation != self._generation
+                    or self._verified_subject != ticket.subject or self._verified_generation != ticket.generation):
+                raise PlatformError("BRAIN login expired")
+
+    def verified_request(self, ticket, method, path, *, delivery_closed=None, **params):
+        """One call with the original authentication view. No re-login or redirects."""
+        url = self._url(path)
+        with self._state:
+            self.require_session(ticket)
+            if method in {"POST", "PATCH"} and (delivery_closed is None or delivery_closed()):
+                raise PlatformError("Delivery revoked")
+        response = observe_request("http_request", method, path, ticket.session.http.request,
+                                   method, url, timeout=40, allow_redirects=False, **params)
+        with self._state:
+            if ticket.generation == self._generation:
+                ticket.session.publish_cookies(self.session)
+                if response.status_code == 401:
+                    self._invalidate()
+        return response
+
+    @staticmethod
+    def tag_precondition(response):
+        # A returned ETag alone does not prove that PATCH honors If-Match.
+        # No production conditional-write contract has been verified.
+        return None
 
     def _authenticate(self, pending, generation, view, auth):
         """One caller performs the login. Peers share its success or failure."""

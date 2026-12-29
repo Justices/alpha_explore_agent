@@ -8,38 +8,43 @@ export async function listModels() {
 }
 export const platformSettings = (refresh = false) => catalogSettings({refresh})
 export async function readSlots() { return (await getJson('/api/slots')).body }
-export async function readTaskPage({page=1,pageSize=20,q='',direction='desc',kind='all',signal}={}){
+export async function readTaskPage({page=1,pageSize=20,q='',direction='desc',kind='all',pageVersion,signal}={}){
   const params=new URLSearchParams({page:String(page),page_size:String(pageSize),q,direction,kind,view:'summary'})
+  if(pageVersion)params.set('page_version',pageVersion)
   const {body}=await getJson('/api/tasks?'+params,{signal})
   return validatePage(body,pageSize)
 }
-async function readResearchHistory(path,{page=1,pageSize=20,q='',direction='desc',taskId,owner='all',signal}={}){
+async function readResearchHistory(path,{page=1,pageSize=20,q='',direction='desc',taskId,owner='all',pageVersion,signal}={}){
   const params=new URLSearchParams({page:String(page),page_size:String(pageSize),q,direction,owner})
   if(taskId)params.set('task_id',taskId)
+  if(pageVersion)params.set('page_version',pageVersion)
   const {body}=await getJson(path+'?'+params,{signal})
   return validatePage(body,pageSize)
 }
 export const readCampaignPage = options => readResearchHistory('/api/campaigns', options)
 export const readRuntimePage = options => readResearchHistory('/api/runtime-history', options)
-export async function readCampaignDetail(id, taskId, {view='subtasks',page=1,pageSize=20,q='',direction='asc',signal}={}) {
+export async function readCampaignDetail(id, taskId, {view='subtasks',page=1,pageSize=20,q='',direction='asc',pageVersion,signal}={}) {
   const {body}=await getJson('/api/campaign-detail?'+new URLSearchParams({
-    id,task_id:taskId||'',view,page:String(page),page_size:String(pageSize),q,direction
+    id,task_id:taskId||'',view,page:String(page),page_size:String(pageSize),q,direction,
+    ...(pageVersion?{page_version:pageVersion}:{})
   }),{signal})
   if(body?.campaign_id!==id||body?.view!==view)throw new Error('Campaign 详情身份契约不匹配')
   validatePage(body,pageSize)
   return body
 }
-export async function readSummary(id, taskId, {page=1,pageSize=20,q='',direction='desc',signal}={}) {
+function collectionParams(name, options={}) {
+  const {page,pageSize,pageVersion}=options
+  return {...(page ? {[name+'_page']:String(page)} : {}),
+    ...(pageSize ? {[name+'_page_size']:String(pageSize)} : {}),
+    ...(pageVersion ? {[name+'_page_version']:pageVersion} : {})}
+}
+export async function readSummary(id, taskId, {page=1,pageSize=20,q='',direction='desc',pageVersion,reviews,signal}={}) {
   const {body}=await getJson('/api/research-summary?'+new URLSearchParams({
-    id,task_id:taskId||'',page:String(page),page_size:String(pageSize),q,direction
+    id,task_id:taskId||'',page:String(page),page_size:String(pageSize),q,direction,
+    ...collectionParams('research_attempts',{pageVersion}),...collectionParams('dataset_reviews',reviews)
   }),{signal})
-  const p=body?.research_attempts_page
-  if(!Array.isArray(body?.research_attempts)||!Number.isInteger(p?.page)||p.page<1||
-     p.page_size!==pageSize||!Number.isInteger(p.total)||p.total<0||
-     !Number.isInteger(p.total_pages)||p.total_pages!==Math.max(1,Math.ceil(p.total/pageSize))||
-     p.page>p.total_pages||body.research_attempts.length!==Math.min(pageSize,Math.max(0,p.total-(p.page-1)*pageSize))){
-    throw new Error('研究漏斗尝试分页契约不匹配')
-  }
+  validatePage({...body?.research_attempts_page,items:body?.research_attempts},pageSize)
+  if(reviews||body?.dataset_reviews_page)validatePage({...body?.dataset_reviews_page,items:body?.dataset_reviews},reviews?.pageSize??pageSize)
   return body
 }
 export async function readLaunchOperation(operationId) {
@@ -55,37 +60,81 @@ export async function issueTaskAction(payload) { return (await postJson('/api/ta
 export async function saveCredentials({ username, password }) {
   return (await postJson('/api/credentials', { username: username.trim(), password })).body
 }
+export async function loginBrain({ source, username, password }) {
+  const payload = source ? { source } : { username: username.trim(), password }
+  return (await postJson('/api/credentials/login', payload)).body
+}
+export async function forgetBrain() {
+  return (await postJson('/api/credentials/forget', {})).body
+}
 
 function taskPath(taskId,view){
-  if(!/^[0-9a-f]{32}$/.test(taskId||''))throw new Error('Task ID 无效')
+  if(typeof taskId!=='string'||!/^(?:[0-9a-f]{32}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/.test(taskId))throw new Error('Task ID 无效')
   return '/api/tasks/'+taskId+'/'+view
 }
-export async function readTaskDetail(taskId,{signal}={}){
-  const {body}=await getJson(taskPath(taskId,'detail'),{signal})
+export async function readTaskAction(taskId,actionId) {
+  if(!/^[a-f0-9]{32}$/.test(actionId))throw new Error('原动作号无效')
+  const {body}=await getJson(taskPath(taskId,'actions/'+actionId))
+  if(body?.action_id!==actionId || !body.accepted || (!body.deleted && body.task_id!==taskId))
+    throw new Error('没有匹配的续作回执，请保留原动作号')
+  return body
+}
+export async function readDisposition(taskId,operationId,{signal}={}){
+  if(typeof operationId!=='string'||!operationId.trim()||operationId.includes('\0'))throw new Error('原处置号无效')
+  const suffix=/^[a-f0-9-]+$/i.test(operationId)?'/'+operationId:'?'+new URLSearchParams({operation_id:operationId})
+  const {body}=await getJson(taskPath(taskId,'dispositions'+suffix),{signal})
+  if(body?.operation_id!==operationId || (body.status!=='DELETED' && (body.task_id!==taskId ||
+      !body.current_batch || !Array.isArray(body.available_actions))))throw new Error('处置回执不匹配，请保留原操作号')
+  return body
+}
+export async function readQueueAction(operationId) {
+  const {body}=await getJson('/api/queue-action?'+new URLSearchParams({operation_id:operationId}))
+  if(body?.operation_id!==operationId || !body.accepted)throw new Error('尚未确认账号操作')
+  return body
+}
+async function taskEvidence(taskId,view,{signal,overview,batches,datasets}={}){
+  const params=new URLSearchParams(overview ? {view:'overview'} :
+    {...collectionParams('batches',batches),...collectionParams('datasets',datasets)})
+  const path=taskPath(taskId,view)
+  const {body}=await getJson(params.size ? path+'?'+params : path,{signal})
+  for(const [name,options] of Object.entries({batches,datasets})){
+    if(options)validatePage({...body?.[name+'_page'],items:body?.[name]},options.pageSize??20)
+  }
+  return body
+}
+export async function readTaskDetail(taskId,options){
+  const body=await taskEvidence(taskId,'detail',options)
   if(body?.task_id!==taskId||!Array.isArray(body.available_actions))throw new Error('任务详情身份契约不匹配')
   return body
 }
-export async function readTaskEvidence(taskId,{signal}={}){
-  return (await getJson(taskPath(taskId,'status'),{signal})).body
+export async function readTaskEvidence(taskId,options){
+  return taskEvidence(taskId,'status',options)
 }
-export async function readTaskEvents(taskId,{signal}={}){
-  const {body}=await getJson(taskPath(taskId,'events'),{signal})
-  if(!Array.isArray(body?.events))throw new Error('任务事件格式无效')
-  return body.events
+export async function readTaskEvents(taskId,{page=1,pageSize=20,pageVersion,signal}={}){
+  const params=new URLSearchParams({page:String(page),page_size:String(pageSize)})
+  if(pageVersion)params.set('page_version',pageVersion)
+  const path=taskPath(taskId,'events')
+  const {body}=await getJson(page===1 && pageSize===20 && !pageVersion ? path : path+'?'+params,{signal})
+  if(!Array.isArray(body?.events) || (body.task_id!==undefined && body.task_id!==taskId))
+    throw new Error('任务事件格式无效')
+  if(body.total===undefined)return {items:body.events,total:body.events.length,page:1,page_size:pageSize,total_pages:1}
+  return validatePage({...body,items:body.events},pageSize)
 }
 
-export async function readSimulationPage({page=1,pageSize=20,q='',direction='desc',taskId,ids,verifiedOnly=false,signal}={}) {
+export async function readSimulationPage({page=1,pageSize=20,q='',direction='desc',taskId,ids,verifiedOnly=false,pageVersion,signal}={}) {
   const params=new URLSearchParams({page:String(page),page_size:String(pageSize),q,direction})
   if(taskId)params.set('task_id',taskId)
   if(ids!==undefined)params.set('ids',JSON.stringify(ids))
   if(verifiedOnly)params.set('verified_only','1')
+  if(pageVersion)params.set('page_version',pageVersion)
   const {body}=await getJson('/api/simulation-results?'+params,{signal})
   if(body?.inventory_scope!=='LOCAL_INTENT_EVIDENCE')throw new Error('回测证据范围不匹配')
   return validatePage(body,pageSize)
 }
 
-export async function readPrestudyResults(taskId,{page=1,pageSize=20,q='',direction='desc',signal}={}){
+export async function readPrestudyResults(taskId,{page=1,pageSize=20,q='',direction='desc',pageVersion,signal}={}){
   const params=new URLSearchParams({task_id:taskId,page:String(page),page_size:String(pageSize),q,direction})
+  if(pageVersion)params.set('page_version',pageVersion)
   const {body}=await getJson('/api/prestudy-results?'+params,{signal})
   if(body?.task_id!==taskId||body.source!=='LOCAL_PRESTUDY_EVIDENCE')throw new Error('字段预研结果契约不匹配')
   return validatePage(body,pageSize)

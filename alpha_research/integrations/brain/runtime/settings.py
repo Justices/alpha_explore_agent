@@ -1,6 +1,6 @@
 """SimulationSettings owns its injected platform capabilities."""
 
-from alpha_research.integrations.brain.common import PlatformError, _component
+from alpha_research.integrations.brain.common import PlatformError, path_component
 import math
 from alpha_research.simulation.settings import to_platform_settings
 
@@ -8,8 +8,8 @@ from alpha_research.simulation.settings import to_platform_settings
 class SimulationSettings:
     @staticmethod
     def scope(params):
-        region = _component(params.get("region"), "region")
-        universe = _component(params.get("universe"), "universe")
+        region = path_component(params.get("region"), "region")
+        universe = path_component(params.get("universe"), "universe")
         delay = params.get("delay")
         instrument = params.get("instrument_type", "EQUITY")
         if type(delay) is not int or delay not in (0, 1) or instrument != "EQUITY":
@@ -55,8 +55,8 @@ class SimulationSettings:
             )
         if set(settings) - set(required) - {"test_period"}:
             raise PlatformError("unsupported simulation setting cannot be preserved")
-        _component(settings["region"], "region")
-        _component(settings["universe"], "universe")
+        path_component(settings["region"], "region")
+        path_component(settings["universe"], "universe")
         for name in (
             "neutralization",
             "pasteurization",
@@ -64,7 +64,7 @@ class SimulationSettings:
             "nan_handling",
             "max_trade",
         ):
-            _component(settings[name], name)
+            path_component(settings[name], name)
         if type(settings["delay"]) is not int or settings["delay"] not in (0, 1):
             raise PlatformError("invalid simulation delay")
         if type(settings["decay"]) is not int or settings["decay"] < 0:

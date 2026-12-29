@@ -38,6 +38,19 @@ export async function catalogDatasetPage(scope,{category='',refresh=false,signal
     throw new Error('Dataset 目录包含不属于当前 Category 的记录')
   return body
 }
+// Explicit field lists may name Datasets outside the displayed page. Keep the
+// lookup read-only and reject a different snapshot before preparing the plan.
+export async function confirmDatasetMembers(scope,ids,version,signal){
+  const missing=new Set(ids)
+  for(let page=1;missing.size;page++){
+    const result=await catalogDatasetPage(scope,{signal,page,pageSize:100})
+    if(!result.complete||result.page!==page||result.catalog_version!==version)
+      throw new Error('Dataset 目录已变化或不完整，请重新读取目录后核对。')
+    for(const row of result.items)missing.delete(row.id)
+    if(page===result.total_pages)break
+  }
+  if(missing.size)throw new Error('当前目录中没有这些 Dataset，请核对 '+[...missing].join('、'))
+}
 export async function catalogFields(scope, { category = '', datasetId = '', q = '',
   type = '', filters = {}, cursor = null, pageSize = 25, refresh = false, signal } = {}) {
   if (refresh && cursor) throw new Error('刷新字段目录必须从首页开始')
@@ -168,9 +181,10 @@ export async function prepareOperatorCatalog() {
 }
 
 // Account-bound local profiles; never use platform directory APIs as fallback.
-export async function localDataProfiles({kind='scopes',scope,datasetId,q='',filters={},page=1,pageSize=25,signal}={}){
+export async function localDataProfiles({kind='scopes',scope,datasetId,q='',filters={},page=1,pageSize=25,pageVersion,signal}={}){
   if(!['scopes','datasets','fields'].includes(kind))throw new Error('本地画像类型无效')
   const p=new URLSearchParams({kind,page:String(page),page_size:String(pageSize),q})
+  if(pageVersion)p.set('page_version',pageVersion)
   if(scope){for(const [key,value] of scopeParams(scope))p.set(key,value)}
   if(datasetId)p.set('dataset_id',datasetId)
   const filterError=validateFieldFilters(filters);if(filterError)throw new Error(filterError)

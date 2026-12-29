@@ -3,6 +3,7 @@
 from itertools import groupby
 
 from alpha_research.agents.decisions import DecisionIdentity, DecisionRequest, DecisionResult
+from alpha_research.domain.simulation_limits import GROUP_SIZE
 from alpha_research.expressions.economic_review import component_inventory, validate_review
 from alpha_research.expressions.super_alpha import validate_super_expressions
 from alpha_research.simulation.matching import SETTING_KEYS
@@ -11,6 +12,10 @@ from alpha_research.workflows.regular.contracts import platform_settings, produc
 from alpha_research.workflows.regular.field_pipeline.common import pack_signal_families
 from alpha_research.workflows.regular.scope_resolver import RegularScopeResolver
 from alpha_research.expressions.validator import Parser, walk
+
+
+# Independent of the simulation packet size and structural comparison limits.
+SIGNAL_REVIEW_PACKET_SIZE = 8
 
 
 class BatchDecisions:
@@ -58,8 +63,8 @@ def regular_proposal(decisions, request, facts, settings, *, fields, evidence, r
         if "comparison" in raw:
             candidate.update(comparison=raw["comparison"], field_id=raw.get("field_id"))
     rejected, approved = [], set()
-    for index in range(0, len(variants), 8):
-        candidates = variants[index:index + 8]
+    for index in range(0, len(variants), SIGNAL_REVIEW_PACKET_SIZE):
+        candidates = variants[index:index + SIGNAL_REVIEW_PACKET_SIZE]
         inputs = [{**v, "components": component_inventory(v["expression"])} for v in candidates]
         result = decisions.decide("review_signal_expressions", {**context, "variants": inputs})
         for candidate, expected, review in zip(candidates, inputs, result.decision["reviews"], strict=True):
@@ -76,7 +81,7 @@ def regular_proposal(decisions, request, facts, settings, *, fields, evidence, r
             rejected.append({"expressions": [row["expression"] for row in family],
                              "reason": "review_incomplete" if not passed else "expression_budget"})
             continue
-        if not groups or len(groups[-1]) + len(family) > 8:
+        if not groups or len(groups[-1]) + len(family) > GROUP_SIZE:
             groups.append([])
         groups[-1].extend(family)
         for row in family:

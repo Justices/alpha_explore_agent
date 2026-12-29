@@ -1,5 +1,7 @@
 """Launch-bound stop and resume safeguards."""
 
+from uuid import uuid4
+
 from alpha_research.domain.task_execution import TaskStorageError
 from tests.campaign_case import CampaignCase
 
@@ -25,7 +27,7 @@ class StopSignalSymlinkTests(CampaignCase):
     def test_stopped_session_cannot_be_requeued_directly(self):
         self.stopped()
         with self.assertRaises(TaskStorageError):
-            self.writer.requeue(self.task, command="resume")
+            self.writer.requeue(self.task, action_id=uuid4().hex, command="resume")
 
     def test_swapped_launch_cannot_stop_another_task(self):
         a, b = self.register(), self.register()

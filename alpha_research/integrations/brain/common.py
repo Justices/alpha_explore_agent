@@ -38,7 +38,7 @@ class PlatformSimulationError(PlatformError):
         super().__init__(SIMULATION_FAILURE_MESSAGES[self.code])
 
 
-def _component(value, label):
+def path_component(value, label):
     if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", value):
         raise PlatformError(f"invalid {label}")
     return value

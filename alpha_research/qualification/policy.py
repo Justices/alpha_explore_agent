@@ -2,11 +2,11 @@
 
 from alpha_research.qualification.gates import (
     evaluate_candidate,
-    ra_correlation_check_state,
     RA_CHECK_NAMES,
 )
 from alpha_research.qualification.preferred import evaluate_preferred
 from alpha_research.qualification.pool import policy_hash
+from alpha_research.qualification.applicability import classify
 
 
 def _candidate_status(failures, pending, fallback="EVIDENCE_PENDING"):
@@ -50,13 +50,16 @@ class CandidatePolicy:
             values["external_pending"],
         )
         external_status = values["external_status"]
-        ra_state = ra_correlation_check_state(details)
+        applicability = classify(details, evidence.workflow)
+        ra_state = applicability["state"]
         if ra_state != "pass":
             correlations, pairwise = None, None
         settings = (
             details.get("settings") if isinstance(details.get("settings"), dict) else {}
         )
         is_data = details.get("is") if isinstance(details.get("is"), dict) else {}
+        local = (values.get("evidence_refs") or {}).get("local_self_correlation")
+        ppa = values.get("ppa") or {}
         gate = evaluate_candidate(
             details,
             {"checks": is_data.get("checks")},
@@ -65,7 +68,17 @@ class CandidatePolicy:
             correlations=correlations,
             pairwise=pairwise or {},
             expected_pairwise_ids=expected_pairwise_ids or [],
+            local_self=(local or {}) if evidence.workflow == "regular" and ra_state == "pass" else None,
+            ppa=ppa.get("enabled") is True, operator_count=ppa.get("operator_count"),
+            field_count=ppa.get("field_count"), ppa_expression=ppa.get("expression"),
         )
+        gate["applicability"] = applicability
+        gate["correlation_allowed"] = ra_state == "pass" and gate["correlation_allowed"]
+        if ra_state != "pass":
+            gate["failures"] = [item for item in gate["failures"] if not item.startswith("ra:")]
+            gate["failures"].extend("ra:" + name for name in applicability["failed"])
+            gate["ra_fail_count"] = len(applicability["failed"]) if applicability["failed"] else None
+        gate["pending"].extend(applicability["pending"])
         gate["failures"] = sorted(
             set(gate.get("failures", []) + (external_failures or []))
         )

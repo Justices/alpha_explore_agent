@@ -1,5 +1,5 @@
 """Data cognition semantic rule discovery over the recorded decision port."""
-from alpha_research.knowledge.cognition_discovery import CognitionDecisionPort, sample_context, _result, _limitations
+from alpha_research.knowledge.cognition_discovery import CognitionDecisionPort, sample_context, discovery_result, evidence_limitations
 from alpha_research.knowledge.intelligence_contracts import text_value
 from alpha_research.knowledge.taxonomy import Taxonomy
 from alpha_research.knowledge.semantic_claims import semantic_profile
@@ -25,14 +25,14 @@ class TaxonomyDiscovery:
             raise ValueError("no platform members available")
         versioned = partition.get("cognition_schema_version") in (2, 3)
         task = "discover_data_taxonomy_v2" if versioned else "discover_data_taxonomy"
-        decision, lineage = _result(self.decisions, task, context)
+        decision, lineage = discovery_result(self.decisions, task, context)
         expected = {"rules", "exclusive_axes", "rationale", "limitations"}
         if versioned:
             expected.add("semantic_profile")
         if set(decision) != expected:
             raise ValueError("invalid taxonomy discovery response")
         text_value(decision["rationale"], 4000)
-        _limitations(decision["limitations"])
+        evidence_limitations(decision["limitations"])
         rules = decision["rules"]
         if not isinstance(rules, list) or len(rules) > 256:
             raise ValueError("invalid discovered rules")

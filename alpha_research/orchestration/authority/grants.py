@@ -11,37 +11,18 @@ import copy
 import json
 import secrets
 from datetime import datetime, timedelta, timezone
-from alpha_research.orchestration.authority.postgresql import authority_transaction
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from alpha_research.errors import ResearchControlError
+from alpha_research.orchestration.authority.postgresql import authority_store
 from alpha_research.orchestration.authority.canary import assert_research_canary_not_stopped
-from alpha_research.orchestration.authorization.consumption import _CONTEXT as ACK_CONTEXT
-from alpha_research.orchestration.admission.research import _CLAIMS
-from alpha_research.orchestration.admission.research import _CONTEXT as GRANT_CONTEXT
-from alpha_research.orchestration.admission.research import _OPERATION as GRANT_OPERATION
-from alpha_research.orchestration.admission.research import _cost_envelope
-from alpha_research.orchestration.admission.research import _trusted_public_key
-from alpha_research.orchestration.admission.research import _utc
+from alpha_research.orchestration.authorization.consumption import ACK_CONTEXT
+from alpha_research.orchestration.admission.research import (
+    GRANT_CONTEXT, GRANT_OPERATION, GRANT_CLAIMS, cost_envelope, trusted_public_key, parse_utc,
+)
 from alpha_research.state.fingerprint import canonical_json_bytes, fingerprint_json
-
-CREATE_SQL = """
-CREATE TABLE IF NOT EXISTS research_grant_consumptions (
-    seq bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    grant_id TEXT NOT NULL UNIQUE,
-    approval_id TEXT NOT NULL UNIQUE,
-    consumption_id TEXT NOT NULL UNIQUE,
-    receipt_sha256 TEXT NOT NULL,
-    receipt_json TEXT NOT NULL,
-    ack_json TEXT
-);
-CREATE TABLE IF NOT EXISTS research_grant_revocations (
-    grant_id TEXT PRIMARY KEY,
-    recorded_at TEXT NOT NULL
-);
-"""
 
 
 class ReferenceExternalGrantLedger:
@@ -56,7 +37,7 @@ class ReferenceExternalGrantLedger:
                            and 1 <= len(s) <= 80
                            for s in (consumer_id, key_id, ledger_id))):
             raise ResearchControlError("reference global ledger deployment invalid")
-        self._dsn = dsn
+        self._transaction = authority_store(dsn).grants
         self.signer = signer
         self.operator_trust = copy.deepcopy(operator_trust)
         self.consumer_id = consumer_id
@@ -68,14 +49,14 @@ class ReferenceExternalGrantLedger:
 
     def initialize_schema(self):
         """Explicit deployment migration; not called by the research app."""
-        with authority_transaction(self._dsn, initialize=True) as db:
-            db.execute(CREATE_SQL)
+        with self._transaction(initialize=True):
+            pass
 
-    def _grant(self, handoff, receipt, now):
+    def verify_grant(self, handoff, receipt, now):
         if (not isinstance(receipt, dict)
                 or set(receipt) != {"claims", "signature"}
                 or not isinstance(receipt["claims"], dict)
-                or set(receipt["claims"]) != _CLAIMS
+                or set(receipt["claims"]) != GRANT_CLAIMS
                 or not isinstance(handoff, dict)
                 or handoff.get("status") != "AWAITING_INDEPENDENT_GLOBAL_CONSUMER"
                 or not isinstance(handoff.get("fixed_claims"), dict)):
@@ -91,16 +72,16 @@ class ReferenceExternalGrantLedger:
                     and type(claims["max_reported_tokens"]) is not int)):
             raise ResearchControlError("external Grant operation is not read-only")
         clock = now.astimezone(timezone.utc)
-        issued, expires = _utc(claims["issued_at"]), _utc(claims["expires_at"])
+        issued, expires = parse_utc(claims["issued_at"]), parse_utc(claims["expires_at"])
         if (issued > clock or expires <= clock
                 or expires - issued > timedelta(minutes=15)):
             raise ResearchControlError("external Grant expired or future")
-        _cost_envelope(claims)
+        cost_envelope(claims)
         try:
             signature = base64.b64decode(receipt["signature"], validate=True)
             if len(signature) != 64:
                 raise ValueError("invalid signature length")
-            _trusted_public_key(self.operator_trust, claims).verify(
+            trusted_public_key(self.operator_trust, claims).verify(
                 signature, GRANT_CONTEXT + canonical_json_bytes(claims))
         except (InvalidSignature, ValueError, TypeError, ResearchControlError) as exc:
             # Do not turn untrusted bytes into an accepted grant.
@@ -133,33 +114,26 @@ class ReferenceExternalGrantLedger:
         clock = datetime.now(timezone.utc) if now is None else now
         if not isinstance(clock, datetime) or clock.tzinfo is None:
             raise ResearchControlError("external ledger clock invalid")
-        fixed, grant_end = self._grant(handoff, receipt, clock)
+        fixed, grant_end = self.verify_grant(handoff, receipt, clock)
         at = clock.astimezone(timezone.utc)
         ack_expiry = min(at + timedelta(seconds=90), grant_end)
         consumption_id = secrets.token_hex(16)
-        with authority_transaction(self._dsn, write=True) as db:
+        with self._transaction(write=True) as db:
             try:
                 if self.require_canary_arm:
                     assert_research_canary_not_stopped(db)
-                revoked = db.execute(
-                    "SELECT 1 FROM research_grant_revocations WHERE grant_id=%s",
-                    (fixed["grant_id"],)).fetchone()
-                if revoked:
+                if db.revoked(fixed["grant_id"]):
                     raise ResearchControlError("external research Grant revoked")
-                row = db.execute(
-                    "INSERT INTO research_grant_consumptions"
-                    " (grant_id, approval_id, consumption_id, receipt_sha256, receipt_json)"
-                    " VALUES (%s, %s, %s, %s, %s) RETURNING seq",
-                    (fixed["grant_id"], fixed["operator_approval_id"],
-                     consumption_id, fixed["research_receipt_sha256"],
-                     canonical_json_bytes(receipt).decode("utf-8"))).fetchone()
+                sequence = db.consume(
+                    fixed["grant_id"], fixed["operator_approval_id"], consumption_id,
+                    fixed["research_receipt_sha256"], canonical_json_bytes(receipt).decode("utf-8"))
                 claims = {
                     **fixed,
                     "consumer_id": self.consumer_id,
                     "key_id": self.key_id,
                     "consumption_id": consumption_id,
                     "ledger_id": self.ledger_id,
-                    "ledger_sequence": row[0],
+                    "ledger_sequence": sequence,
                     "consumed_at": at.isoformat(),
                     "expires_at": ack_expiry.isoformat(),
                     "outcome": "CONSUMED_ONCE",
@@ -170,10 +144,7 @@ class ReferenceExternalGrantLedger:
                         self.signer.sign(ACK_CONTEXT + canonical_json_bytes(claims))
                     ).decode(),
                 }
-                db.execute(
-                    "UPDATE research_grant_consumptions SET ack_json=%s"
-                    " WHERE seq=%s", (canonical_json_bytes(ack).decode(),
-                                      row[0]))
+                db.acknowledge(sequence, canonical_json_bytes(ack).decode())
                 return ack
             except ResearchControlError as exc:
                 raise ResearchControlError(
@@ -182,16 +153,12 @@ class ReferenceExternalGrantLedger:
 
     def read_consumption(self, grant_id):
         """Read existing committed ACK without a second consumption."""
-        with authority_transaction(self._dsn) as db:
-            row = db.execute(
-                "SELECT ack_json FROM research_grant_consumptions"
-                " WHERE grant_id=%s", (grant_id,)).fetchone()
-            revoked = db.execute(
-                "SELECT 1 FROM research_grant_revocations WHERE grant_id=%s",
-                (grant_id,)).fetchone()
+        with self._transaction() as db:
+            found, ack = db.acknowledgement(grant_id)
+            revoked = db.revoked(grant_id)
         return {
-            "status": "REVOKED" if revoked else ("CONSUMED_ONCE" if row else "NOT_FOUND"),
-            "ack": json.loads(row[0]) if row and row[0] else None,
+            "status": "REVOKED" if revoked else ("CONSUMED_ONCE" if found else "NOT_FOUND"),
+            "ack": json.loads(ack) if ack else None,
             "dispatch_authorized": False,
         }
 
@@ -200,8 +167,5 @@ class ReferenceExternalGrantLedger:
         clock = datetime.now(timezone.utc) if now is None else now
         if not isinstance(clock, datetime) or clock.tzinfo is None:
             raise ResearchControlError("external ledger clock invalid")
-        with authority_transaction(self._dsn, write=True) as db:
-            db.execute(
-                "INSERT INTO research_grant_revocations"
-                " (grant_id, recorded_at) VALUES (%s, %s) ON CONFLICT (grant_id) DO NOTHING",
-                (grant_id, clock.astimezone(timezone.utc).isoformat()))
+        with self._transaction(write=True) as db:
+            db.revoke(grant_id, clock.astimezone(timezone.utc).isoformat())

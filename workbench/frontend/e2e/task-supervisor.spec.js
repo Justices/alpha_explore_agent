@@ -20,7 +20,7 @@ async function installTaskApi(page,tasks=[task],{reject=false}={}){
     if(request.method()==='GET'){
       reads.push(path)
       let body={}
-      if(path==='/api/credentials')body={configured:true,authenticated:true}
+      if(path==='/api/credentials')body={pending_scope:'fixture-workspace',workspace_revision:'fixture-login',configured:true,authenticated:true}
       else if(path==='/api/tasks')body={...mockPage(tasks.filter(row=>!removed.has(row.task_id)&&(!url.searchParams.get('q')||row.task_id.includes(url.searchParams.get('q')))).map(listRow),url.searchParams),scheduler:{reserved:0,limit:8},platform:{pending:0}}
       else if(/^\/api\/tasks\/[0-9a-f]{32}\/detail$/.test(path)){
         const id=path.split('/')[3];body=tasks.find(row=>row.task_id===id)
@@ -37,7 +37,7 @@ async function installTaskApi(page,tasks=[task],{reject=false}={}){
       removed.add(payload.task_id)
       return route.fulfill({json:{task_id:payload.task_id,deleted:'9'.repeat(32)}})
     }
-    return route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({status:payload.action.toUpperCase()+'_ACCEPTED'})})
+    return route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({status:payload.action.toUpperCase()+'_ACCEPTED',action_id:payload.action_id,accepted_launch_id:'e'.repeat(32)})})
   })
   return {writes,reads}
 }
@@ -124,7 +124,7 @@ test('a narrow event deep link survives reload, distinguishes errors and wraps l
 test('changing tasks cancels an unfinished read and binds a direct result URL to the new task kind',async({page})=>{
   const other='2'.repeat(32)
   const {reads,writes}=await installTaskApi(page,[task,{
-    task_id:other,workflow:'data_cognition',task_kind:'cognition',status:'exited',
+    task_id:other,workflow:'research_cognition',task_kind:'cognition',status:'exited',
     available_actions:[],task_scope:{dataset:'other-dataset'},pending_simulations:0
   }])
   let release
@@ -133,7 +133,8 @@ test('changing tasks cancels an unfinished read and binds a direct result URL to
     await delayed
     await route.fulfill({json:{events:[{message:'上个任务的事件'}]}})
   })
-  await page.route('**/api/tasks/'+other+'/status',route=>route.fulfill({json:{result_status:'PARTIAL',catalog_status:'LOCAL'}}))
+  await page.route(url=>url.pathname==='/api/tasks/'+other+'/status' && url.searchParams.get('view')==='overview',
+    route=>route.fulfill({json:{task_id:other,publication:{publication_outcome:'PARTIAL',usable:1,conflicts:1}}}))
   const pending=page.waitForRequest('**/api/tasks/*/events')
   await page.goto('/#/tasks/'+taskId+'/events')
   await pending
@@ -176,7 +177,7 @@ test('cached identity cannot authorize an action or a new evidence read until re
   await expect(page.getByRole('button',{name:'继续研究'})).toBeEnabled()
   await page.getByRole('link',{name:'研究任务',exact:true}).click()
   await expect(page.getByRole('heading',{name:'任务列表'})).toBeVisible()
-  await page.route('**/api/tasks/*/detail',route=>route.fulfill({json:{...task,task_id:'f'.repeat(32)}}))
+  await page.route('**/api/tasks/*/detail**',route=>route.fulfill({json:{...task,task_id:'f'.repeat(32)}}))
   await page.goto('/#/tasks/'+taskId+'/results')
   await expect(page.getByRole('alert')).toContainText('任务详情身份契约不匹配')
   await expect(page.getByText(/上次读取的快照/)).toBeVisible()
@@ -199,7 +200,7 @@ test('campaign continuation preserves original task and campaign revision',async
   await openTask(page)
   await page.getByRole('button',{name:'继续研究',exact:true}).click()
   await expect.poll(()=>writes.length).toBe(1)
-  expect(writes[0]).toEqual({path:'/api/tasks',payload:{action:'resume',task_id:taskId,launch_id:launch,revision}})
+  expect(writes[0]).toEqual({path:'/api/tasks',payload:{action:'resume',task_id:taskId,launch_id:launch,revision,action_id:expect.stringMatching(/^[a-f0-9]{32}$/),target:null}})
 })
 test('detail deletion needs only a confirmation and submits the displayed version once',async({page})=>{
   const {writes}=await installTaskApi(page)
@@ -322,7 +323,7 @@ test('confirmed interruption can be deleted from the narrow task list after an o
 
 test('task list rejects a changed revision without sending a deletion',async({page})=>{
   const {writes}=await installTaskApi(page)
-  await page.route('**/api/tasks/*/detail',r=>r.fulfill({json:{...task,action_revision:'9'.repeat(64)}}))
+  await page.route('**/api/tasks/*/detail**',r=>r.fulfill({json:{...task,action_revision:'9'.repeat(64)}}))
   await page.goto('/#/tasks')
   await page.getByRole('button',{name:'删除任务',exact:true}).click()
   await expect(page.getByText(/任务状态已变化/)).toBeVisible()
@@ -366,4 +367,54 @@ test('a queued plan needs no Campaign token and cannot be submitted twice',async
   }finally{release()}
   await expect(page.getByText('任务已删除。')).toBeVisible()
   expect(writes).toEqual([{path:'/api/tasks',payload:{action:'delete',task_id:taskId,launch_id:launch,revision,confirm:true,contract_version:5}}])
+})
+
+test('member-only recovery confirms one approved step and preserves server scope',async({page})=>{
+  const target={research_id:'child',parent_research_id:'parent',parent_subtask_id:'source',selection_id:'selection',
+    batch_id:'prior-batch',batch_revision:7,steps:['tag'],groups:[{unit_id:'original',branch_id:'selected',
+      unit_revision:4,group_sha:token,members:[{member_no:2,key_sha:intent,result_id:'result',alpha_id:'AA'}]}]}
+  const {writes}=await installTaskApi(page,[{...task,available_actions:[],recovery_actions:[{action:'batch',target}]}])
+  await page.goto('/#/tasks/'+taskId)
+  let prompt=''
+  page.once('dialog',async dialog=>{prompt=dialog.message();await dialog.accept()})
+  await page.getByRole('button',{name:'仅补指定成员标签'}).click()
+  await expect.poll(()=>writes.length).toBe(1)
+  expect(prompt).toContain('AA')
+  expect(prompt).toContain('仅执行 补标签')
+  expect(prompt).not.toContain('归因')
+  expect(writes[0].payload).toMatchObject({action:'batch',launch_id:launch,task_id:taskId,revision})
+  expect(writes[0].payload.target).toEqual(target)
+})
+
+test('a lost disposition response survives reload and only an explicit action settles the batch',async({page})=>{
+  const group={research_id:'research',batch_id:'batch',batch_revision:5,unit_id:'group',unit_revision:4,
+    group_sha:token,member_digest:intent,pending_disposition:true,allowed_actions:['abandon_group']}
+  const row={...task,available_actions:[],targets:[group]}
+  await installTaskApi(page,[row])
+  const writes=[]
+  await page.route('**/api/tasks',async route=>{
+    if(route.request().method()!=='POST')return route.fallback()
+    const action=route.request().postDataJSON()
+    writes.push(action)
+    if(writes.length===1){row.targets=[];return route.abort('failed')}
+    return route.fulfill({json:{operation_id:action.operation_id}})
+  })
+  await page.route('**/api/tasks/*/dispositions/*',route=>route.fulfill({json:{
+    operation_id:writes[0].operation_id,task_id:taskId,status:'ABANDONED',
+    pending_settlement:writes.length===1?'SETTLEMENT_REQUIRED':null,
+    available_actions:writes.length===1?['settle_batch']:[],
+    current_batch:{batch_status:writes.length===1?'pending':'stopped'}
+  }}))
+  page.on('dialog',dialog=>dialog.accept())
+  await page.goto('/#/tasks/'+taskId)
+  await page.getByRole('button',{name:'放弃未发送组'}).click()
+  await expect(page.getByText(/请核对原组状态/)).toBeVisible()
+  await page.reload()
+  await page.getByRole('button',{name:'核对处置回执'}).click()
+  await expect(page.getByText(/待结算 · SETTLEMENT_REQUIRED/)).toBeVisible()
+  expect(writes).toHaveLength(1)
+  await page.getByRole('button',{name:'仅结算原批次'}).click()
+  await expect(page.getByText(/当前批次 stopped/)).toBeVisible()
+  expect(writes).toHaveLength(2)
+  expect(writes[1]).toEqual({action:'settle_batch',task_id:taskId,operation_id:writes[0].operation_id})
 })

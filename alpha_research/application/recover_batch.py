@@ -1,0 +1,107 @@
+"""Recover original positions through explicit read, settlement or retry capabilities."""
+
+from dataclasses import replace
+from uuid import uuid4
+
+from alpha_research.domain.task_execution import TaskStorageError
+from alpha_research.simulation.members import verified_readback
+
+
+def recovery_scope(grant, inputs):
+    scope = inputs.get("scope")
+    if (not isinstance(scope, dict) or scope.get("batch_id") != inputs["target"] or not scope.get("groups")
+            or (scope.get("parent_research_id") or scope.get("research_id")) != grant.research_id):
+        raise TaskStorageError("RECOVERY_AUTHORIZATION_REQUIRED")
+    steps = scope.get("steps")
+    allowed = [["tag"]]
+    if inputs["command"] == "prestudy":
+        allowed.append(["reconcile", "tag", "settle"])
+    else:
+        allowed.extend((["review"], ["reconcile", "tag", "review", "settle"]))
+        if scope.get("parent_research_id"):
+            allowed.append(["settle"])
+        elif inputs["mode"] in {"case", "batch"}:
+            allowed.append(["attribution", "settle"])
+    if steps not in allowed:
+        raise TaskStorageError("RECOVERY_AUTHORIZATION_REQUIRED")
+    return scope
+
+
+def recover_member(grant, scope, *, read, check_stop, tag=None, assess=None):
+    """Single-member work requires neither redispatch nor a group completion service."""
+    if len(scope["groups"]) != 1 or len(scope["groups"][0]["members"]) != 1:
+        raise TaskStorageError("RECOVERY_AUTHORIZATION_REQUIRED")
+    group, = scope["groups"]
+    member, = group["members"]
+    check_stop()
+    grant = replace(grant, research_id=scope["research_id"])
+    packet = verified_readback(read(grant.research_id, group["group_key"]))
+    number = member["member_no"]
+    if (type(number) is not int or not 1 <= number <= len(packet["results"])
+            or packet["research_id"] != grant.research_id or packet["batch_id"] != scope["batch_id"]
+            or packet["batch_revision"] != scope["batch_revision"] or packet["revision"] != group["unit_revision"]
+            or any(packet[k] != group[k] for k in ("unit_id", "dispatch_id", "intent_id", "attempt_id", "group_sha",
+                                                    "group_key", "readback_id", "branch_id"))):
+        raise TaskStorageError("RECOVERY_TARGET_CHANGED")
+    row = packet["results"][number - 1]
+    if any(row[k] != member[k] for k in ("result_id", "alpha_id", "member_no", "key_sha", "tag_receipt_id")):
+        raise TaskStorageError("RECOVERY_TARGET_CHANGED")
+    if scope["steps"] == ["tag"] and tag and packet["effective_type"] == "REGULAR":
+        return tag(grant, group["group_key"], result_id=row["result_id"])
+    if scope["steps"] == ["review"] and assess and packet["kind"] != "diagnostic" and not row["review"]:
+        return assess(packet, member_no=number)
+    raise TaskStorageError("RECOVERY_AUTHORIZATION_REQUIRED")
+
+
+def check_position(scope, batch):
+    if (batch["batch_id"] != scope["batch_id"] or batch["research_id"] != scope["research_id"]
+            or batch["revision"] != scope["batch_revision"]
+            or sorted(batch["groups"]) != sorted(g["group_key"] for g in scope["groups"])):
+        raise TaskStorageError("RECOVERY_TARGET_CHANGED")
+
+
+def recover_remaining_results(grant, batch, *, read, complete_group, check_stop, assess):
+    """Finish authorized siblings without reopening a position the user abandoned."""
+    if batch.get("has_closed_groups") is False:
+        return
+    packets = [read(grant.research_id, key) for key in batch["groups"]]
+    if not any(row.get("abandoned") for row in packets):
+        return
+    ready = []
+    for original in packets:
+        if original["abandoned"] or original["attempt_status"] not in {
+            "SUBMITTED", "SUBMITTING", "UNKNOWN", "COMPLETE"
+        }:
+            continue
+        check_stop()
+        packet = complete_group(grant, original["group_key"])
+        if packet["status"] == "READ_BACK" and packet["kind"] == "regular":
+            ready.append(packet["group_key"])
+    for key in ready:
+        check_stop()
+        assess(read(grant.research_id, key))
+    raise TaskStorageError("BATCH_ABANDONED")
+
+
+def recover_batch(grant, batch, *, generation, redispatch, collect, assess, close):
+    """Resume an existing formal generation. This path cannot construct new groups."""
+    current = redispatch(grant, batch, dispatch_id=uuid4().hex)
+    plan = generation(grant, current)
+    if not plan or set(current["groups"]) != {g["key"] for g in plan["groups"]}:
+        raise TaskStorageError("INCOMPLETE_GENERATION")
+    packets = [collect(g["key"]) for g in plan["groups"]]
+    peers = [row["alpha_id"] for packet in packets for row in packet["results"]]
+    for packet in packets:
+        assess(packet, peers)
+    return close(current, len(peers))
+
+
+def recover_intent(grant, batch, target, *, read, submit, reconcile, check_stop):
+    for key in batch["groups"]:
+        original = read(grant.research_id, key)
+        if target != str(original["intent_id"]):
+            continue
+        if original["attempt_status"] == "PROVEN_UNSENT":
+            check_stop()
+            submit(grant, original, retry_attempt=original["attempt_id"])
+        return reconcile(grant.research_id, key)

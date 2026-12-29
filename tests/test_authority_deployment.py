@@ -5,7 +5,7 @@ No Docker daemon, live Provider, BRAIN login or Simulation is touched.
 import io
 import json
 import os
-from tests.postgresql_instance import temporary_postgres, isolated_authority
+from tests.postgresql_instance import fixture_authority_target, temporary_postgres, isolated_authority
 import tempfile
 import unittest
 from contextlib import redirect_stdout
@@ -71,6 +71,7 @@ class AuthorityDeploymentTests(unittest.TestCase):
             self.admin_file.chmod(0o600)
         self.environ = {
             "ALPHA_RESEARCH_DB_AUTHORITY_DSN": self.db,
+            "ALPHA_RESEARCH_DB_AUTHORITY_TARGET": os.environ["ALPHA_RESEARCH_DB_AUTHORITY_TARGET"],
             "ALPHA_RESEARCH_AUTHORITY_API_TOKEN_FILE": str(self.api_file),
             "ALPHA_RESEARCH_AUTHORITY_ADMIN_TOKEN_FILE": str(self.admin_file),
         }
@@ -89,8 +90,71 @@ class AuthorityDeploymentTests(unittest.TestCase):
             consumer_id="consumer", consumer_key_id="consumer-key",
             ledger_id="ledger", ledger_issuer_id="issuer",
             ledger_key_id="ledger-key", global_max_usd_micros=9000)
+        self.addCleanup(app.close)
         app.initialize_schema()
         return app
+
+    def test_preinstalled_authority_runs_without_schema_or_owner_privileges(self):
+        import psycopg
+        from psycopg.conninfo import make_conninfo
+        from alpha_research.orchestration.authority.spend import ReferenceExternalSpendLedger
+
+        def spend():
+            return ReferenceExternalSpendLedger(
+                self.db, grant_id="a" * 32, max_model_calls=2,
+                max_total_cost_usd_micros=3000, global_max_total_cost_usd_micros=9000)
+
+        owner = self.db
+        self._app().canary.trigger_stop()
+        spend().initialize_schema()
+        with psycopg.connect(owner) as db:
+            db.execute("CREATE ROLE authority_dml LOGIN")
+            db.execute("GRANT USAGE ON SCHEMA research_authority TO authority_dml")
+            db.execute("GRANT SELECT, INSERT ON ALL TABLES IN SCHEMA research_authority TO authority_dml")
+        self.db = make_conninfo(owner, user="authority_dml")
+        with self.assertRaisesRegex(ResearchControlError, "target mismatch"):
+            spend().initialize_schema()
+        self.enterContext(patch.dict(os.environ, ALPHA_RESEARCH_DB_AUTHORITY_TARGET=fixture_authority_target(self.db)))
+        app = self._app()
+        spend().initialize_schema()
+        with self.assertRaises(ResearchControlError):
+            app.canary.assert_armed()
+        with psycopg.connect(owner) as db:
+            self.assertEqual(db.execute(
+                "SELECT state FROM research_authority.research_canary_control").fetchone(), ("STOPPED",))
+            db.execute("DROP INDEX research_authority.research_model_spend_grant")
+        with self.assertRaises(ResearchControlError):
+            spend().initialize_schema()
+
+    def test_n3_target_required_before_initialize_and_readback_on_same_ledger_identity(self):
+        import psycopg
+        from psycopg import sql
+        from psycopg.conninfo import conninfo_to_dict, make_conninfo
+        from alpha_research.orchestration.authority.postgresql import authority_transaction
+
+        self._app().canary.trigger_stop()
+        host, owner = self.enterContext(temporary_postgres(empty=True))
+        name = conninfo_to_dict(self.db)["dbname"]
+        owner.execute(sql.SQL("CREATE DATABASE {} TEMPLATE template0").format(sql.Identifier(name)))
+        other = make_conninfo(host, dbname=name, user="postgres")
+        with self.assertRaisesRegex(ResearchControlError, "target mismatch"):
+            with authority_transaction(other, initialize=True, environment=self.environ):
+                self.fail("Second authority initialized with first authority pin")
+        with psycopg.connect(other) as db:
+            self.assertIsNone(db.execute("SELECT to_regnamespace('research_authority')").fetchone()[0])
+        self.db = other
+        with patch.dict(os.environ, ALPHA_RESEARCH_DB_AUTHORITY_TARGET=fixture_authority_target(other)):
+            self._app().canary.trigger_stop()
+        missing = dict(self.environ)
+        missing.pop("ALPHA_RESEARCH_DB_AUTHORITY_TARGET")
+        wrong = dict(self.environ, ALPHA_RESEARCH_DB_AUTHORITY_DSN=other)
+        for env in (missing, wrong):
+            with self.subTest(has_pin="ALPHA_RESEARCH_DB_AUTHORITY_TARGET" in env):
+                probe = inspect_local_authority_deployment(self.config, environ=env)
+                self.assertFalse(probe["ready"])
+                self.assertEqual(probe["stop_state"], "UNKNOWN")
+        self.assertEqual(inspect_local_authority_deployment(
+            self.config, environ=self.environ)["stop_state"], "STOPPED")
 
     def test_file_secrets_require_owner_separation_and_no_env_fallback(self):
         api, admin = load_authority_transport_secrets(
@@ -154,6 +218,41 @@ class AuthorityDeploymentTests(unittest.TestCase):
                          "LOCAL_RECOVERY_ONLY_STOP_LATCHED")
         self.assertFalse(stopped["permission_to_dispatch"])
         self.assertEqual(app.canary.snapshot()["stop_state"], "STOPPED")
+
+    def test_partial_restore_cannot_rearm_or_hide_an_existing_stop_event(self):
+        import psycopg
+
+        app = self._app()
+        receipt = app.canary.trigger_stop()
+        with psycopg.connect(self.db, autocommit=True) as db:
+            for damage in ("DELETE FROM research_authority.research_canary_control",
+                           "INSERT INTO research_authority.research_canary_control "
+                           "VALUES ('GLOBAL','ARMED',NULL,NULL)",
+                           "UPDATE research_authority.research_canary_control "
+                           "SET state='STOPPED',event_id='wrong',stopped_at='wrong'",
+                           "DROP TABLE research_authority.research_canary_control"):
+                with self.subTest(damage=damage):
+                    db.execute(damage)
+                    with self.assertRaises(ResearchControlError):
+                        self._app()
+                    with self.assertRaises(ResearchControlError):
+                        app.canary.assert_armed()
+                    self.assertFalse(inspect_local_authority_deployment(
+                        self.config, environ=self.environ)["ready"])
+                    self.assertEqual(db.execute("SELECT event_id,stopped_at FROM "
+                        "research_authority.research_canary_stop_events").fetchall(),
+                        [(receipt["event_id"], receipt["stopped_at"])])
+
+    def test_empty_control_table_in_existing_namespace_is_not_a_fresh_install(self):
+        import psycopg
+
+        self._app()
+        with psycopg.connect(self.db, autocommit=True) as db:
+            db.execute("DELETE FROM research_authority.research_canary_control")
+            with self.assertRaises(ResearchControlError):
+                self._app()
+            self.assertEqual(db.execute(
+                "SELECT count(*) FROM research_authority.research_canary_control").fetchone(), (0,))
 
     def test_require_mtls_fails_closed_without_operator_certificates(self):
         with self.assertRaises(ResearchControlError):

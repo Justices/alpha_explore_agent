@@ -34,7 +34,7 @@ _HEX32 = re.compile(r"[0-9a-f]{32}\Z")
 _ALERT = re.compile(r"[A-Z0-9_]{3,80}\Z")
 
 
-def _check_monitor(monitor):
+def check_monitor(monitor):
     if (not isinstance(monitor, dict)
             or set(monitor) != _METRIC_KEYS
             or type(monitor["schema_version"]) is not int
@@ -111,7 +111,7 @@ def inspect_canary_release_gate(orchestrator, task_id, *,
     if authority_monitor is None:
         blockers.add("INDEPENDENT_AUTHORITY_MONITOR_NOT_SUPPLIED")
     else:
-        _check_monitor(authority_monitor)
+        check_monitor(authority_monitor)
         monitor_status = "UNTRUSTED_LOCAL_AUDIT_ONLY"
         alerts = list(authority_monitor["alerts"])
         stopped = stopped or authority_monitor["stop_state"] == "STOPPED"

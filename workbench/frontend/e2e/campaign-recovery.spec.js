@@ -25,15 +25,16 @@ async function install(page) {
       writes.push({path, payload:request.postDataJSON()})
       row.available_actions = []
       row.model_preflight = {...row.model_preflight, attribution_ready:0, attribution_pending:1}
-      body = {status:'recovering'}
-    } else if (path === '/api/credentials') body = {configured:true, authenticated:true}
+      body = {status:'recovering',action_id:request.postDataJSON().action_id,accepted_launch_id:'e'.repeat(32)}
+    } else if (path === '/api/credentials') body = {pending_scope:'fixture-workspace',workspace_revision:'fixture-login',configured:true, authenticated:true}
     else if (path.endsWith('/detail')) body = row
     else if (path === '/api/campaigns') body = mockPage([{task_id:taskId, campaign_id:campaignId,
       status:'unresolved', has_summary:true}], url.searchParams)
     else if (path === '/api/research-summary') body = {
       dataset_funnels:[counts], research_funnel_totals:{attempt_count:2, observed_attempt_count:2,
         missing_attempt_count:0, failure_counts:{static_rejected:3}, counts},
-      research_attempts:attempts, research_attempts_page:mockPage(attempts,url.searchParams)
+      research_attempts:attempts, research_attempts_page:mockPage(attempts,url.searchParams),
+      dataset_reviews:[],dataset_reviews_page:mockPage([],url.searchParams)
     }
     await route.fulfill({json:body})
   })
@@ -66,7 +67,7 @@ test('inspect unresolved calls before an explicit, versioned attribution-only ac
   await panel.locator('summary').click()
   await expect(panel).toContainText('可单独恢复 0 批')
   expect(writes).toEqual([{path:'/api/tasks',payload:{action:'attribute', task_id:taskId,
-    launch_id:launch, revision}}])
+    launch_id:launch, revision, action_id:expect.stringMatching(/^[a-f0-9]{32}$/),target:null}}])
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
 })
 
@@ -92,7 +93,7 @@ test('progress prioritizes readback and exceptions and hides empty telemetry',as
     expression_queue:{published_groups:18,published_expressions:27,read_back:18,submitted:0,
       waiting:0,unresolved:0,qualification_pending:0},
     pipeline_metrics:{scope:'recent_launch_log_window',observations:0}}
-  await page.route('**/api/tasks/*/detail',r=>r.fulfill({json:record}))
+  await page.route('**/api/tasks/*/detail**',r=>r.fulfill({json:record}))
   await page.goto('/#/tasks/'+taskId)
   await expect(page.getByText('印度新闻研究')).toBeVisible()
   await expect(page.getByText(/a 等 3 个数据集/)).toBeVisible()

@@ -26,6 +26,7 @@ class ResponseDeliveryTests(TestCase):
 
     def request(self, *, method="GET", url=None, fail_at=None, error=ConnectionAbortedError):
         raw = (f"{method} {url or self.url} HTTP/1.1\r\nHost: 127.0.0.1:8765\r\n"
+               f"X-Expected-Workspace: {self.handler.bound_revision(None)}\r\n"
                "Origin: http://127.0.0.1:8765\r\nCookie: test=private-cookie\r\n"
                "Content-Type: application/json\r\nContent-Length: 2\r\n\r\n{}")
         writes = []

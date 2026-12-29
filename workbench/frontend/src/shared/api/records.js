@@ -9,8 +9,10 @@ export async function saveRecords(payload, revision) {
   return {body,etag}
 }
 
-export async function readRecordPage(kind,{page=1,pageSize=20,q='',direction='asc',signal}={}){
-  const {body}=await getJson('/api/record-page?'+new URLSearchParams({kind,page:String(page),page_size:String(pageSize),q,direction}),{signal})
+export async function readRecordPage(kind,{page=1,pageSize=20,q='',direction='asc',pageVersion,signal}={}){
+  const params=new URLSearchParams({kind,page:String(page),page_size:String(pageSize),q,direction})
+  if(pageVersion)params.set('page_version',pageVersion)
+  const {body}=await getJson('/api/record-page?'+params,{signal})
   validatePage(body,pageSize)
   if(body.kind!==kind||!/^"[0-9a-f]{64}"$/.test(body.revision||'')||!Number.isInteger(body.case_count)||!Number.isInteger(body.alpha_count))
     throw new Error('手工记录分页契约不匹配')

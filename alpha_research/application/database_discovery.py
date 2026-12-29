@@ -1,10 +1,11 @@
 """Admit independent discovery against a frozen catalog, then publish each model step atomically."""
 
+import json
 from types import SimpleNamespace
 
 from alpha_research.agents.governance import ModelCallPolicy
 from alpha_research.agents.registry import assert_live_model_routes
-from alpha_research.application.database_profile_steps import ProfileDecision, profile_configuration, profile_position
+from alpha_research.application.database_profile_steps import ProfileDecisions, profile_configuration, profile_position
 from alpha_research.application.research_cognition import ResearchCognition
 from alpha_research.domain.profile_build import ProfilePlanConflict, operation_id
 from alpha_research.integrations.model.prompt_layout import PROMPT_LAYOUT_VERSION
@@ -77,15 +78,19 @@ def admit_discovery(store, payload, snapshot, workspace_id):
             if request["include_signal_patterns"]:
                 plan["expansions"].append(dict(depends_on=first["position_key"], target_id=target["target_id"]))
             plan = source.save(plan)
-        command = dict(request, plan_id=op, profile_plan_id=op, plan_sha256=plan["state_sha256"], accept_partial=False)
+        command = dict(request, plan_id=op, profile_plan_id=op, plan_sha256=plan["state_sha256"], accept_partial=False,
+                       original_input=payload)
         return source.accept(command, config, workspace_id)
 
 
+class _DependencyBlocked(Exception):
+    """A committed decision ended this plan before its dependent step."""
+
+
 class _Discovery:
-    def __init__(self, plan, partition, state, calls, invoke, check_stop):
+    def __init__(self, plan, partition, state, decisions, check_stop):
         self.plan, self.partition, self.state = plan, partition, state
-        self.calls, self.invoke, self.check_stop = calls, invoke, check_stop
-        self.receipts = []
+        self.decisions, self.check_stop = decisions, check_stop
 
     def field_partition(self, **kwargs):
         return self.partition
@@ -93,10 +98,11 @@ class _Discovery:
     def decide(self, task, context):
         spec = self.plan["items"][0]
         if task == PATTERNS and self.plan["expansions"]:
-            self.finish()
+            if self.finish().get("dependency_ready") is not True:
+                raise _DependencyBlocked()
             parent = spec["position_key"]
             spec = _spec("research_patterns", self.plan, context, parent)
-            saved = self.state.store.expand(self.state.grant, parent, {"items": [spec]})
+            saved = self.state.extend(parent, [spec])
             if saved["items"] != [spec]:
                 raise ProfilePlanConflict("研究方向的派生清单不一致")
         elif task != DIRECTIONS:
@@ -107,9 +113,9 @@ class _Discovery:
         step = self.state.progress(self.plan, spec)
         if step["state"] == "PENDING":
             step = self.state.checkpoint(spec, step, "INPUT_FROZEN")
-        replay = step["state"] != "INPUT_FROZEN"
-        decision = ProfileDecision(self.calls, self.state.grant, step, replay, self.invoke).decide(task, context)
-        if not replay:
+        replay = step["state"] != "INPUT_FROZEN" or step.get("has_call", False)
+        decision = self.decisions.bind(self.state.grant, step, replay).decide(task, context)
+        if step["state"] == "INPUT_FROZEN":
             step = self.state.checkpoint(spec, step, "DECISION_RECORDED")
         self.spec, self.step, self.call_id = spec, step, decision["call_id"]
         self.records = []
@@ -121,22 +127,30 @@ class _Discovery:
         return {"status": "STAGED"}
 
     def finish(self):
-        if self.step["state"] in ("PUBLISHED", "REUSED"):
-            receipt = self.step["receipt"]
-        else:
-            self.check_stop()
-            key = KnowledgeKey(**self.spec["key"])
+        if self.step["state"] in ("PUBLISHED", "REUSED", "CONFLICT", "UNKNOWN"):
+            return self.step["receipt"]
+        self.check_stop()
+        key = KnowledgeKey(**self.spec["key"])
+        if self.step["state"] == "DECISION_RECORDED":
             body = dict(lineage={"call_id": self.call_id}, records=self.records, contract="research_discovery_v1")
             record = proposal(key, self.partition["evidence"], body, "model-discovery")
-            if self.step["state"] == "DECISION_RECORDED":
-                self.state.checkpoint(self.spec, self.step, "PROPOSAL_READY", proposal_sha256=fingerprint_json(record))
-            receipt = self.state.publish(key, record, expected=None)
-        if receipt["status"] == "CONFLICT" or any(row["status"] == "CONFLICT" for row in receipt["publications"]):
-            raise ProfilePlanConflict("研究认知提案与当前版本冲突")
-        self.receipts.append(receipt)
+            self.state.checkpoint(self.spec, self.step, "PROPOSAL_READY", proposal=canonical_json_text(record),
+                                  proposal_sha256=fingerprint_json(record))
+        elif self.step["state"] == "PROPOSAL_READY" and self.step.get("proposal"):
+            record = json.loads(self.step["proposal"])
+            if fingerprint_json(record) != self.step["proposal_sha256"]:
+                raise ProfilePlanConflict("研究认知原提案摘要不一致")
+        else:
+            raise ProfilePlanConflict("研究认知缺少原提案凭证")
+        return self.state.publish(key, record, expected=None)
 
 
-def run_discovery(plan, rows, snapshot, state, calls, invoke, check_stop):
+def run_discovery(plan, rows, snapshot, state, calls, reader, invoke, check_stop):
+    outcome = state.publication_outcome()
+    if outcome.get("publication_outcome") != "PENDING":
+        if not outcome.get("receipts"):
+            raise ProfilePlanConflict("缺少研究认知原工作项")
+        return outcome
     request = plan["request"]
     config, contract = _contract(request, snapshot)
     if contract != plan["model"]:
@@ -145,11 +159,15 @@ def run_discovery(plan, rows, snapshot, state, calls, invoke, check_stop):
     evidence = plan["sources"][ref]
     partition = dict(evidence=evidence, scope=evidence["scope"], rows=rows[ref],
                      snapshot_sha256=evidence["sha256"], cognition_schema_version=3)
-    with calls(configuration=config) as decisions:
-        run = _Discovery(plan, partition, state, decisions, invoke, check_stop)
-        use_case = ResearchCognition(run, ResearchDirectionDiscovery(run), run,
-                                     pattern_discovery=ResearchPatternDiscovery(run), knowledge=state.store)
-        use_case.discover_and_publish(**partition["scope"], dataset_id=request["dataset_id"], maximum=request["maximum"],
+    decisions = ProfileDecisions(config, calls, reader, invoke)
+    run = _Discovery(plan, partition, state, decisions, check_stop)
+    use_case = ResearchCognition(run, ResearchDirectionDiscovery(run), run,
+                                 pattern_discovery=ResearchPatternDiscovery(run))
+    try:
+        use_case.discover_and_publish(**partition["scope"], dataset_id=request["dataset_id"],
+                                      maximum=request["maximum"],
                                       include_signal_patterns=request["include_signal_patterns"])
         run.finish()
-        return {"receipts": run.receipts}
+    except _DependencyBlocked:
+        return state.publication_outcome()
+    return state.publication_outcome()

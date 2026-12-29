@@ -8,9 +8,9 @@ from alpha_research.research_intelligence import publish_direction
 
 class ResearchCognition:
     def __init__(self, fields: RetainedFieldDirectory, discovery: ResearchDirectionDiscovery,
-                 publisher: EvidencePublisher, *, pattern_discovery=None, knowledge=None):
+                 publisher: EvidencePublisher, *, pattern_discovery=None):
         self.fields, self.discovery, self.publisher = fields, discovery, publisher
-        self.pattern_discovery, self.knowledge = pattern_discovery, knowledge
+        self.pattern_discovery = pattern_discovery
 
     def discover_and_publish(self, *, region, delay, universe, dataset_id, maximum=100, expected=None,
                              include_signal_patterns=False):
@@ -28,7 +28,7 @@ class ResearchCognition:
                 or evidence["sha256"] != partition["snapshot_sha256"]):
             raise ValueError("research cognition evidence mismatch")
         if include_signal_patterns and (partition.get("cognition_schema_version") != 3
-                                        or self.pattern_discovery is None or self.knowledge is None):
+                                        or self.pattern_discovery is None):
             raise ValueError("research pattern discovery is unavailable for this cognition task")
         proposed = self.discovery.discover(partition, maximum=maximum)
         metadata = {name: proposed[name] for name in ("lineage", "limitations", "sample_count",
@@ -49,11 +49,12 @@ class ResearchCognition:
             for kind, name in (("research_method", "methods"), ("signal_pattern", "patterns")):
                 for item in discovered[name]:
                     key = KnowledgeKey.from_evidence(evidence, kind, item["id"])
-                    previous = self.knowledge.latest(key)["sha256"]
                     record = proposal(key, evidence, {**item, "discovery": {
                         "lineage": discovered["lineage"], "catalog_sha256": discovered["catalog_sha256"],
                         "limitations": discovered["limitations"]}}, "model-discovery")
-                    receipt = self.publisher.publish(key, record, expected=previous)
+                    # Keys unknown before this response acquire their exact predecessor
+                    # under the proposal transaction, never by a fresh read on replay.
+                    receipt = self.publisher.publish(key, record, expected=None)
                     assets[name].append({"id": item["id"], **receipt})
         status = ("NO_PROPOSALS" if not receipts else
                   "PARTIAL" if any(row["status"] == "CONFLICT" for row in receipts) else "PROPOSED")

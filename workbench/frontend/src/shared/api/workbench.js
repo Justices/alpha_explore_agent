@@ -35,8 +35,10 @@ export async function readCredentialStatus(options) {
   return body
 }
 
-export async function readLaunchHistory({page=1,pageSize=20,q='',signal}={}) {
-  const {body}=await getJson('/api/launches?'+new URLSearchParams({page:String(page),page_size:String(pageSize),q}),{signal})
+export async function readLaunchHistory({page=1,pageSize=20,q='',pageVersion,signal}={}) {
+  const params=new URLSearchParams({page:String(page),page_size:String(pageSize),q})
+  if(pageVersion)params.set('page_version',pageVersion)
+  const {body}=await getJson('/api/launches?'+params,{signal})
   if (!Array.isArray(body?.items)||!Number.isInteger(body.total)||body.total<0||
       !Number.isInteger(body.page)||!Number.isInteger(body.page_size)||body.page_size!==pageSize||
       !Number.isInteger(body.total_pages)||body.total_pages<1||body.page<1||

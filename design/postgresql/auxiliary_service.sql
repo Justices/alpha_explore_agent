@@ -29,7 +29,7 @@ BEGIN
     IF raw IS NULL THEN RETURN jsonb_build_object('state',prior); END IF;
     checkpoint:=convert_from(raw,'UTF8')::jsonb;
     IF expected IS DISTINCT FROM prior->>'state_sha256' THEN
-        RAISE EXCEPTION 'Checkpoint changed' USING ERRCODE='40001';
+        RAISE EXCEPTION 'Checkpoint changed' USING ERRCODE='40001', CONSTRAINT='ar_revision_mismatch';
     END IF;
     IF (checkpoint#>>'{request,research_id}') IS DISTINCT FROM run_key OR
        (checkpoint->>'mode') IS DISTINCT FROM 'offline_mock' OR

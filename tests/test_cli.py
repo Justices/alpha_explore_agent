@@ -1,6 +1,7 @@
 """Current launch grammar and frozen campaign scope shared by CLI and Workbench."""
 
 import io
+import json
 import unittest
 from contextlib import redirect_stderr
 from unittest.mock import Mock
@@ -121,7 +122,11 @@ class ResearchScopeTests(unittest.TestCase):
         for alias in ("recover", "recover-task", "recover-research", "recover-workflow"):
             for option, kind in (("--batch-id", "batch"), ("--intent-id", "intent"),
                                  ("--prestudy-batch-id", "prestudy")):
-                args = parser.parse_args([alias, "original", option, "target"])
+                target = "target" if kind == "intent" else {"batch_id": "target", "steps": ["tag"]}
+                scope = [] if kind == "intent" else ["--recovery-target", json.dumps(target)]
+                args = parser.parse_args([alias, "original", option, "target", *scope,
+                                          "--action-id", "a"*32, "--expected-launch-id", "b"*32,
+                                          "--expected-revision", "c"*64])
                 app = Mock()
                 app.supervisor.resume.return_value = dict(task_id="original", launch_id="launch")
                 with self.subTest(alias=alias, option=option), patch(
@@ -130,7 +135,9 @@ class ResearchScopeTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "original database task"):
                         ResearchRequestResolver({}).resolve(args)
                     run_application(args, [])
-                    app.supervisor.resume.assert_called_once_with("original", command=kind, target="target", workflow=None)
+                    app.supervisor.resume.assert_called_once_with(task_id="original", command=kind, target=target,
+                                                                  workflow=None, action_id="a"*32,
+                                                                  launch_id="b"*32, revision="c"*64)
                     app.start.assert_not_called()
                     app.supervisor.wait.assert_called_once_with("original", launch_id="launch", external_timeout=None)
 

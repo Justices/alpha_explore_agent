@@ -47,7 +47,8 @@ class CognitionAdmissionTests(ProfileCase):
     def test_recovery_keeps_original_command(self):
         self.preview()
         task = self.accept()
-        self.assertEqual(self.accept(), task)
+        self.assertTrue(task["new_admission"])
+        self.assertEqual(self.accept(), dict(task, new_admission=False))
         with self.assertRaises(ValueError):
             self.accept(operation_id=uuid4().hex)
 
@@ -84,7 +85,8 @@ class FrozenCognitionTests(ProfileCase):
         task = self.accept()
         self.fields[0]["description"] = "Later hint"
         self.refresh(FIELDS)
-        self.assertEqual(self.accept(), task)
+        self.assertTrue(task["new_admission"])
+        self.assertEqual(self.accept(), dict(task, new_admission=False))
         self.activate()
         self.assertEqual(self.build()["processed"], 2)
 

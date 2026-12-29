@@ -1,4 +1,4 @@
-from alpha_research.workflows.regular.settings_validation import _validate_test_period
+from alpha_research.workflows.regular.settings_validation import validate_test_period
 
 DATASET = "analyst10"
 
@@ -38,7 +38,7 @@ def _effective_settings(options):
         if expected not in choices:
             raise CanaryError("live setting unsupported: " + key)
     try:
-        _validate_test_period("P0Y0M", schema.get("testPeriod"))
+        validate_test_period("P0Y0M", schema.get("testPeriod"))
     except ValueError as exc:
         raise CanaryError("live testPeriod does not admit P0Y0M") from exc
     return {**SCOPE, "neutralization": "INDUSTRY", "decay": 4,

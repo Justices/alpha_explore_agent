@@ -1,39 +1,12 @@
 """Typed access to the supervisor and query functions. No arbitrary SQL from callers."""
 
 from contextlib import contextmanager
-from dataclasses import asdict
 from uuid import UUID
 
-from alpha_research.domain.catalog_storage import CatalogStorageError
-from alpha_research.domain.research_contract import require_current_research_contract
 from alpha_research.domain.task_execution import DATABASE_REPORTS, TaskStorageError, current_revision, required_id
 from alpha_research.state.fingerprint import canonical_json_bytes, canonical_json_text
-
-
-@contextmanager
-def task_transaction(database, *, readonly=False):
-    try:
-        with database.transaction(readonly=readonly) as session:
-            yield session
-    except CatalogStorageError as error:
-        codes = {"CATALOG_CHANGED": "TASK_CHANGED", "CATALOG_REJECTED": "TASK_REJECTED",
-                 "CATALOG_BINDING_NOT_FOUND": "TASK_BINDING_NOT_FOUND"}
-        raise TaskStorageError(codes.get(error.code, error.code), error.sqlstate) from None
-
-
-def worker_identity(grant, *, runtime_id=None):
-    require_current_research_contract({"research_contract_version": grant.contract_version})
-    fields = {**asdict(grant), "lease": str(grant.lease)}
-    if runtime_id is not None:
-        fields["runtime_id"] = runtime_id
-    return canonical_json_text(fields)
-
-
-def result(session, statement, *values):
-    row = session.connection.execute(statement, (session.account_id, session.project_id, *values)).fetchone()
-    if row is None or row["result"] is None:
-        raise TaskStorageError("TASK_NOT_FOUND")
-    return row["result"]
+from .sql import tasks as sql
+from .task_session import result, task_transaction, worker_identity
 
 
 class TaskQueries:
@@ -45,78 +18,132 @@ class TaskQueries:
                 or type(offset) is not int or not 0 <= offset <= 2**63 - 1):
             raise ValueError("Invalid report or page")
         with task_transaction(self._database, readonly=True) as session:
-            return result(session, "SELECT ar.workbench_page(%s,%s,%s,%s,%s::bigint,%s::integer) AS result",
+            return result(session, sql.WORKBENCH_PAGE,
                           area, task_id, offset, limit)
 
     def diagnostics(self, scope, dataset):
         with task_transaction(self._database, readonly=True) as session:
-            return result(session, "SELECT ar.diagnostic_facts(%s,%s,%s::jsonb,%s) AS result",
+            return result(session, sql.DIAGNOSTIC_FACTS,
                           canonical_json_text(scope), dataset)
 
     def browser_page(self, area, task_id, ref, options):
         with task_transaction(self._database, readonly=True) as session:
-            return result(session, "SELECT ar.browser_page(%s,%s,%s,%s,%s,%s::jsonb) AS result",
+            return result(session, sql.BROWSER_PAGE,
                           area, task_id, ref, canonical_json_text(options))
 
     def alphas(self, policy, task_id, options):
         with task_transaction(self._database, readonly=True) as session:
-            return result(session, "SELECT ar.alpha_browser(%s,%s,%s,%s,%s::jsonb) AS result",
+            return result(session, sql.ALPHA_BROWSER,
                           policy, task_id, canonical_json_text(options))
 
     def operation(self, operation_id):
         with task_transaction(self._database, readonly=True) as session:
-            return result(session, "SELECT ar.operation_receipt(%s,%s,%s) AS result", required_id(operation_id))
+            return result(session, sql.OPERATION_RECEIPT, required_id(operation_id))
+
+    def original(self, operation_id):
+        with task_transaction(self._database, readonly=True) as session:
+            return result(session, sql.ORIGINAL_OPERATION, required_id(operation_id)) or None
+
+    def disposition(self, task_id, operation_id):
+        with task_transaction(self._database, readonly=True) as session:
+            return result(session, sql.DISPOSITION_RECEIPT, required_id(task_id), required_id(operation_id))
+
+    def action(self, task_id, action_id):
+        with task_transaction(self._database, readonly=True) as session:
+            return result(session, sql.ACTION_RECEIPT, required_id(task_id), required_id(action_id))
+
+    def queue_receipt(self, operation_id):
+        with task_transaction(self._database, readonly=True) as session:
+            return result(session, sql.QUEUE_RECEIPT, required_id(operation_id))
+
+    def recovery(self, snapshot):
+        from .sql.simulations import RECOVERY_TARGETS
+        with task_transaction(self._database, readonly=True) as session:
+            return result(session, RECOVERY_TARGETS, canonical_json_text(current_revision(snapshot)))
 
     def assessments(self, policy, *, offset=0, limit=100):
         if not 0 <= offset <= 2**63 - 1 or not 1 <= limit <= 100:
             raise ValueError("Invalid assessment page")
         with task_transaction(self._database, readonly=True) as session:
-            return result(session, "SELECT ar.visible_assessments(%s,%s,%s,%s::bigint,%s::integer) AS result",
+            return result(session, sql.VISIBLE_ASSESSMENTS,
                           policy, offset, limit)
 
     def inspect(self, task_id):
         with task_transaction(self._database, readonly=True) as session:
-            return result(session, "SELECT ar.task_snapshot(%s,%s,%s) AS result", required_id(task_id))
+            return result(session, sql.TASK_SNAPSHOT, required_id(task_id))
 
     def observe(self, task_id, launch_id):
         with task_transaction(self._database, readonly=True) as session:
-            return result(session, "SELECT ar.observe_launch(%s,%s,%s,%s) AS result",
+            return result(session, sql.OBSERVE_LAUNCH,
                           required_id(task_id), required_id(launch_id))
 
     def model_totals(self, task_id):
         with task_transaction(self._database, readonly=True) as session:
-            return result(session, "SELECT ar.task_model_totals(%s,%s,%s) AS result", required_id(task_id))
+            return result(session, sql.TASK_MODEL_TOTALS, required_id(task_id))
 
     def capacity(self):
         with task_transaction(self._database, readonly=True) as session:
-            return result(session, "SELECT ar.runtime_status(%s,%s) AS result")
+            return result(session, sql.RUNTIME_STATUS)
 
     def waiting(self):
         with task_transaction(self._database, readonly=True) as session:
-            return session.connection.execute(
-                "SELECT * FROM ar.waiting_tasks(%s,%s)", (session.account_id, session.project_id)
-            ).fetchall()
+            return session.queries.all(
+                sql.WAITING_TASKS, (session.account_id, session.project_id)
+            )
 
     def batches(self, task_id, *, offset=0, limit=50):
         if type(offset) is not int or offset < 0 or type(limit) is not int or not 1 <= limit <= 500:
             raise ValueError("Invalid task batch page")
         with task_transaction(self._database, readonly=True) as session:
-            return result(session, "SELECT ar.task_batches(%s,%s,%s,%s::bigint,%s::integer) AS result",
+            return result(session, sql.TASK_BATCHES,
                           required_id(task_id), offset, limit)
 
 
 class TaskSupervisorStore:
     """Each mutation returns a fresh snapshot only after commit. A lease is never included in it."""
 
-    def __init__(self, database):
+    def __init__(self, database, *, control=None):
         self._database = database
+        self._control = control
+        self._owner = None
+
+    @property
+    def can_control_queue(self):
+        return self._control is not None
 
     @contextmanager
     def runtime(self, runtime_id):
-        with self._database.owner():
-            with task_transaction(self._database) as session:
-                epoch = result(session, "SELECT ar.bind_runtime(%s,%s,%s) AS result", required_id(runtime_id))
-            yield epoch
+        with self._database.owner() as holder:
+            with task_transaction(holder) as session:
+                epoch = result(session, sql.BIND_RUNTIME, required_id(runtime_id))
+            self._owner = holder, epoch
+            try:
+                yield epoch
+            finally:
+                self._owner = None
+
+    def delivery_revoked(self, *, epoch=None):
+        """A replacement holder on the same store cannot revive an earlier turn."""
+        owner = self._owner
+        return owner is None or owner[0].revoked or (epoch is not None and owner[1] != epoch)
+
+    def _held(self):
+        owner = self._owner
+        if owner is None or owner[0].revoked:
+            raise TaskStorageError("ACCOUNT_RUNTIME_LOST")
+        return owner[0]
+
+    def confirm(self, snapshot, lease, *, runtime_id, runtime_epoch):
+        with task_transaction(self._held()) as session:
+            return result(session, sql.CONFIRM_LAUNCH, snapshot["task_id"], snapshot["launch_id"],
+                          runtime_id, runtime_epoch, lease)
+
+    def approve_submission(self, grant, attempt, runtime_id):
+        from .simulations import submission_reference
+        from .sql.simulations import MARK_GROUP
+        with task_transaction(self._held()) as session:
+            return result(session, MARK_GROUP, worker_identity(grant, runtime_id=runtime_id),
+                          submission_reference(attempt))
 
     def load(self, task_id):
         """Read the preparation-only control view. No launch or simulated permission."""
@@ -127,48 +154,63 @@ class TaskSupervisorStore:
 
     def consent_snapshot(self, task_id):
         with task_transaction(self._database, readonly=True) as session:
-            return result(session, "SELECT coalesce(ar.consent_snapshot(%s,%s,%s),'{}') AS result", task_id)
+            return result(session, sql.CONSENT_SNAPSHOT, task_id)
 
     def inputs(self, grant):
         with task_transaction(self._database, readonly=True) as session:
-            return result(session, "SELECT ar.worker_input(%s,%s,%s::jsonb) AS result", worker_identity(grant))
+            return result(session, sql.WORKER_INPUT, worker_identity(grant))
 
-    def pause(self, paused):
-        with task_transaction(self._database) as session:
-            return result(session, "SELECT ar.pause_runtime(%s,%s,%s) AS result", paused)
+    def control_queue(self, command, operation_id, expected=None):
+        if self._control is None:
+            raise TaskStorageError("DATABASE_ACCESS_DENIED")
+        if command != "pause" and (type(expected) is not int or expected < 0):
+            raise TaskStorageError("PRECONDITION_REQUIRED")
+        with task_transaction(self._control()) as session:
+            return result(session, sql.QUEUE_CONTROL, operation_id, command, expected)
 
     def rename(self, snapshot, name):
-        return self._transition(snapshot, "SELECT ar.rename_task(%s,%s,%s::jsonb,%s) AS result", name)
+        return self._transition(snapshot, sql.RENAME_TASK, name)
 
     def register(self, admission):
         with task_transaction(self._database) as session:
-            return result(session, "SELECT ar.admit_research(%s,%s,%s::jsonb,%s,%s,%s) AS result",
+            return result(session, sql.ADMIT_RESEARCH,
                           canonical_json_text(admission.spec), canonical_json_bytes(admission.request),
                           canonical_json_bytes(admission.configuration), canonical_json_bytes(admission.policy))
 
-    def _transition(self, snapshot, sql, *values):
+    def _transition(self, snapshot, statement, *values):
         expected = canonical_json_text(current_revision(snapshot))
-        with task_transaction(self._database) as session:
-            return result(session, sql, expected, *values)
+        pinned = statement in (sql.CLAIM_LAUNCH, sql.PREPARE_LAUNCH, sql.CLOSE_LAUNCH, sql.ADVANCE_SESSION)
+        with task_transaction(self._held() if pinned else self._database) as session:
+            return result(session, statement, expected, *values)
 
-    def requeue(self, snapshot, *, command, target=None):
-        return self._transition(snapshot, "SELECT ar.requeue_task(%s,%s,%s::jsonb,%s,%s) AS result",
-                                required_id(command), target)
+    def requeue(self, snapshot, *, command, target=None, action_id=None):
+        if not action_id:
+            raise TaskStorageError("PRECONDITION_REQUIRED")
+        expected = dict(current_revision(snapshot), action_id=action_id)
+        if snapshot.get("replay_only"):
+            expected["replay_only"] = True
+        if command in ("batch", "prestudy"):
+            if not isinstance(target, dict) or not target.get("batch_id"):
+                raise TaskStorageError("PRECONDITION_REQUIRED")
+            expected["authorization"] = target
+            target = required_id(target["batch_id"])
+        with task_transaction(self._database) as session:
+            return result(session, sql.REQUEUE_TASK, canonical_json_text(expected), required_id(command), target)
 
     def claim(self, snapshot, *, runtime_id, runtime_epoch, lease):
         if not isinstance(lease, UUID) or type(runtime_epoch) is not int or runtime_epoch < 1:
             raise ValueError("Invalid Runtime lease")
-        return self._transition(snapshot, "SELECT ar.claim_launch(%s,%s,%s::jsonb,%s,%s::bigint,%s) AS result",
+        return self._transition(snapshot, sql.CLAIM_LAUNCH,
                                 required_id(runtime_id), runtime_epoch, lease)
 
     def prepare(self, snapshot, lease, *, process_id):
         if type(process_id) is not int or process_id < 1:
             raise ValueError("Missing process ID")
-        return self._transition(snapshot, "SELECT ar.prepare_launch(%s,%s,%s::jsonb,%s,%s::integer) AS result",
+        return self._transition(snapshot, sql.PREPARE_LAUNCH,
                                 lease, process_id)
 
     def _session(self, snapshot, lease, state, outcome=None):
-        return self._transition(snapshot, "SELECT ar.advance_session(%s,%s,%s::jsonb,%s,%s,%s::bytea) AS result",
+        return self._transition(snapshot, sql.ADVANCE_SESSION,
                                 lease, state, outcome)
 
     def activate(self, snapshot, lease):
@@ -186,10 +228,10 @@ class TaskSupervisorStore:
         return self._session(snapshot, lease, status, canonical_json_bytes(body))
 
     def stop(self, snapshot, *, reason):
-        return self._transition(snapshot, "SELECT ar.stop_task(%s,%s,%s::jsonb,%s) AS result", required_id(reason))
+        return self._transition(snapshot, sql.STOP_TASK, required_id(reason))
 
     def mark_unknown(self, snapshot, lease, *, reason):
-        return self._transition(snapshot, "SELECT ar.mark_launch_unknown(%s,%s,%s::jsonb,%s,%s) AS result",
+        return self._transition(snapshot, sql.MARK_LAUNCH_UNKNOWN,
                                 lease, required_id(reason))
 
     def close(self, snapshot, lease, *, receipt):
@@ -205,5 +247,5 @@ class TaskSupervisorStore:
         if not exit_record:
             required_id(receipt["fence_id"])
         required_id(receipt["reason"])
-        return self._transition(snapshot, "SELECT ar.close_launch(%s,%s,%s::jsonb,%s,%s) AS result",
+        return self._transition(snapshot, sql.CLOSE_LAUNCH,
                                 lease, canonical_json_bytes(receipt))

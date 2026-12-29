@@ -7,7 +7,8 @@ import OnDemandDetails from '../../shared/ui/OnDemandDetails.vue'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useWorkbenchStore } from '../../shared/state/workbench.js'
 import { catalogSettings, catalogDatasetPage, catalogFields } from '../../shared/api/catalog.js'
-import { issueFieldPrestudy } from '../../shared/api/prestudy.js'
+import { issueFieldPrestudy, readPrestudyReceipt } from '../../shared/api/prestudy.js'
+import { rejectedSubmission } from '../../shared/api/http.js'
 import { exactScope } from '../../shared/catalog/scope.js'
 import FieldFilters from '../../shared/ui/FieldFilters.vue'
 import {validateFieldFilters} from '../../shared/catalog/field-filters.js'
@@ -18,6 +19,8 @@ import PaginationControls from '../../shared/ui/PaginationControls.vue'
 import BulkSelection from '../../shared/ui/BulkSelection.vue'
 import {mergeSelection,removeSelectionKeys} from '../../shared/ui/bulk-selection.js'
 import { makePrestudyRequest, prestudySelectionCount, previewProbeBudget } from './prestudy.js'
+import DiagnosticPending from './DiagnosticPending.vue'
+import {reasonText,statusText} from '../../shared/catalog/field-diagnostics.js'
 import './prestudy.css'
 
 const store=useWorkbenchStore()
@@ -30,7 +33,10 @@ const fields=ref(null),cursors=ref([null]),page=ref(0),q=ref(''),fieldFilters=re
 const settingsLoading=ref(false),directoryLoading=ref(false),loadingFields=ref(false),busy=ref(false)
 const error=ref(''),fieldError=ref(''),message=ref(''),lastReceipt=ref(null),blocked=ref(false)
 let settingsGeneration=0,directoryGeneration=0,fieldGeneration=0,settingsAbort=null,directoryAbort=null,fieldAbort=null
-const operation={fingerprint:'',id:''}
+const pendingSlot=store.pendingSlot('prestudy.operation')
+const operation={fingerprint:'',id:pendingSlot.get()||''}
+blocked.value=!!operation.id
+const remaining=computed(()=>(lastReceipt.value?.tasks||[]).filter(t=>!t.accepted&&!t.deleted&&t.can_continue===true))
 const validScope=computed(()=>exactScope(scope.value,settings.value?.scopes)&&String(scope.value.delay)==='1')
 const datasets=computed(()=>directory.value?.complete?directory.value.items:[])
 const datasetOptions=computed(()=>{const rows=[...datasets.value];const selected=datasetOptionCache.get(dataset.value);if(selected&&!rows.some(row=>row.id===selected.id))rows.unshift(selected);return rows})
@@ -211,26 +217,62 @@ async function submit(){
   catch(e){error.value=e.message;return}
   if(!window.confirm('明确授权：为 '+selectedCount.value+' 个字段按探针计划执行 BRAIN 真实诊断 Simulation？最多 '+previewProbeBudget(request.groups,request.simulation_budget_cap).total+' 条候选表达式，每个 Dataset 申请 '+request.simulation_slots+' 个共享回测槽位。目录证据和缓存可减少实际提交量。本操作不调用研究模型、不自动生成候选、不提交 Alpha。确认已核对冻结字段摘要与账号槽位？'))return
   busy.value=true;error.value='';message.value=''
+  let sent=false
   try{
-    const result=await issueFieldPrestudy(operationRequest(request))
+    const payload=operationRequest(request)
+    pendingSlot.save(payload.operation_id)
+    sent=true
+    const result=await issueFieldPrestudy(payload)
     lastReceipt.value=result
-    message.value='平台操作已交由本地任务监督器处理：'+result.status+'（'+result.tasks.length+' 个 Dataset 分组）；是否完成以任务回读为准。'
-    blocked.value=result.status!=='PARTIAL'
+    message.value=result.status==='PARTIAL' ? '部分分组尚未受理，请核对任务回执。'
+      : '已受理 '+result.tasks.length+' 个 Dataset 分组。请在任务列表查看排队和回测进度。'
+    blocked.value=true
     await store.refresh()
   }catch(e){
-    error.value=e.message+'。请求可能已受理，先核对任务与原 operation_id，不要直接重复提交。'
-    blocked.value=true
+    if(!sent||rejectedSubmission(e)){
+      if(sent)pendingSlot.clear()
+      operation.id='';operation.fingerprint=''
+      blocked.value=false
+      error.value=e.message+(sent?'。本次请求已被拒绝，请修正后重新确认。':'。未发送请求，请检查浏览器待办存储。')
+    }else{
+      error.value=e.message+'。请核对原操作号 '+operation.id+'，不要重复提交。'
+      blocked.value=true
+    }
   }finally{busy.value=false}
 }
 async function inspectBeforeRetry(){
-  await store.refresh()
-  blocked.value=false
-  error.value='已刷新任务状态；重试相同字段、预算和槽位时复用原 operation_id。若未知 Simulation 已发送，应先人工核对。'
+  if(busy.value||!operation.id)return
+  busy.value=true
+  try{
+    lastReceipt.value=await readPrestudyReceipt(operation.id)
+    error.value=''
+    message.value=lastReceipt.value.status==='PARTIAL'?'部分目标尚未登记，已登记目标保持原预算。':'原计划已受理。'
+    if(lastReceipt.value.status==='ADMITTED')pendingSlot.clear()
+  }catch(e){error.value=e.message+'。原操作号 '+operation.id}
+  finally{busy.value=false}
 }
-onMounted(()=>{if(store.credentials?.configured)loadScope()})
+async function continueAdmission(){
+  const targets=remaining.value.map(t=>t.operation_id)
+  if(busy.value||!targets.length||!window.confirm('确认沿用原预算和字段定义，仅继续受理未登记的 '+targets.length+' 个目标？'))return
+  busy.value=true
+  try{
+    lastReceipt.value=await issueFieldPrestudy({mode:'continue_admission',operation_id:operation.id,
+      plan_sha256:lastReceipt.value.plan_sha256,target_operation_ids:targets,allow_brain_simulation:true})
+    message.value=lastReceipt.value.status==='ADMITTED'?'全部目标已受理。':'仍有未登记目标，请核对回执。'
+    if(lastReceipt.value.status==='ADMITTED')pendingSlot.clear()
+  }catch(e){lastReceipt.value=null;error.value=e.message+'。请先核对回执。'}
+  finally{busy.value=false}
+}
+function newPlan(){
+  if(lastReceipt.value?.status!=='ADMITTED')return
+  pendingSlot.clear()
+  operation.id='';operation.fingerprint='';lastReceipt.value=null;blocked.value=false;message.value=''
+}
+onMounted(()=>{if(store.credentials?.configured)loadScope();if(operation.id)inspectBeforeRetry()})
 onUnmounted(()=>{cancelBulk();clearTimeout(directorySearchTimer);clearTimeout(fieldSearchTimer);settingsGeneration++;directoryGeneration++;fieldGeneration++;settingsAbort?.abort();directoryAbort?.abort();fieldAbort?.abort()})
 </script>
 <template>
+  <DiagnosticPending/>
   <StatePanel title="明确 Field ID 的字段预研" :error="''" :empty="false">
     <p class="notice">此入口与 Regular 研究独立：仅 Delay 1；按现有字段定义 SHA-256 精确冻结，每个 Dataset 独立排队，与普通研究共享账户的 8 个回测槽位。可选择当前 Dataset 的 1–100 个 Field；切换 Dataset 或 Category 会清空已选字段。程序按探针计划计算内部上限，最多 1200 条诊断表达式；实际提交量会随目录证据和缓存减少。所有真实 Simulation 必须在最后一步明确授权。</p>
     <p v-if="!store.credentials?.configured" class="notice warn-text">需要先配置 BRAIN 凭证以读取平台目录及执行受管诊断。</p>
@@ -332,6 +374,7 @@ onUnmounted(()=>{cancelBulk();clearTimeout(directorySearchTimer);clearTimeout(fi
       账户当前可用 {{ store.errors.slots ? '未知' : (store.slots?.available ?? '未知') }} / 8 槽。
       每槽同时处理一组，每组最多 8 条表达式。配额不足时任务排队，任一组完成后自动接续。
     </p>
+    <p v-if="store.slots?.reconciled===false" class="notice warn-text">账号占用尚未核清。诊断任务将排队，暂不发送至 BRAIN。</p>
     <p v-if="budgetPreview" class="notice">本次总上限 {{ budgetPreview.total }} 条。按 Dataset ID 顺序轮流分配，达到各组模板上限后跳过；预算不足的诊断维度仍为未测，未使用预算不自动跨任务转移。</p>
     <div v-for="[datasetId,items] in groups" :key="datasetId" class="prestudy-group">
       <strong>{{ datasetId }} · {{ Object.keys(items).length }} 个字段 · 预算 {{ budgetPreview?.limits[datasetId] ?? "待确认" }}</strong>
@@ -341,10 +384,22 @@ onUnmounted(()=>{cancelBulk();clearTimeout(directorySearchTimer);clearTimeout(fi
     <OnDemandDetails v-else label="查看完整预研请求（未附 operation_id）"><pre class="detail">{{ JSON.stringify(payloadPreview,null,2) }}</pre></OnDemandDetails>
     <div class="form-row">
       <ElButton type="primary" :disabled="busy || bulkBusy || blocked || directoryLoading || !!payloadPreview.error || !directory?.complete || !validScope || !store.credentials?.configured" @click="submit">明确授权并启动真实字段诊断</ElButton>
-      <ElButton v-if="blocked" :disabled="store.loading" @click="inspectBeforeRetry">回读任务并人工核对</ElButton>
+      <ElButton v-if="blocked" :disabled="store.loading" @click="inspectBeforeRetry">核对回执</ElButton>
+      <ElButton v-if="remaining.length" :disabled="busy" @click="continueAdmission">继续受理未登记目标</ElButton>
+      <ElButton v-if="lastReceipt?.status==='ADMITTED'" :disabled="busy" @click="newPlan">准备新计划</ElButton>
       <RouterLink to="/tasks">查看任务监督器与 Simulation 回执</RouterLink>
     </div>
     <p v-if="message" class="notice" role="status">{{ message }}</p>
+    <template v-for="target in lastReceipt?.tasks" :key="target.operation_id">
+      <p v-if="!target.accepted" class="warn-text">{{ target.dataset_id }} 尚未登记 · {{target.reason}}
+        {{target.can_continue ? '可确认后继续受理' : '请核对原计划，当前不能继续受理'}}</p>
+      <OnDemandDetails v-if="target.observations?.length" :label="target.dataset_id+' · 原执行与当前复用情况'">
+        <p v-for="observation in target.observations" :key="observation.condition_sha">
+          {{observation.field_id}} / {{observation.dimension}} · 原执行 {{statusText(observation.status)}}
+          · {{reasonText(observation.current_reason)}}
+        </p>
+      </OnDemandDetails>
+    </template>
     <OnDemandDetails v-if="lastReceipt" label="已有服务端受理回执"><pre class="detail">{{ JSON.stringify(lastReceipt,null,2) }}</pre></OnDemandDetails>
   </StatePanel>
 </template>

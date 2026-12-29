@@ -2,7 +2,7 @@
 import copy
 from datetime import datetime
 import json
-from alpha_research.knowledge.common import KnowledgeError, _sha256, _matches_preconditions
+from alpha_research.knowledge.common import KnowledgeError, knowledge_digest, matches_preconditions
 
 
 class RemedyRepository:
@@ -32,7 +32,7 @@ class RemedyRepository:
                     continue
                 preconditions = entry.get("preconditions") or {}
                 if (not isinstance(preconditions, dict) or
-                        not _matches_preconditions(preconditions, field_facts)):
+                        not matches_preconditions(preconditions, field_facts)):
                     continue
                 candidates.append(entry)
             elif include_historical and status in {"falsified", "void", "pending_review", "seed"}:
@@ -60,7 +60,7 @@ class RemedyRepository:
         if not isinstance(review, dict) or review.get("to_status") != "verified":
             return False, "verified review record is missing"
         evidence = entry.get("evidence")
-        evidence_digest = _sha256(json.dumps(
+        evidence_digest = knowledge_digest(json.dumps(
             evidence, ensure_ascii=False, sort_keys=True,
             separators=(",", ":")).encode("utf-8"))
         if evidence_digest != review.get("evidence_sha256"):
@@ -126,7 +126,7 @@ class RemedyRepository:
                                           "at": stamp}]})
         event = {"at": stamp, "action": "add_remedy",
                  "remedy_id": remedy_id, "operator": operator.strip(),
-                 "after_sha256": _sha256(json.dumps(
+                 "after_sha256": knowledge_digest(json.dumps(
                      entry, ensure_ascii=False, sort_keys=True).encode("utf-8"))}
         return self.journal.record_remedy(entry, None, event)
 
@@ -145,7 +145,7 @@ class RemedyRepository:
             raise KnowledgeError(f"unknown remedy ID: {remedy_id}")
         evidence_refs = (self._verified_remedy_evidence(entry.get("evidence"))
                          if status == "verified" else [])
-        evidence_sha256 = (_sha256(json.dumps(
+        evidence_sha256 = (knowledge_digest(json.dumps(
             entry.get("evidence"), ensure_ascii=False, sort_keys=True,
             separators=(",", ":")).encode("utf-8"))
                            if status == "verified" else None)

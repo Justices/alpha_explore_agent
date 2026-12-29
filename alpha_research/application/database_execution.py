@@ -12,20 +12,7 @@ class DatabaseExecution:
         return self.decision(grant, batch, request, position=position, invoke=invoke)[0]
 
     def decision(self, grant, batch, request, *, position, invoke):
-        with self._calls.provider_turn(grant, batch, request, position=position) as ticket:
-            if ticket["new_reservation"]:
-                try:
-                    response = invoke(request, ticket["call_id"])
-                except Exception:
-                    self._calls.confirm_unknown(ticket, reason="provider response unavailable")
-                    raise
-                self._calls.settle(ticket, response=response)
-            saved = self._calls.read(ticket)
-        if saved["ticket"]["status"] != "OK":
-            raise TaskStorageError("MODEL_RECONCILIATION_REQUIRED")
-        if request.task == "attribute_results":
-            self._calls.adopt_attribution(ticket)
-        return saved["response"]["result"], ticket["call_id"]
+        return self._calls.evaluate(grant, batch, request, position=position, invoke=invoke)
 
     def submit_new(self, grant, batch, *, group_key, settings, variants, branch_id=None, diagnostic=False):
         packet = self._groups.publish(grant, batch, group_key=group_key, settings=settings,
@@ -52,9 +39,11 @@ class DatabaseExecution:
         return charged
 
     def reconcile(self, research_id, group_key):
-        packet = self._groups.reconcile(research_id, group_key)
-        if packet["status"] == "READ_BACK" and any(
-                member["payload"]["type"] == "REGULAR" and not row["tag_receipt_id"]
-                for member, row in zip(packet["group"]["members"], packet["results"], strict=True)):
-            return self._groups.verify_tags(research_id, group_key)
+        return self._groups.reconcile(research_id, group_key)
+
+    def complete_group(self, grant, group_key):
+        packet = self.reconcile(grant.research_id, group_key)
+        if packet["status"] == "READ_BACK" and packet["effective_type"] == "REGULAR" and any(
+                not row["tag_receipt_id"] for row in packet["results"]):
+            return self._groups.verify_tags(grant, group_key)
         return packet

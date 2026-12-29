@@ -91,7 +91,7 @@ class DatabaseDirectory:
         if not universes:
             raise ValueError("当前范围没有已验证的 Universe")
         rows, categories, missing, observed = {}, {}, [], []
-        digest = None
+        versions = {}
         for member in universes:
             try:
                 doc = self.document(CatalogKey("datasets", region, delay, member), refresh)
@@ -100,7 +100,7 @@ class DatabaseDirectory:
                     raise
                 missing.append(member)
                 continue
-            digest = fingerprint_json(doc)
+            versions[member] = fingerprint_json(doc)
             observed.append(doc["metadata"]["fetched_at"])
             for item in doc["rows"]:
                 value = item.get("category") or {}
@@ -117,7 +117,9 @@ class DatabaseDirectory:
                     row["categories"].append(key)
         return {"source": "BRAIN", "region": region, "delay": delay, "universe": universe,
                 "missing_universes": missing, "complete": not missing, "cache_status": "postgresql",
-                "count_is_partial": bool(missing), "snapshot_sha256": digest if universe else None,
+                "count_is_partial": bool(missing), "snapshot_sha256": versions.get(universe),
+                "catalog_version": fingerprint_json([region, delay, universe, category, versions, sorted(missing)]),
+                "catalog_count": len(rows),
                 "uncategorized_count": sum(not r["categories"] for r in rows.values()),
                 "observed_at": min(observed, default=None),
                 "categories": [{"id": k, "name": v} for k, v in sorted(categories.items())],
@@ -131,7 +133,7 @@ class DatabaseDirectory:
         return {"rows": doc["fields"], "snapshot_sha256": digest, "observed_at": doc["metadata"]["fetched_at"],
                 "cache_status": "postgresql"}
 
-    def query(self, path, params):
+    def query(self, path, params, *, for_admission=False):
         refresh = params.get("refresh") == "1"
         if path == "/api/catalog/settings":
             return self.settings(refresh)
@@ -157,27 +159,31 @@ class DatabaseDirectory:
         if path == "/api/data-profiles":
             if kind not in ("scopes", "datasets", "fields", "diagnostic_gaps"):
                 raise ValueError("不支持的画像查询")
-            scopes = list(views.rows("scopes"))
+            directory = views.browse("scopes", params if kind == "scopes" else {"page_size": 1},
+                                     sort="updated_at")
+            scopes = directory["scopes"]
             if not scope["region"] and not scope["universe"] and scopes:
                 scope = {key: scopes[0][key] for key in scope}
             base = dict(source="LOCAL_CACHE_ONLY", storage="postgresql", kind=kind, scope=scope, scopes=scopes,
                         scope_scan_limited=False, dataset_id=dataset)
-            rows = scopes
-            if kind != "scopes":
-                rows = [dict(r, id=r["label"]) for r in views.rows("datasets")
-                        if all(r[k] == v for k, v in scope.items())]
             if kind in ("fields", "diagnostic_gaps"):
-                dataset = dataset or next((r["id"] for r in rows if r["fields_status"] == "CACHED"), None)
-                base["dataset_id"] = dataset
-                if dataset and any(r["id"] == dataset and r["fields_status"] == "CACHED" for r in rows):
-                    diagnostics = DiagnosticViews(self.db, self.field_partition(**scope, dataset_id=dataset))
+                cached = views.browse("datasets", {"page_size": 1}, ref=dataset, scope=scope,
+                                      cached=True, sort="updated_at")
+                if cached["items"]:
+                    dataset = cached["items"][0]["id"]
+                    base["dataset_id"] = dataset
+                    diagnostics = DiagnosticViews(self.db, self.field_partition(**scope, dataset_id=dataset),
+                                                  arguments=getattr(self.workspace, "arguments", ()))
                     if kind == "diagnostic_gaps":
-                        return diagnostics.gaps(params["field_id"], params["target_sha256"], params["requested"])
+                        return diagnostics.gaps(params["field_id"], params["target_sha256"], params["requested"],
+                                                for_admission=for_admission)
                     return dict(base, **diagnostics.fields(params, filters))
                 if kind == "diagnostic_gaps":
                     raise CatalogVersionChanged("请先刷新字段目录")
-                rows = []
-            return dict(base, status="CACHED" if rows else "EMPTY", **page(rows, params))
+                return dict(base, status="EMPTY", **page([], params))
+            if kind == "datasets":
+                directory = views.browse("datasets", params, scope=scope, sort="updated_at")
+            return {**base, "status": "CACHED" if directory["total"] else "EMPTY", **directory}
         service = self.intelligence()
         args = dict(params, **scope)
         for name in ("offset", "limit", "page", "page_size"):

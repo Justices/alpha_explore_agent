@@ -6,27 +6,27 @@ from setuptools.command.build_py import build_py
 
 
 class BuildResearchPackage(build_py):
-    rule_sources = ("AGENTS.md", "design/RESEARCH_SCOPE.md")
+    def deployment_files(self):
+        project = Path(__file__).resolve().parent
+        package = Path(self.build_lib) / "alpha_research"
+        target = package / "resources"
+        for relative in ("AGENTS.md", "design/RESEARCH_SCOPE.md", "deploy/POSTGRESQL.md"):
+            yield project / relative, target / Path(relative).name
+        for name in ("install_postgresql.py", "postgresql_transfer.py"):
+            yield project / "scripts" / name, package / "db_admin" / name
+        for glob in ("research_schema.sql", "*_service.sql", "*_access.sql"):
+            for source in sorted((project / "design" / "postgresql").glob(glob)):
+                yield source, target / "postgresql" / source.name
 
     def run(self):
         super().run()
-        project = Path(__file__).resolve().parent
-        target = Path(self.build_lib) / "alpha_research" / "resources"
-        self.mkpath(str(target))
-        for relative in self.rule_sources:
-            self.copy_file(str(project / relative), str(target / Path(relative).name))
+        for source, target in self.deployment_files():
+            self.mkpath(str(target.parent))
+            self.copy_file(str(source), str(target))
 
     def get_outputs(self, include_bytecode=True):
         outputs = super().get_outputs(include_bytecode)
-        target = Path(self.build_lib) / "alpha_research" / "resources"
-        return list(
-            dict.fromkeys(
-                [
-                    *outputs,
-                    *(str(target / Path(source).name) for source in self.rule_sources),
-                ]
-            )
-        )
+        return list(dict.fromkeys([*outputs, *(str(target) for _, target in self.deployment_files())]))
 
 
 setup(cmdclass={"build_py": BuildResearchPackage})

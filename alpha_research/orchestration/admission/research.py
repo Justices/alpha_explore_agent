@@ -19,8 +19,8 @@ from alpha_research.state.fingerprint import canonical_json_bytes, fingerprint_j
 from alpha_research.agents.governance import validate_policy, ModelCallPolicy
 
 _VERSION = 1
-_CONTEXT = b"alpha_research/research-preparation-only-consent/v1:"
-_OPERATION = "research_prepare_model_readonly"
+GRANT_CONTEXT = b"alpha_research/research-preparation-only-consent/v1:"
+GRANT_OPERATION = "research_prepare_model_readonly"
 _HEX32 = re.compile(r"[0-9a-f]{32}\Z")
 _HEX64 = re.compile(r"[0-9a-f]{64}\Z")
 _ISSUER_ID = re.compile(r"[A-Za-z0-9_-]{1,80}\Z")
@@ -42,7 +42,7 @@ _ISSUER = frozenset({
     "max_input_tokens_per_call", "max_output_tokens_per_call",
     "max_total_cost_usd_micros",
 })
-_CLAIMS = _FIXED | _ISSUER
+GRANT_CLAIMS = _FIXED | _ISSUER
 
 
 def _safe_task(orchestrator, task_id):
@@ -77,7 +77,7 @@ def expected_research_consent_fields(orchestrator, task_id, model_config,
                 "model_governance_policy_sha256": fingerprint_json(policy)}
     proposal = {"proposal_sha256": task["proposal_sha256"]}
     return {
-        "schema_version": _VERSION, "operation": _OPERATION,
+        "schema_version": _VERSION, "operation": GRANT_OPERATION,
         "task_id": task_id, "workflow": task["workflow"],
         "request_sha256": task["request_sha256"],
         "proposal_sha256": proposal["proposal_sha256"],
@@ -102,7 +102,7 @@ def build_research_issuer_request(orchestrator, task_id, model_config,
     return {
         "schema_version": 1, "task_id": task_id,
         "status": "AWAITING_INDEPENDENT_RESEARCH_APPROVAL",
-        "operation": _OPERATION,
+        "operation": GRANT_OPERATION,
         "fixed_claims": fixed,
         "fixed_claims_sha256": fingerprint_json(fixed),
         "issuer_supplied_fields": sorted(_ISSUER),
@@ -118,7 +118,7 @@ def build_research_issuer_request(orchestrator, task_id, model_config,
     }
 
 
-def _utc(value):
+def parse_utc(value):
     if not isinstance(value, str):
         raise ResearchControlError("research consent UTC time invalid")
     try:
@@ -130,7 +130,7 @@ def _utc(value):
     return stamp.astimezone(timezone.utc)
 
 
-def _trusted_public_key(trust, claims):
+def trusted_public_key(trust, claims):
     if (not isinstance(trust, dict)
             or set(trust) != {"schema_version", "issuers", "revoked_grants"}
             or type(trust["schema_version"]) is not int
@@ -148,7 +148,7 @@ def _trusted_public_key(trust, claims):
             or set(issuer) != {"key_id", "public_key_b64", "enabled", "operations"}
             or issuer["key_id"] != claims["key_id"]
             or issuer["enabled"] is not True
-            or issuer["operations"] != [_OPERATION]
+            or issuer["operations"] != [GRANT_OPERATION]
             or not isinstance(issuer["public_key_b64"], str)):
         raise ResearchControlError("research grant issuer not trusted for scope")
     try:
@@ -160,7 +160,7 @@ def _trusted_public_key(trust, claims):
         raise ResearchControlError("research issuer public key invalid") from exc
 
 
-def _cost_envelope(claims):
+def cost_envelope(claims):
     """Strict integer arithmetic: cents/FX are not inferred from usage caps."""
     for key in ("max_input_tokens_per_call", "max_output_tokens_per_call",
                 "input_rate_micros_per_million",
@@ -206,7 +206,7 @@ def verify_research_grant(orchestrator, task_id, model_config,
     if (not isinstance(receipt, dict)
             or set(receipt) != {"claims", "signature"}
             or not isinstance(receipt["claims"], dict)
-            or set(receipt["claims"]) != _CLAIMS):
+            or set(receipt["claims"]) != GRANT_CLAIMS):
         raise ResearchControlError("research grant receipt schema invalid")
     claims = receipt["claims"]
     # Python bool compares equal to integer 1/0. The signed schema must never
@@ -234,17 +234,17 @@ def verify_research_grant(orchestrator, task_id, model_config,
     if not isinstance(clock, datetime) or clock.tzinfo is None:
         raise ResearchControlError("research approval clock invalid")
     clock = clock.astimezone(timezone.utc)
-    start, end = _utc(claims["issued_at"]), _utc(claims["expires_at"])
+    start, end = parse_utc(claims["issued_at"]), parse_utc(claims["expires_at"])
     if (start > clock or end <= clock or end <= start
             or end - start > _MAX_VALIDITY):
         raise ResearchControlError("research approval expired/premature/too long")
-    envelope = _cost_envelope(claims)
-    key = _trusted_public_key(trust_policy, claims)
+    envelope = cost_envelope(claims)
+    key = trusted_public_key(trust_policy, claims)
     try:
         signature = base64.b64decode(receipt["signature"], validate=True)
         if len(signature) != 64:
             raise ValueError("wrong signature length")
-        key.verify(signature, _CONTEXT + canonical_json_bytes(claims))
+        key.verify(signature, GRANT_CONTEXT + canonical_json_bytes(claims))
     except (InvalidSignature, ValueError, TypeError) as exc:
         raise ResearchControlError("research grant signature invalid") from exc
     return {

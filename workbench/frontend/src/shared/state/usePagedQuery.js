@@ -8,24 +8,30 @@ export function usePagedQuery(reader,{initialLoad=true,interval=0,canRefresh=()=
   const query=ref(saved.query),applied=ref(saved.applied),pageSize=ref(saved.pageSize),direction=ref(saved.direction),page=ref(saved.page)
   const items=computed(()=>result.value?.items||[])
   let generation=0,controller=null,disposed=false,timer=null
-  async function load(next=page.value,{clear=false}={}){
+  async function load(next=page.value,{clear=false,retainVersion=false}={}){
     if(disposed)return
     page.value=next
     const id=++generation
     controller?.abort();controller=new AbortController()
     loading.value=true;error.value=''
+    const pageVersion=retainVersion ? result.value?.page_version : undefined
     if(clear)result.value=null
     try{
-      const data=await reader({page:next,pageSize:pageSize.value,q:applied.value,direction:direction.value,signal:controller.signal})
+      const data=await reader({page:next,pageVersion,pageSize:pageSize.value,q:applied.value,direction:direction.value,signal:controller.signal})
       if(id===generation){result.value=data;page.value=data.page}
-    }catch(e){if(id===generation&&e.name!=='AbortError'){error.value=e.message}}
+    }catch(e){
+      if(id===generation&&e.name!=='AbortError'){
+        if(e.code==='PAGE_CHANGED'){page.value=1;result.value=null}
+        error.value=e.message
+      }
+    }
     finally{if(id===generation)loading.value=false}
   }
   function invalidate(){generation++;controller?.abort();result.value=null;loading.value=false;error.value=''}
-  const go=n=>load(n,{clear:true})
-  function search(){applied.value=query.value.trim();return go(1)}
-  function resize(size){pageSize.value=size;return go(1)}
-  function order(value){direction.value=value;return go(1)}
+  const go=n=>load(n,{clear:true,retainVersion:true})
+  function search(){applied.value=query.value.trim();return load(1,{clear:true})}
+  function resize(size){pageSize.value=size;return load(1,{clear:true})}
+  function order(value){direction.value=value;return load(1,{clear:true})}
   function refresh(){return load()}
   onMounted(()=>{
     if(initialLoad)load()

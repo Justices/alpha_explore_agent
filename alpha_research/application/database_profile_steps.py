@@ -1,8 +1,8 @@
 """Common PostgreSQL profile step identity, governed decision and atomic publication ports."""
 
 from alpha_research.agents.decisions import DecisionIdentity, DecisionRequest
+from alpha_research.application.database_model import ProfileReplay
 from alpha_research.application.task_configuration import model_for_roles
-from alpha_research.domain.profile_build import ProfilePlanConflict
 from alpha_research.state.fingerprint import fingerprint_json
 
 
@@ -19,9 +19,22 @@ def profile_position(item, target, model):
             "model_contract_sha256": model["sha256"]}
 
 
+class ProfileDecisions:
+    def __init__(self, configuration, calls, reader, invoke):
+        self._replay = ProfileReplay(reader, configuration)
+        self._config, self._calls, self._invoke = configuration, calls, invoke
+
+    def _evaluate(self, grant, item, request, *, position):
+        with self._calls(configuration=self._config) as calls:
+            return calls.evaluate(grant, item, request, position=position, invoke=self._invoke)
+
+    def bind(self, grant, step, replay):
+        return ProfileDecision(self._replay if replay else self._evaluate, grant, step)
+
+
 class ProfileDecision:
-    def __init__(self, calls, grant, step, replay, invoke):
-        self.calls, self.grant, self.step, self.replay, self.invoke = calls, grant, step, replay, invoke
+    def __init__(self, evaluate, grant, step):
+        self._evaluate, self.grant, self.step = evaluate, grant, step
 
     def decide(self, task, context):
         grant = self.grant
@@ -30,20 +43,5 @@ class ProfileDecision:
         item = {"research_id": grant.research_id, "launch_id": grant.launch_id,
                 "execution_id": None, "item_id": self.step["item_id"]}
         position = self.step["position_key"]
-        if self.replay:
-            existing = self.calls.lookup(grant.research_id, position)
-            if existing["status"] != "OK":
-                raise ProfilePlanConflict("原调用尚未成功结算")
-        ticket = self.calls.reserve(grant, item, request, position=position)
-        if ticket["new_reservation"]:
-            try:
-                response = self.invoke(request, ticket["call_id"])
-            except Exception:
-                self.calls.confirm_unknown(ticket, reason="provider response unavailable")
-                raise
-            self.calls.settle(ticket, response=response)
-        saved = self.calls.read(ticket)
-        if saved["ticket"]["status"] != "OK":
-            raise ProfilePlanConflict("模型调用待核对")
-        return {"decision": saved["response"]["result"], "call_id": ticket["call_id"],
-                "research_id": grant.research_id}
+        decision, call_id = self._evaluate(grant, item, request, position=position)
+        return {"decision": decision, "call_id": call_id, "research_id": grant.research_id}

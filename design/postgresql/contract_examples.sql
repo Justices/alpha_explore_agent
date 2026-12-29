@@ -447,7 +447,11 @@ BEGIN
               (a,pb,x,x,'field_semantics',y,'D1','F',first_sha,y,'test',f,f,'UNKNOWN','{}',now(),'ZZZ',1,'TEST');
     ASSERT EXISTS(SELECT 1 FROM current_field_profile WHERE field_id='F' AND profile_state='MISSING');
     ASSERT publish_profile(a,pa,NULL)='PUBLISHED';
-    ASSERT publish_profile(a,pa,NULL)='UNCHANGED';
+    BEGIN
+        PERFORM publish_profile(a,pa,NULL);
+        RAISE EXCEPTION 'Stale empty predecessor accepted on matching content';
+    EXCEPTION WHEN serialization_failure THEN NULL; END;
+    ASSERT publish_profile(a,pa,y)='UNCHANGED';
     ASSERT publish_profile(a,pb,NULL)='CONFLICT';
     ASSERT EXISTS(SELECT 1 FROM current_field_profile WHERE field_id='F' AND profile_state='PROPOSED' AND profile_id=pa);
     BEGIN
@@ -741,6 +745,13 @@ BEGIN
                 'observed_at',clock_timestamp(),'outcome','NOT_SUBMITTED') END;
         IF p_parent=coalesce(sent.marker_id,sent.platform_request_id) AND sent.ack_at IS NULL
            AND (sent.marker_id IS NOT NULL)=(p_contract='connect_timeout_v1') THEN
+            IF sent.marker_id IS NOT NULL THEN
+                PERFORM pg_temp.fixture_evidence(p_account,p_project,'transport_observation',
+                    'submission_attempt',p_owner::text,p_parent,
+                    jsonb_build_object('attempt_id',p_owner,'marker_id',p_parent,'stage','connect',
+                        'operation','POST_SIMULATIONS','kind','ConnectTimeout','observed_at',binding->'observed_at'),
+                    p_request::digest_hex,encode(sha256(convert_to(binding::text,'UTF8')),'hex')::digest_hex,'transport');
+            END IF;
             RETURN record_unsent_evidence(p_account,sent.intent_id,p_request::digest_hex,p_owner,sent.launch_id,
                   gen_random_uuid(),convert_to(binding::text,'UTF8'));
         END IF;
@@ -909,7 +920,7 @@ BEGIN
         INSERT INTO task_execution(account_id,launch_id,task_id,generation,status,manifest_id,created_at,runtime_id,runtime_epoch,reserved_slots,started_at)
             VALUES(a,'over','over',1,'running',raw_id,now(),'runtime',1,7,now());
         RAISE EXCEPTION 'Ninth slot accepted';
-    EXCEPTION WHEN check_violation THEN NULL; END;
+    EXCEPTION WHEN SQLSTATE 'P0410' THEN NULL; END;
     ASSERT EXISTS (SELECT 1 FROM task_summary WHERE task_id='t' AND launch_id='launch');
     SET CONSTRAINTS ALL DEFERRED;
     INSERT INTO research_plan(account_id,project_id,plan_id,operation_id,kind,request_id,manifest_id,plan_sha,target_count)
@@ -3023,6 +3034,10 @@ BEGIN
                 ASSERT (SELECT count(*) FROM research_expression WHERE unit_id=unit AND key_held)=cnt;
                 ASSERT (SELECT count(*) FROM submission_attempt WHERE intent_id=intent AND settled_at IS NULL)=1;
                 raw:=convert_to(doc::text,'UTF8');
+                PERFORM pg_temp.fixture_evidence(a,proj,'transport_observation','submission_attempt',att::text,
+                    m.evidence_id,jsonb_build_object('attempt_id',att,'marker_id',m.evidence_id,'stage','connect',
+                        'operation','POST_SIMULATIONS','kind','ConnectTimeout','observed_at',doc->'observed_at'),
+                    x::digest_hex,encode(sha256(raw),'hex')::digest_hex,'transport');
                 proof_ref:=record_unsent_evidence(a,intent,x,att,'launch',gen_random_uuid(),raw);
                 ASSERT record_unsent_evidence(a,intent,x,att,'launch',proof_ref,raw)=proof_ref;
                 ASSERT (SELECT canonical_sha=m.bytes_sha AND bytes_sha<>m.bytes_sha
@@ -3545,7 +3560,7 @@ BEGIN
                         VALUES(a,verdict.review_id,'late','PENDING','late');
                     RAISE EXCEPTION 'Peer appended after seal';
                 EXCEPTION WHEN check_violation THEN NULL; END;
-                valid:=ARRAY[ROW(op1,y,true,NULL)::review_check];
+                valid:=ARRAY[ROW(op1,y,true,now()+interval '1 hour')::review_check];
                 IF n=2 THEN
                     ASSERT EXISTS(SELECT FROM assessed_alphas(a,proj,x,valid) WHERE preferred_status='PREFERRED');
                     ASSERT EXISTS(SELECT FROM assessed_alphas(a,proj,y,valid) WHERE candidate_status='POLICY_STALE');
@@ -3857,8 +3872,30 @@ BEGIN
                     RAISE EXCEPTION 'Another research target was authorized';
                 EXCEPTION WHEN check_violation THEN NULL; END;
             END IF;
+            -- 旧版原件不含步骤、成员与批次版本。即使批号正确也不能恢复。
+            -- 当前版本的派发与授权矩阵见 GapRecoveryTests.targeted_regular。
+            IF next_state='batch' THEN
+                BEGIN
+                    PERFORM pg_temp.start_fixture_session(a,proj,'next','r','next-session',raw_id,x,'batch','b');
+                    RAISE EXCEPTION 'Unscoped historical batch recovery was authorized';
+                EXCEPTION WHEN check_violation THEN
+                    IF SQLERRM<>'Unauthorized execution binding or recovery target' THEN RAISE; END IF;
+                END;
+                RAISE SQLSTATE 'PZ001';
+            END IF;
+            IF next_state='continue' THEN
+                BEGIN
+                    PERFORM pg_temp.start_fixture_session(a,proj,'next','r','next-session',raw_id,x,'continue');
+                    RAISE EXCEPTION 'A Dataset attempt limit allowed continuous admission';
+                EXCEPTION WHEN check_violation THEN
+                    IF SQLERRM<>'Unauthorized execution binding or recovery target' THEN RAISE; END IF;
+                END;
+                ASSERT NOT effective_continuation(a,'r'), 'Explicit Dataset cap disappeared';
+                ASSERT (SELECT continuous IS FALSE FROM research_run WHERE research_id='r');
+                RAISE SQLSTATE 'PZ001';
+            END IF;
             PERFORM pg_temp.start_fixture_session(a,proj,'next','r','next-session',raw_id,x,next_state,
-                CASE WHEN next_state='batch' THEN 'b' WHEN next_state='intent' THEN one_intent::text END);
+                CASE WHEN next_state='intent' THEN one_intent::text END);
             BEGIN
                 PERFORM require_active_execution(a,'r','launch','model','b');
                 RAISE EXCEPTION 'Old launch inherited current authorization';
@@ -3960,55 +3997,6 @@ BEGIN
                     PERFORM require_active_execution(a,'r','next','submit','b');
                     RAISE EXCEPTION 'Attribution-only launch authorized a submission';
                 EXCEPTION WHEN check_violation THEN NULL; END;
-            ELSIF next_state='batch' THEN
-                -- R01 旧批次可以重派核对，但不可取得候选生成、发布和新增计费权。
-                PERFORM require_active_execution(a,'r','next','reconcile','b',one_intent);
-                DECLARE diagnostic_intent uuid;
-                BEGIN
-                    SELECT intent_id INTO STRICT diagnostic_intent FROM simulation_intent WHERE account_id=a
-                        AND research_id='r' AND batch_id='b' AND kind='diagnostic' AND status='READ_BACK' LIMIT 1;
-                    PERFORM require_active_execution(a,'r','next','reconcile','b',diagnostic_intent);
-                    RAISE EXCEPTION 'Production recovery crossed into a diagnostic intent';
-                EXCEPTION WHEN check_violation THEN
-                    IF SQLERRM<>'Operation outside recovery authorization' THEN RAISE; END IF;
-                END;
-                BEGIN
-                    PERFORM pg_temp.dispatch_fixture(a,proj,'next','r','b','fresh-dispatch',4,x,y,'regular.batch_started');
-                    RAISE EXCEPTION 'Targeted recovery accepted fresh dispatch';
-                EXCEPTION WHEN check_violation THEN
-                    IF SQLERRM<>'Targeted recovery cannot start a new dispatch' THEN RAISE; END IF;
-                END;
-                PERFORM pg_temp.dispatch_fixture(a,proj,'next','r','b','resume-only',4,x,y,'regular.batch_resumed');
-                BEGIN
-                    PERFORM require_active_execution(a,'r','next','publish','b',one_intent);
-                    RAISE EXCEPTION 'Batch recovery gained publishing rights';
-                EXCEPTION WHEN check_violation THEN
-                    IF SQLERRM<>'Operation outside recovery authorization' THEN RAISE; END IF;
-                END;
-                BEGIN
-                    PERFORM require_active_execution(a,'r','next','charge','b',one_intent);
-                    RAISE EXCEPTION 'Batch recovery gained budget rights';
-                EXCEPTION WHEN check_violation THEN
-                    IF SQLERRM<>'Operation outside recovery authorization' THEN RAISE; END IF;
-                END;
-                BEGIN
-                    INSERT INTO model_call(account_id,launch_id,call_id,research_id,batch_id,dataset_id,role_name,position_key,
-                        attempt_no,invocation_sha,route_sha,backend_sha,context_id,status,session_info,reserved_at,call_task,backend,reservation_no)
-                    SELECT a,'next','repair-review','r','b','D1','lead','repair-check',1,x,x,y,raw_id,'IN_FLIGHT','{}',now(),
-                        'review_candidate','local',1+coalesce(max(reservation_no),0) FROM model_call WHERE research_id='r';
-                    ASSERT FOUND;
-                    RAISE SQLSTATE 'PZ001';
-                EXCEPTION WHEN SQLSTATE 'PZ001' THEN NULL; END;
-                BEGIN
-                    PERFORM require_active_execution(a,'r','next','model','b');
-                    RAISE EXCEPTION 'Batch recovery authorized fresh generation';
-                EXCEPTION WHEN check_violation THEN
-                    IF SQLERRM<>'Operation outside recovery authorization' THEN RAISE; END IF;
-                END;
-                BEGIN
-                    PERFORM require_active_execution(a,'r','next','reconcile','wrong-batch');
-                    RAISE EXCEPTION 'Single-batch authorization accepted another batch';
-                EXCEPTION WHEN check_violation THEN NULL; END;
             ELSIF next_state='intent' THEN
                 PERFORM require_active_execution(a,'r','next','reconcile','b',one_intent);
                 -- R04 单意图可以核对，不能将整批的四组一并置为失败。
@@ -4027,9 +4015,6 @@ BEGIN
                     PERFORM require_active_execution(a,'r','next','publish','b',one_intent);
                     RAISE EXCEPTION 'Recovery published a fresh group';
                 EXCEPTION WHEN check_violation THEN NULL; END;
-            ELSE
-                ASSERT NOT effective_continuation(a,'r'), 'Explicit Dataset cap disappeared';
-                ASSERT (SELECT continuous IS FALSE FROM research_run WHERE research_id='r');
             END IF;
             RAISE SQLSTATE 'PZ001';
         EXCEPTION WHEN SQLSTATE 'PZ001' THEN NULL; END;

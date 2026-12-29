@@ -14,7 +14,7 @@ from alpha_research.application.task_composition import open_database_supervisor
 from alpha_research.application.task_configuration import initialize_research_config
 from alpha_research.domain.requests import RegularRequest, SuperRequest
 from alpha_research.state.deployment_environment import without_database_settings
-from tests.postgresql_instance import temporary_postgres
+from tests.postgresql_instance import fixture_target, temporary_postgres
 from tests.database_case import options, resolved
 from workbench.http.handler import handler_for
 from workbench.serve import WorkbenchServer
@@ -33,6 +33,7 @@ def seed(dsn, admin):
     )
     env = dict(
         ALPHA_RESEARCH_DB_PROJECT=project.hex,
+        ALPHA_RESEARCH_DB_TARGET=fixture_target(admin),
         ALPHA_RESEARCH_DB_ORIGIN="https://offline.invalid",
         ALPHA_RESEARCH_DB_ACCOUNT_NAMESPACE="a" * 64,
         ALPHA_RESEARCH_DB_SOURCE="LIVE",
@@ -53,29 +54,30 @@ def seed(dsn, admin):
             writer, resolved(request), **dict(options(), task_name="disposable_fixture")
         )
         lease = uuid4()
-        claim = writer.claim(row, runtime_id="test-runtime", runtime_epoch=1, lease=lease)
-        running = writer.activate(writer.prepare(claim, lease, process_id=101), lease)
-        ended = writer.finish(
-            writer.drain(running, lease),
-            lease,
-            status="unresolved",
-            reason="offline test",
-            unresolved_refs=[],
-        )
-        writer.close(
-            ended,
-            lease,
-            receipt=dict(
-                task_id=row["task_id"],
-                launch_id=row["launch_id"],
-                process_id=101,
-                runtime_id="test-runtime",
-                runtime_epoch=1,
-                kind="launch_exit",
-                exit_code=0,
+        with writer.runtime("test-runtime") as epoch:
+            claim = writer.claim(row, runtime_id="test-runtime", runtime_epoch=epoch, lease=lease)
+            running = writer.activate(writer.prepare(claim, lease, process_id=101), lease)
+            ended = writer.finish(
+                writer.drain(running, lease),
+                lease,
+                status="unresolved",
                 reason="offline test",
-            ),
-        )
+                unresolved_refs=[],
+            )
+            writer.close(
+                ended,
+                lease,
+                receipt=dict(
+                    task_id=row["task_id"],
+                    launch_id=row["launch_id"],
+                    process_id=101,
+                    runtime_id="test-runtime",
+                    runtime_epoch=epoch,
+                    kind="launch_exit",
+                    exit_code=0,
+                    reason="offline test",
+                ),
+            )
         register_research(
             writer, resolved(SuperRequest("check", "USA")), **dict(options(), task_name="待执行预检")
         )

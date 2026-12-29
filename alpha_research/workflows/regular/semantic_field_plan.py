@@ -19,7 +19,7 @@ from alpha_research.workflows.regular.semantic_knowledge import (
 )
 
 from alpha_research.workflows.regular.semantic_contracts import (
-    FIELD_ATTRIBUTES, _diagnostic_projection, _fields,
+    FIELD_ATTRIBUTES, diagnostic_projection, validated_semantic_fields,
 )
 
 POLICY = "independent_field_semantics_v2"
@@ -45,7 +45,7 @@ def _request(inputs, dataset, ids, index, environment=None):
         **{key: inputs[key] for key in ("dataset_id", "scope", "dataset_description", "field_metadata_policy") if key in inputs},
         "dataset_semantics": dataset, "fields": [fields[field] for field in ids],
         "target_field_ids": ids, "attribute_keys": list(FIELD_ATTRIBUTES),
-        **_diagnostic_projection(inputs, ids), "round_index": index,
+        **diagnostic_projection(inputs, ids), "round_index": index,
         "field_semantic_policy": POLICY, "field_independence_instruction": INDEPENDENCE,
     }
     return enrich_request(request, environment, FIELD)
@@ -67,15 +67,15 @@ def _key(account, dependency):
     return fingerprint_json([CACHE_CONTRACT, account, dependency])
 
 def _call_valid(call, task, ids):
-    from alpha_research.workflows.regular.semantic_evidence import _text
+    from alpha_research.workflows.regular.semantic_evidence import semantic_text
     return (isinstance(call, dict) and call.get("task") == task
-            and call.get("field_ids") == ids and _text(call.get("call_id"))
-            and _text(call.get("session_id"))
+            and call.get("field_ids") == ids and semantic_text(call.get("call_id"))
+            and semantic_text(call.get("session_id"))
             and ("repair_of_call_id" not in call or
-                 (_text(call["repair_of_call_id"]) and call["repair_of_call_id"] != call["call_id"])))
+                 (semantic_text(call["repair_of_call_id"]) and call["repair_of_call_id"] != call["call_id"])))
 
 def _check_cached(record, account, request, field):
-    from alpha_research.workflows.regular.semantic_evidence import _text
+    from alpha_research.workflows.regular.semantic_evidence import semantic_text
     if not isinstance(record, dict) or record.get("contract") != CACHE_CONTRACT or record.get("account_namespace") != account:
         raise ResearchError("field semantic cache account or contract changed")
     origin = record.get("origin_request")
@@ -86,20 +86,20 @@ def _check_cached(record, account, request, field):
             or type(origin.get("round_index")) is not int or origin["round_index"] < 0
             or not isinstance(origin.get("fields"), list)
             or not 1 <= len(origin["fields"]) <= max(ADAPTIVE_MAX_FIELDS, FIXED_FIELD_PACKET_SIZE)
-            or any(not isinstance(row, dict) or not _text(row.get("id")) for row in origin["fields"])):
+            or any(not isinstance(row, dict) or not semantic_text(row.get("id")) for row in origin["fields"])):
         raise ResearchError("field semantic cache origin request invalid")
     ids = [row["id"] for row in origin["fields"]]
     if (len(set(ids)) != len(ids) or ids != origin.get("target_field_ids") or field not in ids
             or not _call_valid(call, "analyze_field_semantics", ids)
             or call.get("field_request_sha256") != fingerprint_json(origin)
-            or not _text(record.get("origin_research_id"))):
+            or not semantic_text(record.get("origin_research_id"))):
         raise ResearchError("field semantic cache origin call invalid")
     dependency = _dependency(request, field)
     if (_dependency(origin, field) != dependency
             or record.get("field_key") != _key(account, dependency)
             or record.get("row_sha256") != fingerprint_json(record.get("row"))):
         raise ResearchError("field semantic cache dependency changed")
-    _fields([record.get("row")], dependency["fields"])
+    validated_semantic_fields([record.get("row")], dependency["fields"])
     return record
 
 def _entries(inputs, dataset, hits, environment, *, packing):

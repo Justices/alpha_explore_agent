@@ -189,6 +189,7 @@ CREATE TABLE platform_account (
     operators_bytes bytea,
     themes_at timestamptz,
     themes_bytes bytea,
+    queue_revision bigint NOT NULL DEFAULT 0 CHECK (queue_revision>=0),
     PRIMARY KEY (account_id),
     UNIQUE (origin, account_namespace, source_type),
     CHECK (source_type IN ('LIVE','OFFLINE_DOMAIN_MOCK','SYNTHETIC')),
@@ -204,6 +205,7 @@ COMMENT ON COLUMN platform_account.source_type IS 'LIVE 用于真实平台，OFF
 COMMENT ON COLUMN platform_account.runtime_epoch IS 'Runtime 注册代次，防止旧进程写入';
 COMMENT ON COLUMN platform_account.runtime_id IS '所属共享 Runtime 实例';
 COMMENT ON COLUMN platform_account.stop_requested IS '账号停止请求，准入时核实';
+COMMENT ON COLUMN platform_account.queue_revision IS '账号暂停和解除的独立修订，不受 Runtime 绑定影响';
 COMMENT ON COLUMN platform_account.reconciled IS '账号未结操作与可用容量是否已核对。默认关闭';
 COMMENT ON COLUMN platform_account.changed_at IS '最近一次变更时间';
 COMMENT ON COLUMN platform_account.settings_at IS '最近一次完整核验账号设置的时间';
@@ -339,7 +341,7 @@ DECLARE tag digest_hex;
 BEGIN
     UPDATE project SET manual_bytes=p_bytes,manual_revision=manual_revision+1
     WHERE project_id=p_project AND manual_etag=p_expected RETURNING manual_etag INTO tag;
-    IF NOT FOUND THEN RAISE EXCEPTION 'Stale manual ETag' USING ERRCODE='40001'; END IF;
+    IF NOT FOUND THEN RAISE EXCEPTION 'Stale manual ETag' USING ERRCODE='40001', CONSTRAINT='ar_revision_mismatch'; END IF;
     RETURN tag;
 END $$;
 
@@ -2563,7 +2565,7 @@ BEGIN
         current_at:=ds.fields_at;
     END IF;
     IF current_at IS DISTINCT FROM p_expected OR current_at>=p_observed THEN
-        RAISE EXCEPTION 'Catalog changed since lookup' USING ERRCODE='40001';
+        RAISE EXCEPTION 'Catalog changed since lookup' USING ERRCODE='40001', CONSTRAINT='ar_revision_mismatch';
     END IF;
     IF p_kind IN ('datasets','fields') AND EXISTS (
         SELECT 1 FROM jsonb_array_elements(items) j WHERE
@@ -2649,7 +2651,12 @@ BEGIN
             INSERT INTO platform_simulation_setting(account_id,setting_key,instrument_type,region,
                 choices,value_type,min_value,max_value,default_value)
             SELECT p_account,setting_key,instrument_type,region,choices,spec->>'type',
-                   (spec->>'minValue')::finite_value,(spec->>'maxValue')::finite_value,spec->>'default'
+                   -- String bounds such as ISO 8601 testPeriod stay in the original settings document.
+                   CASE WHEN jsonb_typeof(spec->'minValue')='number' OR spec->>'type' IN ('integer','float','number')
+                        THEN (spec->>'minValue')::finite_value END,
+                   CASE WHEN jsonb_typeof(spec->'maxValue')='number' OR spec->>'type' IN ('integer','float','number')
+                        THEN (spec->>'maxValue')::finite_value END,
+                   spec->>'default'
             FROM parameters
             ON CONFLICT (account_id,setting_key,instrument_type,region) DO UPDATE SET
                 (choices,value_type,min_value,max_value,default_value)=
@@ -2834,6 +2841,12 @@ BEGIN
         IF identities IS DISTINCT FROM chosen THEN
             RAISE EXCEPTION 'Native member mismatch' USING ERRCODE='23514';
         END IF;
+    END IF;
+    -- A selected projection must remain verifiable after the mutable catalog is refreshed.
+    IF p_keys IS NOT NULL THEN
+        INSERT INTO evidence_blob(account_id,retention_key,bytes_sha,body,byte_count)
+        VALUES(p_account,p_retention,encode(sha256(original),'hex'),original,octet_length(original))
+        ON CONFLICT DO NOTHING;
     END IF;
     INSERT INTO evidence_blob(account_id,retention_key,bytes_sha,body,byte_count)
         VALUES(p_account,p_retention,encode(sha256(payload),'hex'),payload,octet_length(payload)) ON CONFLICT DO NOTHING;
@@ -3198,6 +3211,67 @@ END $$;
 CREATE UNIQUE INDEX one_profile_expansion ON research_evidence(account_id,project_id,owner_id)
     WHERE kind='profile_expansion' AND owner_kind='item';
 
+-- A report and its objects have independent verdicts. Re-derive the summary
+-- from the immutable, ordered object receipts (also for historical reports).
+CREATE FUNCTION discovery_outcome(report text,children jsonb,unknown_content boolean)
+RETURNS jsonb LANGUAGE plpgsql IMMUTABLE SET search_path=pg_catalog,ar,pg_temp AS $$
+DECLARE usable integer:=0; conflicts integer:=0; total integer:=0; outcome text:='UNRESOLVED';
+BEGIN
+    IF jsonb_typeof(children)='array' THEN
+        SELECT count(*),count(*) FILTER(WHERE obj->>'status' IN ('PUBLISHED','UNCHANGED')),
+            count(*) FILTER(WHERE obj->>'status'='CONFLICT') INTO total,usable,conflicts
+        FROM jsonb_array_elements(children) obj;
+        IF report='CONFLICT' AND usable=0 THEN
+            outcome:='CONFLICT'; conflicts:=conflicts+1;
+        ELSIF report IN ('PUBLISHED','UNCHANGED') AND total=usable+conflicts THEN
+            outcome:=CASE WHEN total=0 THEN 'NO_PROPOSALS' WHEN conflicts=0 THEN 'COMPLETE'
+                          WHEN usable=0 THEN 'CONFLICT' ELSE 'PARTIAL' END;
+        END IF;
+    END IF;
+    RETURN jsonb_build_object('publication_outcome',outcome,'object_count',total,'usable',usable,
+        'conflicts',conflicts,'dependency_ready',outcome IN ('COMPLETE','NO_PROPOSALS') AND NOT unknown_content,
+        'reason',CASE WHEN outcome='UNRESOLVED' THEN 'OBJECT_RECEIPTS_MISSING'
+            WHEN unknown_content THEN 'UNKNOWN_CONTENT' WHEN conflicts>0 THEN 'PUBLICATION_CONFLICT' END);
+END $$;
+
+CREATE FUNCTION profile_dependency_ready(i research_item)
+RETURNS boolean LANGUAGE sql STABLE SET search_path=pg_catalog,ar,pg_temp AS $$
+    SELECT i.status IN ('PUBLISHED','REUSED') AND (i.stage NOT IN ('research_directions','research_patterns')
+        OR (discovery_outcome(evidence_json(i.account_id,i.output_id)->>'status',
+            evidence_json(i.account_id,i.output_id)->'publications',false)->>'dependency_ready')::boolean)
+$$;
+
+CREATE FUNCTION profile_outcome(a uuid,tid text) RETURNS jsonb
+LANGUAGE plpgsql STABLE SET search_path=pg_catalog,ar,pg_temp AS $$
+DECLARE r research_run%ROWTYPE; i research_item%ROWTYPE; receipts jsonb:='[]'; rec jsonb; summary jsonb;
+        usable integer:=0; conflicts integer:=0; expected integer; outcome text; blocked boolean:=false;
+BEGIN
+    SELECT * INTO r FROM research_run WHERE account_id=a AND task_id=tid AND workflow='research_cognition';
+    IF NOT FOUND THEN RETURN '{}'::jsonb; END IF;
+    SELECT 1+jsonb_array_length(evidence_json(a,manifest_id)->'expansions') INTO expected
+        FROM research_plan WHERE account_id=a AND profile_task_id=tid;
+    FOR i IN SELECT * FROM research_item WHERE account_id=a AND research_id=r.research_id
+        AND stage IN ('research_directions','research_patterns') AND output_id IS NOT NULL
+        ORDER BY CASE stage WHEN 'research_directions' THEN 1 ELSE 2 END LOOP
+        rec:=evidence_json(a,i.output_id);
+        summary:=discovery_outcome(rec->>'status',rec->'publications',i.status='UNKNOWN');
+        IF summary->>'publication_outcome'='UNRESOLVED'
+           OR (rec ? 'publication_outcome' AND NOT rec @> summary) THEN blocked:=true; END IF;
+        usable:=usable+(summary->>'usable')::int;
+        conflicts:=conflicts+(summary->>'conflicts')::int;
+        receipts:=receipts||jsonb_build_array(rec||summary||jsonb_build_object('stage',i.stage));
+    END LOOP;
+    outcome:=CASE WHEN blocked THEN 'UNRESOLVED' WHEN conflicts>0 THEN
+            CASE WHEN usable>0 THEN 'PARTIAL' ELSE 'CONFLICT' END
+        WHEN jsonb_array_length(receipts)<>expected THEN 'PENDING'
+        WHEN usable=0 THEN 'NO_PROPOSALS' ELSE 'COMPLETE' END;
+    RETURN jsonb_build_object('publication_outcome',outcome,'receipts',receipts,'usable',usable,'conflicts',conflicts,
+        'dependency_ready',outcome IN ('COMPLETE','NO_PROPOSALS')
+            AND NOT EXISTS (SELECT FROM jsonb_array_elements(receipts) x WHERE x->'dependency_ready'<>'true'::jsonb),
+        'task_status',CASE outcome WHEN 'PARTIAL' THEN 'partial' WHEN 'CONFLICT' THEN 'blocked'
+            WHEN 'UNRESOLVED' THEN 'unresolved' END);
+END $$;
+
 CREATE FUNCTION profile_work_outstanding(p_account uuid,p_research text)
 RETURNS boolean LANGUAGE plpgsql STABLE SET search_path=pg_catalog,ar,pg_temp AS $$
 DECLARE p research_plan%ROWTYPE; doc jsonb; step jsonb; expansion uuid;
@@ -3206,6 +3280,17 @@ BEGIN
         WHERE r.account_id=p_account AND r.research_id=p_research AND r.mode='profile';
     IF NOT FOUND THEN RETURN false; END IF;
     doc:=evidence_json(p_account,p.manifest_id);
+    IF doc->>'workflow'='research_cognition' THEN
+        IF EXISTS (SELECT FROM model_call WHERE account_id=p_account AND research_id=p_research
+             AND status IN ('IN_FLIGHT','UNKNOWN')) THEN RETURN true; END IF;
+        -- A known conflict blocks the dependent stage permanently for this plan.
+        -- It is settled business work, never permission for another model call.
+        CASE profile_outcome(p_account,p.profile_task_id)->>'publication_outcome'
+            WHEN 'PARTIAL','CONFLICT' THEN RETURN false;
+            WHEN 'PENDING','UNRESOLVED' THEN RETURN true;
+            ELSE NULL;
+        END CASE;
+    END IF;
     IF profile_items_missing(p_account,p_research,doc->'items',NULL)
        OR EXISTS (SELECT FROM plan_target g WHERE g.account_id=p_account AND g.plan_id=p.plan_id
             AND NOT EXISTS (SELECT FROM research_item i WHERE i.account_id=p_account AND i.research_id=p_research
@@ -3267,6 +3352,13 @@ END $$;
 CREATE FUNCTION task_has_unsettled_external(p_account uuid,p_task text) RETURNS boolean
 LANGUAGE sql STABLE SET search_path=pg_catalog,ar,pg_temp AS $$
     SELECT EXISTS (SELECT FROM submission_attempt WHERE account_id=p_account AND task_id=p_task AND settled_at IS NULL)
+        OR EXISTS (SELECT FROM submission_attempt t JOIN research_evidence e
+                   ON t.account_id=e.account_id AND e.owner_kind='submission_attempt' AND e.owner_id=t.attempt_id::text
+                   WHERE t.account_id=p_account AND t.task_id=p_task AND e.kind='transport_conflict')
+        OR EXISTS (SELECT FROM alpha_result x JOIN research_run r USING(account_id,research_id)
+                   JOIN research_evidence e ON e.account_id=x.account_id AND e.owner_kind='result'
+                   AND e.owner_id=x.result_id::text AND e.kind='tag_attempt' AND e.parent_id=x.readback_id
+                   WHERE x.account_id=p_account AND r.task_id=p_task AND x.tag_receipt_id IS NULL)
         OR EXISTS (SELECT FROM model_call c JOIN research_run r USING(account_id,research_id)
                    WHERE r.account_id=p_account AND r.task_id=p_task AND c.status IN ('IN_FLIGHT','UNKNOWN'))
         OR EXISTS (SELECT FROM simulation_intent i JOIN research_run r USING(account_id,research_id)
@@ -3395,7 +3487,8 @@ BEGIN
              OR OLD.status IN ('exited','cancelled','failed','stopped') AND NEW.status<>OLD.status)
             AND (NEW.status<>'queued' OR EXISTS (SELECT FROM task_execution WHERE account_id=OLD.account_id
                                                AND task_id=OLD.task_id AND closed_at IS NULL)))
-        OR (NEW.status='completed' AND task_has_unsettled(OLD.account_id,OLD.task_id)) THEN
+        OR (NEW.status='completed' AND (task_has_unsettled(OLD.account_id,OLD.task_id)
+            OR (NEW.workflow='research_cognition' AND profile_outcome(NEW.account_id,NEW.task_id)->>'task_status' IS NOT NULL))) THEN
         RAISE EXCEPTION 'Cannot reactivate this task or erase a stop' USING ERRCODE='23514';
     END IF;
     RETURN NEW;
@@ -3439,7 +3532,8 @@ BEGIN
     IF NEW.status='completed' AND NEW.deleted_at IS NULL THEN
         IF TG_OP='INSERT' THEN RAISE EXCEPTION 'A research cannot start complete' USING ERRCODE='23514'; END IF;
         PERFORM lock_task_write(NEW.account_id,NEW.task_id);
-        IF research_work_outstanding(NEW.account_id,NEW.research_id) THEN
+        IF research_work_outstanding(NEW.account_id,NEW.research_id) OR (NEW.workflow='research_cognition'
+            AND profile_outcome(NEW.account_id,NEW.task_id)->>'task_status' IS NOT NULL) THEN
             RAISE EXCEPTION 'Research work outstanding' USING ERRCODE='23514';
         END IF;
     END IF;
@@ -3493,10 +3587,58 @@ LANGUAGE sql STABLE SET search_path=pg_catalog,ar,pg_temp AS $$
           AND l.session_stop_at IS NULL)
 $$;
 
+-- A targeted batch may finish only an existing, explicitly selected child of this launch's root.
+CREATE FUNCTION authorized_child_target(l task_execution) RETURNS text
+LANGUAGE sql STABLE SET search_path=pg_catalog,ar,pg_temp AS $$
+    SELECT child.research_id
+    FROM visible_run parent JOIN visible_run child ON child.account_id=parent.account_id
+        AND child.parent_research_id=parent.research_id AND child.task_id=parent.task_id
+        AND child.project_id=parent.project_id AND child.contract_version=parent.contract_version
+    JOIN dataset_subtask sub ON sub.account_id=parent.account_id AND sub.research_id=parent.research_id
+        AND sub.subtask_id=child.parent_subtask_id AND sub.status='completed'
+    JOIN alpha_result source ON source.account_id=parent.account_id AND source.research_id=parent.research_id
+        AND source.result_id=child.source_result_id AND source.alpha_id=child.source_alpha_id
+    JOIN research_evidence e ON e.account_id=parent.account_id AND e.project_id=parent.project_id
+        AND e.owner_kind='subtask' AND e.owner_id=sub.subtask_id AND e.kind='dataset_selection' AND e.usage_key='selection'
+    WHERE parent.account_id=l.account_id AND parent.task_id=l.task_id AND parent.research_id=l.research_id
+        AND parent.parent_research_id IS NULL AND parent.mode='campaign' AND child.workflow='optimization'
+        AND l.command_kind='batch' AND evidence_json(l.account_id,e.evidence_id)->>'branch'='authorized'
+        AND evidence_json(l.account_id,e.evidence_id)#>>'{selection,result_id}'=child.source_result_id::text
+        AND EXISTS (SELECT FROM simulation_intent i JOIN optimization_branch ob USING(account_id,research_id,batch_id,branch_id)
+            WHERE i.account_id=l.account_id AND i.research_id=child.research_id AND i.batch_id=l.target_ref
+                AND i.kind='optimization' AND ob.precheck_id IS NOT NULL AND i.status='READ_BACK')
+$$;
+
+-- Recheck a member at the last write boundary. A full close may have acquired
+-- a new readback since admission, but cannot substitute its attempt or members.
+CREATE FUNCTION recovery_step_permitted(l task_execution,rid text,step text,uid uuid,ordinal integer)
+RETURNS boolean LANGUAGE sql STABLE SET search_path=pg_catalog,ar,pg_temp AS $$
+    SELECT l.command_kind IN ('start','resume','continue') OR (
+        l.command_kind IN ('batch','prestudy') AND EXISTS (
+            SELECT FROM (SELECT evidence_json(l.account_id,l.manifest_id)#>'{action,authorization}' AS target) plan
+            CROSS JOIN LATERAL jsonb_array_elements(target->'groups') g
+            CROSS JOIN LATERAL jsonb_array_elements(g->'members') m
+            JOIN simulation_intent u ON u.account_id=l.account_id AND u.unit_id=uid
+            JOIN research_batch b USING(account_id,research_id,batch_id)
+            JOIN alpha_result x USING(account_id,research_id,unit_id,readback_id)
+            JOIN research_expression e USING(account_id,research_id,unit_id,member_no)
+            WHERE target->'steps' ? step AND target->>'research_id'=rid AND u.research_id=rid
+               AND u.batch_id=l.target_ref AND u.status='READ_BACK' AND g->>'unit_id'=uid::text
+               AND g->>'dispatch_id'=u.dispatch_id
+               AND g->>'group_sha'=u.group_sha AND g->>'intent_id'=u.intent_id::text
+               AND g->>'attempt_id'=x.attempt_id::text AND g->>'branch_id' IS NOT DISTINCT FROM u.branch_id
+               AND x.member_no=ordinal AND m->>'member_no'=ordinal::text AND m->>'key_sha'=e.key_sha
+               AND ((g->>'readback_id'=x.readback_id::text AND m->>'result_id'=x.result_id::text
+                      AND m->>'alpha_id'=x.alpha_id AND (g->>'unit_revision')::bigint=u.revision)
+                    OR (g->>'readback_id' IS NULL AND target->'steps' ? 'reconcile'))
+               AND (target->'steps' ? 'settle' OR (target->>'batch_revision')::bigint=b.revision)))
+$$;
+
 -- R01 同一张命令与操作矩阵同时用于绑定、派发、逐动作复核。普通新工作与指定旧请求分开。
 CREATE FUNCTION execution_scope_permitted(l task_execution,r research_run,p_operation text,
     p_batch text DEFAULT NULL,p_intent uuid DEFAULT NULL) RETURNS boolean
 LANGUAGE plpgsql STABLE SET search_path=pg_catalog,ar,pg_temp AS $$
+DECLARE target jsonb;
 BEGIN
     IF l.command_kind IN ('start','resume','continue') THEN
         IF p_operation='bind' THEN
@@ -3506,29 +3648,53 @@ BEGIN
                    AND prior.authorization_id IS NOT NULL AND (prior.session_status<>'prepared' OR prior.execution_id IS NULL)
                    AND prior.command_kind IN ('start','resume','continue'));
             END IF;
-            RETURN r.mode='campaign' OR (r.mode='profile' AND l.command_kind='resume');
+            IF l.command_kind='continue' THEN
+                RETURN r.mode='campaign' AND NOT campaign_is_continuous(r.account_id,r.research_id)
+                    AND r.campaign_batch_limit IS NULL
+                    AND coalesce(evidence_json(r.account_id,r.request_id)->'optimize_selected','false'::jsonb)='false'::jsonb
+                    AND NOT EXISTS (SELECT FROM dataset_subtask d WHERE d.account_id=r.account_id
+                        AND d.research_id=r.research_id AND d.attempt_limit IS NOT NULL);
+            END IF;
+            RETURN r.mode IN ('campaign','profile') AND l.command_kind='resume';
         END IF;
         RETURN p_operation<>'probe' OR r.workflow='regular';
     END IF;
+    IF l.command_kind IN ('batch','prestudy') THEN
+        target:=evidence_json(l.account_id,l.manifest_id)#>'{action,authorization}';
+        IF target IS NULL OR target->>'batch_id' IS DISTINCT FROM l.target_ref THEN RETURN false; END IF;
+        IF p_operation='bind' THEN
+            RETURN EXISTS (SELECT FROM jsonb_array_elements(recovery_authorizations(l.account_id,r.project_id,l.task_id)) v
+                WHERE v->>'action'=l.command_kind AND v->'target'=target);
+        END IF;
+        IF p_batch IS DISTINCT FROM l.target_ref OR r.research_id IS DISTINCT FROM target->>'research_id'
+           OR (r.research_id<>l.research_id AND r.research_id IS DISTINCT FROM authorized_child_target(l)) THEN
+            RETURN false;
+        END IF;
+        IF p_operation IN ('dispatch','postprocess') THEN
+            RETURN (target->'steps' ? 'reconcile' AND target->'steps' ? 'settle')
+                OR (p_operation='dispatch' AND target->'steps'='["settle"]'::jsonb
+                    AND r.parent_research_id IS NOT NULL);
+        END IF;
+        RETURN coalesce(target->'steps' ? p_operation AND (p_intent IS NULL OR EXISTS (
+            SELECT FROM jsonb_array_elements(target->'groups') g WHERE g->>'intent_id'=p_intent::text)),false);
+    END IF;
     IF r.research_id<>l.research_id THEN RETURN false; END IF;
     IF l.command_kind='reconcile' THEN RETURN p_operation IN ('bind','reconcile'); END IF;
-    IF l.command_kind='attribution' THEN RETURN r.mode='campaign' AND p_operation IN ('bind','attribution','reconcile'); END IF;
+    IF l.command_kind='attribution' THEN
+        RETURN r.mode='campaign' AND (p_operation IN ('attribution','reconcile') OR
+            (p_operation='bind' AND EXISTS (SELECT FROM research_batch b
+                WHERE b.account_id=r.account_id AND b.research_id=r.research_id AND b.status='completed'
+                AND b.attribution_status IS NOT NULL AND batch_attribution_outstanding(b.account_id,b.batch_id))));
+    END IF;
     IF l.command_kind='intent' THEN
         IF p_operation<>'bind' AND (p_operation NOT IN ('submit','reconcile')
             OR p_intent::text IS DISTINCT FROM l.target_ref OR p_batch IS NULL) THEN RETURN false; END IF;
-    ELSIF l.command_kind IN ('batch','prestudy') THEN
-        IF (r.mode='field_prestudy')<>(l.command_kind='prestudy')
-            OR (p_operation<>'bind' AND p_batch IS DISTINCT FROM l.target_ref)
-            OR (p_operation NOT IN ('bind','reconcile','dispatch','settle','postprocess')
-                AND NOT (l.command_kind='batch' AND r.workflow='regular' AND p_operation='attribution')) THEN RETURN false; END IF;
     ELSE RETURN false;
     END IF;
     RETURN EXISTS (SELECT FROM simulation_intent i
         WHERE i.account_id=l.account_id AND i.research_id=r.research_id
           AND (p_batch IS NULL OR i.batch_id=p_batch) AND (p_intent IS NULL OR i.intent_id=p_intent)
-          AND CASE l.command_kind WHEN 'intent' THEN i.intent_id::text=l.target_ref
-              WHEN 'prestudy' THEN i.batch_id=l.target_ref AND i.kind='diagnostic'
-              ELSE i.batch_id=l.target_ref AND i.kind=r.workflow END
+          AND i.intent_id::text=l.target_ref
           AND i.status IN ('POSTING','OUTCOME_UNKNOWN','RESPONSE_RECEIVED','READ_BACK')
           AND EXISTS (SELECT FROM submission_attempt a WHERE a.account_id=i.account_id AND a.intent_id=i.intent_id
                AND a.status<>'TERMINAL_FAILURE'));
@@ -3616,7 +3782,7 @@ DECLARE a platform_account%ROWTYPE;
         checking boolean:=p_operation='reconcile';
 BEGIN
     PERFORM require_read_committed();
-    IF p_operation IS NULL OR p_operation NOT IN ('model','postprocess','batch','publish','charge','submit','attribution','reconcile','probe','dispatch','settle') THEN
+    IF p_operation IS NULL OR p_operation NOT IN ('model','postprocess','tag','review','batch','publish','charge','submit','attribution','reconcile','probe','dispatch','settle') THEN
         RAISE EXCEPTION 'Unsupported execution permission' USING ERRCODE='23514';
     END IF;
     SELECT * INTO a FROM platform_account WHERE account_id=p_account FOR UPDATE;
@@ -3773,7 +3939,7 @@ DECLARE parent research_item%ROWTYPE; manifest uuid;
 BEGIN
     SELECT i.* INTO parent FROM research_item i WHERE i.account_id=NEW.account_id AND NEW.owner_kind='item'
         AND i.item_id::text=NEW.owner_id AND i.kind='profile' AND i.stage IN ('field_taxonomy','research_directions')
-        AND i.status IN ('PUBLISHED','REUSED') AND i.output_id=NEW.parent_id
+        AND profile_dependency_ready(i) AND i.output_id=NEW.parent_id
         AND i.proposal_sha=NEW.source_sha AND i.plan_sha=NEW.canonical_sha;
     IF NOT FOUND THEN RAISE EXCEPTION 'Missing sealed taxonomy result' USING ERRCODE='23514'; END IF;
     PERFORM require_active_execution(NEW.account_id,parent.research_id,NULL,'model');
@@ -3840,7 +4006,7 @@ BEGIN
               AND e.owner_kind='item' AND e.owner_id=parent.item_id::text AND e.parent_id=parent.output_id
               AND e.source_sha=parent.proposal_sha AND e.canonical_sha=p.plan_sha
             WHERE parent.account_id=i.account_id AND parent.research_id=i.research_id AND parent.item_id=i.parent_id
-              AND parent.kind='profile' AND parent.status IN ('PUBLISHED','REUSED')
+              AND parent.kind='profile' AND profile_dependency_ready(parent)
               AND parent.stage=CASE WHEN i.stage='research_patterns' THEN 'research_directions' ELSE 'field_taxonomy' END
               AND parent.input_id=i.input_id AND parent.target_id=i.target_id AND parent.plan_sha=i.plan_sha
         ) THEN RAISE EXCEPTION 'Unauthorized profile expansion' USING ERRCODE='23514'; END IF;
@@ -3873,8 +4039,9 @@ BEGIN
     END IF;
     IF i.status IN ('INPUT_FROZEN','BLOCKED','BUDGET_PENDING') THEN
         SELECT coalesce(jsonb_agg(q.position_key),'[]'::jsonb),
-               coalesce(bool_and(q.kind='profile' AND q.status IN ('PUBLISHED','REUSED')),true),
-               coalesce(bool_or(q.kind='profile' AND q.status IN ('UNKNOWN','BLOCKED','FAILED','UNAVAILABLE','CONFLICT','BUDGET_PENDING')),false)
+               coalesce(bool_and(q.kind='profile' AND profile_dependency_ready(q)),true),
+               coalesce(bool_or(q.kind='profile' AND (q.status IN ('UNKNOWN','BLOCKED','FAILED','UNAVAILABLE','CONFLICT','BUDGET_PENDING')
+                 OR (q.output_id IS NOT NULL AND NOT profile_dependency_ready(q)))),false)
         INTO actual_deps,ready,blocked
         FROM item_dependency d JOIN research_item q ON q.account_id=d.account_id AND q.item_id=d.depends_on
         WHERE d.account_id=i.account_id AND d.item_id=i.item_id;
@@ -4185,6 +4352,31 @@ BEGIN
     END IF;
 END $$;
 
+-- Only a witnessed disposition binds abandonment to an original plan position.
+-- A budget skip or a worker-side stop by itself conveys no disposition authority.
+CREATE FUNCTION disposed_positions(a uuid,p uuid,tid text)
+RETURNS TABLE(research_id text,batch_id text,unit_id uuid,operation_id text,proof_id uuid)
+LANGUAGE sql STABLE SET search_path=pg_catalog,ar,pg_temp AS $$
+    SELECT b.research_id,b.batch_id,u.unit_id,e.usage_key,e.evidence_id
+    FROM research_evidence e
+    CROSS JOIN LATERAL (SELECT evidence_json(e.account_id,e.evidence_id) AS doc) receipt
+    JOIN research_batch b ON b.account_id=e.account_id AND b.batch_id=doc#>>'{input,batch_id}'
+        AND b.research_id=doc#>>'{input,research_id}'
+    JOIN research_run r ON r.account_id=b.account_id AND r.project_id=e.project_id AND r.research_id=b.research_id
+    LEFT JOIN simulation_intent u ON u.account_id=b.account_id AND u.research_id=b.research_id AND u.batch_id=b.batch_id
+        AND u.unit_id=(doc#>>'{decision,unit_id}')::uuid AND u.group_sha=doc#>>'{input,group_sha}'
+    WHERE e.account_id=a AND e.project_id=p AND e.owner_kind='disposition' AND e.owner_id=tid
+        AND e.kind='group_disposition' AND e.contract='group_disposition_v1' AND r.task_id=tid
+        AND e.usage_key=doc#>>'{input,operation_id}' AND tid=doc#>>'{input,task_id}'
+        AND ((u.status IN ('BLOCKED','CANCELLED_UNSENT') AND u.status=doc#>>'{decision,status}'
+            AND u.close_id=e.parent_id AND u.revision=(doc#>>'{decision,unit_revision}')::bigint
+            AND (doc#>'{input,confirm_abandon}')='true'::jsonb)
+            OR (r.mode='field_prestudy' AND doc#>>'{input,action}'='settle_probe'
+                AND EXISTS (SELECT FROM probe_observation o WHERE o.account_id=a AND o.batch_id=b.batch_id
+                    AND o.observation_id=(doc#>>'{input,observation_id}')::uuid AND o.status='FAILED'
+                    AND o.unit_id IS NOT DISTINCT FROM u.unit_id AND o.proof_id IS NOT NULL)))
+$$;
+
 CREATE FUNCTION guard_batch() RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog,ar,pg_temp AS $$
 DECLARE r research_run%ROWTYPE;
         mutable_cols text[]:=ARRAY['case_id','pool_id','context_id','status','generation_cursor','revision','updated_at',
@@ -4300,6 +4492,10 @@ BEGIN
                 AND NOT EXISTS (SELECT 1 FROM submission_attempt a WHERE a.account_id=i.account_id
                       AND a.intent_id=i.intent_id AND a.status='TERMINAL_FAILURE'))
         ) THEN RAISE EXCEPTION 'Pending model or simulation still reserves this batch' USING ERRCODE='23514'; END IF;
+        IF NEW.status='completed' AND EXISTS (SELECT FROM disposed_positions(r.account_id,r.project_id,r.task_id) d
+            WHERE d.research_id=r.research_id AND d.batch_id=NEW.batch_id) THEN
+            RAISE EXCEPTION 'Abandoned positions cannot complete the batch' USING ERRCODE='23514';
+        END IF;
         -- R05 原生流程不跑 Regular 生成器，正常完成仍须有自己的实测读回。失败、停止单列。
         IF NEW.status='completed' AND r.workflow IN ('super','optimization') AND
             (NOT EXISTS (SELECT FROM simulation_intent i WHERE i.account_id=r.account_id AND i.batch_id=NEW.batch_id
@@ -4532,8 +4728,7 @@ DECLARE r research_run%ROWTYPE; purpose text; review_subtask text;
 BEGIN
     PERFORM require_read_committed();
     IF TG_OP='INSERT' THEN
-        purpose:=CASE WHEN NEW.call_task='attribute_results' THEN 'attribution'
-                      WHEN NEW.call_task IN ('review_candidate','diagnose_failures') THEN 'postprocess' ELSE 'model' END;
+        purpose:=CASE WHEN NEW.call_task='attribute_results' THEN 'attribution' ELSE 'model' END;
         PERFORM require_active_execution(NEW.account_id,NEW.research_id,NEW.launch_id,purpose,NEW.batch_id);
     END IF;
     SELECT * INTO STRICT r FROM research_run WHERE account_id=NEW.account_id AND research_id=NEW.research_id FOR UPDATE;
@@ -4744,17 +4939,106 @@ CREATE TRIGGER usage_guard BEFORE INSERT OR UPDATE ON usage_correction FOR EACH 
 CREATE VIEW pending_capacity AS
 SELECT account_id,task_id,count(*) AS pending_groups FROM submission_attempt WHERE settled_at IS NULL GROUP BY account_id,task_id;
 
+-- Only unambiguous UTC instants participate in the account and project time order.
+CREATE FUNCTION occupancy_instant(stamp text) RETURNS timestamptz
+LANGUAGE plpgsql STABLE STRICT SET search_path=pg_catalog,ar,pg_temp AS $$
+BEGIN
+    IF stamp ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]{1,6})?(Z|[+]00:00)$' THEN RETURN stamp::timestamptz; END IF;
+    RETURN NULL;
+EXCEPTION WHEN data_exception THEN RETURN NULL;
+END $$;
+
+-- Validate the entire latest observation before expanding a single deadline.
+-- NULL slots denotes an indeterminate snapshot. A missing historical v2 is distinct.
+CREATE FUNCTION external_capacity(a uuid, at_time timestamptz)
+RETURNS TABLE(slots bigint,basis text,observed text,next_expiry timestamptz)
+LANGUAGE plpgsql STABLE SET search_path=pg_catalog,ar,pg_temp AS $$
+DECLARE item record; doc jsonb; first_sha text; deadline text; expires timestamptz;
+BEGIN
+    slots:=0; basis:='NO_V2';
+    -- A malformed instant has no chronological position. Never rank it below a parseable one.
+    FOR item IN SELECT e.*, occupancy_instant(e.usage_key) AS instant
+        FROM research_evidence e WHERE e.account_id=a AND e.owner_kind='platform_account'
+        AND e.owner_id=a::text AND e.kind='brain_occupancy_check' AND e.contract='brain_occupancy_check_v2'
+        ORDER BY instant DESC NULLS FIRST FETCH FIRST 1 ROW WITH TIES
+    LOOP
+        IF first_sha IS NOT NULL AND first_sha<>item.bytes_sha THEN
+            slots:=NULL; basis:='CONFLICT'; next_expiry:=NULL; EXIT;
+        END IF;
+        doc:=evidence_json(a,item.evidence_id);
+        observed:=item.usage_key;
+        IF (item.instant IS NOT NULL AND doc#>>'{summary,checked_at}'=observed
+            AND item.provenance->>'issuer'='task_service_v1'
+            AND doc->>'account_id'=a::text AND item.provenance->>'account_id'=a::text
+            AND doc->>'contract'=item.contract AND item.provenance->>'contract'=item.contract
+            AND doc->'coverage'=item.provenance->'coverage'
+            AND doc#>'{coverage,disjoint}'='true'::jsonb AND doc#>'{coverage,complete}'='true'::jsonb
+            AND jsonb_typeof(doc#>'{coverage,manifest_id}')='string'
+            AND nullif(btrim(doc#>>'{coverage,manifest_id}'),'') IS NOT NULL
+            AND jsonb_typeof(doc#>'{coverage,requests}')='array'
+            AND doc->'summary'=item.provenance->'summary'
+            AND jsonb_typeof(doc->'active_until')='array'
+            AND doc->'active_until'=item.provenance->'active_until') IS NOT TRUE THEN
+            slots:=NULL; basis:='INVALID'; next_expiry:=NULL; EXIT;
+        END IF;
+        -- An empty list is meaningful only with a complete, disjoint manifest.
+        -- Deadlines are not identities. Equal deadlines on distinct requests count separately.
+        IF jsonb_array_length(doc->'active_until')<>jsonb_array_length(doc#>'{coverage,requests}')
+           OR EXISTS (
+               SELECT FROM jsonb_array_elements(doc#>'{coverage,requests}') WITH ORDINALITY x(request,n)
+               WHERE jsonb_typeof(request->'request_id') IS DISTINCT FROM 'string'
+                  OR nullif(btrim(request->>'request_id'),'') IS NULL
+                  OR btrim(request->>'request_id')<>request->>'request_id'
+                  OR request->'active_until' IS DISTINCT FROM doc->'active_until'->(n::int-1)
+                  OR EXISTS (SELECT FROM submission_attempt t WHERE t.account_id=a AND request->>'request_id'
+                      IN (t.attempt_id::text,t.platform_request_id::text,t.location_path))
+                  OR EXISTS (SELECT FROM research_evidence ack WHERE ack.account_id=a
+                      AND ack.owner_kind='submission_attempt' AND ack.kind='transport_ack'
+                      AND evidence_json(a,ack.evidence_id)->>'location'=request->>'request_id'))
+           OR EXISTS (SELECT FROM jsonb_array_elements(doc#>'{coverage,requests}') v
+                       GROUP BY v->>'request_id' HAVING count(*)>1) THEN
+            slots:=NULL; basis:='INVALID'; next_expiry:=NULL; EXIT;
+        END IF;
+        IF item.instant>at_time THEN
+            slots:=NULL; basis:='FUTURE'; next_expiry:=NULL; EXIT;
+        END IF;
+        IF first_sha IS NOT NULL THEN CONTINUE; END IF;
+        first_sha:=item.bytes_sha; basis:='VERIFIED';
+        FOR deadline IN SELECT jsonb_array_elements_text(doc->'active_until') LOOP
+            expires:=occupancy_instant(deadline);
+            IF expires IS NULL THEN
+                slots:=NULL; basis:='INVALID'; next_expiry:=NULL; RETURN NEXT; RETURN;
+            END IF;
+            IF expires>at_time THEN slots:=slots+1; next_expiry:=least(next_expiry,expires); END IF;
+        END LOOP;
+    END LOOP;
+    RETURN NEXT;
+EXCEPTION WHEN data_exception THEN
+    slots:=NULL; basis:='INVALID'; next_expiry:=NULL; RETURN NEXT;
+END $$;
+
 CREATE VIEW account_capacity AS
 WITH holdings AS (
     SELECT account_id,task_id,reserved_slots AS slots,0::bigint AS pending
         FROM task_execution WHERE closed_at IS NULL AND reserved_slots IS NOT NULL
-    UNION ALL SELECT account_id,task_id,NULL,pending_groups FROM pending_capacity
+    UNION ALL SELECT account_id,task_id,NULL::smallint AS slots,pending_groups FROM pending_capacity
 ), per_task AS (
     SELECT account_id,task_id,max(slots) AS reserved,sum(pending) AS unresolved FROM holdings GROUP BY account_id,task_id
+), managed AS (
+    SELECT p.account_id,coalesce(sum(greatest(coalesce(t.reserved,0),t.unresolved)),0)::bigint AS slots,
+           count(*) FILTER (WHERE t.reserved=0) AS zero_slot_tasks
+    FROM platform_account p LEFT JOIN per_task t USING(account_id) GROUP BY p.account_id
 )
-SELECT p.account_id,coalesce(sum(greatest(coalesce(t.reserved,0),t.unresolved)),0)::bigint AS occupied,
-       count(*) FILTER (WHERE t.reserved=0) AS zero_slot_tasks
-FROM platform_account p LEFT JOIN per_task t USING(account_id) GROUP BY p.account_id;
+-- A peer lease is a scheduling reservation, never a settlement of a submission_attempt.
+-- Use only the newest owner-published snapshot, even if it contains no active leases.
+SELECT m.account_id,m.slots+peer.slots AS occupied,m.zero_slot_tasks,
+       m.slots AS managed_occupied,peer.slots AS external_occupied
+FROM managed m CROSS JOIN LATERAL external_capacity(m.account_id,statement_timestamp()) peer;
+
+CREATE FUNCTION capacity_valid(a uuid) RETURNS boolean
+LANGUAGE sql STABLE SET search_path=pg_catalog,ar,pg_temp AS $$
+    SELECT coalesce((SELECT occupied<=8 FROM account_capacity WHERE account_id=a),false)
+$$;
 
 CREATE FUNCTION check_capacity() RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog,ar,pg_temp AS $$
 DECLARE a platform_account%ROWTYPE;
@@ -4822,16 +5106,24 @@ BEGIN
             OR t.status NOT IN ('queued','running','recovering')) THEN
             RAISE EXCEPTION 'Launch stopped or unavailable' USING ERRCODE='23514';
         END IF;
-        IF NOT claimed THEN RETURN NEW; END IF;
+        IF NOT claimed THEN
+            IF NOT capacity_valid(a.account_id) THEN
+                RAISE EXCEPTION 'Reservation cannot be activated' USING ERRCODE='P0410';
+            END IF;
+            RETURN NEW;
+        END IF;
     ELSIF a.stop_requested OR NOT a.reconciled OR a.runtime_id IS NULL OR t.stop_requested_at IS NOT NULL THEN
         RAISE EXCEPTION 'Account or task unavailable' USING ERRCODE='23514';
     END IF;
     SELECT occupied,zero_slot_tasks INTO used,zeros FROM account_capacity WHERE account_id=NEW.account_id;
+    IF used IS NULL OR used>8 THEN
+        RAISE EXCEPTION 'Capacity unavailable' USING ERRCODE='P0410';
+    END IF;
     SELECT coalesce(max(pending_groups),0) INTO own FROM pending_capacity
         WHERE account_id=NEW.account_id AND task_id=NEW.task_id;
     IF TG_TABLE_NAME='task_execution' THEN
         IF (t.slots=0 AND (zeros>=2 OR own>0)) OR used+greatest(t.slots-own,0)>8 THEN
-            RAISE EXCEPTION 'Invalid launch reservation' USING ERRCODE='23514';
+            RAISE EXCEPTION 'Invalid launch reservation' USING ERRCODE='P0410';
         END IF;
     ELSIF NOT EXISTS (
         SELECT FROM task_execution l WHERE l.account_id=NEW.account_id AND l.task_id=NEW.task_id
@@ -5257,7 +5549,10 @@ CREATE FUNCTION verified_unsent(t submission_attempt,p_request digest_hex,p_proo
 RETURNS boolean LANGUAGE plpgsql STABLE SET search_path=pg_catalog,ar,pg_temp AS $$
 DECLARE proof research_evidence%ROWTYPE; m research_evidence%ROWTYPE; doc jsonb;
 BEGIN
-    IF t.ack_at IS NOT NULL OR t.location_path IS NOT NULL OR p_end IS NULL THEN RETURN false; END IF;
+    IF t.ack_at IS NOT NULL OR t.location_path IS NOT NULL OR p_end IS NULL
+       OR EXISTS (SELECT FROM research_evidence e WHERE e.account_id=t.account_id AND e.owner_kind='submission_attempt'
+            AND e.owner_id=t.attempt_id::text AND (e.kind IN ('transport_ack','transport_conflict') OR e.usage_key='ack'))
+       THEN RETURN false; END IF;
     SELECT * INTO proof FROM research_evidence e WHERE e.account_id=t.account_id AND e.evidence_id=p_proof
         AND e.kind='proven_unsent' AND e.owner_kind='submission_attempt' AND e.owner_id=t.attempt_id::text
         AND e.source_sha=p_request AND e.usage_key='unsent:'||t.launch_id
@@ -5273,6 +5568,11 @@ BEGIN
              'proof','submission_gate_v1','submission_attempt_id',replace(t.attempt_id::text,'-',''),'outcome','NOT_SUBMITTED');
     END IF;
     IF proof.contract<>'connect_timeout_v1' OR proof.parent_id IS DISTINCT FROM t.marker_id THEN RETURN false; END IF;
+    -- Old receipts stay immutable. Reuse as a new cancellation/retry authority requires the actual operation.
+    IF NOT EXISTS (SELECT FROM research_evidence e WHERE e.account_id=t.account_id
+            AND e.owner_kind='submission_attempt' AND e.owner_id=t.attempt_id::text AND e.kind='transport_observation'
+            AND e.parent_id=t.marker_id AND e.source_sha=p_request AND e.canonical_sha=proof.bytes_sha)
+       THEN RETURN false; END IF;
     SELECT * INTO m FROM research_evidence e WHERE e.account_id=t.account_id AND e.evidence_id=t.marker_id
           AND e.parent_id=t.platform_request_id AND e.owner_kind='submission_attempt' AND e.owner_id=t.attempt_id::text
           AND e.kind='post_started' AND e.usage_key='post:'||t.launch_id AND e.observed_at<=proof.observed_at
@@ -5299,7 +5599,9 @@ BEGIN
     IF EXISTS(SELECT FROM research_evidence WHERE account_id=p_account AND evidence_id=p_id
                AND kind='proven_unsent' AND owner_kind='submission_attempt' AND owner_id=p_attempt::text
                AND bytes_sha=h AND usage_key='unsent:'||p_launch AND source_sha=u.request_sha) THEN RETURN p_id; END IF;
-    IF t.settled_at IS NOT NULL OR t.ack_at IS NOT NULL THEN
+    IF t.settled_at IS NOT NULL OR t.ack_at IS NOT NULL OR EXISTS (
+       SELECT FROM research_evidence e WHERE e.account_id=p_account AND e.owner_kind='submission_attempt'
+       AND e.owner_id=t.attempt_id::text AND (e.kind IN ('transport_ack','transport_conflict') OR e.usage_key='ack')) THEN
         RAISE EXCEPTION 'Unsubmitted proof requires an unacknowledged attempt' USING ERRCODE='23514';
     END IF;
     SELECT * INTO STRICT parent FROM research_evidence WHERE account_id=p_account
@@ -5424,6 +5726,11 @@ BEGIN
     PERFORM require_read_committed();
     PERFORM FROM platform_account WHERE account_id=NEW.account_id FOR UPDATE;
     SELECT * INTO STRICT u FROM simulation_intent WHERE account_id=NEW.account_id AND unit_id=NEW.unit_id FOR UPDATE;
+    IF EXISTS (SELECT FROM submission_attempt s JOIN research_evidence e ON e.account_id=s.account_id
+        AND e.owner_kind='submission_attempt' AND e.owner_id=s.attempt_id::text AND e.kind='transport_conflict'
+        WHERE s.account_id=u.account_id AND s.unit_id=u.unit_id) THEN
+        RAISE EXCEPTION 'Submission evidence conflict' USING ERRCODE='23514';
+    END IF;
     IF TG_OP='INSERT' THEN
         SELECT * INTO STRICT r FROM research_run WHERE account_id=u.account_id AND research_id=u.research_id FOR SHARE;
         PERFORM require_simulation_work(u.account_id,u.research_id,u.batch_id,u.intent_id,'submit',NEW.launch_id);
@@ -5616,7 +5923,7 @@ END $$;
 -- R11 专用失败凭据只关闭本次认领。已有回测组时同时要求原组由受控路径确认终止。
 CREATE FUNCTION verified_probe_failure(p probe_observation) RETURNS boolean
 LANGUAGE plpgsql STABLE SET search_path=pg_catalog,ar,pg_temp AS $$
-DECLARE phase text; original uuid;
+DECLARE phase text; original uuid; closure jsonb;
 BEGIN
     IF p.unit_id IS NULL THEN
         phase:='before_group'; original:=p.plan_id;
@@ -5625,16 +5932,24 @@ BEGIN
                   AND u.settings_sha=p.settings_sha AND m.expression=p.expression) THEN RETURN false; END IF;
     ELSE
         SELECT CASE WHEN s.settlement_id IS NOT NULL THEN 'terminal' ELSE 'unsubmitted' END,
-               coalesce(s.settlement_id,u.close_id,p.plan_id)
-        INTO phase,original FROM simulation_intent u LEFT JOIN submission_attempt s
+               coalesce(s.settlement_id,u.close_id,p.plan_id),
+               CASE WHEN u.status IN ('BLOCKED','BUDGET_SKIPPED') THEN
+                   jsonb_build_object('unit_revision',u.revision,'group_sha',u.group_sha,
+                       'dispatch_id',u.dispatch_id,'closed_as',u.status,'close_id',u.close_id) END
+        INTO phase,original,closure FROM simulation_intent u LEFT JOIN submission_attempt s
           ON s.account_id=u.account_id AND s.unit_id=u.unit_id AND s.status='TERMINAL_FAILURE'
         WHERE u.account_id=p.account_id AND u.batch_id=p.batch_id AND u.unit_id=p.unit_id AND u.kind='diagnostic'
-          AND (s.settlement_id IS NOT NULL OR u.status IN ('CANCELLED_UNSENT','BUDGET_EXHAUSTED'));
+          AND (s.settlement_id IS NOT NULL OR u.status IN ('CANCELLED_UNSENT','BUDGET_EXHAUSTED')
+            OR (u.status='BLOCKED' AND u.close_id IS NOT NULL)
+            OR (u.status='BUDGET_SKIPPED' AND u.reason='expression_limit' AND budget_exceeded(u)));
         IF NOT FOUND THEN RETURN false; END IF;
     END IF;
     RETURN EXISTS (
         SELECT FROM research_evidence e WHERE e.account_id=p.account_id AND e.evidence_id=p.proof_id
-          AND e.kind='probe_failure' AND e.contract='probe_failure_v1' AND e.owner_kind='probe'
+          AND e.kind='probe_failure' AND e.owner_kind='probe'
+          AND ((closure IS NULL AND e.contract='probe_failure_v1')
+            OR (closure IS NOT NULL AND e.contract='probe_failure_v2'
+                AND evidence_json(p.account_id,p.proof_id)->'closure'=closure))
           AND e.owner_id=p.observation_id::text AND e.parent_id=original AND e.source_sha=p.condition_sha
           AND e.canonical_sha=p.probe_definition_sha AND e.observed_at BETWEEN p.claimed_at AND p.closed_at
           AND evidence_json(p.account_id,p.proof_id) @> jsonb_build_object('stage',phase,'observation_id',p.observation_id,
@@ -5697,6 +6012,12 @@ BEGIN
         NEW.expires_at:=expiry;
     END IF;
     IF NEW.status='REUSED' THEN NEW.reused_at:=checked_at; END IF;
+    IF TG_OP='UPDATE' AND OLD.status='PLANNED' AND OLD.reason='CLAIM_PENDING'
+       AND (NEW.status NOT IN ('REUSED','PLANNED','CLAIM_PENDING') OR NEW.claimed_at IS NOT NULL
+        OR (NEW.status='REUSED' AND EXISTS (SELECT FROM probe_observation o
+             WHERE o.account_id=NEW.account_id AND o.condition_sha=NEW.condition_sha AND o.status='IN_FLIGHT'))) THEN
+        RAISE EXCEPTION 'Waiting does not authorize an original probe' USING ERRCODE='23514';
+    END IF;
     plan_doc:=evidence_json(NEW.account_id,NEW.plan_id);
     IF NOT EXISTS (
         SELECT 1 FROM research_evidence e
@@ -5992,7 +6313,12 @@ BEGIN
     FROM profile_publication v JOIN data_profile d USING(account_id,key_sha,profile_id)
     WHERE v.account_id=NEW.account_id AND v.key_sha=NEW.key_sha AND v.decision='PUBLISHED'
     ORDER BY v.publication_no DESC LIMIT 1;
-    IF NEW.previous_id=NEW.profile_id THEN RETURN NULL; END IF;
+    IF NEW.previous_id=NEW.profile_id THEN
+        IF current_sha IS DISTINCT FROM NEW.expected_sha THEN
+            RAISE EXCEPTION 'Stale publication predecessor' USING ERRCODE='40001', CONSTRAINT='ar_revision_mismatch';
+        END IF;
+        RETURN NULL;
+    END IF;
     SELECT coalesce(max(publication_no),0)+1 INTO NEW.publication_no FROM profile_publication
         WHERE account_id=NEW.account_id AND key_sha=NEW.key_sha;
     NEW.recorded_at:=clock_timestamp();
@@ -6269,7 +6595,7 @@ LANGUAGE sql STABLE SET search_path=pg_catalog,ar,pg_temp AS $$
     WITH checks AS (
         SELECT c.review_id, min(c.evidence_sha) AS digest FROM unnest(p_checks) c
         GROUP BY c.review_id HAVING count(*)=1 AND bool_and(c.verified IS TRUE
-            AND (c.valid_until IS NULL OR c.valid_until>statement_timestamp()))
+            AND c.valid_until IS NOT NULL AND isfinite(c.valid_until) AND c.valid_until>statement_timestamp())
     ), assessed AS (
         SELECT a.*,CASE WHEN p_policy IS DISTINCT FROM a.policy_sha THEN 'POLICY_STALE'
             WHEN v.digest IS DISTINCT FROM a.evidence_sha THEN 'EVIDENCE_PENDING'

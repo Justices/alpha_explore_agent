@@ -13,11 +13,11 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 from alpha_research.errors import ResearchControlError
-from alpha_research.orchestration.admission.research import _utc
+from alpha_research.orchestration.admission.research import parse_utc
 from alpha_research.orchestration.admission.research import verify_research_grant
 from alpha_research.state.fingerprint import canonical_json_bytes, fingerprint_json
 
-_CONTEXT = b"alpha_research/research-grant-global-consumption/v1:"
+ACK_CONTEXT = b"alpha_research/research-grant-global-consumption/v1:"
 _OPERATION = "consume_research_grant_once"
 _HEX32 = re.compile(r"[0-9a-f]{32}\Z")
 _NAME = re.compile(r"[A-Za-z0-9_-]{1,80}\Z")
@@ -105,7 +105,7 @@ def verify_global_consumption_ack(
     if not isinstance(clock, datetime) or clock.tzinfo is None:
         raise ResearchControlError("global consumption clock invalid")
     clock = clock.astimezone(timezone.utc)
-    start, end = _utc(claims["consumed_at"]), _utc(claims["expires_at"])
+    start, end = parse_utc(claims["consumed_at"]), parse_utc(claims["expires_at"])
     if (start > clock or end <= clock or end <= start
             or end - start > timedelta(minutes=2)):
         raise ResearchControlError("global consumer acknowledgement expired or future")
@@ -135,7 +135,7 @@ def verify_global_consumption_ack(
         if len(pub) != 32 or len(sig) != 64:
             raise ValueError("invalid Ed25519 length")
         Ed25519PublicKey.from_public_bytes(pub).verify(
-            sig, _CONTEXT + canonical_json_bytes(claims))
+            sig, ACK_CONTEXT + canonical_json_bytes(claims))
     except (ValueError, TypeError, InvalidSignature) as exc:
         raise ResearchControlError("global consumption acknowledgement signature invalid") from exc
     return {

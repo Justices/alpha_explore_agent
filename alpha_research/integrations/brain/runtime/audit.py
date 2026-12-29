@@ -12,10 +12,10 @@ from alpha_research.qualification.correlation import (
 )
 from alpha_research.qualification.gates import (
     local_self_correlation_state,
-    ra_correlation_check_state,
     terminal_correlation_check,
 )
-from alpha_research.integrations.brain.common import PlatformError, _component
+from alpha_research.qualification.applicability import classify, projection
+from alpha_research.integrations.brain.common import PlatformError, path_component
 
 
 class AlphaAuditReader:
@@ -26,6 +26,15 @@ class AlphaAuditReader:
         self._recent_alpha_details = {}
         self._prefilter_batch = None
         self._prefilter_cache = {}
+        self._verify = lambda details: classify(details, "regular")["state"]
+        self._active = lambda: None
+
+    def bind_round(self, verify, active):
+        self._verify = verify
+        self._active = active
+        self._local_self_results.clear()
+        self._recent_alpha_details.clear()
+        self._prefilter_cache.clear()
 
     def _save_pnl_evidence(self, alpha_id, payload):
         canonical = json.dumps(
@@ -41,6 +50,7 @@ class AlphaAuditReader:
     def _get_pnl(self, alpha_id, cache=None):
         pnls = cache.setdefault("pnls", {}) if cache is not None else {}
         if alpha_id not in pnls:
+            self._active()
             payload = self.transport.json(
                 self.transport.request("GET", f"/alphas/{alpha_id}/recordsets/pnl")
             )
@@ -64,7 +74,7 @@ class AlphaAuditReader:
 
     def local_self(self, alpha_id, limit, *, cache=None):
         """Compare the Alpha against the complete same-region non-PPAC OS pool."""
-        alpha_id = _component(alpha_id, "Alpha ID")
+        alpha_id = path_component(alpha_id, "Alpha ID")
         try:
             valid_limit = (
                 not isinstance(limit, bool)
@@ -101,7 +111,7 @@ class AlphaAuditReader:
                 or not region
             ):
                 raise PlatformError("Alpha region is unavailable")
-            ra_state = ra_correlation_check_state(details)
+            ra_state = self._verify(details)
             result["ra_state"] = ra_state
             # Expose the actual fresh RA/metric snapshot even on PASS.
             # The Case owner must not evaluate an earlier, different snapshot.
@@ -113,6 +123,7 @@ class AlphaAuditReader:
             pools = cache.setdefault("pools", {}) if cache is not None else {}
             region_key = region.upper()
             if region_key not in pools:
+                self._active()
                 pool = self.transport.paginate(
                     "/users/self/alphas", {"stage": "OS", "order": "-dateSubmitted"}
                 )
@@ -138,7 +149,7 @@ class AlphaAuditReader:
                     if not any(
                         row["name"] == "Power Pool Alpha" for row in classifications
                     ):
-                        ids.append(_component(item["id"], "Alpha ID"))
+                        ids.append(path_component(item["id"], "Alpha ID"))
                 pools[region_key] = ids
             comparators = [other for other in pools[region_key] if other != alpha_id]
             if not comparators:
@@ -166,7 +177,7 @@ class AlphaAuditReader:
         result["comparison_count"] = len(values)
         result["value"] = max(values) if values else None
         result["complete"] = bool(values) and not result["missing"]
-        if result["value"] is not None and result["value"] > limit:
+        if result["value"] is not None and result["value"] >= limit:
             result["status"] = "fail"
             result["reason"] = "local_self_limit_exceeded"
         elif result["complete"]:
@@ -178,6 +189,7 @@ class AlphaAuditReader:
 
     def _correlation_data(self, alpha_id, endpoint):
         for attempt in range(5):
+            self._active()
             response = self.transport.request(
                 "GET", f"/alphas/{alpha_id}/correlations/{endpoint}"
             )
@@ -194,11 +206,13 @@ class AlphaAuditReader:
             if not pending:
                 return data
             if attempt < 4:
-                try:
-                    delay = max(0.1, min(30.0, float(retry_after or 2)))
-                except (TypeError, ValueError):
-                    delay = 2.0
-                time.sleep(delay)
+                from alpha_research.integrations.brain.retry import retry_seconds
+                remaining = max(0.1, min(30.0, retry_seconds(retry_after, default=2.0)))
+                while remaining > 0:
+                    self._active()
+                    interval = min(1, remaining)
+                    time.sleep(interval)
+                    remaining -= interval
         raise PlatformError("platform correlation is still pending")
 
     def _individual_correlations(self, alpha_id, platform_checks):
@@ -244,7 +258,7 @@ class AlphaAuditReader:
             raise PlatformError("case contenders must be an explicit list")
         others = list(
             dict.fromkeys(
-                _component(value, "Alpha ID")
+                path_component(value, "Alpha ID")
                 for value in contender_ids
                 if value != alpha_id
             )
@@ -281,11 +295,11 @@ class AlphaAuditReader:
         }
 
     def check_local(self, params):
-        alpha_id = _component(params.get("alpha_id"), "Alpha ID")
+        alpha_id = path_component(params.get("alpha_id"), "Alpha ID")
         batch_id = params.get("batch_id")
         cache = None
         if batch_id is not None:
-            batch_id = _component(batch_id, "batch ID")
+            batch_id = path_component(batch_id, "batch ID")
             if batch_id != self._prefilter_batch:
                 self._prefilter_batch = batch_id
                 self._prefilter_cache = {}
@@ -297,10 +311,10 @@ class AlphaAuditReader:
         return result
 
     def check_platform(self, params):
-        alpha_id = _component(params.get("alpha_id"), "Alpha ID")
+        alpha_id = path_component(params.get("alpha_id"), "Alpha ID")
         if (
             params.get("batch_id") is not None
-            and _component(params["batch_id"], "batch ID") != self._prefilter_batch
+            and path_component(params["batch_id"], "batch ID") != self._prefilter_batch
         ):
             raise PlatformError("platform correlation belongs to a different batch")
         # Independent gateway-side ordering guard: refresh details and
@@ -312,7 +326,9 @@ class AlphaAuditReader:
             self._local_self_results.pop(alpha_id, None)
             self._recent_alpha_details.pop(alpha_id, None)
             raise PlatformError("Alpha details are unavailable for correlation")
-        if ra_correlation_check_state(details) != "pass":
+        previous = self._recent_alpha_details.get(alpha_id)
+        if (self._verify(details) != "pass" or previous is None
+                or projection(previous, None) != projection(details, None)):
             self._local_self_results.pop(alpha_id, None)
             self._recent_alpha_details.pop(alpha_id, None)
             raise PlatformError(

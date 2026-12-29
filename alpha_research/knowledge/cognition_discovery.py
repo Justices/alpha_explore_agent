@@ -62,7 +62,7 @@ def sample_context(partition, *, maximum=100, member_ids=None):
     return context
 
 
-def _result(decisions, task, context):
+def discovery_result(decisions, task, context):
     result = decisions.decide(task, context)
     if not isinstance(result, dict) or set(result) != {"decision", "call_id", "research_id"}:
         raise ValueError("recorded cognition decision required")
@@ -75,7 +75,7 @@ def _result(decisions, task, context):
                                "context_sha256": fingerprint_json(context)}
 
 
-def _limitations(values):
+def evidence_limitations(values):
     if not isinstance(values, list) or len(values) > 32:
         raise ValueError("invalid cognition limitations")
     for item in values:

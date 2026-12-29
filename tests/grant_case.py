@@ -8,7 +8,7 @@ from alpha_research.orchestration.authority.spend import ReferenceExternalSpendL
 from alpha_research.orchestration.authority.canary import ReferenceResearchCanaryControl
 from alpha_research.orchestration.release.gate import inspect_production_release_gate
 from alpha_research.orchestration.release.research import inspect_research_release_gate
-from tests.postgresql_instance import isolated_authority
+from tests.postgresql_instance import isolated_authority, fixture_target
 from alpha_research.application.task_composition import open_database_supervisor
 from alpha_research.domain.task_execution import TaskRegistration
 from alpha_research.domain.research_contract import RESEARCH_CONTRACT_VERSION
@@ -24,12 +24,12 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from alpha_research.agents.registry import bundled_registry_path
 from alpha_research.orchestration.authorization.consumption import (
-    _CONTEXT as CONSUMER_CONTEXT,
+    ACK_CONTEXT as CONSUMER_CONTEXT,
 )
 from alpha_research.orchestration.authorization.consumption import (
     build_global_consumption_request,
 )
-from alpha_research.orchestration.admission.research import _CONTEXT as GRANT_CONTEXT
+from alpha_research.orchestration.admission.research import GRANT_CONTEXT
 from alpha_research.orchestration.admission.research import (
     build_research_issuer_request,
 )
@@ -71,6 +71,7 @@ class GrantCase(unittest.TestCase):
                               runtime_id,reconciled) VALUES(%s,'https://fixture.invalid',%s,'LIVE','test-runtime',true)""",
                            (account, account.hex*2))
         env = {"ALPHA_RESEARCH_DB_PROJECT": project.hex, "ALPHA_RESEARCH_DB_ACCOUNT_NAMESPACE": account.hex*2,
+               "ALPHA_RESEARCH_DB_TARGET": fixture_target(self.admin),
                "ALPHA_RESEARCH_DB_ORIGIN": "https://fixture.invalid", "ALPHA_RESEARCH_DB_SOURCE": "LIVE",
                "ALPHA_RESEARCH_DB_SUPERVISOR_DSN": self.dsn + " user=task_supervisor"}
         self.runner = self.enterContext(open_database_supervisor(environment=env))

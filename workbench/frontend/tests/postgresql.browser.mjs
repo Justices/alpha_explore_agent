@@ -28,7 +28,12 @@ try {
   await page.getByRole('region',{name:'任务状态'}).waitFor()
   await button('修改任务名称').click()
   await page.getByRole('textbox',{name:'任务名称'}).fill('数据库任务改名')
-  await button('保存名称').click()
+  const [renamed] = await Promise.all([
+    page.waitForResponse(r=>r.request().method()==='POST' && ['/api/research','/api/tasks'].includes(new URL(r.url()).pathname)),
+    button('保存名称').click(),
+  ])
+  assert.equal(renamed.status(),200, await renamed.text())
+  assert.equal((await renamed.json()).task_name,'数据库任务改名')
   await page.getByRole('region',{name:'任务状态'}).getByText('数据库任务改名',{exact:true}).waitFor()
   await page.reload()
   await page.getByRole('region',{name:'任务状态'}).getByText('数据库任务改名',{exact:true}).waitFor()
@@ -54,7 +59,12 @@ try {
   await page.keyboard.press('Escape')
   await dialog.waitFor({state:'hidden'})
   await button('删除').click()
-  await button('确认删除').click()
+  const [deleted] = await Promise.all([
+    page.waitForResponse(r=>r.request().method()==='POST' && new URL(r.url()).pathname==='/api/database/delete'),
+    button('确认删除').click(),
+  ])
+  assert.equal(deleted.status(),200, await deleted.text())
+  assert.equal((await deleted.json()).task_id,task.task_id)
   await page.getByText('任务已删除，专属附件已清理').waitFor()
   await button('查看批次').click()
   await button('返回全部任务').waitFor()

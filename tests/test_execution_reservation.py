@@ -25,8 +25,10 @@ class NonExecutableReservationTests(GrantCase):
 
     def test_canonical_ledger_corruption_is_fatal(self):
         self.consumed()
-        with authority_transaction(self.authority, write=True) as db:
-            db.execute("UPDATE research_grant_consumptions SET ack_json=NULL")
+        # Deliberate corruption requires a separate administrator fixture.
+        import psycopg
+        with psycopg.connect(self.authority) as db:
+            db.execute("UPDATE research_authority.research_grant_consumptions SET ack_json=NULL")
         with self.assertRaises(ResearchControlError):
             self.consume()
 

@@ -23,14 +23,16 @@ def main(argv=None):
             return run_catalog_command(args)
         if args.command == "db-task":
             return run_task_query(args)
-        handler = run_models_command if args.command == "models" else run_application
-        data = handler(args, arguments)
+        data = (run_models_command if args.command == "models" else run_application)(args, arguments)
         print(json.dumps(data, ensure_ascii=False, default=str, allow_nan=False))
         if args.command == "models" and args.models_action == "doctor":
             return 0 if data["status"] == "READY_LOCAL" else 2
         return 2 if data.get("status") in ("failed", "blocked", "unresolved", "PARTIAL") else 0
     except Exception as exc:
-        print(json.dumps({"error": failure_code(exc)}), file=sys.stderr)
+        error = {"error": failure_code(exc)}
+        if isinstance(exc, TaskStorageError):
+            error.update(exc.recovery_details())
+        print(json.dumps(error), file=sys.stderr)
         return 2
 
 

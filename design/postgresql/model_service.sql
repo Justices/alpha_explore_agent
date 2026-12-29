@@ -40,13 +40,13 @@ CREATE FUNCTION ar.reserve_model_decision(a uuid,p uuid,worker jsonb,request_byt
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,ar,pg_temp AS $$
 DECLARE doc jsonb:=convert_from(request_bytes,'UTF8')::jsonb;
         bid text:=doc->>'batch_id'; action text:=doc->>'call_task'; pos text:=doc->>'position_key';
-        op text:=CASE WHEN action='attribute_results' THEN 'attribution'
-            WHEN action IN ('review_candidate','diagnose_failures') THEN 'postprocess' ELSE 'model' END;
+        op text:=CASE WHEN action='attribute_results' THEN 'attribution' ELSE 'model' END;
         r research_run:=authorized_run(a,p,worker,op,bid); c model_call%ROWTYPE;
         inv text:=encode(sha256(request_bytes),'hex'); id text:=replace(gen_random_uuid()::text,'-','');
         parent uuid; context_ref uuid; next_no bigint; ds text; rb uuid; item research_item%ROWTYPE;
         pack_id uuid; pack_digest text:=encode(sha256(pack_bytes),'hex');
         ctx jsonb:=convert_from(context_bytes,'UTF8')::jsonb;
+        permit text:=gen_random_uuid()::text;
 BEGIN
     IF action IS NULL OR doc->>'business_research_id' IS DISTINCT FROM r.business_research_id
        OR doc->>'research_id' IS DISTINCT FROM r.research_id OR nullif(btrim(pos),'') IS NULL
@@ -98,6 +98,10 @@ BEGIN
         END IF;
         RETURN call_ticket(c,false);
     END IF;
+    -- authorized_run already holds the account and task locks. A replay needs no new permit.
+    IF capacity_valid(a) IS NOT TRUE THEN
+        RAISE EXCEPTION 'Capacity unavailable' USING ERRCODE='P0410';
+    END IF;
     SELECT coalesce(max(reservation_no),0)+1 INTO next_no FROM model_call
         WHERE account_id=a AND research_id=r.research_id;
     IF rb IS NOT NULL THEN
@@ -115,9 +119,11 @@ BEGIN
         backend,reservation_no,launch_id,readback_id,item_id)
     VALUES(a,id,r.research_id,bid,doc->>'session_id',doc->>'role',pos,1,inv,doc->>'route_sha',
         doc->>'backend_sha',context_ref,'IN_FLIGHT',jsonb_build_object('live_call_ids',live_ids,
-        'dispatch_id',dispatch,'identity',doc,'pack_id',pack_id),clock_timestamp(),action,ds,doc->>'backend',next_no,
+        'dispatch_id',dispatch,'identity',doc,'pack_id',pack_id,
+        'delivery_sha',encode(sha256(convert_to(permit,'UTF8')),'hex')),clock_timestamp(),action,ds,doc->>'backend',next_no,
         worker->>'launch_id',rb,item.item_id) RETURNING * INTO c;
-    RETURN call_ticket(c,true);
+    -- The single-use capability never appears in lookup, replay or durable receipts.
+    RETURN call_ticket(c,true)||jsonb_build_object('delivery_permit',permit);
 END $$;
 
 CREATE FUNCTION ar.match_model_call(a uuid,p uuid,ticket jsonb) RETURNS model_call
@@ -150,7 +156,21 @@ BEGIN
     SELECT task_id INTO STRICT tid FROM research_run WHERE account_id=a AND project_id=p
         AND research_id=ticket->>'research_id';
     PERFORM lock_task_write(a,tid);
-    c:=match_model_call(a,p,ticket);
+    c:=match_model_call(a,p,ticket-'delivery_permit');
+    IF payload->>'error_code'='NOT_DISPATCHED' OR ticket ? 'delivery_permit' OR audit ? 'contract' THEN
+        IF payload IS DISTINCT FROM '{"status":"error","error_code":"NOT_DISPATCHED"}'::jsonb
+           OR audit->>'contract' IS DISTINCT FROM 'local_delivery_v1'
+           OR audit->>'launch_id' IS DISTINCT FROM c.launch_id
+           OR audit->>'position_key' IS DISTINCT FROM c.position_key
+           OR audit->>'reason' IS DISTINCT FROM 'delivery_guard_closed'
+           OR isfinite((audit->>'closed_at')::timestamptz) IS NOT TRUE
+           OR ticket->'new_reservation' IS DISTINCT FROM 'true'::jsonb
+           OR c.session_info->>'delivery_sha' IS NULL
+           OR encode(sha256(convert_to(ticket->>'delivery_permit','UTF8')),'hex')
+                IS DISTINCT FROM c.session_info->>'delivery_sha' THEN
+            RAISE EXCEPTION 'Original undelivered turn required' USING ERRCODE='23514';
+        END IF;
+    END IF;
     IF c.status<>'IN_FLIGHT' THEN
         IF EXISTS (SELECT FROM research_evidence WHERE account_id=a AND evidence_id=c.audit_id
             AND bytes_sha=encode(sha256(audit_bytes),'hex'))
@@ -175,7 +195,9 @@ BEGIN
     END IF;
     audit_ref:=task_proof(a,p,'model_call',c.call_id,'audit','model_audit',audit_bytes,
                           coalesce(response_ref,c.context_id),c.invocation_sha,encode(sha256(audit_bytes),'hex'),NULL,
-                          jsonb_build_object('thread_id',payload->>'thread_id','provider',c.session_info->'identity'->>'provider'));
+                          CASE WHEN payload->>'error_code'='NOT_DISPATCHED' THEN
+                              jsonb_build_object('issuer','local_delivery_v1','delivery_sha',c.session_info->>'delivery_sha')
+                          ELSE jsonb_build_object('thread_id',payload->>'thread_id','provider',c.session_info->'identity'->>'provider') END);
     UPDATE model_call SET status=verdict,response_id=response_ref,audit_id=audit_ref,
         settled_at=CASE WHEN verdict<>'UNKNOWN' THEN clock_timestamp() END,
         token_in=(payload->>'token_in')::bigint,token_out=(payload->>'token_out')::bigint,
@@ -189,20 +211,28 @@ END $$;
 CREATE FUNCTION ar.read_model_decision(a uuid,p uuid,ticket jsonb) RETURNS jsonb
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path=pg_catalog,ar,pg_temp AS $$
 DECLARE c model_call:=match_model_call(a,p,ticket); audit jsonb; response jsonb;
+        audit_text text; response_text text; audit_sha text; response_sha text;
 BEGIN
     IF c.audit_id IS NOT NULL THEN
-        SELECT evidence_json(a,e.evidence_id) INTO STRICT audit FROM research_evidence e
+        SELECT convert_from(b.body,'UTF8'),e.bytes_sha INTO STRICT audit_text,audit_sha
+            FROM research_evidence e JOIN evidence_blob b USING(account_id,retention_key,bytes_sha)
             WHERE e.account_id=a AND e.project_id=p AND e.evidence_id=c.audit_id AND e.owner_kind='model_call'
               AND e.owner_id=c.call_id AND e.source_sha=c.invocation_sha AND e.kind='model_audit'
               AND e.parent_id=coalesce(c.response_id,c.context_id);
+        audit:=audit_text::jsonb;
     END IF;
     IF c.response_id IS NOT NULL THEN
-        SELECT evidence_json(a,e.evidence_id) INTO STRICT response FROM research_evidence e
+        SELECT convert_from(b.body,'UTF8'),e.bytes_sha INTO STRICT response_text,response_sha
+            FROM research_evidence e JOIN evidence_blob b USING(account_id,retention_key,bytes_sha)
             WHERE e.account_id=a AND e.project_id=p AND e.evidence_id=c.response_id AND e.owner_kind='model_call'
               AND e.owner_id=c.call_id AND e.source_sha=c.invocation_sha AND e.kind='model_response'
               AND e.parent_id=c.context_id AND e.bytes_sha=audit->>'response_sha';
+        response:=response_text::jsonb;
     END IF;
-    RETURN jsonb_build_object('ticket',call_ticket(c,false),'response',response,'audit',audit);
+    -- Preserve the public projections. Only original UTF-8 bytes can distinguish
+    -- e.g. 1e20 from its integer JSONB rendering, or signed zero from zero.
+    RETURN jsonb_build_object('ticket',call_ticket(c,false),'response',response,'audit',audit,
+        'response_text',response_text,'audit_text',audit_text,'response_sha',response_sha,'audit_sha',audit_sha);
 END $$;
 
 CREATE FUNCTION ar.lookup_model_ticket(a uuid,p uuid,rid text,pos text) RETURNS jsonb
@@ -210,6 +240,18 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,ar,pg_temp AS $$
     SELECT call_ticket(c,false) FROM model_call c JOIN research_run r USING(account_id,research_id)
     WHERE c.account_id=a AND r.project_id=p AND c.research_id=rid AND c.position_key=pos
       AND c.session_info ? 'dispatch_id' ORDER BY c.attempt_no DESC LIMIT 1
+$$;
+
+-- Replaying one profile position grants neither access to other research calls
+-- nor the right to reserve, settle, correct usage or adopt attribution.
+CREATE FUNCTION ar.profile_decision(a uuid,p uuid,tid text,pos text,expected text) RETURNS jsonb
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,ar,pg_temp AS $$
+    SELECT read_model_decision(a,p,call_ticket(c,false))
+      FROM research_run r JOIN research_item i USING(account_id,research_id)
+      JOIN model_call c ON c.account_id=i.account_id AND c.research_id=i.research_id AND c.item_id=i.item_id
+     WHERE r.account_id=a AND r.project_id=p AND r.task_id=tid AND r.mode='profile' AND r.deleted_at IS NULL
+       AND i.position_key=pos AND c.position_key=pos AND c.invocation_sha=expected
+     ORDER BY c.attempt_no DESC LIMIT 1
 $$;
 
 CREATE FUNCTION ar.task_model_totals(a uuid,p uuid,tid text) RETURNS jsonb

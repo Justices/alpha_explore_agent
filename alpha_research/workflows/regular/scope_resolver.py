@@ -6,7 +6,7 @@ from alpha_research.workflows.regular.scope import (
     regular_delay, exact_catalog_scope,
 )
 from alpha_research.workflows.regular.errors import ResearchError
-from alpha_research.workflows.regular.settings_validation import _validate_test_period
+from alpha_research.workflows.regular.settings_validation import validate_test_period
 
 
 class RegularScopeResolver:
@@ -189,7 +189,7 @@ class RegularScopeResolver:
             if effective.get(key) is None:
                 raise ResearchError(f"missing effective scope setting: {key}")
         if effective.get("test_period") is not None:
-            effective["_test_period_evidence"] = _validate_test_period(
+            effective["_test_period_evidence"] = validate_test_period(
                 effective["test_period"], schema.get("testPeriod")
             )
         return effective

@@ -70,12 +70,12 @@ async function readScopes(){
 async function loadDatasets(page=1){
   if(!ready.value)return
   const selected={...queryScope.value}
-  await run(signal=>localDataProfiles({kind:'datasets',scope:selected,q:datasetQuery.value,page,pageSize:datasetSize.value,signal}),data=>datasets.value=data)
+  await run(signal=>localDataProfiles({kind:'datasets',scope:selected,q:datasetQuery.value,page,pageSize:datasetSize.value,pageVersion:page>1?datasets.value?.page_version:undefined,signal}),data=>datasets.value=data)
 }
 async function loadFields(page=1){
   if(!ready.value||!dataset.value)return
   const selected={...queryScope.value},datasetId=dataset.value
-  await run(signal=>localDataProfiles({kind:'fields',scope:selected,datasetId,q:fieldQuery.value,filters:{...fieldFilters.value},page,pageSize:fieldSize.value,signal}),data=>fields.value=data)
+  await run(signal=>localDataProfiles({kind:'fields',scope:selected,datasetId,q:fieldQuery.value,filters:{...fieldFilters.value},page,pageSize:fieldSize.value,pageVersion:page>1?fields.value?.page_version:undefined,signal}),data=>fields.value=data)
 }
 const datasetSearch=ref(null), backButton=ref(null)
 function selectDataset(id){

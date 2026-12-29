@@ -2,16 +2,19 @@
 from collections import Counter
 
 from alpha_research.domain.catalog import CatalogVersionChanged
-from alpha_research.knowledge.intelligence_contracts import digest_value, text_value
+from alpha_research.knowledge.intelligence_contracts import digest_value, predecessor_digest, text_value
 from alpha_research.knowledge.taxonomy import Taxonomy
 from alpha_research.knowledge.taxonomy_publication import classification_proposal
 from alpha_research.state.fingerprint import fingerprint_json
 
 
 def revision(reader, key, read_archive, request, *, publisher=None):
-    expected = digest_value(request["expected"])
+    expected = predecessor_digest(request["expected"])
     reason = text_value(request["reason"], 1000)
     selected = reader.version(key, expected)
+    if isinstance(request["expected"], dict) and (selected.get("publication_no") != request["expected"]["publication_no"]
+            or selected.get("write_basis") is not True):
+        raise CatalogVersionChanged("原审批所依据的发布序号已变化")
     if selected["status"] != "AVAILABLE":
         raise CatalogVersionChanged("待修订的分类版本不可读")
     original = selected["record"]
@@ -65,4 +68,4 @@ def revision(reader, key, read_archive, request, *, publisher=None):
         raise CatalogVersionChanged("修订内容与预览不一致")
     if unsupported:
         raise ValueError("请移除没有成员支持的规则后重新预览")
-    return publisher.publish(key, record, expected=expected)
+    return publisher.publish(key, record, expected=request["expected"])

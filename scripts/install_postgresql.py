@@ -1,82 +1,83 @@
 """Deploy one fresh PostgreSQL research schema. No migration, role creation or account reconciliation."""
 
+from contextlib import closing
+import argparse
 import os
 from pathlib import Path
 import sys
 
 from alpha_research.domain.catalog_storage import CatalogBinding
+from alpha_research.knowledge.common import rule_document
+from alpha_research.state.postgresql.deployment import bind_project, install_schema
+from alpha_research.state.postgresql.pool import deployment_connection
+from alpha_research.state.postgresql.roles import CATALOG, TASKS
 
 
-SQL = Path(__file__).resolve().parents[1] / "design" / "postgresql"
-CATALOG_ROLES = ("catalog_reader", "catalog_writer", "catalog_evidence")
-TASK_ROLES = ("task_reader", "task_supervisor", "task_dispatcher", "task_model", "task_runtime",
-              "task_review", "task_profile", "task_export", "task_manual", "task_cleanup", "task_offline")
+_MODULE = Path(__file__).resolve()
+_WHEEL = _MODULE.parent.name == "db_admin"
+_ASSETS = _MODULE.parents[1] / ("resources" if _WHEEL else "design")
+SQL = _ASSETS / "postgresql"
+CATALOG_ROLES = tuple(CATALOG.values())
+TASK_ROLES = tuple(TASKS.values())
 SERVICES = ("task", "batch", "model", "simulation", "profile", "workbench", "auxiliary", "knowledge")
 
 
-def install(connection, *, task_services=True):
-    """Run versioned scripts as the owner. Each script has its own BEGIN/COMMIT."""
-    if not connection.autocommit or connection.info.server_version < 150000:
-        raise ValueError("PostgreSQL 15+ autocommit connection required")
-    if connection.execute("SHOW server_encoding").fetchone()[0] != "UTF8":
-        raise ValueError("A UTF8 database is required")
-    if connection.execute("SELECT pg_catalog.to_regnamespace('research_authority')").fetchone()[0] is not None:
-        raise ValueError("A separate research database is required")
-    if connection.execute("SELECT to_regnamespace('ar')").fetchone()[0] is not None:
-        raise ValueError("The research schema already exists")
+def release_scripts(*, task_services=True, root=SQL):
     roles = CATALOG_ROLES + (TASK_ROLES if task_services else ())
-    available = connection.execute("""
-        SELECT rolname FROM pg_roles WHERE rolname=ANY(%s) AND rolname<>current_user
-        AND NOT rolsuper AND NOT rolcreatedb AND NOT rolcreaterole AND NOT rolbypassrls
-    """, (list(roles),)).fetchall()
-    if {row[0] for row in available} != set(roles):
-        raise ValueError("Provision separate unprivileged service roles before installation")
-
     scripts = ["research_schema", "catalog_access"]
     if task_services:
-        scripts.extend([name + "_service" for name in SERVICES] + ["task_access"])
+        scripts.extend([name + "_service" for name in SERVICES] + ["task_access", "brain_workspace_access"])
     statements = []
     for name in scripts:
-        source = (SQL / (name + ".sql")).read_text(encoding="utf-8")
+        source = (root / (name + ".sql")).read_text(encoding="utf-8")
         if name.endswith("_access"):
             for role in roles:
                 source = source.replace(f':"{role}"', role)
-        statements.append(source)
-    for source in statements:
-        connection.execute(source)
+        statements.append((name, source))
+    return roles, tuple(statements)
+
+
+def install(connection, *, task_services=True, binding=None):
+    """Commit the complete schema, grants, optional initial rules and release record together."""
+    roles, scripts = release_scripts(task_services=task_services)
+    return install_schema(connection, roles, scripts, project=None if binding is None else (binding, rules()))
+
+
+def rules():
+    rules = {"canonical": (_ASSETS if _WHEEL else _ASSETS.parent) / "AGENTS.md",
+             "scope": _ASSETS / "RESEARCH_SCOPE.md"}
+    return [rule_document(name, path.read_bytes()) for name, path in rules.items()]
 
 
 def bind(connection, binding):
-    from alpha_research.state.fingerprint import canonical_json_bytes
-    from alpha_research.knowledge.common import _document_date, _sha256
-
-    with connection.transaction():
-        project = connection.execute(
-            "INSERT INTO ar.project(project_id,project_key) VALUES(gen_random_uuid(),%s) RETURNING project_id",
-            (binding.project_key,)).fetchone()[0]
-        account = connection.execute("""INSERT INTO ar.platform_account(account_id,origin,account_namespace,source_type)
-                              VALUES(gen_random_uuid(),%s,%s,%s) RETURNING account_id""",
-                           (binding.origin, binding.account_namespace, binding.source_type)).fetchone()[0]
-        for name, source in (("canonical", SQL.parents[1] / "AGENTS.md"), ("scope", SQL.parent / "RESEARCH_SCOPE.md")):
-            raw = source.read_bytes()
-            text = raw.decode("utf-8-sig")
-            document = {"name": name, "sha256": _sha256(raw), "date": _document_date(text), "text": text}
-            connection.execute("SELECT ar.task_proof(%s,%s,'project_rule',%s,%s,'project_rule',%s)",
-                               (account, project, name, document["sha256"], canonical_json_bytes(document)))
+    bind_project(connection, binding, rules())
 
 
-def main():
-    import psycopg
+def deployment_binding(environment):
+    project = environment["ALPHA_RESEARCH_DB_PROJECT"]
+    origin = environment["ALPHA_RESEARCH_DB_ORIGIN"]
+    source = environment["ALPHA_RESEARCH_DB_SOURCE"]
+    if source == "LIVE":
+        from alpha_research.integrations.brain.runtime.database_account import DatabaseAccount
+        with closing(DatabaseAccount()) as account:
+            if origin != account.origin or "/brain/" in project:
+                raise ValueError("Invalid BRAIN deployment")
+            namespace = account.account_namespace()
+    else:
+        namespace = environment["ALPHA_RESEARCH_DB_ACCOUNT_NAMESPACE"]
+    return CatalogBinding(project, origin, namespace, source)
 
-    binding = CatalogBinding(*(os.environ["ALPHA_RESEARCH_DB_" + key] for key in
-                               ("PROJECT", "ORIGIN", "ACCOUNT_NAMESPACE", "SOURCE")))
+
+def main(argv=None):
+    argparse.ArgumentParser(description=__doc__).parse_args(argv)
     dsn = os.environ["ALPHA_RESEARCH_DB_DEPLOY_DSN"]
     if not dsn.strip():
         raise ValueError("Deployment DSN required")
-    with psycopg.connect(dsn, autocommit=True) as connection:
-        install(connection)
-        bind(connection, binding)
+    binding = deployment_binding(os.environ)
+    with deployment_connection(dsn) as connection:
+        target = install(connection, binding=binding)
     print("PostgreSQL schema installed. Account reconciliation pending.")
+    print("ALPHA_RESEARCH_DB_TARGET=" + target)
 
 
 if __name__ == "__main__":

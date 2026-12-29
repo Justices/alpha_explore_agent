@@ -106,7 +106,7 @@ class GapRecoveryTests(DatabaseCase):
         tid, batch = self.interrupt(app, config, owner, operation)
         self.assertEqual(len(self.posts), posts_before)
         original = batch["groups"]
-        app.supervisor.resume(tid, command="resume")
+        app.supervisor.resume(tid, command="resume", **self.action(tid))
         final = app.supervisor.wait(tid)
         self.assertEqual(final["status"], "completed", final)
         self.assertEqual(len(self.posts), 1)
@@ -134,7 +134,7 @@ class GapRecoveryTests(DatabaseCase):
         original = self.groups.read(grant.research_id, "one")
         closed = self.finish(self.task, "unresolved")
         self.lease = uuid4()
-        _, later = self.start(self.writer.requeue(closed, command="reconcile"))
+        _, later = self.start(self.writer.requeue(closed, action_id=uuid4().hex, command="resume"))
         late_ack = SimpleNamespace(status_code=201, headers={"Location": "/simulations/one"})
         with self.assertRaises(TaskStorageError):
             self.groups.collect(later, original, late_ack)
@@ -164,12 +164,12 @@ class GapRecoveryTests(DatabaseCase):
         app.supervisor.wait(tid)
         self.assertEqual(self.groups.read(rid, key)["attempt_id"], original["attempt_id"])
         self.assertEqual(self.posts, [])
-        app.supervisor.resume(tid, command="intent", target=original["intent_id"])
+        app.supervisor.resume(tid, command="intent", target=original["intent_id"], **self.action(tid))
         app.supervisor.wait(tid)
         settled = self.groups.read(rid, key)
         self.assertEqual((settled["intent_id"], settled["charged_at"]), (original["intent_id"], original["charged_at"]))
         self.assertEqual((settled["status"], settled["attempt_no"], len(self.posts)), ("READ_BACK", 2, 1))
-        app.supervisor.resume(tid, command="resume")
+        app.supervisor.resume(tid, command="resume", **self.action(tid))
         self.assertEqual(app.supervisor.wait(tid)["status"], "completed")
         self.assertEqual(len(self.posts), 1)
 
@@ -190,7 +190,7 @@ class GapRecoveryTests(DatabaseCase):
             app.supervisor.dispatch()
             self.assertEqual(app.supervisor.wait(tid)["status"], "unresolved")
         self.assertEqual((provider.call_count, len(self.posts)), (2, 0))
-        app.supervisor.resume(tid, command="resume")
+        app.supervisor.resume(tid, command="resume", **self.action(tid))
         final = app.supervisor.wait(tid)
         self.assertEqual(final["status"], "completed", final)
         self.assertEqual((provider.call_count, len(self.posts)), (3, 1))
@@ -210,7 +210,7 @@ class GapRecoveryTests(DatabaseCase):
             self.assertEqual(app.supervisor.wait(tid)["status"], "unresolved")
         self.assertEqual((provider.call_count, len(self.posts)), (2, 0))
         self.assertEqual(self.sql("SELECT count(*) FROM ar.research_evidence WHERE account_id=%s AND kind='generation_segment'"), 0)
-        app.supervisor.resume(tid, command="resume")
+        app.supervisor.resume(tid, command="resume", **self.action(tid))
         self.assertEqual(app.supervisor.wait(tid)["status"], "completed")
         self.assertEqual((provider.call_count, len(self.posts)), (3, 1))
 
@@ -251,7 +251,7 @@ class GapRecoveryTests(DatabaseCase):
         self.assertEqual((len(self.posts), provider.call_count), (1, 3))
         self.assertEqual(self.sql("SELECT count(*) FROM ar.research_evidence WHERE account_id=%s AND kind='generation_segment'"), 1)
         self.assertEqual(self.reader.batches(tid)["rows"][0]["status"], "running")
-        app.supervisor.resume(tid, command="resume")
+        app.supervisor.resume(tid, command="resume", **self.action(tid))
         self.assertEqual(app.supervisor.wait(tid)["status"], "completed")
         self.assertEqual((len(self.posts), provider.call_count), (1, 4))
         self.assertEqual(self.sql("SELECT count(*) FROM ar.research_evidence WHERE account_id=%s AND kind='generation_segment'"), 2)
@@ -300,14 +300,43 @@ class GapRecoveryTests(DatabaseCase):
         self.assertEqual(reused["pool_id"], one["pool_id"])
 
     def targeted_regular(self, mode):
-        app, config, _ = self.start_app()
+        app, config, provider = self.start_app()
         request = resolved(RegularRequest("test", "USA", universe="TOP", mode=mode, max_batches=1))
         tid, batch = self.interrupt(app, config, RecordedReviews, "assess", request=request)
         with self.assertRaises(TaskStorageError):
-            app.supervisor.resume(tid, command="batch", target="different-batch")
-        app.supervisor.resume(tid, command="batch", target=batch["batch_id"])
+            app.supervisor.resume(tid, command="batch", target="different-batch", **self.action(tid))
+        provider.reset_mock()
+        scope = self.recovery_target(tid, batch["batch_id"])
+        with self.assertRaisesRegex(TaskStorageError, "OPERATION_CONFLICT"):
+            app.supervisor.resume(tid, command="batch", target=dict(scope, batch_revision=scope["batch_revision"] + 1),
+                                  **self.action(tid))
+        app.supervisor.resume(tid, command="batch", target=scope, **self.action(tid))
+        self.assertEqual(app.supervisor.wait(tid)["status"], "unresolved")
+        provider.assert_not_called()
+        closed, = self.reader.batches(tid)["rows"]
+        self.assertEqual((closed["status"], closed["attribution"]), ("completed", "pending"))
+        # Replay the permission matrix on the immutable manifest from this real recovery.
+        # A completed launch cannot itself issue another operation.
+        self.assertTrue(self.sql("""
+            SELECT ar.execution_scope_permitted(l,r,'reconcile',l.target_ref,u.intent_id)
+                AND ar.execution_scope_permitted(l,r,'review',l.target_ref,u.intent_id)
+                AND ar.execution_scope_permitted(l,r,'dispatch',l.target_ref)
+                AND NOT ar.execution_scope_permitted(l,r,'reconcile',l.target_ref,gen_random_uuid())
+                AND NOT ar.execution_scope_permitted(l,r,'reconcile','wrong-batch',u.intent_id)
+                AND NOT EXISTS (SELECT FROM unnest(ARRAY['submit','charge','publish','model','attribution']) op
+                    WHERE ar.execution_scope_permitted(l,r,op,l.target_ref,u.intent_id))
+                AND EXISTS (SELECT FROM ar.research_event d
+                    WHERE d.account_id=l.account_id AND d.launch_id=l.launch_id
+                      AND d.kind IN ('regular.batch_resumed','batch.resumed'))
+            FROM ar.task_execution l JOIN ar.research_run r USING(account_id,research_id)
+            JOIN ar.simulation_intent u ON u.account_id=l.account_id AND u.batch_id=l.target_ref
+            WHERE l.account_id=%s AND l.task_id=%s AND l.command_kind='batch' AND u.kind='regular'
+        """, tid))
+        scope = self.recovery_target(tid, batch["batch_id"], steps=["attribution", "settle"])
+        app.supervisor.resume(tid, command="batch", target=scope, **self.action(tid))
         final = app.supervisor.wait(tid)
         self.assertEqual(final["status"], "completed", final)
+        self.assertEqual([c.args[0].task for c in provider.call_args_list], ["attribute_results"])
         self.assertEqual(len(self.posts), 1)
         self.assertEqual(self.reader.batches(tid)["rows"][0]["attribution"], "complete")
         self.assertEqual(self.reader.report("batches", task_id=tid)["rows"][0]["attrs"]["attribution"], "complete")
@@ -318,6 +347,22 @@ class GapRecoveryTests(DatabaseCase):
 
     def test_targeted_case(self):
         self.targeted_regular("case")
+
+    def test_review_only_never_redispatches_tags_attributes_or_completes(self):
+        app, config, provider = self.start_app()
+        tid, batch = self.interrupt(app, config, RecordedReviews, "assess")
+        target = self.recovery_target(tid, batch["batch_id"], steps=["review"])
+        provider.reset_mock()
+        with (patch.object(RegularBatchStore, "redispatch") as dispatch,
+              patch.object(RegularBatchStore, "complete") as complete,
+              patch.object(DatabaseGroups, "verify_tags") as tags):
+            app.supervisor.resume(tid, command="batch", target=target, **self.action(tid))
+            self.assertEqual(app.supervisor.wait(tid)["status"], "unresolved")
+        for operation in (provider, dispatch, complete, tags):
+            operation.assert_not_called()
+        self.assertEqual(len(self.posts), 1)
+        self.assertEqual(self.sql("SELECT count(*) FROM ar.alpha_review WHERE account_id=%s"), 1)
+        self.assertEqual(self.reader.batches(tid)["rows"][0]["revision"], batch["revision"])
 
     def test_two_batches_share_the_case_pool_and_only_their_own_readbacks(self):
         runtime, config = self.production_fixture()
@@ -379,7 +424,8 @@ class GapRecoveryTests(DatabaseCase):
             tid = app.prestudy(self.prestudy_request())["tasks"][0]["task_id"]
             self.assertEqual(app.supervisor.wait(tid)["status"], "unresolved")
         batch = self.reader.batches(tid)["rows"][0]
-        app.supervisor.resume(tid, command="prestudy", target=batch["batch_id"])
+        app.supervisor.resume(tid, command="prestudy", target=self.recovery_target(tid, batch["batch_id"]),
+                              **self.action(tid))
         final = app.supervisor.wait(tid)
         self.assertEqual(final["status"], "completed", final)
         self.assertEqual(len(self.posts), 1)
@@ -395,8 +441,9 @@ class GapRecoveryTests(DatabaseCase):
             tid = app.prestudy(self.prestudy_request())["tasks"][0]["task_id"]
             self.assertEqual(app.supervisor.wait(tid)["status"], "unresolved")
         batch = self.reader.batches(tid)["rows"][0]
-        with self.assertRaisesRegex(TaskStorageError, "TASK_REJECTED"):
-            app.supervisor.resume(tid, command="prestudy", target=batch["batch_id"])
+        self.assertEqual(self.reader.recovery(self.reader.inspect(tid))["recovery_actions"], [])
+        with self.assertRaisesRegex(TaskStorageError, "PRECONDITION_REQUIRED"):
+            app.supervisor.resume(tid, command="prestudy", target=batch["batch_id"], **self.action(tid))
         self.assertEqual(self.reader.inspect(tid)["launch_id"], batch["launch_id"])
         self.assertEqual(self.sql("SELECT count(*) FROM ar.probe_observation WHERE account_id=%s"), 0)
         self.assertEqual(self.reader.batches(tid)["rows"][0]["status"], "running")
@@ -420,7 +467,8 @@ class GapRecoveryTests(DatabaseCase):
             tid = app.prestudy({**self.prestudy_request(), "simulation_budget_cap": 2})["tasks"][0]["task_id"]
             self.assertEqual(app.supervisor.wait(tid)["status"], "unresolved")
         batch = self.reader.batches(tid)["rows"][0]
-        app.supervisor.resume(tid, command="prestudy", target=batch["batch_id"])
+        app.supervisor.resume(tid, command="prestudy", target=self.recovery_target(tid, batch["batch_id"]),
+                              **self.action(tid))
         self.assertEqual(app.supervisor.wait(tid)["status"], "unresolved")
         self.assertEqual(self.sql("SELECT count(*) FROM ar.probe_observation WHERE account_id=%s AND status='PARTIAL'"), 1)
         self.assertEqual(self.reader.batches(tid)["rows"][0]["status"], "running")
@@ -465,11 +513,11 @@ with open_database_tasks() as reader:
             self.assertIsNone(child.poll())
             self.assertEqual(self.reader.inspect(tid)["status"], "queued")
             if pause:
-                self.writer.pause(True)
+                self.writer.control_queue("pause", self.lease.hex)
                 out, _ = child.communicate(timeout=15)
                 self.assertEqual(json.loads(out)["wait_status"], "queue_paused")
         if pause:
-            app.supervisor.resume_queue()
+            app.supervisor.resume_queue(uuid4().hex, self.reader.capacity()["queue_revision"])
         else:
             app.supervisor.dispatch()
             out, _ = child.communicate(timeout=30)
@@ -495,11 +543,7 @@ with open_database_tasks() as reader:
         lost = app.supervisor.wait(tid, launch_id=lid, external_timeout=0)
         self.assertEqual(lost["wait_status"], "owner_exit_unconfirmed")
         self.assertEqual(self.occupied(), queued["slots"])
-        draining = self.writer.drain(running, self.lease)
-        ended = self.writer.finish(draining, self.lease, status="unresolved", reason="test", unresolved_refs=[])
-        closed = self.writer.close(ended, self.lease, receipt=self.receipt(ended, runtime_epoch=epoch))
-        current = self.writer.requeue(closed, command="resume")
-        historical = app.supervisor.wait(tid, launch_id=lid, external_timeout=0)
-        self.assertEqual((historical["wait_status"], historical["launch_id"], historical["current_launch_id"]),
-                         ("superseded", lid, current["launch_id"]))
+        with self.assertRaisesRegex(TaskStorageError, "ACCOUNT_RUNTIME_LOST"):
+            self.writer.drain(running, self.lease)
+        self.assertEqual(self.occupied(), queued["slots"])
         self.assertEqual(len(self.posts), 0)

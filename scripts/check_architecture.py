@@ -70,6 +70,8 @@ def scan():
                 if base in modules:
                     for alias in node.names:
                         child = base + "." + alias.name
+                        if module in modules and alias.name.startswith("_") and not alias.name.startswith("__"):
+                            errors.append(f"{path.relative_to(ROOT)}:{node.lineno}: private import {child}")
                         if child in modules:
                             targets.append(child)
                         elif alias.name not in symbols[base] and alias.name != "*":

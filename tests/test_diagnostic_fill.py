@@ -13,9 +13,45 @@ from alpha_research.knowledge.field_probe_cache import make_observation
 from alpha_research.knowledge.field_profiles import catalog_profile
 from alpha_research.workflows.regular.errors import BatchRecoveryRequired
 from alpha_research.workflows.regular.field_probe_plan import build_plan, candidates, validate_plan
+from alpha_research.domain.task_execution import TaskStorageError
+from workbench.application.commands import WorkbenchCommands
 
 
 class DiagnosticFillTests(unittest.TestCase):
+    def test_confirmation_normalizes_the_set_and_forwards_only_server_side_evidence(self):
+        low, high = "1" * 64, "f" * 64
+        request = dict(self.scope, mode="fill_missing", operation_id="a" * 32, dataset_id="d", field_id="field",
+                       gap_sha256="c" * 64, target_sha256="b" * 64, requested=high+","+low, allow_brain_simulation=True)
+        plan = dict(gap_sha256=request["gap_sha256"], missing=[dict(key=high), dict(key=low)], definition_sha256="d"*64,
+                    gap_conditions=[dict(key=high), dict(key=low)], gap_observations=[dict(status="FAILED")])
+        workspace = Mock()
+        app = workspace.open.return_value
+        app.prestudy_receipt.return_value = None
+        app.prestudy.return_value = dict(tasks=[dict(accepted=True, task_id="task", max_simulations=2)], plan_sha256="e"*64)
+        command = WorkbenchCommands(workspace)
+        for key in ("gap_target", "gap_conditions", "gap_observations"):
+            with self.assertRaises(ValueError):
+                command.execute("/api/field-prestudy", {**request, key: []}, None)
+        workspace.open.assert_not_called()
+        with patch("workbench.application.database_directory.DatabaseDirectory.query", return_value=plan) as query:
+            code, result = command.execute("/api/field-prestudy", request, None)
+            self.assertEqual((code, result["task_id"]), (202, "task"))
+            payload, = app.prestudy.call_args.args
+            self.assertEqual(payload["gap_target"]["requested"], low+","+high)
+            self.assertEqual(payload["gap_conditions"], plan["gap_conditions"])
+            self.assertEqual(payload["gap_observations"], plan["gap_observations"])
+            self.assertEqual(payload["simulation_budget_cap"], 2)
+            app.prestudy_receipt.return_value = dict(app.prestudy.return_value, gap_sha256=request["gap_sha256"],
+                gap_target=dict(payload["gap_target"], requested=request["requested"]))
+            code, replay = command.execute("/api/field-prestudy", dict(request, requested=low+","+high), None)
+            self.assertEqual((code, replay["task_id"], replay["replayed"]), (200, "task", True))
+            with self.assertRaisesRegex(TaskStorageError, "OPERATION_CONFLICT"):
+                command.execute("/api/field-prestudy", dict(request, requested=low), None)
+            with self.assertRaises(ValueError):
+                command.execute("/api/field-prestudy", dict(request, requested=low+","+low), None)
+            query.assert_called_once()
+            app.prestudy.assert_called_once()
+
     def setUp(self):
         self.scope = {"region": "GBR", "delay": 1, "universe": "TOP700"}
         self.field = {
@@ -110,6 +146,27 @@ class DiagnosticFillTests(unittest.TestCase):
             (state["status"], state["complete_dimensions"], state["measured"]), ("COMPLETE", 6, 11)
         )
         self.assertIsNone(state["target_sha256"])
+
+    def test_dashboard_distinguishes_reusable_plans_from_local_counts_and_new_gaps(self):
+        local, foreign, waiting, changed = self.progress()["missing"][:4]
+        self.diagnostics[local["dimension"]]["observations"] = [
+            dict(parameter=local["parameter"], adapter="vec_avg", condition_sha="old", fresh=False,
+                 status="OBSERVED", counts={"long_count": 3, "short_count": 1})]
+        reasons = {local["key"]: "MISSING", foreign["key"]: "REUSABLE",
+                   waiting["key"]: "CLAIM_PENDING", changed["key"]: "UNSUPPORTED"}
+        decisions = {key: dict(current_reason=reason, reusable=reason == "REUSABLE", condition_sha="new")
+                     for key, reason in reasons.items()}
+        state = diagnostic_progress(self.account, self.scope, "d", self.field, self.diagnostics,
+                                    availability=decisions)
+        self.assertEqual((state["measured"], state["catalog"], state["missing"]), (0, 1, [local]))
+        conditions = {item["key"]: item for item in state["conditions"]}
+        self.assertFalse(conditions[local["key"]]["original_fresh"])
+        self.assertTrue(conditions[foreign["key"]]["reusable"])
+        self.assertIsNone(conditions[foreign["key"]]["original_status"])
+        self.assertEqual(conditions[waiting["key"]]["current_reason"], "CLAIM_PENDING")
+        no_plan = diagnostic_progress(self.account, self.scope, "d", self.field, self.diagnostics, availability={})
+        self.assertIsNone(no_plan["target_sha256"])
+        self.assertEqual(no_plan["missing"], [])
 
     def test_no_replay_after_expiry_or_new_observation_and_no_budget_substitution(self):
         self.select(self.progress()["missing"][:3])

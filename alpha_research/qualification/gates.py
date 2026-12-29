@@ -4,6 +4,7 @@ from alpha_research.qualification.numeric import finite_number as _finite
 
 from alpha_research.config import DEFAULT_CONFIG
 from alpha_research.qualification.ppa import evaluate_ppa
+from alpha_research.qualification.applicability import RA_CHECK_NAMES
 
 # Legal transitions of the alpha lifecycle (design §3.3).
 TRANSITIONS = {
@@ -60,15 +61,6 @@ def correlation_verdict(prod_corr, self_corr, pairwise_corrs, cfg: dict):
     return (not reasons, reasons)
 
 
-RA_CHECK_NAMES = frozenset({
-    "HIGH_TURNOVER", "LOW_TURNOVER", "LOW_FITNESS", "LOW_RETURNS", "LOW_SHARPE",
-    "LOW_GLB_AMER_SHARPE", "LOW_GLB_APAC_SHARPE", "LOW_GLB_EMEA_SHARPE",
-    "LOW_ASI_JPN_SHARPE", "IS_LADDER_SHARPE", "LOW_2Y_SHARPE",
-    "LOW_SUB_UNIVERSE_SHARPE", "LOW_ROBUST_UNIVERSE_SHARPE",
-    "LOW_AFTER_COST_ILLIQUID_UNIVERSE_SHARPE",
-    "LOW_INVESTABILITY_CONSTRAINED_SHARPE", "LOW_ROBUST_UNIVERSE_RETURNS",
-    "CONCENTRATED_WEIGHT",
-})
 SUPPORTED_REGIONS = frozenset({"ASI", "CHN", "DEU", "EUR", "GBR", "GLB",
                                "HKG", "IND", "KOR", "USA"})
 
@@ -160,8 +152,8 @@ def evaluate_candidate(detail: dict, check_payload: dict, region: str, cfg: dict
                        if ppa else None)
     if ppa_eligibility is not None:
         regular = detail.get("regular") if isinstance(detail, dict) else None
-        if (not isinstance(ppa_expression, str) or not ppa_expression
-                or not isinstance(regular, dict) or regular.get("code") != ppa_expression):
+        code = regular.get("code") if isinstance(regular, dict) else regular
+        if (not isinstance(ppa_expression, str) or not ppa_expression or code != ppa_expression):
             ppa_eligibility["pending"].append("expression_unverified")
             if ppa_eligibility["status"] == "PASS":
                 ppa_eligibility["status"] = "PENDING"
@@ -237,9 +229,12 @@ def evaluate_candidate(detail: dict, check_payload: dict, region: str, cfg: dict
     correlation_allowed = (rows is not None and not ra_failures and not ra_pending
                            and not any(item.startswith("ra_status_unreadable")
                                        for item in pending))
+    if local_self is not None and local_state != "pass":
+        correlation_allowed = False
     if not correlation_allowed:
         status = ("BELOW_THRESHOLD" if "sharpe" in failures else
-                  "RA_FAILED" if ra_failures else "EVIDENCE_PENDING")
+                  "RA_FAILED" if ra_failures else
+                  "CORR_REJECTED" if "local_self_correlation" in failures else "EVIDENCE_PENDING")
         return {"status": status, "correlation_allowed": False,
                 "ra_fail_count": len(ra_failures), "failures": failures,
                 "pending": pending,

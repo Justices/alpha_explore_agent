@@ -8,7 +8,7 @@ from alpha_research.domain.catalog_storage import CatalogKey, CatalogStorageErro
 from alpha_research.expressions.validator import ParseError, expression_fields
 from alpha_research.simulation.matching import extract_expression
 from alpha_research.workflows.optimization.source import validate_source_details
-from alpha_research.workflows.regular.field_catalog import _admissible_field_rows, _passes_field_prefilter
+from alpha_research.workflows.regular.field_catalog import eligible_fields
 from alpha_research.workflows.regular.scope import discover_regular_scope
 
 
@@ -16,14 +16,17 @@ class DatabaseCatalog:
     def __init__(self, queries, maintenance, account, *, sample=None):
         self._queries = queries
         self._maintenance = maintenance
-        self.account = account
+        self.identify = account.account_namespace if account is not None else None
+        self._refresh = account.catalog_maintenance if account is not None else None
+        self._read_alpha = account.alpha if account is not None else None
+        self._submitted = account.submitted if account is not None else None
         self._guard = Lock()
         self._preparing = WeakValueDictionary()
         self._sample = SystemRandom().sample if sample is None else sample
 
     def refresh(self, key):
         with self._maintenance() as service:
-            return service.refresh(key, self.account.catalog_maintenance)
+            return service.refresh(key, self._refresh)
 
     def document(self, key, *, prepare=False, choice=False):
         if prepare:
@@ -88,14 +91,13 @@ class DatabaseCatalog:
 
     def pool(self, scope):
         version, fields = self.fields(scope)
-        rows = _admissible_field_rows(fields, scope["dataset_id"], allow_missing_metadata=True, allow_empty=True)
-        eligible = [name for name, row in rows.items() if _passes_field_prefilter(row, allow_missing_metadata=True)]
+        eligible = eligible_fields(fields, scope["dataset_id"])
         if not eligible:
             raise CatalogStorageError("NO_ELIGIBLE_FIELDS")
         return version, eligible if len(eligible) <= 100 else self._sample(sorted(eligible), 100)
 
     def source(self, alpha_id, region):
-        details = self.account.alpha(alpha_id)
+        details = self._read_alpha(alpha_id)
         validate_source_details(details, alpha_id, region)
         return details
 
@@ -107,7 +109,7 @@ class DatabaseCatalog:
                 settings["simulation_settings_schema"]):
             raise CatalogStorageError("SUPER_SCOPE_UNAVAILABLE")
         eligible = []
-        for item in self.account.submitted():
+        for item in self._submitted():
             if item.get("status") != "ACTIVE":
                 continue
             scope = item.get("settings") or {}

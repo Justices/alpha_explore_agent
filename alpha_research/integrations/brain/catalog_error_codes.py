@@ -48,7 +48,7 @@ def classify_catalog_failure(exc):
     from alpha_research.domain.catalog_storage import CatalogStorageError
 
     if isinstance(exc, CatalogStorageError):
-        if exc.sqlstate == "55P03":
+        if exc.code == "CATALOG_BUSY":
             return "CATALOG_LOCK_UNAVAILABLE"
         if exc.code in {"INVALID_CATALOG_SCOPE", "INVALID_CATALOG_IDENTITY"}:
             return "CATALOG_REQUEST_REJECTED"
@@ -111,7 +111,7 @@ def catalog_exception_kind(exc):
     """Optional fixed code for unknown failures, never raw exception text."""
     from alpha_research.integrations.brain.common import PlatformError
     from alpha_research.domain.catalog_storage import CatalogStorageError
-    if isinstance(exc, CatalogStorageError) and exc.sqlstate == "55P03":
+    if isinstance(exc, CatalogStorageError) and exc.code == "CATALOG_BUSY":
         return "LOCK"
     if isinstance(exc, PermissionError):
         return "PERMISSION"

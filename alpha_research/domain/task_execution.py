@@ -13,10 +13,20 @@ DATABASE_REPORTS = (
 
 
 class TaskStorageError(RuntimeError):
-    def __init__(self, code, sqlstate=None):
+    def __init__(self, code, sqlstate=None, *, conflict_id=None, pending=()):
         super().__init__(code)
         self.code = code
         self.sqlstate = sqlstate
+        self.conflict_id = conflict_id
+        self.pending = tuple(pending)
+
+    def recovery_details(self):
+        """Only identifiers for the specific recovery action, never driver diagnostics."""
+        if self.code == "RUNTIME_UNCONFIRMED" and self.pending:
+            return {"pending": self.pending}
+        if self.code == "TRANSPORT_CONFLICT" and self.conflict_id:
+            return {"conflict_id": self.conflict_id}
+        return {}
 
 
 def required_id(value):

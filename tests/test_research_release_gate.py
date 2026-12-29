@@ -21,7 +21,8 @@ class ReleaseGateOfflineTests(GrantCase):
         self.assertEqual(r["components"]["simulation_recovery"]["status"],"NO_ATTEMPT")
 
     def test_unexpected_intent_requires_reconciliation_not_preparation(self):
-        self.runner.claim(self.task,runtime_id="test-runtime",runtime_epoch=1,lease=uuid4())
+        epoch = self.enterContext(self.runner.runtime("test-runtime"))
+        self.runner.claim(self.task,runtime_id="test-runtime",runtime_epoch=epoch,lease=uuid4())
         with self.assertRaises(TaskStorageError):
             self.production()
 

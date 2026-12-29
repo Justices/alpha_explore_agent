@@ -22,10 +22,10 @@ def latest_nvm_bin(environment, *, home=None, windows=None):
         roots.append(Path(configured).expanduser())
     for entry in environment.get("PATH", "").split(os.pathsep):
         candidate = Path(entry)
-        if (candidate.name == "bin" and _VERSION.fullmatch(candidate.parent.name)
-                and candidate.parent.parent.name == "node"
-                and candidate.parent.parent.parent.name == "versions"):
-            roots.append(candidate.parent.parent.parent.parent)
+        parents = candidate.parents
+        if (candidate.name == "bin" and len(parents) >= 4 and _VERSION.fullmatch(parents[0].name)
+                and parents[1].name == "node" and parents[2].name == "versions"):
+            roots.append(parents[3])
     roots.append((Path.home() if home is None else Path(home)) / ".nvm")
     for root in dict.fromkeys(roots):
         versions = root / "versions" / "node"

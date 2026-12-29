@@ -3,10 +3,10 @@
 import os
 from copy import deepcopy
 from alpha_research.state.deployment_environment import without_database_settings
+from alpha_research.agents.backend_validation import PROVIDERS
 from alpha_research.agents.router import RoleRouter
 from alpha_research.integrations.model.errors import ModelError
 from alpha_research.integrations.model.providers.cli import (
-    CLI_COMMANDS,
     CliModelProvider,
     LocalCliModelTool,
 )
@@ -29,17 +29,20 @@ class ModelProviderRegistry:
         provider = config.get("provider")
         if not isinstance(provider, str) or not provider:
             raise ModelError("model provider must be a nonempty string")
-        if provider in CLI_COMMANDS:
+        if provider not in PROVIDERS:
+            raise ModelError(f"unsupported model provider: {provider}")
+        transport = PROVIDERS[provider].transport
+        if transport == "cli":
             return CliModelProvider(
                 config, tool=LocalCliModelTool(config, dict(self.environ))
             )
-        if provider == "openai_sdk":
+        if transport == "openai":
             return OpenAIModelProvider(
                 config, sdk_factory=self.sdk_factory, environ=self.environ
             )
-        if provider == "antigravity_sdk":
+        if transport == "antigravity":
             return AntigravityModelProvider(config, environ=self.environ)
-        if provider == "mock":
+        if transport == "fixture":
             return MockModelProvider(config)
         raise ModelError(f"unsupported model provider: {provider}")
 

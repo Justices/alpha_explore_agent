@@ -30,7 +30,9 @@ class CatalogStageDiagnosticTests(CatalogCase):
         self.assertIn("CATALOG_LOCK", CATALOG_FAILURE_STAGES)
 
     def test_lock_failure_is_distinct_from_unexpected_exception(self):
-        error=CatalogStorageError("DATABASE_UNAVAILABLE","55P03")
+        error=CatalogStorageError("CATALOG_BUSY")
+        self.assertEqual(classify_catalog_failure(CatalogStorageError("DATABASE_UNAVAILABLE", "55P03")),
+                         "CATALOG_DATABASE_UNAVAILABLE")
         self.assertEqual(classify_catalog_failure(error),"CATALOG_LOCK_UNAVAILABLE")
         self.assertEqual(catalog_exception_kind(error),"LOCK")
 

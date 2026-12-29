@@ -1,10 +1,18 @@
 """Verify exact, previously consumed catalog inputs without consulting current rows."""
 
+from contextlib import contextmanager
 from hashlib import sha256
 import json
 
 from alpha_research.domain.catalog_storage import CatalogStorageError, FrozenCatalog
 from alpha_research.state.fingerprint import fingerprint_json
+from .sql import catalog as sql
+
+
+@contextmanager
+def catalog_inputs(database, *, readonly):
+    with database.transaction(readonly=readonly) as session:
+        yield CatalogInputReader(session) if readonly else CatalogEvidence(session)
 
 
 def _invalid():
@@ -61,7 +69,7 @@ class CatalogInputReader:
     def read_input(self, evidence_id, owner, use):
         record = self._session.catalog_row(
             use.version,
-            "SELECT * FROM ar.read_catalog_input(%s,%s,%s,%s,%s,%s,%s)",
+            sql.READ_CATALOG_INPUT,
             (self._session.account_id, self._session.project_id, evidence_id,
              owner.kind, owner.owner_id, use.usage_key, owner.retention_key),
         )
@@ -79,7 +87,7 @@ class CatalogEvidence:
         version = use.version
         result = self._session.catalog_row(
             version,
-            """SELECT ar.freeze_catalog_input(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s::text[]) AS id""",
+            sql.FREEZE_CATALOG_INPUT,
             (version.account_id, version.project_id, version.key.kind, version.catalog_id,
              version.observed_at, owner.kind, owner.owner_id, use.usage_key, owner.retention_key,
              list(use.members) if use.members is not None else None),

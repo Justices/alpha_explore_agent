@@ -21,7 +21,7 @@ from tests.grant_case import GrantCase
 class ResearchOnlyGrantTests(GrantCase):
     def test_global_consumer_ack_signature_is_only_an_audit(self):
         from alpha_research.orchestration.authorization.consumption import (
-            _CONTEXT as GLOBAL_CONTEXT,
+            ACK_CONTEXT as GLOBAL_CONTEXT,
         )
         from alpha_research.orchestration.authorization.consumption import (
             build_global_consumption_request,

@@ -10,14 +10,10 @@ ACTIVE = (
     "AGENTS.md",
     "design/CURRENT_DESIGN.md",
     "design/RESEARCH_SCOPE.md",
-    # Product requirements maintained under the project agent contract.
     "design/DATA_PROFILE_REQUIREMENTS.md",
     "design/OFFLINE_VALIDATION.md",
-    # Explicitly approved Workbench functional ownership and refactoring design.
-    "design/WORKBENCH_REFACTOR_DESIGN.md",
-    # Approved execution review and its per-file evidence inventory.
-    "design/validation/postgresql_gap_review_20261223.md",
-    "design/validation/postgresql_cleanup_inventory_20261223.md",
+    "deploy/POSTGRESQL.md",
+    "workbench/frontend/README.md",
 )
 LINK = re.compile(r"\]\(([^)\s]+)(?:\s+[^)]*)?\)")
 
@@ -32,7 +28,12 @@ class CurrentDocumentationLinks(unittest.TestCase):
         }
         expected = {name for name in ACTIVE if name.startswith("design/")}
         self.assertEqual(actual, expected, "Merge new design material into the canonical documents")
-        self.assertFalse((ROOT / "design/G_ACCEPTANCE_MATRIX.md").exists())
+        reports = ROOT / "design/validation"
+        self.assertEqual(
+            [p.name for p in reports.glob("*_20??????.*") if p.is_file()],
+            [],
+            "Keep dated reports in the test output directory",
+        )
 
     def test_local_links_resolve(self):
         for name in ACTIVE:
@@ -46,7 +47,8 @@ class CurrentDocumentationLinks(unittest.TestCase):
                     with self.subTest(source=name, href=href):
                         resolved = (source.parent / target).resolve()
                         self.assertTrue(
-                            resolved.is_relative_to(ROOT) and resolved.is_file(),
+                            resolved.is_relative_to(ROOT)
+                            and (resolved.is_dir() if target.endswith("/") else resolved.is_file()),
                             f"broken documentation link: {name} -> {href}",
                         )
 

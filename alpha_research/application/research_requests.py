@@ -3,12 +3,13 @@
 from dataclasses import dataclass
 from uuid import uuid4
 
+from alpha_research.qualification.ppa import resolve_ppa
 from alpha_research.domain.requests import (
     RegularRequest,
     SuperRequest,
     OptimizationRequest,
 )
-from alpha_research.workflows.regular.campaign.contracts import _key
+from alpha_research.workflows.regular.campaign.contracts import campaign_key
 
 
 RESEARCH_EXECUTIONS = {
@@ -33,6 +34,8 @@ def regular_scope(args, config):
     supplied = args.dataset
     if isinstance(supplied, str):
         supplied = [supplied]
+    if supplied is not None and not supplied:
+        raise ValueError("An explicit Dataset selection cannot be empty")
     if fixed_dataset and supplied and supplied != [fixed_dataset]:
         raise ValueError("requested Datasets conflict with configured scope")
     return {
@@ -72,7 +75,7 @@ class ResolvedResearch:
 
 
 def regular_campaign_id(request):
-    return _key({**{key: value for key, value in request.campaign_arguments().items()
+    return campaign_key({**{key: value for key, value in request.campaign_arguments().items()
                     if key != "continuous"}, "batch_budget": "per_dataset"})
 
 
@@ -123,22 +126,21 @@ class ResearchRequestResolver:
                 objective=args.objective,
                 max_batches=args.max_batches,
                 max_simulations=getattr(args, "max_simulations", None),
-                continuous=getattr(args, "continuous", False),
-                optimize_selected=getattr(args, "optimize_selected", False),
-                ppa_profile=args.ppa,
+                continuous=False if getattr(args, "continuous", None) is None else args.continuous,
+                optimize_selected=False if getattr(args, "optimize_selected", None) is None else args.optimize_selected,
+                ppa_profile=resolve_ppa(args.objective, args.ppa, text_allowed=False),
                 **regular_scope(args, self.config),
             )
             campaign_id = regular_campaign_id(request)
             return ResolvedResearch(request, "regular:campaign:" + campaign_id)
         if command in {"run", "run-once"}:
-            from alpha_research.qualification.ppa import ppa_requested
 
             request = RegularRequest(
                 objective=args.objective,
                 mode="case" if command == "run" else "batch",
                 max_batches=getattr(args, "max_batches", 1),
                 max_simulations=getattr(args, "max_simulations", None),
-                ppa_profile=ppa_requested(args.objective),
+                ppa_profile=resolve_ppa(args.objective, getattr(args, "ppa", None), text_allowed=True),
                 diagnosis_id=args.diagnosis_id,
                 remedy_id=args.remedy_id,
                 allow_remedy_round_overrun=args.allow_remedy_round_overrun,
@@ -148,6 +150,6 @@ class ResearchRequestResolver:
         request = (
             super_request(args, self.config)
             if command == "run-super"
-            else OptimizationRequest(args.objective, args.alpha_id, native_region(args, self.config), args.max_iterations)
+            else OptimizationRequest(args.objective, args.alpha_id, native_region(args, self.config), getattr(args, "max_iterations", 1))
         )
         return ResolvedResearch(request, request.workflow + ":" + uuid4().hex)

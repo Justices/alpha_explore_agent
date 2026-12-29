@@ -91,7 +91,7 @@ async function mockWorkbenchApi(page,{feedbackEnabled=false,cognitionEnabled=fal
       else if(path==='/api/runtime-history')body=mockPage([],url.searchParams)
       else if(path==='/api/launch')body={status:'idle'}
       else if(path==='/api/launches')body={items:[],total:0,page:1,page_size:Number(new URL(request.url()).searchParams.get('page_size')||20),total_pages:1}
-      else if(path==='/api/credentials')body={configured:feedbackEnabled||cognitionEnabled,authenticated:feedbackEnabled||cognitionEnabled}
+      else if(path==='/api/credentials')body={pending_scope:'fixture-workspace',workspace_revision:'fixture-login',configured:feedbackEnabled||cognitionEnabled,authenticated:feedbackEnabled||cognitionEnabled}
       else if(path==='/api/tasks')body={items:taskStopEnabled?[{task_id:'1'.repeat(32),workflow:'regular',status:'running',campaign_id:'campaign-stop-1',reserved_slots:1,slots:1,pending_simulations:0,stop_requested:taskStopRequested,models:{lead:'deepseek-flash',executor:'codex-cli'}}]:[],scheduler:{reserved:taskStopEnabled?1:0,limit:8,effective_available:taskStopEnabled?7:8},platform:{pending:0}}
       else if(path==='/api/tasks/'+'1'.repeat(32)+'/detail')body={task_id:'1'.repeat(32),workflow:'regular',task_kind:'alpha',status:'running',action_launch_id:'2'.repeat(32),action_revision:'3'.repeat(64),available_actions:taskStopRequested?[]:['stop'],stop_requested:taskStopRequested,recovery_choices:[]}
       else if(path==='/api/tasks/'+'1'.repeat(32)+'/events')body={events:[]}
@@ -268,6 +268,43 @@ test('changing build mode resets selection and keeps explicit model authorizatio
   await page.getByText('多 Dataset 画像',{exact:true}).click()
   await expect(page.getByRole('checkbox',{name:'选择 analyst10'})).not.toBeChecked()
   await expect(plan).toBeDisabled()
+  expect(writes).toHaveLength(0)
+})
+
+test('profile plans keep selected Dataset IDs across pages and reject a changed catalog',async({page})=>{
+  const writes=await mockWorkbenchApi(page,{cognitionEnabled:true})
+  const datasets=Array.from({length:21},(_,i)=>({id:'member'+String(i+1).padStart(2,'0')}))
+  let version='a'.repeat(64)
+  await page.route('**/api/catalog/datasets?**',route=>route.fulfill({json:mockDatasetPage({
+    source:'BRAIN',complete:true,missing_universes:[],catalog_version:version,snapshot_sha256:version,
+    datasets,categories:[]},new URL(route.request().url()).searchParams)}))
+  await page.goto('/#/data/build?region=USA&delay=1&universe=TOP3000&target=scope')
+  const button=name=>page.getByRole('button',{name,exact:true})
+  await button('读取平台范围').click()
+  await expect(page.getByText(/全范围共 21 个 Dataset/)).toBeVisible()
+  await page.getByText('多 Dataset 画像',{exact:true}).click()
+  await checkOption(page.getByRole('checkbox',{name:'选择 member01'}))
+  await button('末页').click()
+  await checkOption(page.getByRole('checkbox',{name:'选择 member21'}))
+  const plan=button('制定所选 Dataset 计划')
+  await plan.click()
+  await page.getByText('核对所选目标',{exact:true}).click()
+  const target=page.locator('details[open] pre.detail').filter({hasText:'dataset_ids'})
+  await expect(target).toBeVisible()
+  expect(JSON.parse(await target.innerText())).toEqual({kind:'datasets',dataset_ids:['member01','member21']})
+  await button('关闭').click()
+  version='b'.repeat(64)
+  await button('读取 Dataset 目录').click()
+  await expect(page.getByText('Dataset 目录已变化，请重新选择画像目标。')).toBeVisible()
+  await expect(plan).toBeDisabled()
+  await page.getByText('按字段清单',{exact:true}).click()
+  const input=page.getByLabel(/每行先填写 Dataset ID/)
+  await input.fill('missing field1')
+  await button('制定字段计划').click()
+  await expect(page.getByText(/当前目录中没有这些 Dataset/)).toBeVisible()
+  await input.fill('member01 field1\nmember21 field2')
+  await button('制定字段计划').click()
+  await expect(button('启动认知任务')).toBeDisabled()
   expect(writes).toHaveLength(0)
 })
 

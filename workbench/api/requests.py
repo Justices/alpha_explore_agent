@@ -1,7 +1,11 @@
-"""Validated request-to-command translation for the Chinese Workbench API."""
+"""Decode HTTP values to the same business arguments accepted by the CLI."""
+
+from types import SimpleNamespace
+
+from alpha_research.domain.simulation_limits import simulation_slots
 
 
-def campaign_arguments(data):
+def campaign_arguments(data, *, typed=False):
     required = ("region", "objective")
     optional_text = ("category", "universe")
     if (
@@ -33,11 +37,8 @@ def campaign_arguments(data):
         type(data["max_batches"]) is not int or data["max_batches"] < 1
     ):
         raise ValueError("批次预算必须是正整数")
-    if "simulation_slots" in data and (
-        type(data["simulation_slots"]) is not int
-        or not 1 <= data["simulation_slots"] <= 8
-    ):
-        raise ValueError("回测槽位必须是 1 到 8 的整数")
+    if "simulation_slots" in data:
+        simulation_slots(data["simulation_slots"])
     if "max_simulations" in data and (
         type(data["max_simulations"]) is not int or data["max_simulations"] < 1
     ):
@@ -45,7 +46,7 @@ def campaign_arguments(data):
     if "delay" in data and (type(data["delay"]) is not int or data["delay"] != 1):
         raise ValueError("Regular 研究仅支持 Delay 1")
     datasets = data.get("dataset_ids", [])
-    if not isinstance(datasets, list) or any(
+    if not isinstance(datasets, list) or ("dataset_ids" in data and not datasets) or any(
         not isinstance(value, str) or not value.strip() or "\x00" in value
         for value in datasets
     ):
@@ -58,6 +59,10 @@ def campaign_arguments(data):
         raise ValueError("持续研究必须是布尔值")
     if type(ppa) is not bool:
         raise ValueError("PPA Profile 必须显式启用")
+    if type(data.get("optimize_selected", False)) is not bool or (data.get("optimize_selected") and data.get("continuous")):
+        raise ValueError("复盘优化需要有限轮次及明确授权")
+    if typed:
+        return _arguments("run-campaign", data, datasets)
     args = ["run-campaign"]
     for key in (
         *required,
@@ -74,10 +79,8 @@ def campaign_arguments(data):
             )
             args.append(f"--{key.replace('_', '-')}={value}")
     args.extend(f"--dataset={dataset}" for dataset in datasets)
-    if ppa:
-        args.append("--ppa")
-    if type(data.get("optimize_selected", False)) is not bool or (data.get("optimize_selected") and data.get("continuous")):
-        raise ValueError("复盘优化需要有限轮次及明确授权")
+    if "ppa" in data:
+        args.append("--ppa" if ppa else "--no-ppa")
     if data.get("optimize_selected"):
         args.append("--optimize-selected")
     if data.get("continuous"):
@@ -85,7 +88,7 @@ def campaign_arguments(data):
     return args
 
 
-def research_arguments(data):
+def research_arguments(data, *, typed=False):
     """Build a validated CLI command for one of the three research workflows."""
     if not isinstance(data, dict):
         raise ValueError("研究启动请求必须是 JSON 对象")
@@ -94,7 +97,7 @@ def research_arguments(data):
         return (
             workflow,
             campaign_arguments(
-                {key: value for key, value in data.items() if key != "workflow"}
+                {key: value for key, value in data.items() if key != "workflow"}, typed=typed
             ),
             None,
         )
@@ -113,6 +116,8 @@ def research_arguments(data):
         iterations = data.get("max_iterations", 1)
         if type(iterations) is not int or not 1 <= iterations <= 20:
             raise ValueError("Super 迭代预算必须是 1 到 20 的整数")
+        if typed:
+            return workflow, _arguments("run-super", data), None
         args = [
             "run-super",
             f"--region={data['region'].strip()}",
@@ -139,6 +144,8 @@ def research_arguments(data):
         iterations = data.get("max_iterations", 1)
         if type(iterations) is not int or not 1 <= iterations <= 20:
             raise ValueError("Alpha 优化迭代预算必须是 1 到 20 的整数")
+        if typed:
+            return workflow, _arguments("run-optimization", data), None
         args = [
             "run-optimization",
             f"--alpha-id={data['alpha_id'].strip()}",
@@ -152,7 +159,7 @@ def research_arguments(data):
     raise ValueError("不支持的研究工作流")
 
 
-def plan_arguments(data):
+def plan_arguments(data, *, typed=False):
     """Build a read-only BRAIN planning command without requiring model roles."""
     if not isinstance(data, dict):
         raise ValueError("预检请求必须是 JSON 对象")
@@ -168,7 +175,7 @@ def plan_arguments(data):
         if type(delay) is not int or delay != 1:
             raise ValueError("Regular 预检必须使用 Delay 1")
         dataset_ids = data.get("dataset_ids")
-        if dataset_ids is not None:
+        if "dataset_ids" in data:
             if (
                 not isinstance(dataset_ids, list)
                 or not dataset_ids
@@ -181,6 +188,8 @@ def plan_arguments(data):
             dataset_ids = [item.strip() for item in dataset_ids]
             if len(set(dataset_ids)) != len(dataset_ids):
                 raise ValueError("Dataset ID 必须是非空且不重复的列表")
+        if typed:
+            return workflow, _arguments("plan-regular", dict(data, delay=delay), dataset_ids), None
         args = ["plan-regular", f"--region={region.strip()}", "--delay=1"]
         if dataset_ids:
             for dataset_id in dataset_ids:
@@ -201,6 +210,8 @@ def plan_arguments(data):
             value = data.get(key)
             if not isinstance(value, str) or not value.strip() or "\x00" in value:
                 raise ValueError(f"{key} 必须是非空文本")
+        if typed:
+            return workflow, _arguments("plan-super", data), None
         args = [
             "plan-super",
             f"--region={data['region'].strip()}",
@@ -220,6 +231,8 @@ def plan_arguments(data):
         alpha_id = data.get("alpha_id")
         if not isinstance(alpha_id, str) or not alpha_id.strip() or "\x00" in alpha_id:
             raise ValueError("Alpha ID 必须是非空文本")
+        if typed:
+            return workflow, _arguments("plan-optimization", data), None
         args = ["plan-optimization", f"--alpha-id={alpha_id.strip()}"]
         objective = data.get("objective")
         if objective is not None:
@@ -238,3 +251,17 @@ def plan_arguments(data):
         return workflow, args, alpha_id.strip()
 
     raise ValueError("不支持的预检工作流")
+
+
+def _arguments(command, data, datasets=None):
+    fields = {k: (v.strip() if isinstance(v, str) else v) for k, v in data.items() if k not in ("dataset_ids", "workflow")}
+    defaults = dict(region=None, delay=None, objective=None, category=None, universe=None, dataset=datasets if "dataset_ids" in data else None)
+    if command == "run-campaign":
+        defaults.update(max_batches=None, max_simulations=None, continuous=None, optimize_selected=None,
+                        ppa=None, simulation_slots=None)
+    return SimpleNamespace(command=command, **(defaults | fields))
+
+
+def launch_request(data, *, planning):
+    workflow, args, _ = (plan_arguments if planning else research_arguments)(data, typed=True)
+    return workflow, args

@@ -7,6 +7,7 @@ import shutil
 import socket
 import subprocess
 from tempfile import TemporaryDirectory
+from uuid import uuid4
 
 from alpha_research.state.paths import expand_path
 from scripts.install_postgresql import CATALOG_ROLES, TASK_ROLES, install
@@ -16,7 +17,7 @@ SQL = Path(__file__).resolve().parents[1] / "design" / "postgresql"
 
 
 @contextmanager
-def temporary_postgres(*, task_services=False, restore_checks=None):
+def temporary_postgres(*, task_services=False, restore_checks=None, empty=False):
     import psycopg
 
     binaries = expand_path(os.environ["ALPHA_RESEARCH_TEST_PG_BIN"]).resolve()
@@ -24,26 +25,28 @@ def temporary_postgres(*, task_services=False, restore_checks=None):
 
     def run(name, *args):
         subprocess.run(
-            [str(binaries / (name + suffix)), *map(str, args)], check=True, timeout=60,
+            [str(binaries / (name + suffix)), *map(str, args)], check=True,
+            timeout=180 if name == "initdb" else 60,
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
 
     with TemporaryDirectory(prefix="alpha-catalog-") as root:
         data = Path(root) / "data"
-        run("initdb", "-D", data, "-U", "postgres", "-A", "trust", "-E", "UTF8", "--no-locale")
+        run("initdb", "--no-sync", "-D", data, "-U", "postgres", "-A", "trust", "-E", "UTF8", "--no-locale")
         with socket.socket() as probe:
             probe.bind(("127.0.0.1", 0))
             port = probe.getsockname()[1]
-        options = f"-h 127.0.0.1 -p {port} -c unix_socket_directories="
+        options = f"-h 127.0.0.1 -p {port} -c unix_socket_directories= -c cluster_name=fixture_{uuid4().hex}"
         run("pg_ctl", "-D", data, "-l", Path(root) / "server.log", "-o", options, "-w", "start")
         try:
             dsn = f"host=127.0.0.1 port={port} dbname=postgres"
             with psycopg.connect(dsn, user="postgres", autocommit=True) as connection:
                 for role in CATALOG_ROLES + (TASK_ROLES if task_services else ()):
                     connection.execute(f"CREATE ROLE {role} LOGIN")
-                install(connection, task_services=task_services)
-                connection.execute((SQL / "contract_examples.sql").read_text(encoding="utf-8"))
+                if not empty:
+                    install(connection, task_services=task_services)
+                    connection.execute((SQL / "contract_examples.sql").read_text(encoding="utf-8"))
                 yield dsn, connection
         finally:
             run("pg_ctl", "-D", data, "-w", "-m", "fast", "stop")
@@ -63,15 +66,40 @@ def temporary_postgres(*, task_services=False, restore_checks=None):
 
 
 def fixture_runtime(client):
-    import hmac
     from alpha_research.integrations.brain.runtime.database_account import DatabaseAccount
+    return DatabaseAccount(client=client, environment={})
 
-    key = os.urandom(32)
-    return DatabaseAccount(client=client, environment={
-        "ALPHA_RESEARCH_DB_ACCOUNT_KEY": key.hex(),
-        "ALPHA_RESEARCH_DB_ACCOUNT_NAMESPACE": hmac.digest(key, client.catalog_account.encode(), "sha256").hex(),
-        "ALPHA_RESEARCH_DB_ORIGIN": client.base_url, "ALPHA_RESEARCH_DB_SOURCE": "LIVE",
-    })
+
+def fixture_target(admin):
+    """The isolation harness, never a runtime login, pins the installed target."""
+    return str(admin.execute("SELECT target FROM ar_deploy.release WHERE decision='active'").fetchone()[0])
+
+
+@contextmanager
+def approved_fault_trigger(admin, name):
+    """Only the disposable owner may admit an intentional rollback test trigger."""
+    valid, = admin.execute("""
+        SELECT current_setting('cluster_name') ~ '^fixture_[0-9a-f]{32}$'
+            AND host(inet_server_addr())='127.0.0.1' AND EXISTS (
+                SELECT FROM pg_trigger t JOIN pg_class r ON t.tgrelid=r.oid
+                WHERE t.tgname=%s AND r.relnamespace='ar'::regnamespace
+                  AND t.tgname ~ '^fault_[0-9a-f]{32}$')
+    """, (name,)).fetchone()
+    if not valid:
+        raise AssertionError("Fault injection outside test cluster")
+    target = fixture_target(admin)
+    baseline, = admin.execute("SELECT catalog_sha FROM ar_deploy.release WHERE target=%s", (target,)).fetchone()
+    admin.execute("UPDATE ar_deploy.release SET catalog_sha=ar_deploy.inventory() WHERE target=%s", (target,))
+    try:
+        yield
+    finally:
+        admin.execute("UPDATE ar_deploy.release SET catalog_sha=%s WHERE target=%s", (baseline, target))
+
+
+def fixture_authority_target(dsn):
+    from scripts.postgresql_transfer import options, run
+
+    return run(options(["inspect-authority"]), {"ALPHA_RESEARCH_DB_AUTHORITY_DSN": dsn})["authority_target"]
 
 
 def isolated_authority(case):
@@ -82,7 +110,8 @@ def isolated_authority(case):
     database = "auth_" + uuid4().hex
     case.admin.execute(f"CREATE DATABASE {database} TEMPLATE template0")
     dsn = case.dsn + f" user=postgres dbname={database}"
-    case.enterContext(patch.dict(os.environ, {"ALPHA_RESEARCH_DB_AUTHORITY_DSN": dsn}))
+    case.enterContext(patch.dict(os.environ, {"ALPHA_RESEARCH_DB_AUTHORITY_DSN": dsn,
+                                            "ALPHA_RESEARCH_DB_AUTHORITY_TARGET": fixture_authority_target(dsn)}))
     return dsn
 
 
@@ -97,6 +126,7 @@ def offline_checkpoints(dsn, admin):
     admin.execute("""INSERT INTO ar.platform_account(account_id,origin,account_namespace,source_type)
                      VALUES(%s,'https://fixture.invalid',%s,'SYNTHETIC')""", (account, namespace))
     env = {"ALPHA_RESEARCH_DB_OFFLINE_DSN": dsn + " user=task_offline",
+           "ALPHA_RESEARCH_DB_TARGET": fixture_target(admin),
            "ALPHA_RESEARCH_DB_SOURCE": "SYNTHETIC", "ALPHA_RESEARCH_DB_ORIGIN": "https://fixture.invalid",
            "ALPHA_RESEARCH_DB_ACCOUNT_NAMESPACE": namespace, "ALPHA_RESEARCH_DB_PROJECT": project.hex}
     with open_offline_checkpoints(environment=env) as store:

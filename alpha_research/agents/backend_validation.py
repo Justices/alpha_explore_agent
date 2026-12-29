@@ -3,6 +3,7 @@
 This module owns backend capabilities, provider families and safety policy.
 No model provider, SDK or BRAIN endpoint is imported or invoked here.
 """
+from dataclasses import dataclass
 from math import isfinite
 from urllib.parse import urlsplit
 
@@ -15,18 +16,31 @@ class AgentConfigError(ValueError):
 # CLIs and Antigravity SDK are agent runtimes; DeepSeek/GLM/Kimi/Claude API
 # can be accessed through the model-API transport family.
 # The historical agy_cli remains explicitly excluded from unattended routing.
-PROVIDERS_BY_KIND = {
-    "agent_runtime": frozenset({"codex_cli", "claude_cli", "antigravity_sdk"}),
-    "llm_api": frozenset({"openai_sdk"}),
-    "mock": frozenset({"mock"}),
+@dataclass(frozen=True)
+class Provider:
+    kind: str
+    transport: str
+    executable: str | None = None
+
+
+PROVIDERS = {
+    "codex_cli": Provider("agent_runtime", "cli", "codex"),
+    "claude_cli": Provider("agent_runtime", "cli", "claude"),
+    "antigravity_sdk": Provider("agent_runtime", "antigravity"),
+    "openai_sdk": Provider("llm_api", "openai"),
+    "mock": Provider("mock", "fixture"),
 }
-SUPPORTED_PROVIDERS = frozenset().union(*PROVIDERS_BY_KIND.values())
+CLI_COMMANDS = {name: spec.executable for name, spec in PROVIDERS.items() if spec.executable}
+PROVIDERS_BY_KIND = {
+    kind: frozenset(name for name, spec in PROVIDERS.items() if spec.kind == kind)
+    for kind in {spec.kind for spec in PROVIDERS.values()}
+}
+SUPPORTED_PROVIDERS = frozenset(PROVIDERS)
 
 
 def backend_kind(provider):
-    for kind, providers in PROVIDERS_BY_KIND.items():
-        if isinstance(provider, str) and provider in providers:
-            return kind
+    if isinstance(provider, str) and provider in PROVIDERS:
+        return PROVIDERS[provider].kind
     raise AgentConfigError(f"unsupported backend provider: {provider}")
 
 
@@ -48,7 +62,7 @@ def validate_backend(name, spec):
     if model is not None and (
             not isinstance(model, str) or not model.strip()):
         raise AgentConfigError(f"invalid model name for backend {name}")
-    if provider in {"codex_cli", "claude_cli"}:
+    if provider in CLI_COMMANDS:
         executable = spec.get("executable")
         if executable is not None and (
                 not isinstance(executable, str) or not executable.strip()):

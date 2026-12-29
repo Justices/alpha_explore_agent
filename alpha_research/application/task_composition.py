@@ -1,9 +1,12 @@
 """Assemble task management without starting it in a constructor."""
 
 from contextlib import ExitStack, closing, contextmanager
+from functools import partial
+from threading import RLock
 
+from alpha_research.application.launch_handoff import DeliveryGate
 from alpha_research.application.database_execution import DatabaseExecution
-from alpha_research.application.database import open_database
+from alpha_research.application.database import ResearchDatabases, database_scope, uses_brain_login
 from alpha_research.application.database_profiles import DatabaseProfiles
 from alpha_research.state.postgresql.profiles import ProfileStore
 from alpha_research.state.postgresql.offline import OfflineCheckpoints
@@ -16,126 +19,191 @@ from alpha_research.application.database_schedule import continuation_checkpoint
 from alpha_research.integrations.brain.runtime.database_groups import DatabaseGroups
 from alpha_research.state.postgresql.simulations import SimulationStore
 from alpha_research.state.postgresql.batches import RegularBatchStore
-from alpha_research.state.postgresql.model_calls import ModelDecisionStore
+from alpha_research.state.postgresql.model_calls import ModelDecisionStore, ProfileDecisionReader
 from alpha_research.state.postgresql.tasks import TaskQueries, TaskSupervisorStore
 from alpha_research.application.task_configuration import TaskConfiguration
+from alpha_research.application.task_recovery import TaskControls, TaskObservation, TaskDispositions
 
 
 @contextmanager
-def open_knowledge_journal(*, environment=None):
-    _, database = open_database("REVIEW", environment)
-    with closing(database):
-        yield KnowledgeJournal(database)
+def open_knowledge_journal(*, environment=None, databases=None):
+    with database_scope(environment, databases) as db:
+        yield KnowledgeJournal(db.role("REVIEW"))
 
 
 @contextmanager
-def open_database_feedback(batch_id, *, environment=None):
-    with open_knowledge_journal(environment=environment) as journal:
+def open_database_feedback(batch_id, *, environment=None, databases=None):
+    with open_knowledge_journal(environment=environment, databases=databases) as journal:
         yield FeedbackProposalStore(journal, batch_id)
 
 
 @contextmanager
 def open_offline_checkpoints(*, environment=None):
-    binding, database = open_database("OFFLINE", environment)
-    with closing(database):
-        if binding.source_type not in {"SYNTHETIC", "OFFLINE_DOMAIN_MOCK"}:
+    with database_scope(environment) as db:
+        if db.binding.source_type not in {"SYNTHETIC", "OFFLINE_DOMAIN_MOCK"}:
             from alpha_research.domain.catalog_storage import CatalogStorageError
             raise CatalogStorageError("OFFLINE_BINDING_REQUIRED")
-        yield OfflineCheckpoints(database)
+        yield OfflineCheckpoints(db.role("OFFLINE"))
 
 
 @contextmanager
-def open_database_supervisor(*, environment=None):
-    _, database = open_database("SUPERVISOR", environment)
-    with closing(database):
-        yield TaskSupervisorStore(database)
+def open_database_supervisor(*, environment=None, databases=None):
+    with database_scope(environment, databases) as db:
+        control = partial(db.role, "CONTROL") if db.available("CONTROL") else None
+        yield TaskSupervisorStore(db.role("SUPERVISOR"), control=control)
 
 
 @contextmanager
-def open_database_batches(*, environment=None):
-    _, database = open_database("DISPATCH", environment)
-    with closing(database):
-        yield RegularBatchStore(database, discover_schedule, continuation_checkpoint)
+def open_database_batches(*, environment=None, databases=None):
+    with database_scope(environment, databases) as db:
+        yield RegularBatchStore(db.role("DISPATCH"), discover_schedule, continuation_checkpoint)
 
 
 @contextmanager
-def open_database_calls(*, configuration, environment=None):
-    _, database = open_database("MODEL", environment)
-    with closing(database):
-        yield RecordedDecisions(ModelDecisionStore(database), configuration)
+def open_database_calls(*, configuration, environment=None, databases=None):
+    with database_scope(environment, databases) as db:
+        yield RecordedDecisions(ModelDecisionStore(db.role("MODEL")), configuration)
+
+
+def model_receipt(task_id, call_id, reason):
+    with database_scope() as db:
+        return ModelDecisionStore(db.role("MODEL")).receipt(task_id, call_id, reason)
 
 
 @contextmanager
-def open_database_simulations(*, runtime, environment=None):
-    binding, database = open_database("RUNTIME", environment)
-    with closing(database):
-        yield DatabaseGroups(SimulationStore(database), runtime, binding, transport=runtime.transport,
-                             account_namespace=runtime.account_namespace)
+def open_database_simulations(*, runtime, environment=None, databases=None, approve_submission=None, revoked=None,
+                              allow_tags=True, handoff=None, group_role="RUNTIME"):
+    if handoff is None and revoked is not None:
+        handoff = DeliveryGate(RLock(), revoked).handoff
+    with database_scope(environment, databases) as db:
+        yield DatabaseGroups(SimulationStore(db.role(group_role)), runtime, db.binding,
+                             transport=runtime.transport, account_namespace=runtime.account_namespace,
+                             approve_submission=approve_submission, revoked=revoked, handoff=handoff,
+                             acknowledgements=runtime.acknowledgements,
+                             tags=SimulationStore(db.role("TAGS")) if allow_tags and db.available("TAGS") else None)
 
 
 @contextmanager
-def open_database_execution(*, runtime, configuration, environment=None):
-    """Compose a worker without supervision, manual write, export or deletion privileges."""
-    with ExitStack() as resources:
-        calls = resources.enter_context(open_database_calls(configuration=configuration, environment=environment))
-        groups = resources.enter_context(open_database_simulations(runtime=runtime, environment=environment))
+def open_database_execution(*, runtime, configuration, environment=None, approve_submission=None, revoked=None):
+    with (database_scope(environment) as db,
+          open_database_calls(configuration=configuration, databases=db) as calls,
+          open_database_simulations(runtime=runtime, databases=db, approve_submission=approve_submission,
+                                    revoked=revoked) as groups):
         yield DatabaseExecution(calls, groups)
 
 
 @contextmanager
-def open_database_reviews(*, configuration, environment=None):
-    binding, database = open_database("REVIEW", environment)
-    with closing(database):
-        yield RecordedReviews(ReviewStore(database), configuration, binding.account_namespace)
+def open_database_reviews(*, configuration, environment=None, databases=None):
+    with database_scope(environment, databases) as db:
+        yield RecordedReviews(ReviewStore(db.role("REVIEW")), configuration, db.binding.account_namespace)
 
 
 @contextmanager
-def open_database_profiles(*, environment=None):
-    from functools import partial
-
-    binding, database = open_database("PROFILE", environment)
-    with closing(database):
-        yield DatabaseProfiles(ProfileStore(database, binding), partial(open_database_calls, environment=environment))
-
-
-@contextmanager
-def open_database_tasks(*, environment=None):
-    _, database = open_database("TASK_READ", environment)
-    with closing(database):
-        yield TaskQueries(database)
+def open_database_profiles(*, environment=None, databases=None):
+    with database_scope(environment, databases) as db:
+        profile = db.role("PROFILE")
+        yield DatabaseProfiles(ProfileStore(profile, db.binding), partial(open_database_calls, databases=db),
+                               ProfileDecisionReader(profile))
 
 
 @contextmanager
-def database_application(arguments=(), *, runtime=None, environment=None, model_factory=None):
-    from functools import partial
+def open_database_tasks(*, environment=None, databases=None):
+    with database_scope(environment, databases) as db:
+        yield TaskQueries(db.role("TASK_READ"))
 
+
+def _observation(db, runtime):
+    if runtime is None or not db.available("OBSERVER"):
+        return None
+
+    def observe(snapshot):
+        groups = DatabaseGroups(SimulationStore(db.role("OBSERVER")), runtime, db.binding,
+                                transport=runtime.transport, account_namespace=runtime.account_namespace)
+        return groups.observe_task(snapshot)
+    return observe
+
+
+def observation_service(db, runtime):
+    return TaskObservation(TaskQueries(db.role("TASK_READ")), _observation(db, runtime))
+
+
+def control_service(db):
+    return TaskControls(TaskQueries(db.role("TASK_READ")), TaskSupervisorStore(db.role("SUPERVISOR")))
+
+
+def disposition_service(db):
+    return TaskDispositions(TaskQueries(db.role("TASK_READ")),
+                            SimulationStore(db.role("DISPOSITION")).dispose,
+                            SimulationStore(db.role("SUPERVISOR")).settle_disposed)
+
+
+@contextmanager
+def database_application(arguments=(), *, runtime=None, environment=None, model_factory=None, databases=None,
+                         drain_on_exit=False):
     from alpha_research.application.catalog_composition import open_catalog_maintenance, open_catalog_queries
     from alpha_research.application.database_application import DatabaseApplication
     from alpha_research.application.database_catalog import DatabaseCatalog
-    from alpha_research.application.database_research import ResearchWorker
+    from alpha_research.application.database_research import ResearchRun, ResearchWorker
+    from alpha_research.application.task_actions import required_roles
     from alpha_research.application.database_supervisor import DatabaseSupervisor
     from alpha_research.application.model_factory import build_model_runtime
     from alpha_research.integrations.brain.runtime.database_account import DatabaseAccount
 
     with ExitStack() as stack:
         runtime = runtime or stack.enter_context(closing(DatabaseAccount(environment=environment)))
+        if databases is None and uses_brain_login(environment):
+            db = stack.enter_context(closing(ResearchDatabases.for_brain(runtime, environment)))
+        else:
+            db = stack.enter_context(database_scope(environment, databases))
+        db.preflight()
         configuration = TaskConfiguration(arguments=arguments)
-        catalog = DatabaseCatalog(partial(open_catalog_queries, environment=environment),
-                                  partial(open_catalog_maintenance, environment=environment), runtime)
-        reader = stack.enter_context(open_database_tasks(environment=environment))
-        writer = stack.enter_context(open_database_supervisor(environment=environment))
-        profiles = partial(open_database_profiles, environment=environment)
+        catalog = DatabaseCatalog(partial(open_catalog_queries, databases=db),
+                                  partial(open_catalog_maintenance, databases=db), runtime)
+        reader = stack.enter_context(open_database_tasks(databases=db))
+        writer = stack.enter_context(open_database_supervisor(databases=db))
+        profiles = partial(open_database_profiles, databases=db)
 
         @contextmanager
-        def execution(config):
+        def execution(config, inputs, delivery):
+            command = inputs["command"]
+            roles = required_roles(command, inputs.get("scope") or inputs.get("target"), mode=inputs["mode"])
+            can_send = command in {"start", "resume", "continue", "intent"}
             with ExitStack() as resources:
-                batches = resources.enter_context(open_database_batches(environment=environment))
-                groups = resources.enter_context(open_database_simulations(runtime=runtime, environment=environment))
-                calls = (resources.enter_context(open_database_calls(configuration=config, environment=environment))
-                         if config.get("model") else None)
-                reviews = resources.enter_context(open_database_reviews(configuration=config, environment=environment))
-                yield batches, groups, DatabaseExecution(calls, groups), reviews
+                batches = resources.enter_context(open_database_batches(databases=db)) if "DISPATCH" in roles else None
+                reader_role = next((role for role in ("RUNTIME", "DISPATCH", "TAGS", "REVIEW") if role in roles), None)
+                groups = (resources.enter_context(open_database_simulations(
+                    runtime=runtime, databases=db, allow_tags="TAGS" in roles, group_role=reader_role,
+                    approve_submission=writer.approve_submission if can_send else None,
+                    revoked=delivery.revoked, handoff=delivery.handoff)) if reader_role else None)
+                calls = (resources.enter_context(open_database_calls(configuration=config, databases=db))
+                         if "MODEL" in roles and config.get("model") else None)
+                reviews = (resources.enter_context(open_database_reviews(configuration=config, databases=db))
+                           if "REVIEW" in roles else None)
+                yield partial(ResearchRun, schedule=batches, groups=groups, worker=DatabaseExecution(calls, groups),
+                              reviews=reviews)
 
-        worker = ResearchWorker(catalog, reader, configuration, profiles, execution, model_factory or build_model_runtime)
-        supervisor = stack.enter_context(closing(DatabaseSupervisor(reader, writer, runtime.runtime_id, worker.run)))
-        yield DatabaseApplication(supervisor, configuration, catalog, profiles)
+        def dispose(request):
+            return SimulationStore(db.role("DISPOSITION")).dispose(request)
+
+        def settle(snapshot):
+            return SimulationStore(db.role("SUPERVISOR")).settle_disposed(snapshot)
+
+        worker = ResearchWorker(catalog, reader, configuration, profiles, execution, model_factory or build_model_runtime,
+                                qualify=runtime.qualification, account_namespace=runtime.account_namespace,
+                                delivery=lambda grant: supervisor.delivery_for(grant))
+        supervisor = DatabaseSupervisor(
+            reader, writer, runtime.runtime_id, worker.run,
+            observe=_observation(db, runtime), available=db.available,
+            receipts=runtime.acknowledgements, runtime_closing=runtime.is_closing,
+            dispose=dispose if db.available("DISPOSITION") else None, settle=settle)
+        try:
+            yield DatabaseApplication(supervisor, configuration, catalog, profiles, register=writer, receipts=reader,
+                                      identify=runtime.account_namespace, replace_credentials=runtime.replace_credentials)
+        except (KeyboardInterrupt, SystemExit):
+            drain_on_exit = False
+            raise
+        finally:
+            if drain_on_exit:
+                supervisor.drain(resources=stack)
+            else:
+                supervisor.close(resources=stack)

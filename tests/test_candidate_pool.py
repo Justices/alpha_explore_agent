@@ -19,10 +19,13 @@ class TestGlobalCandidatePool(AuditCase):
         self.observed()
         store = Mock()
         service = RecordedReviews(store, dict(default_config(), review_freshness_seconds=60), self.namespace)
-        refs = {"checked_at": "2026-12-28T00:00:00+00:00", "local_self_correlation": self.local()}
+        refs = {"started_at": "2026-12-28T00:00:00+00:00", "checked_at": "2026-12-28T00:00:00+00:00",
+                "local_self_correlation": self.local()}
         for changes, expected in (({}, "2026-12-28T00:01:00+00:00"), ({"external_pending": ["audit_unavailable"]}, None)):
-            evidence = self.evidence(evidence_refs=refs, **changes)
-            service.assess(self.record, 1, evidence, review_id=uuid4())
+            rid = uuid4()
+            basis = self.review.basis(self.record, 1, review_id=rid)["basis"]
+            evidence = self.evidence(review_id=rid, evidence_refs=refs, **changes)
+            service.assess(self.record, 1, evidence, review_id=rid, basis=basis)
             self.assertEqual(store.append.call_args.args[2]["valid_until"], expected)
 
     def test_readback_is_bound_to_research_id_and_alpha(self):
@@ -48,7 +51,7 @@ class TestGlobalCandidatePool(AuditCase):
 
     def test_expired_unverified_or_changed_evidence_cannot_reuse_a_candidate(self):
         self.observed()
-        first = self.assess()
+        first = self.assess(checked=True)
         self.assertEqual(len(self.review.current([self.check(first)], pool="candidate")), 1)
         for changes in (
             {"verified": False},
@@ -69,14 +72,16 @@ class TestGlobalCandidatePool(AuditCase):
             ("PAIRWISE_CONFLICT", {"pairwise": {"BB": 0.96}, "expected_pairwise_ids": ["BB"]}),
         ):
             with self.subTest(status=status):
-                previous = self.assess()
+                previous = self.assess(checked=True)
                 verified = self.check(previous)
                 self.assertEqual(len(self.review.current([verified], pool="candidate")), 1)
-                latest = self.assess(**evidence)
+                latest = self.assess(checked=True, **evidence)
                 self.assertEqual(latest["candidate_status"], status)
                 self.assertEqual(self.review.current([verified])[0]["candidate_status"], "EVIDENCE_PENDING")
                 for checks in ([verified, self.check(latest)], [self.check(latest), verified]):
-                    self.assertEqual(self.review.current(checks)[0]["candidate_status"], status)
+                    # The artificial BB peer has no case record and cannot receive an effective proof.
+                    effective = "EVIDENCE_PENDING" if status == "PAIRWISE_CONFLICT" else status
+                    self.assertEqual(self.review.current(checks)[0]["candidate_status"], effective)
                     self.assertFalse(self.review.current(checks, pool="candidate"))
 
     def test_unmatched_preferred_cannot_promote_candidate(self):
@@ -92,7 +97,8 @@ class TestGlobalCandidatePool(AuditCase):
         ):
             facts = self.runtime.qualification(self.record, 0, 0.7, [])
             self.assertEqual(facts["expected_pairwise_ids"], [])
-            self.assertEqual(set(facts["evidence_refs"]), {"checked_at"})
+            self.assertIn("checked_at", facts["evidence_refs"])
+            self.assertEqual(facts["evidence_refs"]["snapshots"][0]["applicability"]["state"], "fail")
             self.assertNotIn("correlations", facts)
             local.assert_not_called()
             platform.assert_not_called()
@@ -109,13 +115,13 @@ class TestGlobalCandidatePool(AuditCase):
 
     def test_policy_change_invalidates_previously_qualified_candidate(self):
         self.observed()
-        row = self.assess()
+        row = self.assess(checked=True)
         changed = self.open_review(self_corr_max=0.25)
         self.assertEqual(changed.current([self.check(row)], pool="candidate"), [])
 
     def test_reopening_preserves_review_but_duplicate_checks_are_pending(self):
         self.observed()
-        row = self.assess()
+        row = self.assess(checked=True)
         self.assertEqual(
             self.open_review().current([self.check(row)]), self.review.current([self.check(row)])
         )

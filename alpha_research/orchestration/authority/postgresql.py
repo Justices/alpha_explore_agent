@@ -1,9 +1,10 @@
-"""Connection and transaction boundary for the isolated authorization service only."""
+"""Wire the independent authority service to its own database only."""
 
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 import os
 
 from alpha_research.errors import ResearchControlError
+from alpha_research.state.postgresql.authority import AuthorityDatabase
 
 
 def authority_dsn(environment=None):
@@ -13,30 +14,14 @@ def authority_dsn(environment=None):
     return value
 
 
-@contextmanager
-def authority_transaction(dsn, *, write=False, initialize=False):
-    """Serialize grant consumption, revocation, stop and spending in the same database."""
-    import psycopg
+def authority_store(source):
+    """A standalone ledger accepts a DSN. A hosted ledger borrows the service's database."""
+    return source if isinstance(source, AuthorityDatabase) else AuthorityDatabase(source)
 
-    if not isinstance(dsn, str) or not dsn.strip():
-        raise ResearchControlError("authority PostgreSQL connection required")
-    try:
-        with psycopg.connect(dsn, connect_timeout=5) as db:
-            if write or initialize:
-                db.execute("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
-                db.execute("SET LOCAL lock_timeout = '10s'")
-                db.execute("SELECT pg_catalog.pg_advisory_xact_lock(9142601, 1)")
-            else:
-                db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
-            if db.execute("SELECT pg_catalog.to_regnamespace('ar') IS NOT NULL").fetchone()[0]:
-                raise ResearchControlError("dedicated authority database required")
-            if initialize:
-                db.execute("CREATE SCHEMA IF NOT EXISTS research_authority")
-            db.execute("SET LOCAL search_path = research_authority, pg_temp")
-            if db.execute("SELECT current_schema()").fetchone()[0] != "research_authority":
-                raise ResearchControlError("authority schema missing")
-            yield db
-    except ResearchControlError:
-        raise
-    except (psycopg.Error, ValueError, TypeError):
-        raise ResearchControlError("authority transaction rejected or unavailable") from None
+
+@contextmanager
+def authority_transaction(dsn, *, write=False, initialize=False, environment=None):
+    """A one-shot deployment inspection owns a short-lived authority pool."""
+    with (closing(AuthorityDatabase(dsn, environment=environment)) as database,
+          database.deployment(write=write, initialize=initialize) as records):
+        yield records

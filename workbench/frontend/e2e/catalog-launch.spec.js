@@ -16,7 +16,7 @@ async function installCatalogApi(page,{extraDatasets=0}={}) {
       else if(path==='/api/runtime-history')body=mockPage([],url.searchParams)
       else if(path==='/api/launch')body={status:'idle'}
       else if(path==='/api/launches')body={items:[],total:0,page:1,page_size:Number(new URL(request.url()).searchParams.get('page_size')||20),total_pages:1}
-      else if(path==='/api/credentials')body={configured:true,authenticated:true}
+      else if(path==='/api/credentials')body={pending_scope:'fixture-workspace',workspace_revision:'fixture-login',configured:true,authenticated:true}
       else if(path==='/api/tasks')body={items:[],scheduler:{reserved:0,limit:8,effective_available:8},platform:{pending:0}}
       else if(path==='/api/catalog/settings')body={source:'BRAIN',scopes:[
         {region:'USA',delay:1,universes:['TOP1000','TOP3000']}, {region:'CHN',delay:1,universes:['TOP3000']}
@@ -214,6 +214,102 @@ test('Regular bulk selects matches across all server pages',async({page})=>{
   expect(writes).toEqual([])
 })
 
+test('Regular retains only the confirmed ID across pages, search and a delayed launch receipt',async({page})=>{
+  await installCatalogApi(page,{extraDatasets:43})
+  const requests=[],lookups=[]
+  let accepted=false
+  await page.route('**/api/launch',route=>{
+    requests.push(route.request().postDataJSON())
+    return route.fulfill({status:503,json:{code:'COMMIT_UNKNOWN',error:'提交结果未知'}})
+  })
+  await page.route('**/api/launch?operation_id=*',route=>{
+    const operation_id=new URL(route.request().url()).searchParams.get('operation_id')
+    lookups.push(operation_id)
+    return route.fulfill({json:{operation_id,accepted,...(accepted?{task_id:'e'.repeat(32),
+      initial_launch_id:'f'.repeat(32),request_kind:'run-campaign',current:{status:'queued'}}:{})}})
+  })
+  await page.goto('/#/research')
+  await choose(page,'Region','USA')
+  await checkOption(page.getByRole('checkbox',{name:/analyst10/}))
+  await page.getByRole('button',{name:'下页'}).click()
+  await expect(page.getByText('共 45 条 · 第 2/3 页')).toBeVisible()
+  await page.getByLabel('搜索 Dataset ID 或名称').fill('fundamental20')
+  await expect(page.getByText('共 1 条 · 第 1/1 页')).toBeVisible()
+  await expect(page.getByText('已选择 1 个 Dataset（跨页保留选择）')).toBeVisible()
+  await page.getByLabel('研究目标',{exact:true}).fill('quality')
+  await choose(page,'研究规划 Lead',/deepseek-flash/)
+  await choose(page,'研究执行 Executor',/codex-cli/)
+  const submit=page.getByRole('button',{name:/启动研究/})
+  page.once('dialog',async dialog=>{
+    expect(dialog.message()).toContain('仅研究以下 1 个 Dataset：analyst10')
+    await dialog.accept()
+  })
+  await submit.click()
+  await expect(page.getByText('提交结果未知',{exact:true})).toBeVisible()
+  expect(requests).toHaveLength(1)
+  expect(requests[0].dataset_ids).toEqual(['analyst10'])
+  const lookup=page.getByRole('button',{name:'刷新本地状态并核对'})
+  await lookup.click()
+  await expect(page.getByText(/尚未查到原操作的受理结果/)).toBeVisible()
+  await page.getByLabel('研究目标',{exact:true}).fill('edited')
+  await expect(submit).toBeDisabled()
+  await page.reload()
+  await expect(lookup).toBeVisible()
+  accepted=true
+  await lookup.click()
+  await expect(page.getByRole('link',{name:'查看本次任务'})).toHaveAttribute('href','#/tasks/'+'e'.repeat(32))
+  expect(lookups).toEqual([requests[0].operation_id,requests[0].operation_id])
+  expect(requests).toHaveLength(1)
+})
+
+test('a changed Dataset snapshot requires a new selection or explicit removal of the restriction',async({page})=>{
+  const {writes}=await installCatalogApi(page)
+  await page.goto('/#/research')
+  await choose(page,'Region','USA')
+  await checkOption(page.getByRole('checkbox',{name:/analyst10/}))
+  await page.route('**/api/catalog/datasets?**',route=>route.fulfill({json:mockDatasetPage({
+    catalog_version:'d'.repeat(64),complete:true,categories:[],missing_universes:[],datasets:[{id:'new'}]
+  },new URL(route.request().url()).searchParams)}))
+  await page.getByRole('button',{name:'刷新 Dataset 目录'}).click()
+  const reset=page.getByRole('button',{name:'改为不限定 Dataset'})
+  await expect(reset).toBeVisible()
+  const plan=page.getByRole('button',{name:/范围预检/})
+  await expect(plan).toBeDisabled()
+  await reset.click()
+  await expect(plan).toBeEnabled()
+  expect(writes).toEqual([])
+})
+
+test('prestudy allows corrections on rejection and locks only uncertain submission for receipt checks',async({page})=>{
+  await installCatalogApi(page)
+  const requests=[]
+  await page.route('**/api/field-prestudy',route=>{
+    requests.push(route.request().postDataJSON())
+    if(requests.length===1)return route.fulfill({status:409,json:{code:'TASK_CHANGED',error:'字段目录已变'}})
+    return route.abort('connectionreset')
+  })
+  await page.route('**/api/field-prestudy?operation_id=*',route=>route.fulfill({json:{
+    operation_id:requests.at(-1).operation_id,accepted:false
+  }}))
+  await page.goto('/#/prestudy')
+  await chooseScope(page,'USA','D1','TOP3000')
+  await choose(page,'Dataset','analyst10 · Analyst estimates')
+  await checkOption(page.getByRole('checkbox',{name:'选择字段 estimate_earnings'}))
+  const submit=page.getByRole('button',{name:'明确授权并启动真实字段诊断'})
+  page.once('dialog',dialog=>dialog.accept())
+  await submit.click()
+  await expect(page.getByText(/请修正后重新确认/)).toBeVisible()
+  await expect(submit).toBeEnabled()
+  await page.getByLabel('诊断表达式总预算（可选）').fill('2')
+  page.once('dialog',dialog=>dialog.accept())
+  await submit.click()
+  await page.getByRole('button',{name:'核对回执',exact:true}).click()
+  await expect(page.getByText(/暂未查到完整/)).toBeVisible()
+  await expect(submit).toBeDisabled()
+  expect(requests).toHaveLength(2)
+  expect(requests[0].operation_id).not.toEqual(requests[1].operation_id)
+})
+
 test('prestudy Region and Category constrain every Dataset query and invalidate prior selections',async({page})=>{
   const {reads,writes}=await installCatalogApi(page)
   await page.goto('/#/prestudy')
@@ -354,7 +450,8 @@ test('prestudy shows shared capacity and submits the selected slots after explic
   const posted=[]
   await page.route('**/api/field-prestudy',async route=>{
     posted.push(route.request().postDataJSON())
-    return route.fulfill({status:202,json:{status:'ADMITTED',tasks:[{task_id:'prestudy'}]}})
+    return route.fulfill({status:202,json:{status:'ADMITTED',operation_id:posted.at(-1).operation_id,
+      tasks:[{task_id:'prestudy',dataset_id:'analyst10',operation_id:'a'.repeat(32),accepted:true}]}})
   })
   await page.goto('/#/prestudy')
   await chooseScope(page,'USA','D1','TOP3000')

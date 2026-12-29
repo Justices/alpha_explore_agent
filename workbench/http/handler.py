@@ -1,22 +1,18 @@
 """HTTP adapter for the local Chinese Alpha Workbench."""
 
-from contextlib import contextmanager
-from http.cookies import CookieError, SimpleCookie
 import json
 import re
-from http.server import BaseHTTPRequestHandler
 from workbench.http.vue_assets import resolve_vue_asset
-from secrets import token_urlsafe
-from threading import Lock
 from time import monotonic
 from urllib.parse import parse_qs, urlsplit
 
 from alpha_research.domain.catalog import CatalogVersionChanged
 from alpha_research.domain.profile_build import ProfilePlanConflict
 from alpha_research.domain.platform_failures import CatalogRateLimitError
-from alpha_research.observability import get_logger, failure_detail
+from alpha_research.observability import failure_detail
 
 from alpha_research.application.task_configuration import listed_models
+from alpha_research.application.database import uses_brain_login
 from workbench.application.database_views import DatabaseViews
 from workbench.application.database_directory import DatabaseDirectory
 from workbench.persistence.records import WorkbenchRecordConflict
@@ -24,22 +20,11 @@ from alpha_research.domain.catalog_storage import CatalogStorageError
 from alpha_research.domain.task_execution import TaskStorageError
 from workbench.application.workspace import WorkbenchWorkspace
 from workbench.application.commands import WorkbenchCommands
+from workbench.application.brain_login import LoginError
 
-logger = get_logger(__name__)
-_POLL_ROUTES = {"/api/status", "/api/tasks", "/api/launch", "/api/launches", "/api/slots"}
-_KNOWN_ROUTES = _POLL_ROUTES | {"/", "/api/database", "/api/database/export", "/api/database/delete", "/api/runtime-history", "/api/simulation-results", "/api/prestudy-results", "/api/alpha-results", "/api/record-page", "/api/campaigns", "/api/campaign-detail", "/api/credentials", "/api/research", "/api/plan", "/api/workbench-records", "/api/catalog/pull", "/api/catalog/settings", "/api/catalog/datasets", "/api/catalog/fields", "/api/evaluations", "/api/models", "/api/research-summary", "/api/data-profiles", "/api/data-profiles/structure", "/api/data-profiles/members", "/api/data-profiles/graph", "/api/intelligence/history", "/api/intelligence/feedback", "/api/intelligence/tasks", "/api/data-intelligence/taxonomy", "/api/data-intelligence/category-taxonomy", "/api/data-intelligence/refresh-taxonomy", "/api/research-intelligence/directions", "/api/research-intelligence/assets", "/api/field-prestudy"}
-
-
-def _log_route(path):
-    route = str(path).split("?", 1)[0]
-    if route in _KNOWN_ROUTES or route == "/api/intelligence/profile-plans":
-        return route
-    if re.fullmatch(r"/api/tasks/[0-9a-f]{32}/(?:status|events|detail)", route):
-        return route
-    return "<unknown>"
-
-COOKIE_NAME = "alpha_workbench_session"
-SESSION_SECONDS = 86400
+from workbench.http.errors import database_failure
+from workbench.http.output import LOGIN_ROUTES, WorkbenchOutput, log_route, logger
+from workbench.http.sessions import BrowserSessions
 
 
 def handler_for(
@@ -47,126 +32,44 @@ def handler_for(
     port,
     *,
     credentials_from_config=False,
+    credential_store=None,
     runtime_transport=None,
     monotonic_fn=None,
 ):
+    if credential_store is not None and credentials_from_config:
+        raise ValueError("Choose one credential source")
     monotonic_fn = monotonic if monotonic_fn is None else monotonic_fn
     origin = f"http://127.0.0.1:{port}"
-    session_lock = Lock()
-    sessions = {}
     workspace = WorkbenchWorkspace(arguments=agent_args, transport=runtime_transport)
-    if runtime_transport is not None:
-        workspace.open()
-    commands = WorkbenchCommands(workspace)
-    database = workspace.database
+    try:
+        sessions = BrowserSessions(workspace, port, clock=monotonic_fn, store=credential_store,
+                                   file_mode=credentials_from_config,
+                                   brain=runtime_transport is None and uses_brain_login())
+        if runtime_transport is not None:
+            workspace.open()
+    except Exception:
+        workspace.close()
+        raise
 
-    class Handler(BaseHTTPRequestHandler):
-        def handle_one_request(self):
-            self._request_started = monotonic()
-            return super().handle_one_request()
+    class Handler(WorkbenchOutput):
+        def bound_revision(self):
+            return sessions.legacy(sessions.token(self.headers) if self else None)[1]
 
-        @contextmanager
-        def _response_output(self, code):
-            """Keep socket write failures out of application error and retry paths."""
-            status = int(code)
-            route = _log_route(getattr(self, "path", ""))
-            method = getattr(self, "command", "")
-            method = method if method in {"GET", "POST", "HEAD", "OPTIONS"} else "OTHER"
+        def login_response(self, request=None):
             try:
-                yield
-            except OSError as exc:
-                self.close_connection = True
-                elapsed = (monotonic() - self._request_started) * 1000
-                if isinstance(exc, (ConnectionAbortedError, ConnectionResetError, BrokenPipeError)):
-                    log = logger.warning if method == "POST" else logger.debug
-                    outcome = "响应连接已断开"
+                token = sessions.token(self.headers)
+                if self.command == "POST":
+                    result, cookie = sessions.change(token, self.path, request)
                 else:
-                    log = logger.error
-                    outcome = "响应写入失败"
-                log("HTTP %s method=%s route=%s intended_code=%s elapsed_ms=%.1f error=%s",
-                    outcome, method, route, status, elapsed, failure_detail(exc))
-                return
-            elapsed = (monotonic() - self._request_started) * 1000
-            log = (logger.error if status >= 500 else logger.warning if status >= 400
-                   else logger.debug if method == "GET" and (route in _POLL_ROUTES or route.startswith("/api/tasks/"))
-                   else logger.info)
-            log("HTTP %s %s status=%s elapsed_ms=%.1f", method, route, status, elapsed)
-
-        def log_message(self, format, *args):
-            # send_response logs before any bytes are sent and includes the raw URL.
-            # Only _response_output records the delivery outcome.
-            pass
-
-        def log_error(self, format, *args):
-            logger.debug("HTTP 协议错误 route=%s", _log_route(getattr(self, "path", "")))
-
-        def send_error(self, code, message=None, explain=None):
-            with self._response_output(code):
-                super().send_error(code, message, explain)
-
-        def respond(self, code, content_type, body, cookie=None, etag=None):
-            self.send_response(code)
-            self.send_header("Content-Type", content_type)
-            self.send_header("Content-Length", str(len(body)))
-            self.send_header("Cache-Control", "no-store")
-            self.send_header("X-Content-Type-Options", "nosniff")
-            if cookie:
-                self.send_header("Set-Cookie", cookie)
-            if etag:
-                self.send_header("ETag", etag)
-                if self.path == "/api/workbench-records":
-                    self.send_header("X-Records-Source", "postgresql")
-            with self._response_output(code):
-                self.end_headers()
-                self.wfile.write(body)
-
-        def respond_json(self, code, payload, cookie=None, etag=None):
-            self.respond(
-                code,
-                "application/json; charset=utf-8",
-                json.dumps(payload, ensure_ascii=False, default=str, allow_nan=False).encode("utf-8"),
-                cookie,
-                etag,
-            )
-
-        def session_id(self):
-            try:
-                value = SimpleCookie(self.headers.get("Cookie", "")).get(COOKIE_NAME)
-            except CookieError:
-                return None
-            return value.value if value else None
-
-        def browser_credentials(self):
-            with session_lock:
-                now = monotonic_fn()
-                for token in [
-                    key for key, (expires, _) in sessions.items() if expires <= now
-                ]:
-                    del sessions[token]
-                entry = sessions.get(self.session_id())
-                return entry[1] if entry else None
-
-        def save_credentials(self, request):
-            if (
-                not isinstance(request, dict)
-                or set(request) != {"username", "password"}
-                or not all(
-                    isinstance(value, str) and value.strip()
-                    for value in request.values()
-                )
-            ):
-                raise ValueError("请输入 BRAIN 用户名和密码")
-            workspace.replace_credentials(request)
-            workspace.open(request)
-            token = token_urlsafe(32)
-            with session_lock:
-                sessions.pop(self.session_id(), None)
-                sessions[token] = (monotonic_fn() + SESSION_SECONDS, request)
-            cookie = (
-                f"{COOKIE_NAME}={token}; Max-Age={SESSION_SECONDS}; "
-                "Path=/api; HttpOnly; SameSite=Strict"
-            )
-            self.respond_json(200, {"configured": True}, cookie)
+                    result, cookie = sessions.status(token), None
+            except LoginError as exc:
+                self.respond_json(exc.status, {"code": exc.code, "error": str(exc)})
+            except (CatalogStorageError, TaskStorageError) as exc:
+                self._database_error(exc)
+            except OSError:
+                self.respond_json(503, {"code": "VAULT_UNAVAILABLE", "error": "本机系统凭据库不可用，请检查访问权限。"})
+            else:
+                self.respond_json(200, result, cookie)
 
         def do_POST(self):
             if (
@@ -175,7 +78,7 @@ def handler_for(
             ):
                 self.respond_json(403, {"error": "请通过本机工作台启动研究"})
                 return
-            if self.path not in {
+            if self.path not in LOGIN_ROUTES and self.path not in {
                 "/api/launch",
                 "/api/credentials",
                 "/api/research",
@@ -205,21 +108,19 @@ def handler_for(
                     5 * 1024 * 1024 if self.path == "/api/workbench-records"
                     else 2 * 1024 * 1024 if self.path in {"/api/intelligence/profile-plans", "/api/catalog/pull"}
                     else 256 * 1024 if self.path in {"/api/data-intelligence/taxonomy", "/api/data-intelligence/category-taxonomy", "/api/data-intelligence/refresh-taxonomy", "/api/research-intelligence/directions"}
+                    else 256 * 1024 if self.path in {"/api/tasks", "/api/research"}
                     else 16384
                 )
                 if not 0 < length <= maximum:
                     raise ValueError("请求大小无效")
                 self.connection.settimeout(5)
                 request = json.loads(self.rfile.read(length))
-                if self.path == "/api/credentials":
-                    if credentials_from_config:
-                        self.respond_json(
-                            409, {"error": "当前使用配置文件凭证，禁止网页覆盖"}
-                        )
-                        return
-                    self.browser_credentials()  # Remove expired entries before storing credentials.
-                    self.save_credentials(request)
+                if self.path in LOGIN_ROUTES or self.path == "/api/credentials":
+                    self.login_response(request)
                     return
+                workspace, credentials = sessions.resolve(self.headers, require=True)
+                database = workspace.database
+                commands = WorkbenchCommands(workspace)
                 if self.path == "/api/database/delete":
                     self.respond_json(200, database.remove(request))
                     return
@@ -237,13 +138,9 @@ def handler_for(
                     else:
                         self.respond_json(200, saved, etag=current_etag)
                     return
-                credentials = (
-                    None if credentials_from_config else self.browser_credentials()
-                )
-                local_control = isinstance(request, dict) and (
-                    (self.path == "/api/research" and request.get("action") in ("stop", "delete"))
-                    or (self.path == "/api/tasks" and request.get("action") in ("stop", "delete", "rename"))
-                )
+                local_control = (isinstance(request, dict) and self.path in ("/api/research", "/api/tasks")
+                                 and request.get("action") in ("stop", "delete", "rename", "settle_batch",
+                                                                "settle_probe", "abandon_group", "recover", "reconcile"))
                 if (
                     not local_control
                     and credentials_from_config
@@ -256,6 +153,7 @@ def handler_for(
                 if (
                     not local_control
                     and not credentials_from_config
+                    and not sessions.login
                     and credentials is None
                 ):
                     self.respond_json(
@@ -263,8 +161,10 @@ def handler_for(
                     )
                     return
                 self.respond_json(*commands.execute(self.path, request, credentials))
+            except LoginError as exc:
+                self.respond_json(exc.status, {"code": exc.code, "error": str(exc)})
             except CatalogRateLimitError as exc:
-                self.respond_json(429, {"error": "平台目录限流", "retry_after_seconds": exc.retry_after_seconds})
+                self._limited(exc)
             except (CatalogStorageError, TaskStorageError) as exc:
                 self._database_error(exc)
             except (ProfilePlanConflict, CatalogVersionChanged) as exc:
@@ -274,24 +174,17 @@ def handler_for(
             except ValueError as exc:
                 self.respond_json(400, {"error": str(exc)})
             except (OSError, RuntimeError, KeyError, TypeError) as exc:
-                logger.error("HTTP 操作失败 route=%s error=%s", _log_route(self.path), failure_detail(exc))
+                logger.error("HTTP 操作失败 route=%s error=%s", log_route(self.path), failure_detail(exc))
                 self.respond_json(503, {"error": "无法完成研究操作，请核对任务记录和平台连接"})
 
-        def _database_error(self, exc):
-            code, message = {
-                "DATABASE_NOT_CONFIGURED": (503, "未配置 PostgreSQL 研究库连接"),
-                "DATABASE_ACCESS_DENIED": (403, "当前工作台未获此操作权限"),
-                "TASK_NOT_FOUND": (404, "找不到任务"),
-                "CATALOG_NOT_CURRENT": (409, "目录尚未拉取或已过期，请刷新平台目录"),
-                "CATALOG_NOT_FOUND": (404, "没有当前范围的目录，请先刷新上级目录"),
-                "ACCOUNT_RUNTIME_BUSY": (409, "另一调度器持有账号，任务仍在数据库队列中"),
-                "TASK_CHANGED": (409, "任务版本已变化，请刷新后核对"),
-                "TASK_REJECTED": (409, "任务状态或证据不允许该操作"),
-                "EVIDENCE_NOT_FOUND": (404, "找不到可导出的原件"),
-            }.get(exc.code, (503, "研究库暂不可用，请检查服务配置和连接"))
-            self.respond_json(code, {"error": message, "code": exc.code})
+        def _limited(self, exc):
+            self.respond_json(429, {"error": "平台目录限流", "code": "CATALOG_RATE_LIMITED",
+                                    "retry_after_seconds": exc.retry_after_seconds})
 
-        def _database_get(self, url):
+        def _database_error(self, exc):
+            self.respond_json(*database_failure(exc))
+
+        def _database_get(self, url, database):
             try:
                 params = parse_qs(url.query, keep_blank_values=True, strict_parsing=True)
                 if any(len(values) != 1 for values in params.values()):
@@ -313,8 +206,23 @@ def handler_for(
                 self.send_error(403)
                 return
             url = urlsplit(self.path)
+            workspace, credentials = sessions.workspace, None
+            if url.path.startswith("/api/") and url.path not in {"/api/credentials", "/api/models"}:
+                if (self.headers.get("Origin", origin) != origin
+                        or self.headers.get("Sec-Fetch-Site", "same-origin") != "same-origin"):
+                    self.respond_json(403, {"error": "请通过本机工作台访问。"})
+                    return
+                try:
+                    query = parse_qs(url.query)
+                    require = (url.path == "/api/database/export" or "1" in query.get("refresh", ())
+                               or "platform" in query.get("filter_source", ()))
+                    workspace, credentials = sessions.resolve(self.headers, require=require)
+                except LoginError as exc:
+                    self.respond_json(exc.status, {"code": exc.code, "error": str(exc)})
+                    return
+            database = workspace.database
             if url.path in {"/api/database", "/api/database/export"}:
-                return self._database_get(url)
+                return self._database_get(url, database)
             if url.path in {"/vue", "/vue/"}:
                 # Keep the former preview URL as a one-way compatibility alias.
                 self.send_response(308)
@@ -339,33 +247,20 @@ def handler_for(
                     self.respond(code, "text/plain; charset=utf-8", message.encode("utf-8"))
                 return
             if self.path == "/api/credentials":
-                self.respond_json(
-                    200,
-                    {
-                        "configured": (
-                            workspace.configured_credentials_available()
-                            if credentials_from_config
-                            else self.browser_credentials() is not None
-                        ),
-                        "source": "config_file"
-                        if credentials_from_config
-                        else "browser_session",
-                        "authentication_verified": False,
-                    },
-                )
+                self.login_response()
                 return
             if self.path == "/api/models":
                 try:
                     self.respond_json(200, listed_models(agent_args))
                 except (OSError, ValueError) as exc:
-                    logger.error("HTTP 操作失败 route=%s error=%s", _log_route(self.path), failure_detail(exc))
+                    logger.error("HTTP 操作失败 route=%s error=%s", log_route(self.path), failure_detail(exc))
                     self.respond_json(503, {"error": "模型注册中心不可用"})
                 return
             if url.path == "/api/record-page":
                 try:
                     from workbench.application.record_queries import record_page
                     query = parse_qs(url.query, keep_blank_values=True, strict_parsing=True)
-                    if set(query) - {"kind", "page", "page_size", "q", "direction"} or any(len(v) != 1 for v in query.values()):
+                    if set(query) - {"kind", "page", "page_size", "page_version", "q", "direction"} or any(len(v) != 1 for v in query.values()):
                         raise ValueError("手工记录查询参数无效")
                     params = {key: values[0] for key, values in query.items()}
                     if "kind" not in params:
@@ -377,8 +272,10 @@ def handler_for(
                     report.update(source="postgresql", writable=database.manual_writable)
                 except ValueError as exc:
                     self.respond_json(400, {"error": str(exc)})
+                except (TaskStorageError, CatalogStorageError) as exc:
+                    self._database_error(exc)
                 except (OSError, KeyError, TypeError, RuntimeError) as exc:
-                    logger.error("HTTP 操作失败 route=%s error=%s", _log_route(self.path), failure_detail(exc))
+                    logger.error("HTTP 操作失败 route=%s error=%s", log_route(self.path), failure_detail(exc))
                     self.respond_json(503, {"error": "手工记录暂不可读取"})
                 else:
                     self.respond_json(200, report)
@@ -390,7 +287,7 @@ def handler_for(
                 except (TaskStorageError, CatalogStorageError) as exc:
                     self._database_error(exc)
                 except (OSError, ValueError) as exc:
-                    logger.error("HTTP 操作失败 route=%s error=%s", _log_route(self.path), failure_detail(exc))
+                    logger.error("HTTP 操作失败 route=%s error=%s", log_route(self.path), failure_detail(exc))
                     self.respond_json(503, {"error": "项目工作台记录不可读取"})
                 return
             try:
@@ -402,16 +299,19 @@ def handler_for(
                                 "/api/data-profiles", "/api/data-profiles/structure", "/api/data-profiles/members",
                                 "/api/data-profiles/graph", "/api/intelligence/history", "/api/research-intelligence/assets",
                                 "/api/research-intelligence/directions"}:
-                    credentials = None if credentials_from_config else self.browser_credentials()
-                    if params.get("refresh") == "1" and not credentials_from_config and credentials is None:
+                    if params.get("refresh") == "1" and not credentials_from_config and not sessions.login and credentials is None:
                         self.respond_json(401, {"error": "请先设置 BRAIN 凭证"})
                         return
                     data = DatabaseDirectory(workspace, credentials).query(url.path, params)
                 else:
                     data = DatabaseViews(database, agent_args).query(url.path, params)
                 self.respond_json(200, data)
+            except LoginError as exc:
+                self.respond_json(exc.status, {"code": exc.code, "error": str(exc)})
             except (TaskStorageError, CatalogStorageError) as exc:
                 self._database_error(exc)
+            except CatalogRateLimitError as exc:
+                self._limited(exc)
             except CatalogVersionChanged as exc:
                 self.respond_json(409, {"error": str(exc)})
             except (KeyError, ValueError, TypeError):
@@ -419,8 +319,10 @@ def handler_for(
             except LookupError:
                 self.send_error(404)
             except (OSError, RuntimeError) as exc:
-                logger.error("HTTP 操作失败 route=%s error=%s", _log_route(self.path), failure_detail(exc))
+                logger.error("HTTP 操作失败 route=%s error=%s", log_route(self.path), failure_detail(exc))
                 self.respond_json(503, {"error": "研究查询暂不可用"})
 
     Handler.workspace_resources = workspace
+    Handler.login_required = sessions.login is not None
+    Handler.default_database = sessions.workspace.database
     return Handler

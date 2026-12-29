@@ -9,7 +9,7 @@ from alpha_research.qualification.audit_policy import reconcile_audit_rows
 from alpha_research.qualification.gates import evaluate_candidate
 from alpha_research.workflows.regular.errors import ResearchError
 from alpha_research.workflows.regular.scope_resolver import RegularScopeResolver
-from alpha_research.workflows.regular.settings_validation import _validate_test_period
+from alpha_research.workflows.regular.settings_validation import validate_test_period
 from tests.postgresql_instance import checkpoint_evidence
 from tests.simulation_case import SimulationCase
 
@@ -61,31 +61,37 @@ class TestTestPeriodSchema(unittest.TestCase):
         for value in ("P0Y0M", "P0Y0M30D", "P6Y0M0D"):
             with self.subTest(value=value):
                 self.assertEqual(
-                    _validate_test_period(value, self.rule)["value"], value
+                    validate_test_period(value, self.rule)["value"], value
                 )
 
     def test_out_of_range_or_ambiguous_durations_are_blocked(self):
         for value in ("P6Y0M1D", "P5Y11M31D", "not-a-duration"):
             with self.subTest(value=value), self.assertRaises(ResearchError):
-                _validate_test_period(value, self.rule)
+                validate_test_period(value, self.rule)
 
     def test_missing_or_choice_schema_is_handled_conservatively(self):
         with self.assertRaises(ResearchError):
-            _validate_test_period("P0Y0M", None)
+            validate_test_period("P0Y0M", None)
         choices = {"choices": [{"value": "P0Y0M"}, {"value": "P1Y0M"}]}
-        self.assertEqual(_validate_test_period("P1Y0M", choices)["value"], "P1Y0M")
+        self.assertEqual(validate_test_period("P1Y0M", choices)["value"], "P1Y0M")
         with self.assertRaises(ResearchError):
-            _validate_test_period("P2Y0M", choices)
+            validate_test_period("P2Y0M", choices)
         for rule in (
             {"choices": [{"value": {}}]},
             {"type": "integer", "minValue": "P0Y0M0D", "maxValue": "P6Y0M0D"},
         ):
             with self.subTest(rule=rule), self.assertRaises(ResearchError):
-                _validate_test_period("P0Y0M", rule)
+                validate_test_period("P0Y0M", rule)
 
 
 class TestCanonicalAuditPolicy(unittest.TestCase):
     def setUp(self):
+        from unittest.mock import patch
+        from alpha_research.qualification.applicability import APPROVED_RULES, RA_CHECK_NAMES
+
+        rule = dict(reference="test-only", required=["LOW_SHARPE"],
+                    excluded=sorted(RA_CHECK_NAMES - {"LOW_SHARPE"}))
+        self.enterContext(patch.dict(APPROVED_RULES, {("regular", "REGULAR", "GLB", 1): rule}))
         self.settings = {
             "instrument_type": "EQUITY",
             "region": "GLB",
@@ -161,6 +167,8 @@ class TestCanonicalAuditPolicy(unittest.TestCase):
         self.audit = {
             "alpha_id": "A1",
             "candidate_eligible": True,
+            "local_self_correlation": dict(limit=.8, value=.3, comparison_count=2, window_years=4,
+                                            status="pass", complete=True),
             "candidate_status": "candidate",
             "candidate_metric_failures": [],
             "gate_failures": [],
@@ -201,6 +209,15 @@ class TestCanonicalAuditPolicy(unittest.TestCase):
         verdict["correlations"] = deepcopy(self.correlations)
         saved=checkpoint_evidence(rows=self.audit_rows,readback=self.readback,prereg=self.prereg)
         return reconcile_audit_rows("A1",saved["rows"],verdict,saved["readback"]["A1"],saved["prereg"],self.config,"rank(field)")
+
+    def test_incomplete_applicability_cannot_be_replaced_by_an_external_pass(self):
+        from unittest.mock import patch
+        from alpha_research.qualification.applicability import APPROVED_RULES
+
+        with patch.dict(APPROVED_RULES, {}, clear=True):
+            audit = self._run()
+            self.assertIn("ra_applicability_unverified", audit["pending"])
+            self.assertNotEqual(audit["status"], "CANDIDATE")
 
     def test_external_metric_threshold_does_not_override_project_threshold(self):
         self.audit.update(

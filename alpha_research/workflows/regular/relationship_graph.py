@@ -4,7 +4,7 @@ from alpha_research.state.fingerprint import fingerprint_json
 
 from alpha_research.workflows.regular.errors import ResearchError
 
-from alpha_research.workflows.regular.semantic_evidence import _text
+from alpha_research.workflows.regular.semantic_evidence import semantic_text
 
 GRAPH_CONTRACT = "field_relationship_graph_v1"
 
@@ -25,7 +25,7 @@ def validate_graph(proposed, profile, *, assigned_ids=False):
     if not isinstance(proposed, dict) or not isinstance(proposed.get("edges"), list):
         raise ResearchError("field relationship graph needs an edges list")
     unresolved = proposed.get("unresolved")
-    if (not isinstance(unresolved, list) or any(not _text(row) for row in unresolved)
+    if (not isinstance(unresolved, list) or any(not semantic_text(row) for row in unresolved)
             or not unresolved or len(proposed["edges"]) > MAX_EDGES):
         raise ResearchError("relationship graph needs explicit coverage limitations and bounded edges")
     fields = {row["field_id"]: row for row in profile["fields"]}
@@ -37,13 +37,13 @@ def validate_graph(proposed, profile, *, assigned_ids=False):
         if (not isinstance(left, str) or not isinstance(right, str) or left == right
                 or left not in fields or right not in fields or kind not in RELATION_TYPES
                 or row.get("unit_alignment") not in ALIGNMENT or row.get("time_alignment") not in ALIGNMENT
-                or not _text(row.get("economic_relation"))):
+                or not semantic_text(row.get("economic_relation"))):
             raise ResearchError("relationship endpoints, type or alignment are invalid")
         quotes = row.get("source_excerpts")
         uncertainties = row.get("uncertainties")
         if (not isinstance(quotes, dict) or set(quotes) != {left, right}
                 or any(quotes[field] != fields[field]["description_excerpt"] for field in quotes)
-                or not isinstance(uncertainties, list) or any(not _text(v) for v in uncertainties)):
+                or not isinstance(uncertainties, list) or any(not semantic_text(v) for v in uncertainties)):
             raise ResearchError("relationship edge lacks exact semantic source evidence")
         if (("unknown" in (row["unit_alignment"], row["time_alignment"])
                 or any(value is None for value in quotes.values())) and not uncertainties):

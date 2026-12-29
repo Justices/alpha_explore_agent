@@ -1,5 +1,5 @@
 from alpha_research.domain.signal_variants import MAX_REVIEW_VARIANTS
-from alpha_research.workflows.regular.semantic_evidence import _text
+from alpha_research.workflows.regular.semantic_evidence import semantic_text
 from alpha_research.expressions.economic_review import component_inventory
 import copy
 from alpha_research.state.fingerprint import fingerprint_json
@@ -31,8 +31,8 @@ def verify_saved_review(saved, expected, context):
     request = review_input(expected, context)
     if (not isinstance(review, dict) or review.get("contract") != REVIEW_CONTRACT
             or review.get("input_sha256") != fingerprint_json(request)
-            or not _text(review.get("model_call_id"))
-            or not _text(review.get("model_session_id"))):
+            or not semantic_text(review.get("model_call_id"))
+            or not semantic_text(review.get("model_session_id"))):
         raise ResearchError("signal review evidence is missing or changed")
     decision = validate_review(review.get("decision"), request)
     if decision["verdict"] != "PASS":

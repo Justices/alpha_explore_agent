@@ -99,6 +99,7 @@ class WorkbenchIntelligence:
                 "dataset_id": dataset_id, "catalog_sha256": partition["snapshot_sha256"],
                 "taxonomy_status": taxonomy["taxonomy_status"],
                 "taxonomy_sha256": taxonomy.get("taxonomy_sha256"),
+                "taxonomy_publication_no": taxonomy.get("taxonomy_publication_no"),
                 "coverage": profiles.get("coverage"),
                 "families": [{"id": row["family_id"], "label": row["label"],
                               "count": row["member_count"], "version": row["version"]}
