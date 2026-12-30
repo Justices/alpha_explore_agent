@@ -107,7 +107,8 @@ class DatabaseSupervisor:
         while True:
             with self._condition:
                 if self._workers.get(task_id) == launch_id:
-                    self._condition.wait_for(lambda: self._workers.get(task_id) != launch_id)
+                    remaining = None if deadline is None else max(0, deadline - monotonic())
+                    self._condition.wait_for(lambda: self._workers.get(task_id) != launch_id, timeout=remaining)
                 row = self.reader.observe(task_id, launch_id)
                 if row.get("closed_at") or row.get("wait_status") in ("superseded", "owner_exit_unconfirmed"):
                     return row

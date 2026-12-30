@@ -10,7 +10,8 @@ from alpha_research.workflows.native_review import construct_reviewed_native, re
 from alpha_research.workflows.regular.contracts import platform_settings, production_runner_variant
 from alpha_research.workflows.regular.field_pipeline.common import pack_signal_families
 from alpha_research.workflows.regular.scope_resolver import RegularScopeResolver
-from alpha_research.expressions.validator import Parser, walk
+from alpha_research.expressions.validator import Parser, walk, expression_fields
+from alpha_research.knowledge.research_hint_projection import project_research_hints
 
 
 class BatchDecisions:
@@ -44,11 +45,18 @@ def regular_settings(config, objective, decisions, batch, facts, *, diagnostic=F
     return platform_settings(effective, probe=diagnostic)
 
 
-def regular_proposal(decisions, request, facts, settings, *, fields, evidence, remaining):
+def regular_proposal(decisions, request, facts, settings, *, fields, evidence, remaining, knowledge=None):
     context = {"objective": request["objective"], "scope": settings,
                "research_type": "PPA" if facts["ppa"] else "REGULAR", "dataset_id": facts["dataset_id"],
                "core_fields": [row["id"] for row in fields], "fields": fields, "operator_catalog": facts["operators"],
                "probe_results": evidence, "remaining_simulations": remaining}
+    if knowledge is not None:
+        allowed = set(context["core_fields"])
+        context.update(probe_results={}, field_profiles={k: v for k, v in evidence.items() if k in allowed},
+                       research_knowledge=project_research_hints(knowledge, allowed),
+                       research_knowledge_policy="Field profiles and knowledge are optional inferred advisory evidence. "
+                       "They are not measured probes, proven causality, performance or qualification. "
+                       "Use only the supplied field packet and preserve missing observations as unknown.")
     proposal = decisions.decide("construct_batch", context).decision
     rows = proposal["variants"]
     if not isinstance(rows, list) or (not rows and not proposal.get("reason")):
@@ -80,7 +88,10 @@ def regular_proposal(decisions, request, facts, settings, *, fields, evidence, r
             groups.append([])
         groups[-1].extend(family)
         for row in family:
-            used.update(n.value for n, _ in walk(Parser(row["expression"]).parse()) if n.kind == "ident")
+            if knowledge is not None:
+                used.update(expression_fields(row["expression"]))
+            else:  # Old generation checkpoints preserve their original coverage contract.
+                used.update(n.value for n, _ in walk(Parser(row["expression"]).parse()) if n.kind == "ident")
         if remaining is not None:
             remaining -= len(family)
     rejected.extend({"field_id": row["id"], "reason": proposal.get("reason") or "no_admitted_expression"}

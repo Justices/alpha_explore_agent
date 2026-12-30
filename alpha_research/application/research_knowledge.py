@@ -17,12 +17,13 @@ class PinnedPartitionReader(Protocol):
 
 
 class ResearchKnowledge:
-    def __init__(self, knowledge, gateway: PinnedPartitionReader, *, verify=None):
+    def __init__(self, knowledge, gateway: PinnedPartitionReader | None = None, *, verify=None):
         self.hints = CognitionHints(knowledge, knowledge)
         self.feedback = FeedbackHints(knowledge, verify=verify)
         self.field_semantics = FieldSemanticQuery(knowledge)
         self.assets = ResearchAssetHints(knowledge)
         self.gateway = gateway
+        self.knowledge = knowledge
 
     def capture(self, *, scope, dataset_id, binding, fields):
         try:
@@ -60,3 +61,51 @@ class ResearchKnowledge:
             return result
         except (OSError, RuntimeError, ValueError, KeyError, TypeError):
             return {"status": "UNAVAILABLE", "items": []}
+
+    def capture_profiles(self, *, scope, dataset_id, fields, profiles):
+        """Use only the retained catalog vouched for by consume_fields.
+
+        No live platform request, latest-catalog substitution or mandatory
+        semantic inference. A missing profile cannot create a research gate.
+        """
+        unavailable = {"status": "UNAVAILABLE", "items": [], "advisory_only": True}
+        if not profiles:
+            return {**unavailable, "status": "NOT_FOUND", "reason": "NO_CONSUMED_FIELD_PROFILE"}
+        try:
+            scope = {key: scope[key] for key in ("region", "delay", "universe")}
+            allowed = {row["id"] for row in fields}
+            sources = []
+            for field_id, record in profiles.items():
+                source = record["evidence"]
+                if (field_id not in allowed or source["kind"] != "field_catalog"
+                        or source["dataset_id"] != dataset_id or source["scope"] != scope
+                        or source["retained"] is not True):
+                    return {**unavailable, "reason": "PROFILE_SCOPE_MISMATCH"}
+                sources.append(source)
+            evidence = sources[0]
+            if any(source != evidence for source in sources):
+                return {**unavailable, "reason": "PROFILE_SOURCE_MISMATCH"}
+            rows = self.knowledge.verified(evidence)
+            actual = {row["id"]: fingerprint_json(row) for row in rows}
+            if any(actual.get(row["id"]) != fingerprint_json(row) for row in fields):
+                return {**unavailable, "reason": "FIELD_DEFINITION_MISMATCH"}
+            partition = {"scope": scope, "rows": rows, "evidence": evidence,
+                         "snapshot_sha256": evidence["sha256"]}
+            # Field semantics are already supplied by consume_fields. Do not
+            # rescan thousands of fields or duplicate the existing profiles.
+            directions = self.hints.read(partition, "data_cognition")
+            assets = self.assets.read(partition, allowed)
+            statuses = {"directions": directions["status"], "assets": assets["status"]}
+            result = project_research_hints({
+                "status": "PARTIAL" if any(v not in ("AVAILABLE", "NOT_FOUND") for v in statuses.values())
+                    else "AVAILABLE",
+                "items": directions["items"] + assets["items"], "advisory_only": True,
+                "catalog_sha256": evidence["sha256"], "sources": statuses,
+            }, allowed)
+            if not result["items"] and result["status"] == "AVAILABLE":
+                result["status"] = "NOT_FOUND"
+            if len(canonical_json_bytes(result)) > 12000:
+                return {**unavailable, "status": "PARTIAL", "reason": "PROJECTION_BYTE_LIMIT"}
+            return result
+        except (OSError, RuntimeError, ValueError, KeyError, TypeError, AttributeError):
+            return unavailable

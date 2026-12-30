@@ -11,7 +11,7 @@ flowchart TD
     W["工作台 / CLI"] --> A["应用层"]
     A -->|查询| Q["状态与结果投影"]
     A -->|受管请求| T["DatabaseSupervisor 与数据库容量准入"]
-    T -->|完整配额| R["ResearchWorker / ResearchRun"]
+    T -->|完整配额| R["ResearchWorker / workflow run"]
     R --> F{"研究类型"}
     F --> C["Regular Campaign / Case"]
     F --> S["Super Run"]
@@ -32,10 +32,10 @@ flowchart TD
 | --- | --- | --- |
 | 接收 | CLI 或 Workbench 将研究类型、硬约束、预算、角色选择交给 Application | 请求与配置相容。只读查询通过数据库 reader，计划命令由 DatabaseApplication.plan 读取目录证据 |
 | 准入 | DatabaseApplication 固定请求，DatabaseSupervisor 通过 TaskSupervisorStore 排队、预留配额并跟踪启动 | 完整配额和工作区绑定均有效。等待期间不开始模型工作 |
-| 装配 | task_composition 打开分权数据库服务，DatabaseSupervisor 派发 WorkerGrant，ResearchWorker.run 创建 ResearchRun 并处理新运行或恢复 | Session、配置、运行身份与恢复目标相符 |
+| 装配 | task_composition 打开分权数据库服务，DatabaseSupervisor 派发 WorkerGrant，ResearchWorker.run 选择 RegularResearchRun / NativeResearchRun / PrestudyResearchRun 并处理新运行或恢复 | Session、配置、运行身份与恢复目标相符 |
 | 研究 | 工作流准备范围和知识，向角色模型索取决策，校验定义并保存预登记 | 有效设置、字段或原生输入、经济假设、失败条件及来源可以回查 |
-| 实验 | ResearchRun 将固定请求交给 DatabaseGroups，由 SimulationStore 固化意图，经账号 Runtime 发送和读回 | Intent、响应、子结果数量及身份能够相互核对 |
-| 评价与结束 | ResearchRun 调用数据库审核服务，保存归因及后续决策；DatabaseSupervisor 收集执行结果并保留未决占用 | 已测失败可成为有效研究结果。尚有未知副作用时保留恢复引用，任务退出和候选资格分别记录 |
+| 实验 | ResearchExecution 将固定请求交给 DatabaseGroups，由 SimulationStore 固化意图，经账号 Runtime 发送和读回 | Intent、响应、子结果数量及身份能够相互核对 |
+| 评价与结束 | ResearchExecution 调用数据库审核服务，RegularResearchRun / NativeResearchRun 保存归因及后续决策；DatabaseSupervisor 收集执行结果并保留未决占用 | 已测失败可成为有效研究结果。尚有未知副作用时保留恢复引用，任务退出和候选资格分别记录 |
 
 入口源码见 [CLI](../alpha_research/cli.py)、[受管任务应用](../alpha_research/application/database_application.py)、[运行入口](../alpha_research/application/database_research.py)、[服务装配](../alpha_research/application/task_composition.py)和[研究会话](../alpha_research/application/database_supervisor.py)。
 
@@ -44,8 +44,8 @@ flowchart TD
 | 工作流 | 范围与执行单元 | 特有处理 | 下游交接 |
 | --- | --- | --- | --- |
 | Regular / PPA | Region 必填，Delay 固定为 1。Campaign → Dataset → 有效范围组合 → Batch → 表达式组。单次和 Case 入口也可使用批次服务 | 发现所有符合硬约束且有平台证据的组合，每轮每个 Dataset 访问一个组合，按 Dataset 结算批次。在同一 Dataset 和有效范围内保留最多 100 个字段，超出时均匀抽样并固化 | 批次读回和审核后按 Dataset 复盘，保存已探索、未探索及预算跳过的范围。经核验的来源可进入独立优化分支 |
-| Super | Region 和平台原生设置 → 可用 Alpha 输入池 → selection 与 combo 定义 → 原生 Run | 数据库目录和批次服务固定原生输入，native_proposal 校验两段定义，ResearchRun 执行原生批次 | ResearchRun.finish_native 管理读回、审核和收尾，consume_advisories 按账号、项目和范围读取已发布建议 |
-| 指定 Alpha 优化 | 源 Alpha ID → 不可变来源快照 → 按原家族生成独立分支 | 读取源定义、Region 与设置，拒绝相冲突的请求。Regular 来源核对 Dataset，Super 来源使用原生定义。ResearchRun.native 读取诊断与同源建议，native_action 固定分支并核对来源 | 分支读回后再次通过 native_action 复核源定义，独立审核、比较并记录来源 |
+| Super | Region 和平台原生设置 → 可用 Alpha 输入池 → selection 与 combo 定义 → 原生 Run | 数据库目录和批次服务固定原生输入，native_proposal 校验两段定义，NativeResearchRun 执行原生批次 | NativeResearchRun.finish_native 管理读回、审核和收尾，consume_advisories 按账号、项目和范围读取已发布建议 |
+| 指定 Alpha 优化 | 源 Alpha ID → 不可变来源快照 → 按原家族生成独立分支 | 读取源定义、Region 与设置，拒绝相冲突的请求。Regular 来源核对 Dataset，Super 来源使用原生定义。NativeResearchRun.native 读取诊断与同源建议，native_action 固定分支并核对来源 | 分支读回后再次通过 native_action 复核源定义，独立审核、比较并记录来源 |
 
 普通 Regular 的诊断探针回答预先声明的字段问题，生产表达式另行预登记。显式 PPA Profile 才启用最多 8 个算子、3 个不同数据字段以及 Sharpe 至少 1.0 的局部判定。平台 PPA 分类、Candidate 和 Preferred 各自有独立证据。优化流程可以提出成对的窗口扰动计划，计划本身的已执行回测数为零。
 
@@ -53,7 +53,7 @@ flowchart TD
 
 ## 3. 模型决策、研究知识与确定性执行
 
-ResearchWorker 持有本次 WorkerGrant，ResearchRun 协调研究步骤。Lead 和 Executor 是会话中按任务选择的模型角色。默认路由把范围选择、探针规划、表达式构造、优化提案及 Dataset 复盘交给 Lead，把执行准备、失败诊断和结果归因交给 Executor。两者可以绑定同一后端，也可以分别绑定注册的 CLI Agent 或模型 API。平台调用由工作流通过 Gateway 发起。
+ResearchWorker 持有本次 WorkerGrant，各工作流策略协调研究步骤，共用 ResearchExecution。Lead 和 Executor 是会话中按任务选择的模型角色。默认路由把范围选择、探针规划、表达式构造、优化提案及 Dataset 复盘交给 Lead，把执行准备、失败诊断和结果归因交给 Executor。两者可以绑定同一后端，也可以分别绑定注册的 CLI Agent 或模型 API。平台调用由工作流通过 Gateway 发起。
 
 | 模块 | 收到的输入 | 拥有的规则与输出 |
 | --- | --- | --- |
@@ -77,11 +77,11 @@ ResearchWorker 持有本次 WorkerGrant，ResearchRun 协调研究步骤。Lead 
 | Dataset 批次与范围 | RegularBatchStore 的范围、批次和 Dataset 复盘记录 | 恢复复用原批次，未检查组合和预算跳过单独报告 |
 | 表达式预算 | 数据库意图和任务 max_simulations | 完整实验组准入前核对，恢复不重复消耗；不截断相互依赖的实验 |
 
-ResearchRun.sealed_groups 固定字段池、设置、算子和可选知识证据，按十个字段一段生成提案并保存 generation_progress。已保存片段按原身份恢复，最后封存完整 generation。每个持久化表达式组最多八条；普通研究没有额外 PPA 算子或字段数量限制，只有显式 PPA 使用其专属规则。字段关系、经济假设、失败条件和结构对照沿用现行提案校验，不将样本内改善解释为稳健性证明。
+RegularResearchRun.sealed_groups 固定字段池、设置、算子和可选知识证据，按十个字段一段生成提案并保存 generation_progress。已保存片段按原身份恢复，最后封存完整 generation。每个持久化表达式组最多八条；普通研究没有额外 PPA 算子或字段数量限制，只有显式 PPA 使用其专属规则。字段关系、经济假设、失败条件和结构对照沿用现行提案校验，不将样本内改善解释为稳健性证明。
 
-ResearchRun.execute_plan 使用任务已预留的槽位数作为线程池上限，某组完成后才补入下一组。DatabaseGroups 经 SimulationStore 发布、准备、记账并发送原组，平台网络调用在数据库事务之外。收集完成后按原组次序审核，再由 finish_regular 处理分段归因、范围完成和 Dataset 复盘。模型调用不由回测传输层发起。
+RegularResearchRun.execute_plan 使用任务已预留的槽位数作为线程池上限，某组完成后才补入下一组。DatabaseGroups 经 SimulationStore 发布、准备、记账并发送原组，平台网络调用在数据库事务之外。收集完成后按原组次序审核，再由 finish_regular 处理分段归因、范围完成和 Dataset 复盘。模型调用不由回测传输层发起。
 
-ResearchWorker 恢复时先分页读取原批次并交给 ResearchRun.recover。已知回执沿原地址读回；只有证明未发送的尝试才允许受限恢复发送。无法证明结果的提交保留 UNKNOWN、原 Intent 和占用。停止检查核对当前 launch、任务与账号停止标志；旧执行代次不能继续写入。终态失败与完整读回由数据库状态机分别结算，缺少子结果或身份不一致时保持未决。源 Alpha 优化在发送前后核对冻结来源，不迁移旧执行版本。
+ResearchWorker 恢复时先分页读取原批次并交给 对应工作流的 recover。已知回执沿原地址读回；只有证明未发送的尝试才允许受限恢复发送。无法证明结果的提交保留 UNKNOWN、原 Intent 和占用。停止检查核对当前 launch、任务与账号停止标志；旧执行代次不能继续写入。终态失败与完整读回由数据库状态机分别结算，缺少子结果或身份不一致时保持未决。源 Alpha 优化在发送前后核对冻结来源，不迁移旧执行版本。
 
 源码见[研究执行](../alpha_research/application/database_research.py)、[组传输](../alpha_research/integrations/brain/runtime/database_groups.py)、[回测存储契约](../alpha_research/state/postgresql/simulations.py)和[任务监督](../alpha_research/application/database_supervisor.py)。
 
@@ -126,7 +126,7 @@ ResearchWorker 恢复时先分页读取原批次并交给 ResearchRun.recover。
 | 请求已接收、进程启动或退出 | DatabaseSupervisor 与 TaskSupervisorStore | 对照原请求、启动代次、租约和退出回执。PID 消失不能证明平台工作已结束 |
 | 模型已调用、响应未确认 | RecordedDecisions 与 ModelDecisionStore | 按原研究、角色、位置和上下文对账，复用已结算响应，未知调用保留用量和核对要求 |
 | 回测已预登记、可能已经 POST | DatabaseGroups 与 SimulationStore | 明确未发的组才可继续。超时或缺少 Location 保留未知状态和占用，只按原请求核对 |
-| Super 或优化已读回、结批中断 | ResearchRun 与 RegularBatchStore | 复用原定义和结果，版本冲突时阻断覆盖，优化分支重新核验来源身份 |
+| Super 或优化已读回、结批中断 | NativeResearchRun 与 RegularBatchStore | 复用原定义和结果，版本冲突时阻断覆盖，优化分支重新核验来源身份 |
 | 审核或发布中断 | RecordedReviews 与 ReviewStore | 以原始结果、策略和证据摘要核对审核轮次，缺少当前证明时保留待核验状态 |
 | 页面刷新、停止、恢复或删除 | DatabaseViews、DatabaseSupervisor 与 DatabaseWorkbench | 停止先阻止新工作。恢复绑定原研究、项目和账号。删除按任务归属、启动号及版本核验，禁止删除在途和未核对证据 |
 
@@ -3286,3 +3286,25 @@ SRP、LoD 由配置服务封装模型快照，由请求解析模块拥有范围�
 | DB-05 退役与交付 | 旧受理和无消费者的符号退出，原任务定向恢复、零槽认知、原生分支、资格取证、历史只读场景保持。 | SQL 事务和当前入口为唯一执行路径。保留真实支持工具和入口，更新运行规则、配置、清单与离线 CI。 |
 
 SRP 由字段选择、语法解析、目录和配置各自维护规则。OCP 沿用已有表达式节点与提供方注册机制。LSP 对照成功、拒绝、身份和副作用迁移原断言。DIP 通过现有目录与数据库适配器接入。ISP 保持只读查询、任务受理、恢复和平台发送权限分离。LoD 由所属模块提供投影，前端不解析存储布局。全部变更集成后统一执行离线全量回归、架构与存储检查、浏览器及安装包验证，实测记录见 OFFLINE_VALIDATION.md。
+
+## 2026-12-30 Agent 架构收敛复核（现有 M3/M4/M5，基线 9f0fb16d）
+
+### 需求与当前实现（第二至四轮）
+
+本轮目标不是重建通用 Agent 框架，而是在原研究范围及 v5 安全契约内，让研究执行职责可独立演进，并让正式 Regular 在已有可核实知识时消费研究方向和信号资产。保持平台事实必需、推断知识可选；不改变三流程、PPA、Candidate/Preferred、八槽及未知请求不重发的规则，不重新批准真实平台操作。
+
+| 编号 | 源码证据及问题 | 目标与验收 |
+| --- | --- | --- |
+| AR-01 | application/database_research.py 的 ResearchRun 同时管理 Regular、原生优化、预研、组执行及全部恢复；ResearchWorker 已拥有运行代次、授权与模型入口。 | 按 Regular、原生 Super/Optimization、Prestudy 的研究目标拆分执行策略；共享发送、读回与资格取证只有一个实现；受理、状态、SQL 标记、组顺序及目标恢复保持一致。 |
+| AR-02 | database_research.py 的 sealed_groups 只消费 profile_service.sql 的 consume_fields；database_proposals.py 将字段画像误称 probe_results；知识方向与信号资产通过独立 cognition 生成，但 ResearchKnowledge 没有正式调用方。 | 新批次在原 generation-input 中冻结可选研究知识，既有无新契约标记的 seed 原样恢复。使用已被 SQL 核实与字段池同源的 profile evidence 读回完整目录，再使用现有知识查询投影方向/方法/信号模式。无画像、无知识、过期、定义不匹配、查询失败均只能表示缺失，不阻塞研究。仅将当前分包的字段画像及可用知识送入模型；明确推断并非探针测量、绩效或资格。 |
+| AR-03 | database_supervisor.py wait(active launch) 先进行无限 condition.wait_for，外部 timeout 无法在原宿主仍运行时生效。 | 有限等待的 timeout 只结束观察，不停止 worker、释放占用或改变状态；无 timeout 的原所有者等待语义不变。 |
+| AR-04 | 现行 regular_proposal 以 Parser AST 全部 ident 计算覆盖；函数调用的参数名可能被误认为字段；知识反馈 regular 的 ACCEPTED review 仅写 research_item，native 的手工发布可进入 data_profile。 | 使用现有 expression_fields 语义核对覆盖；不把人工接受等同已发布可复用知识。Regular 反馈发布/跨批次归因消费、显式经济图谱规划另需完整数据库事务及真实恢复反例，不能用未审核结果代替。 |
+
+### 架构取舍与实施顺序
+
+- 保留 DatabaseApplication、DatabaseSupervisor、ResearchWorker、RoleRouter、RecordedDecisions、DatabaseExecution、DatabaseGroups、RecordedReviews、数据库事务及前端公开接口。数据库控制权限、容量、幂等与原件，不把模型决策放入 SQL。
+- ResearchExecution 仅封装共同的受权运行上下文、提交/收集/审核及指定原意图恢复。三种执行类分别实现 start/recover，Regular 可在符合原授权后组合 NativeResearchRun。统一 Worker 选择具体策略，不新增通用 Agent 映射框架。
+- 可选知识通过现有 TASK_READ 角色的 KnowledgeStore 获取，不增加权限或新的 SQL 函数。只在 seed 尚未生成时查询；使用已消费画像中的 exact scope/catalog evidence 及全部冻结字段的定义摘要交叉验证完整目录。冻结 schema 标记后按分包投影。无已消费画像时记录 NOT_FOUND；不伪造目录来源，也不强制增加模型或诊断调用。已保存 v5 seed 无标记时保持原模型上下文，避免重发或改变原指纹。新 seed 的附加 JSON 键由现行 generation_progress 保留，与原设置、算子、字段池及预算校验并存。
+- 不在本轮引入 BRAIN 操作、存储 schema 迁移、资格阈值变更、跨 Dataset 额外回测槽、重新启用旧执行入口，或无客观证据的主动目标停止。Regular 已审反馈的正式知识发布、完整跨任务学习、经济关系图谱与假设规划接入、数据级并行流水线仍需其独立契约和完整反例；保留原业务范围，不将这些标记已实现。前端无需改接口。
+
+SRP 由三种研究目标及共享执行服务分别持有规则；OCP 由明确 workflow 选择点扩展，并非增加通用框架；LSP 相同授予、回执、原提交和恢复身份，旧 seed 上下文逐项不变；DIP 由装配注入只读知识服务；ISP 使用现有 TASK_READ，不授予写入权；LoD 研究策略通过公共服务，不直接读取 SQL 或凭证。以实际源码和运行测试分别验收。所有本批变更完成后集中验证，缺少真实 PostgreSQL 的验证项保持未决。

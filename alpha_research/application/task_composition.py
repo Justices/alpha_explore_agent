@@ -115,6 +115,9 @@ def database_application(arguments=(), *, runtime=None, environment=None, model_
     from alpha_research.application.database_research import ResearchWorker
     from alpha_research.application.database_supervisor import DatabaseSupervisor
     from alpha_research.application.model_factory import build_model_runtime
+    from alpha_research.application.research_knowledge import ResearchKnowledge
+    from alpha_research.domain.catalog_storage import CatalogStorageError
+    from alpha_research.state.postgresql.knowledge import KnowledgeStore
     from alpha_research.integrations.brain.runtime.database_account import DatabaseAccount
 
     with ExitStack() as stack:
@@ -136,6 +139,15 @@ def database_application(arguments=(), *, runtime=None, environment=None, model_
                 reviews = resources.enter_context(open_database_reviews(configuration=config, environment=environment))
                 yield batches, groups, DatabaseExecution(calls, groups), reviews
 
-        worker = ResearchWorker(catalog, reader, configuration, profiles, execution, model_factory or build_model_runtime)
+        def capture_knowledge(**values):
+            try:
+                binding, database = open_database("TASK_READ", environment)
+                with closing(database):
+                    return ResearchKnowledge(KnowledgeStore(database, binding)).capture_profiles(**values)
+            except CatalogStorageError:
+                return {"status": "UNAVAILABLE", "items": [], "advisory_only": True}
+
+        worker = ResearchWorker(catalog, reader, configuration, profiles, execution,
+                                model_factory or build_model_runtime, knowledge=capture_knowledge)
         supervisor = stack.enter_context(closing(DatabaseSupervisor(reader, writer, runtime.runtime_id, worker.run)))
         yield DatabaseApplication(supervisor, configuration, catalog, profiles)
