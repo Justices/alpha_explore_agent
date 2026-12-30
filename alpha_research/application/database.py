@@ -23,7 +23,7 @@ class ResearchDatabases:
     """Own each role once. Borrowers may start transactions, never close the shared pools."""
 
     @classmethod
-    def for_brain(cls, account, environment=None):
+    def for_brain(cls, account, environment=None, *, warm_readers=False):
         """Resolve the workspace using only the authenticated platform identity."""
         config = dict(os.environ if environment is None else environment)
         base = config.get("ALPHA_RESEARCH_DB_PROJECT")
@@ -38,6 +38,16 @@ class ResearchDatabases:
             config.get("ALPHA_RESEARCH_DB_SUPERVISOR_DSN"), base.partition("/brain/")[0], namespace,
             target=RoleTarget.configured(service._deployment, "SUPERVISOR"))
         service._identity = (project, account.origin, namespace, "LIVE")
+        if warm_readers:
+            # Only authenticated, long-lived workspaces keep their two read
+            # roles ready. No writer is added to the pool by this step.
+            try:
+                for role in ("TASK_READ", "READ"):
+                    if service.available(role):
+                        service._roles[role] = service._new_role(role, keep_ready=True)
+            except Exception:
+                service.close()
+                raise
         return service
 
     def __init__(self, environment=None, *, roles=RESEARCH_ROLES):
@@ -77,6 +87,10 @@ class ResearchDatabases:
                 verify_roles(self._dsns, self._deployment)
                 self._verified = True
 
+    def _new_role(self, role, *, keep_ready=False):
+        return Transactions(self._dsns[role], self.binding, keep_ready=keep_ready,
+                            target=RoleTarget.configured(self._deployment, role))
+
     def role(self, role):
         if self._pid != os.getpid():
             raise CatalogStorageError("DATABASE_PROCESS_CHANGED")
@@ -86,8 +100,7 @@ class ResearchDatabases:
             if role not in self._roles:
                 if not self.available(role):
                     raise CatalogStorageError("DATABASE_NOT_CONFIGURED")
-                self._roles[role] = Transactions(self._dsns[role], self.binding,
-                                                 target=RoleTarget.configured(self._deployment, role))
+                self._roles[role] = self._new_role(role)
             return self._roles[role]
 
     def close(self):

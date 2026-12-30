@@ -273,6 +273,22 @@ class RecordedDecisions:
     def read(self, ticket):
         return self._journal.read(ticket)
 
+    def recorded(self, grant, batch, request, *, position):
+        """Optional historical advice. Never reserve a turn, dispatch or adopt on a read."""
+        expected = fingerprint_json(self._identity(grant, batch, request, position))
+        try:
+            ticket = self.lookup(grant.research_id, position)
+        except TaskStorageError as error:
+            if error.code == "EVIDENCE_UNAVAILABLE":
+                return None
+            raise
+        if ticket["status"] != "OK" or ticket["invocation_sha"] != expected:
+            return None
+        if (ticket["research_id"] != grant.research_id or ticket["batch_id"] != batch["batch_id"]
+                or ticket["call_task"] != request.task or ticket["position_key"] != position):
+            raise TaskStorageError("MODEL_INVOCATION_CHANGED")
+        return _verified_result(self.read(ticket), ticket, expected)
+
     def lookup(self, research_id, position):
         """Recover the original call after a lost commit acknowledgement. No send permission."""
         return self._journal.lookup(required_id(research_id), required_id(position))

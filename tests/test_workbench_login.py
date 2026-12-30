@@ -43,7 +43,8 @@ class WorkbenchLoginTests(TestCase):
         self.cookie = ""
         self.routing = self.enterContext(patch("alpha_research.application.database.ResearchDatabases.for_brain",
                                                create=True))
-        def bound_account(account, config):
+        def bound_account(account, config, *, warm_readers):
+            self.assertTrue(warm_readers)
             return SimpleNamespace(configured=True, close=lambda: None, binding=SimpleNamespace(
                 account_namespace=account.account_namespace(), project_key=config["ALPHA_RESEARCH_DB_PROJECT"],
                 source_type=config["ALPHA_RESEARCH_DB_SOURCE"], origin=config["ALPHA_RESEARCH_DB_ORIGIN"]))

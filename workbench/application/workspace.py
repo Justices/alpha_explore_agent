@@ -33,7 +33,7 @@ class WorkbenchWorkspace:
         self._environment = dict(os.environ) if environment is None else environment
         self._account = account
         self._children = {}
-        self._databases = (ResearchDatabases.for_brain(account, self._environment) if account is not None
+        self._databases = (ResearchDatabases.for_brain(account, self._environment, warm_readers=True) if account is not None
                            else ResearchDatabases(self._environment))
         self.pending_scope = (pending_identity(self._databases, self._environment.get("ALPHA_RESEARCH_DB_TARGET"))
                               if account is not None or not uses_brain_login(self._environment) else None)

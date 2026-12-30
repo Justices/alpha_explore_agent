@@ -145,12 +145,12 @@ class _HeldSession:
 
 
 class Transactions:
-    def __init__(self, dsn, binding, *, target=None, max_size=4):
+    def __init__(self, dsn, binding, *, target=None, max_size=4, keep_ready=False):
         self._binding = binding
         self._target = target
         self._control = None
         try:
-            self._pool = ServicePool(dsn, max_size=max_size)
+            self._pool = ServicePool(dsn, max_size=max_size, keep_ready=keep_ready)
         except DatabaseError as exc:
             raise _failure(exc) from None
 

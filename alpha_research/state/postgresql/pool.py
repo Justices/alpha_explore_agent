@@ -12,10 +12,11 @@ from .sql import Statement
 from .sql import session as sql
 
 logger = get_logger(__name__)
-# With min_size=0 psycopg_pool retires one surplus connection per idle
-# sweep. Keep the usual four-connection pool short-lived between page visits.
+# Retire surplus Workbench readers, retaining one checked connection per role.
 _IDLE_SWEEP_SECONDS = 15
 _MAINTENANCE_SECONDS = 1.0
+_READER_CONNECT_SECONDS = 10
+_READER_CHECKOUT_SECONDS = _READER_CONNECT_SECONDS + 2
 
 
 class DatabaseError(RuntimeError):
@@ -61,7 +62,7 @@ def _bounded_wait(operation, deadline):
 @contextmanager
 def _maintenance(connection, phase):
     started = monotonic()
-    connection.maintenance_deadline = started + _MAINTENANCE_SECONDS
+    connection.maintenance_deadline = started + _MAINTENANCE_SECONDS if connection.bounded_maintenance else None
     try:
         yield
     except Exception as exc:
@@ -95,7 +96,7 @@ def _finalize_pool(pid, pool):
         Thread(target=pool.close, name="postgres-pool-cleanup", daemon=True).start()
 
 
-def _driver_pool(dsn, max_size, mappings):
+def _driver_pool(dsn, max_size, mappings, *, keep_ready):
     try:
         from psycopg import Connection, Error, OperationalError
         from psycopg.conninfo import conninfo_to_dict
@@ -105,6 +106,7 @@ def _driver_pool(dsn, max_size, mappings):
         raise DatabaseError("POSTGRESQL_DRIVER_REQUIRED") from None
 
     class ServiceConnection(Connection):
+        bounded_maintenance = keep_ready
         maintenance_deadline = None
 
         # Workers can log connection failures and broken connections directly.
@@ -115,6 +117,9 @@ def _driver_pool(dsn, max_size, mappings):
                 connection = super().connect(*args, **kwargs)
                 connection.service_role = role
                 connection.service_backend = connection.info.backend_pid
+                if keep_ready:
+                    logger.info("PostgreSQL phase=connected role=%s backend=%s elapsed_ms=%.1f",
+                                role, connection.service_backend, (monotonic() - started) * 1000)
                 return connection
             except (Error, ValueError, TypeError, OSError) as exc:
                 _failure_log("connect", exc, started, role)
@@ -140,13 +145,19 @@ def _driver_pool(dsn, max_size, mappings):
     try:
         options = conninfo_to_dict(dsn)
         role = options.get("user") if options.get("user") in LOGINS.values() else "service"
+        # A verified Workbench workspace starts one connection per read role
+        # before the first page needs it. Leave room for TLS and the checkout
+        # check even when replacing a lost connection during a page request.
+        connect_seconds = _READER_CONNECT_SECONDS if keep_ready else 5
         pool = ConnectionPool(
             connection_class=ServiceConnection,
             kwargs={**options, "row_factory": dict_row if mappings else tuple_row,
-                    "connect_timeout": 5, "autocommit": True, "prepare_threshold": None},
-            min_size=0, max_size=max_size, max_waiting=max_size * 2, num_workers=2,
-            max_idle=_IDLE_SWEEP_SECONDS,
-            timeout=6, reconnect_timeout=5, open=False, reset=_reset,
+                    "connect_timeout": connect_seconds, "autocommit": True, "prepare_threshold": None},
+            min_size=1 if keep_ready else 0, max_size=max_size, max_waiting=max_size * 2,
+            num_workers=2 if keep_ready else 1,
+            max_idle=_IDLE_SWEEP_SECONDS if keep_ready else 600,
+            timeout=_READER_CHECKOUT_SECONDS if keep_ready else 6,
+            reconnect_timeout=connect_seconds, open=False, reset=_reset,
             check=check_connection,
         )
         pool.open()
@@ -156,13 +167,13 @@ def _driver_pool(dsn, max_size, mappings):
 
 
 class ServicePool:
-    def __init__(self, dsn, *, max_size=4, mappings=True):
+    def __init__(self, dsn, *, max_size=4, mappings=True, keep_ready=False):
         if not isinstance(dsn, str) or not dsn.strip():
             raise DatabaseError("DATABASE_NOT_CONFIGURED")
         if type(max_size) is not int or max_size < 1:
             raise DatabaseError("INVALID_DATABASE_CONFIGURATION")
         self._pid = os.getpid()
-        self._pool, self._errors, self._role = _driver_pool(dsn, max_size, mappings)
+        self._pool, self._errors, self._role = _driver_pool(dsn, max_size, mappings, keep_ready=keep_ready)
         # Also clean up standalone ledger instances constructed by library clients.
         self._cleanup = finalize(self, _finalize_pool, self._pid, self._pool)
 

@@ -181,7 +181,8 @@ def database_application(arguments=(), *, runtime=None, environment=None, model_
                 reviews = (resources.enter_context(open_database_reviews(configuration=config, databases=db))
                            if "REVIEW" in roles else None)
                 yield partial(ResearchRun, schedule=batches, groups=groups, worker=DatabaseExecution(calls, groups),
-                              reviews=reviews)
+                              reviews=reviews, read_decision=calls.recorded if calls and command in
+                              ("start", "resume", "continue") else None)
 
         def dispose(request):
             return SimulationStore(db.role("DISPOSITION")).dispose(request)

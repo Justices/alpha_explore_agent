@@ -29,6 +29,27 @@ SESSION = Statement("""
 
 
 class DeploymentScopeTests(unittest.TestCase):
+    def test_only_workbench_read_roles_are_prepared_after_login(self):
+        namespace = "1" * 64
+        account = Mock(origin="https://api.worldquantbrain.com")
+        account.account_namespace.return_value = namespace
+        env = dict(ALPHA_RESEARCH_DB_PROJECT="base", ALPHA_RESEARCH_DB_TARGET=str(uuid4()),
+                   ALPHA_RESEARCH_DB_SOURCE="LIVE", ALPHA_RESEARCH_DB_ORIGIN=account.origin,
+                   ALPHA_RESEARCH_DB_SUPERVISOR_DSN="supervisor",
+                   ALPHA_RESEARCH_DB_READ_DSN="catalog", ALPHA_RESEARCH_DB_TASK_READ_DSN="tasks")
+        with (patch("alpha_research.application.database.verify_roles"),
+              patch("alpha_research.application.database.open_brain_workspace",
+                    return_value="base/brain/" + namespace),
+              patch("alpha_research.application.database.Transactions") as factory,
+              closing(ResearchDatabases.for_brain(account, env, warm_readers=True)) as db):
+            self.assertEqual([(call.args[0], call.kwargs["keep_ready"]) for call in factory.call_args_list],
+                             [("tasks", True), ("catalog", True)])
+            db.role("READ")
+            db.role("TASK_READ")
+            self.assertEqual(factory.call_count, 2)
+            db.role("SUPERVISOR")
+            self.assertFalse(factory.call_args.kwargs["keep_ready"])
+
     def test_silent_socket_times_out_during_maintenance_and_is_discarded(self):
         from alpha_research.state.postgresql import pool
 
@@ -37,7 +58,7 @@ class DeploymentScopeTests(unittest.TestCase):
                 yield 1
 
         for phase in ("check", "reset"):
-            connection = Mock(service_role="task_reader", service_backend=42)
+            connection = Mock(service_role="task_reader", service_backend=42, bounded_maintenance=True)
             with self.subTest(phase=phase), patch.object(pool, "monotonic", side_effect=[1, 10, 10]):
                 with self.assertLogs(pool.logger, "WARNING") as messages:
                     with self.assertRaises(TimeoutError), pool._maintenance(connection, phase):
@@ -55,7 +76,7 @@ class DeploymentScopeTests(unittest.TestCase):
             event = yield 1
             return event
 
-        connection = Mock()
+        connection = Mock(bounded_maintenance=True)
         with pool._maintenance(connection, "check"):
             wait = pool._bounded_wait(ready_socket(), connection.maintenance_deadline)
             self.assertEqual(next(wait), 1)

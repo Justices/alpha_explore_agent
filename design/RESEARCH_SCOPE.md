@@ -212,6 +212,25 @@ correlation rules and user resolution of pairwise conflicts remain in force
 where applicable. Never repost a possibly submitted simulation; recover and
 reconcile it under the existing contract.
 
+**AR-11 / AR-12 · Regular research feedback.** A researcher revisiting the
+same case must be able to tell which earlier observation influenced a new
+experiment and why a repeat was skipped. Each attribution must receive the
+original objective, hypothesis, failure criterion and verified measurements
+for precisely its own members. Keep model interpretations separate from
+observations and current qualification. Missing measurements and technical
+interruptions cannot refute a hypothesis.
+
+On a subsequent visit, use the last completed batch with verified readback in the same
+research, case and frozen field pool. Present only relevant field history,
+identify changed settings and record the sources and omissions. An empty
+history, unavailable interpretation or absent profile permits independent
+research. Reject identical platform requests within the new plan and against
+that batch before simulation. Keep comparison families intact. After an
+interruption reuse the frozen inputs and sealed groups. A scope mismatch or
+inconsistent receipt blocks reuse. These decisions cannot change coverage,
+budgets, eligibility or permissions. Completing a plan does not establish
+that a free-text objective was met.
+
 ## 8. Budgets, stopping and completeness
 
 Configure bounded resources before execution, including applicable simulation

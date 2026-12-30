@@ -18,6 +18,7 @@ from alpha_research.simulation.members import verified_readback
 from alpha_research.simulation.settings import to_platform_settings
 from alpha_research.state.fingerprint import fingerprint_json
 from alpha_research.application.probe_execution import execute_probes
+from alpha_research.application.regular_feedback import RegularFeedback
 from alpha_research.application.regular_generation import sealed_groups
 from alpha_research.application.recover_batch import (
     check_position, recover_batch, recover_intent, recover_member, recover_remaining_results, recovery_scope,
@@ -81,13 +82,16 @@ class ResearchWorker:
 
 class ResearchRun:
     def __init__(self, grant, inputs, config, catalog, schedule, groups, worker, reviews, invoke, check_stop,
-                 *, qualify=None, account_namespace=None):
+                 *, qualify=None, account_namespace=None, read_decision=None):
         self.qualify, self.account_namespace = qualify, account_namespace
         self.grant, self.inputs, self.config, self.catalog = grant, inputs, config, catalog
         self.schedule, self.groups, self.worker, self.reviews = schedule, groups, worker, reviews
         self.invoke, self.check_stop = invoke, check_stop
         self.request = inputs["request"] or {}
         self.business = inputs["business_research_id"]
+        if inputs.get("mode") in ("campaign", "case", "batch"):
+            self.feedback = RegularFeedback(grant, self.business, self.request.get("objective"),
+                                            read_group=groups.read, read_decision=read_decision, check_stop=check_stop)
 
     def recover(self, batches):
         command = self.inputs["command"]
@@ -229,6 +233,7 @@ class ResearchRun:
 
         planned = sealed_groups(self.grant, batch, remaining, request=self.request, config=self.config,
                                 generation=self.schedule.generation, checkpoint=self.schedule.generation_progress,
+                                history=self.feedback.snapshot,
                                 context=self.groups.context, decisions_at=decisions_at, check_stop=self.check_stop)
         pending, order, results = set(), [], {}
         with ThreadPoolExecutor(max_workers=self.inputs["slots"]) as pool:
@@ -255,17 +260,9 @@ class ResearchRun:
         pending = self.schedule.attributions(self.grant, batch)
         if not pending:
             return
-        if packets is None:
-            packets = [self.groups.read(self.grant.research_id, key) for key in batch["groups"]]
-        checked = {part["position_key"]: part for packet in packets for part in verified_readback(packet)["parts"]}
-        if (len({part["position_key"] for part in pending}) != len(pending)
-                or any(checked.get(part["position_key"]) != part for part in pending)):
-            raise TaskStorageError("GROUP_MEMBER_MISMATCH")
-        identity = DecisionIdentity.for_research(self.business, dataset_id=batch["dataset_id"])
-        for part in pending:
-            request = DecisionRequest.create("attribute_results", {"part": part["manifest"]}, identity=identity)
-            current = {**batch, "launch_id": self.grant.launch_id, "execution_id": self.grant.execution_id}
-            self.worker.decide(self.grant, current, request, position=part["position_key"], invoke=self.invoke)
+        current = {**batch, "launch_id": self.grant.launch_id, "execution_id": self.grant.execution_id}
+        for position, request in self.feedback.requests(batch, pending, packets):
+            self.worker.decide(self.grant, current, request, position=position, invoke=self.invoke)
 
     def close_regular(self, batch, count, *, packets=None):
         report = {"generation_complete": True,
@@ -278,6 +275,8 @@ class ResearchRun:
             return
         if closed["attribution"] in ("pending", "partial", "unresolved"):
             self.attribute(closed, packets=packets)
+        if self.inputs["command"] in ("start", "resume", "continue"):
+            self.feedback.remember(closed)
         if closed["dataset_ready"]:
             review = self.schedule.complete_scope(self.grant, closed)
             self.review_dataset(closed, review)
