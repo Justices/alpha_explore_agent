@@ -2,7 +2,8 @@
 from types import SimpleNamespace
 import unittest
 
-from alpha_research.data_intelligence import DataIntelligence, Taxonomy
+from alpha_research.data_intelligence import DataIntelligence
+from alpha_research.knowledge.taxonomy import Taxonomy
 
 
 def rule(rule_id, axis, label, matcher, value, attribute="id"):

@@ -1716,13 +1716,12 @@ class PostgreSQLTasks(DatabaseCase):
                 journal.annotate("operator_note", "rank", {}, None, {"action": "add_note"})
             notes.put_note("operator", "rank", "ranked", "manual", replace=True, reason="review")
             evidence = EvidenceRetriever(journal)
-            self.assertEqual(evidence.lookup_operator("rank")["content"], "ranked")
+            self.assertEqual(notes.read_store("operator")["rank"]["content"], "ranked")
             rows = evidence.index_documents()
             self.assertEqual(sorted(r["validity"] for r in rows), ["valid", "void"])
             current = next(r for r in rows if r["validity"] == "valid")
             validity = EvidenceValidityService(evidence=evidence, journal=journal)
             validity.set_evidence_validity(current["id"], "void", "disproved")
-            self.assertIsNone(evidence.lookup_operator("rank"))
             self.assertTrue(all(r["validity"] == "void" for r in evidence.index_documents()))
             remedies = RemedyRepository(journal)
             rule = dict(
@@ -1739,7 +1738,6 @@ class PostgreSQLTasks(DatabaseCase):
                 remedies.review_remedy("r1", "verified", reviewer="reviewer", reason="missing proof")
             remedies.review_remedy("r1", "void", reviewer="reviewer", reason="invalid")
             self.assertEqual(remedies.load()[0]["status"], "void")
-            self.assertEqual(remedies.lookup_remedies(["failure"])["verified"], [])
         with open_knowledge_journal(
             environment={**self.env, "ALPHA_RESEARCH_DB_REVIEW_DSN": self.dsn + " user=task_reader"}
         ) as journal:
@@ -1864,7 +1862,6 @@ class PostgreSQLTasks(DatabaseCase):
 
     def test_database_research_cognition(self):
         from alpha_research.application.task_composition import database_application
-        from alpha_research.domain.profile_build import ProfilePlanConflict
         from workbench.application.database import DatabaseWorkbench
         from workbench.application.database_directory import DatabaseDirectory
 
@@ -1969,37 +1966,41 @@ class PostgreSQLTasks(DatabaseCase):
             self.assertEqual(json.loads(output), usage)
 
     def test_parallel_field_wait_requires_the_same_process_ownership(self):
+        from alpha_research.application.database_model import ModelDelivery
+
         model, request, task, grant, batch = self.model_session()
         ready, finish = Event(), Event()
-
-        def first_call():
-            with model.provider_turn(grant, batch, request, position="field/1") as first:
-                ready.set()
-                if not finish.wait(20):
-                    raise TimeoutError("test wait expired")
-                return first
-
         peer = replace(request, context_json='{"dataset_id":"demo","round_index":1}')
+
+        def first_call(request, call_id):
+            ready.set()
+            if not finish.wait(20):
+                raise TimeoutError("test wait expired")
+            return ProviderResponse.create({"result": 1})
+
+        def second_call(request, call_id):
+            self.assertEqual(self.reader.model_totals(task["task_id"])["in_flight"], 2)
+            return ProviderResponse.create({"result": 2})
+
+        blocked = ModelDelivery(lambda: False, Mock(side_effect=AssertionError("unexpected delivery")))
         with ThreadPoolExecutor(1) as executor:
-            future = executor.submit(first_call)
+            future = executor.submit(model.evaluate, grant, batch, request, position="field/1",
+                                     invoke=ModelDelivery(lambda: False, first_call))
             try:
                 self.assertTrue(ready.wait(10))
                 with open_database_calls(configuration=CONFIG, environment=self.env) as outsider:
                     with self.assertRaises(TaskStorageError):
-                        with outsider.provider_turn(grant, batch, peer, position="field/2"):
-                            self.fail("another journal acquired a parallel exemption")
-                with model.provider_turn(grant, batch, peer, position="field/2") as second:
-                    self.assertTrue(second["new_reservation"])
-                    self.assertEqual(self.reader.model_totals(task["task_id"])["in_flight"], 2)
+                        outsider.evaluate(grant, batch, peer, position="field/2", invoke=blocked)
+                model.evaluate(grant, batch, peer, position="field/2",
+                               invoke=ModelDelivery(lambda: False, second_call))
             finally:
                 finish.set()
-            first = future.result()
-        with self.assertRaises(TaskStorageError):
-            with model.provider_turn(grant, batch, peer, position="field/3"):
-                self.fail("an expired wait was counted as a live provider")
-        model.settle(second, response=ProviderResponse.create({"result": 2}))
-        model.settle(first, response=ProviderResponse.create({"result": 1}))
+            future.result()
         self.assertEqual(self.reader.model_totals(task["task_id"])["in_flight"], 0)
+        held = model.reserve(grant, batch, peer, position="field/3")
+        with self.assertRaises(TaskStorageError):
+            model.evaluate(grant, batch, request, position="field/4", invoke=blocked)
+        model.settle(held, response=ProviderResponse.create({"result": 3}))
 
     def test_model_unknown_is_not_a_retry_authorization(self):
         model, request, task, grant, batch = self.model_session()

@@ -3,7 +3,7 @@ import json
 from dataclasses import dataclass
 from typing import Mapping
 
-from alpha_research.agents.backend_validation import AgentConfigError, backend_kind, validate_backend
+from alpha_research.agents.backend_validation import AgentConfigError, validate_backend
 
 
 @dataclass(frozen=True)

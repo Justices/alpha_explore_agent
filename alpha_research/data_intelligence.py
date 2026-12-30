@@ -2,7 +2,6 @@
 from collections import Counter, defaultdict
 from typing import Protocol
 from alpha_research.domain.catalog import CatalogVersionChanged, dataset_category
-from alpha_research.knowledge.taxonomy import Taxonomy
 from alpha_research.knowledge.intelligence_contracts import KnowledgeReader, RetainedCategoryDirectory, digest_value
 from alpha_research.knowledge.taxonomy_query import TaxonomyQuery
 from alpha_research.state.fingerprint import fingerprint_json

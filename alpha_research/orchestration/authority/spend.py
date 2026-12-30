@@ -140,28 +140,6 @@ class ReferenceExternalSpendLedger:
         return {"status": "UNKNOWN_REQUIRES_MANUAL_RECONCILIATION",
                 "automatic_retry_allowed": False, "permission_to_dispatch": False}
 
-    def settle_once(self, attempt_id, charged_usd_micros):
-        """Settlement requires external provider evidence checked elsewhere.
-
-        The recorded worst-case reservation is never freed or reused.
-        """
-        if type(charged_usd_micros) is not int or charged_usd_micros < 0:
-            raise ResearchControlError("external provider charge invalid")
-        with self._transaction(write=True) as db:
-            try:
-                self._verify_limits(db)
-                row = db.attempt(self.grant_id, attempt_id)
-                if (row is None or row.status != "RESERVED"
-                        or charged_usd_micros > row.reserved):
-                    raise ResearchControlError("external spend reconciliation requires review")
-                db.settle(self.grant_id, attempt_id, charged_usd_micros)
-            except ResearchControlError as exc:
-                raise ResearchControlError("external spend settlement rejected") from exc
-        return {"status": "SETTLED_REFERENCE_ONLY",
-                "provider_invoice_independently_verified": False,
-                "automatic_retry_allowed": False,
-                "permission_to_dispatch": False}
-
     def snapshot(self):
         """One transaction/snapshot for global and per-Grant accounting."""
         with self._transaction() as db:

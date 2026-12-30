@@ -6,11 +6,7 @@ cross the driver/Gateway boundary.
 """
 
 from contextlib import contextmanager
-from alpha_research.domain.platform_failures import (
-    CATALOG_FAILURE_CODES as CATALOG_FAILURE_CODES,
-    CATALOG_FAILURE_STAGES,
-    CATALOG_DRIVER_PHASES as CATALOG_DRIVER_PHASES,
-)
+from alpha_research.domain.platform_failures import CATALOG_FAILURE_STAGES
 
 CATALOG_COMMANDS = frozenset({
     "get_datasets", "get_datafields", "get_dataset_details", "get_operators",

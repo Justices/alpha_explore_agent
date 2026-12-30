@@ -8,9 +8,8 @@ import copy
 import json
 from pathlib import Path
 
-from alpha_research.agents.configuration import (
-    AgentConfigError, RoleRoutingConfig, backend_kind, validate_backend,
-)
+from alpha_research.agents.backend_validation import AgentConfigError, backend_kind, validate_backend
+from alpha_research.agents.configuration import RoleRoutingConfig
 
 
 class ModelRegistryError(AgentConfigError):

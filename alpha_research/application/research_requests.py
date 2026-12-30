@@ -69,11 +69,6 @@ class ResolvedResearch:
     request: RegularRequest | SuperRequest | OptimizationRequest
     research_id: str
 
-    @property
-    def needs_model(self):
-        return not (isinstance(self.request, RegularRequest) and self.request.mode == "field_prestudy")
-
-
 def regular_campaign_id(request):
     return campaign_key({**{key: value for key, value in request.campaign_arguments().items()
                     if key != "continuous"}, "batch_budget": "per_dataset"})

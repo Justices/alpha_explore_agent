@@ -2,7 +2,7 @@
 import copy
 from datetime import datetime
 import json
-from alpha_research.knowledge.common import KnowledgeError, knowledge_digest, matches_preconditions
+from alpha_research.knowledge.common import KnowledgeError, knowledge_digest
 
 
 class RemedyRepository:
@@ -11,34 +11,6 @@ class RemedyRepository:
 
     def load(self):
         return self.journal.remedies()
-
-    def lookup_remedies(self, signatures, field_facts=None, include_historical=False):
-        field_facts = field_facts or {}
-        candidates, historical = [], []
-        for entry in self.load():
-            if not isinstance(entry, dict) or not set(("remedy_id", "applies_to", "preconditions",
-                                                       "action", "rationale", "expected_effect",
-                                                       "evidence", "status")) <= set(entry):
-                continue
-            status = entry.get("status")
-            if not set(signatures).intersection(entry.get("applies_to", [])):
-                continue
-            if status == "verified":
-                evidence_current, evidence_issue = self._reviewed_remedy_evidence_state(entry)
-                if not evidence_current:
-                    if include_historical:
-                        historical.append({**entry, "validity": "evidence_invalid",
-                                           "evidence_issue": evidence_issue})
-                    continue
-                preconditions = entry.get("preconditions") or {}
-                if (not isinstance(preconditions, dict) or
-                        not matches_preconditions(preconditions, field_facts)):
-                    continue
-                candidates.append(entry)
-            elif include_historical and status in {"falsified", "void", "pending_review", "seed"}:
-                historical.append({**entry, "validity": status})
-        return {"verified": candidates, "historical": historical}
-
 
     def _verified_remedy_evidence(self, evidence):
         if not isinstance(evidence, list) or not evidence:

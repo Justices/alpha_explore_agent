@@ -126,9 +126,6 @@ class SpendRecords:
         row = self._queries.one(sql.ATTEMPT, (grant_id, attempt_id))
         return Reservation(*row) if row else None
 
-    def settle(self, grant_id, attempt_id, amount):
-        self._queries.run(sql.SETTLE, (amount, grant_id, attempt_id))
-
     def by_status(self, grant_id):
         return [SpendTotal(*row) for row in self._queries.all(sql.SPEND_BY_STATUS, (grant_id,))]
 

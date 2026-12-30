@@ -52,10 +52,6 @@ ATTEMPT = Statement("""
     SELECT reserved_usd_micros, status FROM research_model_spend
     WHERE grant_id=%s AND attempt_id=%s
 """)
-SETTLE = Statement("""
-    UPDATE research_model_spend SET status='SETTLED', settled_usd_micros=%s
-    WHERE grant_id=%s AND attempt_id=%s
-""")
 SPEND_BY_STATUS = Statement("""
     SELECT status, COUNT(*), SUM(reserved_usd_micros)
     FROM research_model_spend WHERE grant_id=%s GROUP BY status

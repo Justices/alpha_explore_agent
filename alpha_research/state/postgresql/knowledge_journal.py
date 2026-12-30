@@ -13,10 +13,6 @@ class KnowledgeJournal:
         with task_transaction(self._database, readonly=True) as session:
             return result(session, sql.READ_ANNOTATIONS, topic)
 
-    def lookup_note(self, topic, key):
-        with task_transaction(self._database, readonly=True) as session:
-            return result(session, sql.LOOKUP_NOTE, topic, key)
-
     def annotate(self, topic, key, value, previous, event):
         raw = canonical_json_bytes(dict(topic=topic, key=key, value=value, previous=previous, event=event))
         with task_transaction(self._database) as session:

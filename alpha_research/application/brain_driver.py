@@ -10,7 +10,7 @@ if str(IMPORT_ROOT) not in sys.path:
 
 from alpha_research.application.platform_query import build_platform_query  # noqa: E402
 from alpha_research.integrations.brain.guarded_protocol import (
-    GUARDED_ORCHESTRATION_READS, GUARDED_FORBIDDEN_CLAIMS,
+    GUARDED_ORCHESTRATION_READS,
     READONLY_PROBE_COMMANDS,
     guarded_request_allowed,
 )  # noqa: E402

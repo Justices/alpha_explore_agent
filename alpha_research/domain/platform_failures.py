@@ -59,7 +59,7 @@ CATALOG_FAILURE_CODES = frozenset({
 })
 
 
-# Stable diagnostic stages and phases shared by the platform port and
+# Stable diagnostic stages shared by the platform port and
 # consumers. These are identifiers, not retry or execution permissions.
 CATALOG_FAILURE_STAGES = frozenset({
     "CATALOG_CASE", "CATALOG_SCOPE", "CATALOG_LOCK",
@@ -67,8 +67,4 @@ CATALOG_FAILURE_STAGES = frozenset({
     "CATALOG_REMOTE_PAGINATION", "CATALOG_REMOTE_OPERATORS",
     "CATALOG_SNAPSHOT_WRITE", "CATALOG_SNAPSHOT_CHECKSUM",
     "CATALOG_REFERENCE_WRITE",
-})
-
-CATALOG_DRIVER_PHASES = frozenset({
-    "FRAME_DECODE", "FRAME_VALIDATE", "PLATFORM_DISPATCH", "FRAME_WRITE",
 })

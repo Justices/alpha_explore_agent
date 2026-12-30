@@ -361,37 +361,8 @@ class ResearchAuthorityAndReleaseTests(GrantCase):
         self.assertFalse(unknown["automatic_retry_allowed"])
         self.assertEqual(new_ledger().snapshot()["by_status"]["UNKNOWN"], 1)
         with self.assertRaises(ResearchControlError):
-            new_ledger().settle_once(winner_id, 100)
-        with self.assertRaises(ResearchControlError):
             new_ledger().reserve_once(
                 task_id=self.task_id, attempt_id="3" * 32, worst_case_usd_micros=5_000
-            )
-
-    def test_reference_spend_settlement_keeps_reservation_capacity(self):
-        from alpha_research.orchestration.authority.spend import (
-            ReferenceExternalSpendLedger,
-        )
-
-        ledger = ReferenceExternalSpendLedger(
-            self.authority,
-            grant_id="a" * 32,
-            max_model_calls=1,
-            max_total_cost_usd_micros=5_000,
-            global_max_total_cost_usd_micros=5_000,
-        )
-        ledger.initialize_schema()
-        report = ledger.reserve_once(
-            task_id=self.task_id, attempt_id="1" * 32, worst_case_usd_micros=5_000
-        )
-        self.assertFalse(report["permission_to_dispatch"])
-        with self.assertRaises(ResearchControlError):
-            ledger.settle_once("1" * 32, 5_001)
-        settled = ledger.settle_once("1" * 32, 2_000)
-        self.assertFalse(settled["provider_invoice_independently_verified"])
-        self.assertEqual(ledger.snapshot()["committed_reservation_usd_micros"], 5_000)
-        with self.assertRaises(ResearchControlError):
-            ledger.reserve_once(
-                task_id=self.task_id, attempt_id="2" * 32, worst_case_usd_micros=1_000
             )
 
     def test_global_usd_ceiling_across_different_grants(self):

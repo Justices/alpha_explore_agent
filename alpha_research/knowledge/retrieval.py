@@ -1,24 +1,12 @@
-"""Operator, field-note and evidence retrieval responsibilities for KnowledgeService."""
+"""Search indexed knowledge evidence by scope, tags and text."""
 from collections import Counter
 import math
-from alpha_research.knowledge.common import KnowledgeError, CORE_TAGS, knowledge_digest, knowledge_tokens
+from alpha_research.knowledge.common import KnowledgeError, CORE_TAGS, knowledge_tokens
 
 
 class EvidenceRetriever:
     def __init__(self, journal):
         self.journal = journal
-
-    def _lookup(self, kind, key):
-        if not isinstance(key, str) or not key:
-            return None
-        row = self.journal.lookup_note(kind + "_note", key)
-        if row:
-            return {**row, "name" if kind == "operator" else "field_id": key,
-                    "source_kind": kind + "_note", "sha256": knowledge_digest(row["content"].encode("utf-8"))}
-        return None
-
-    def lookup_operator(self, name):
-        return self._lookup("operator", name)
 
     def index_documents(self):
         return self.journal.index_documents()

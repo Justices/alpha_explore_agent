@@ -39,7 +39,7 @@ class CliBoundaryTests(unittest.TestCase):
                 self.assertEqual(args.command, command[0])
                 self.assertNotIn("state_root", vars(args))
         with self.assertRaises(SystemExit), redirect_stderr(io.StringIO()):
-            build_parser().parse_args(["recover", "path"])
+            build_parser().parse_args(["run-super", "--region", "USA", "--objective", "test", "--state-root", "path"])
 
     def test_status_adapter_requires_no_credentials_or_external_calls(self):
         with tempfile.TemporaryDirectory() as location:

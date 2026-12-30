@@ -2,7 +2,6 @@
 
 import re
 from . import Statement
-from .inventory import PIN_FORMAT
 
 
 CHECKPOINT = Statement("""

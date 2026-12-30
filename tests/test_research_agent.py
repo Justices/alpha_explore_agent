@@ -4,7 +4,6 @@ from contextlib import nullcontext
 from copy import deepcopy
 import unittest
 from unittest.mock import Mock
-from types import SimpleNamespace
 
 from alpha_research.application.database_application import DatabaseApplication
 from alpha_research.cli_commands.parser import build_parser

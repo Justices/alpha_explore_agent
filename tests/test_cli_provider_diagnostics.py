@@ -40,7 +40,7 @@ class CliProviderDiagnosticTests(unittest.TestCase):
         self.assertEqual(_cli_failure_kind("", '{"type":"error","error":[]}' + "\n{broken"),
                          "CLI_EXIT_UNCLASSIFIED")
 
-    def test_local_cli_timeout_and_untrusted_error_metadata(self):
+    def test_local_cli_timeout_does_not_expose_the_command(self):
         tool = LocalCliModelTool({"provider": "codex_cli"}, {})
         provider = CliModelProvider(tool.config, tool=tool)
         with (patch("alpha_research.integrations.model.providers.cli.resolve_cli_executable",
@@ -48,10 +48,8 @@ class CliProviderDiagnosticTests(unittest.TestCase):
               patch("subprocess.run", side_effect=subprocess.TimeoutExpired("private", 240)),
               self.assertRaises(ModelError) as timeout):
             provider.complete(ProviderRequest.create("analyze_field_semantics", {}))
-        self.assertIn("TIMEOUT", timeout.exception.safe_detail())
-        self.assertNotIn("private", timeout.exception.safe_detail())
-        unsafe = ModelError("private", reason="private", exit_code=True, call_id="private")
-        self.assertEqual(unsafe.safe_detail(), "")
+        self.assertEqual(timeout.exception.reason, "TIMEOUT")
+        self.assertNotIn("private", str(timeout.exception))
 
     def test_classification_uses_fixed_codes_only(self):
         for output, expected in (

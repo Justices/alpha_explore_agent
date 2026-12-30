@@ -13,7 +13,6 @@ from alpha_research.state.fingerprint import fingerprint_json
 
 
 from alpha_research.domain.field_selection import prestudy_fields
-from alpha_research.domain.catalog import dataset_category, category_matches
 from alpha_research.domain.field_filters import FieldFilters, field_catalog_metadata
 
 

@@ -2,11 +2,8 @@
 
 from unittest import TestCase
 
-from alpha_research.domain.platform_failures import GatewayError, PlatformError
-from alpha_research.integrations.brain.catalog_error_codes import (
-    CATALOG_FAILURE_CODES,
-    classify_catalog_failure,
-)
+from alpha_research.domain.platform_failures import CATALOG_FAILURE_CODES, GatewayError, PlatformError
+from alpha_research.integrations.brain.catalog_error_codes import classify_catalog_failure
 from alpha_research.workflows.regular.scope import discover_regular_scope
 
 

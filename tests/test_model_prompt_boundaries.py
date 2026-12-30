@@ -10,11 +10,8 @@ from unittest.mock import AsyncMock, patch
 from alpha_research.integrations.model.providers.antigravity import (
     AntigravityModelProvider,
 )
-from alpha_research.agents.configuration import (
-    AgentConfigError,
-    RoleRoutingConfig,
-    backend_kind,
-)
+from alpha_research.agents.backend_validation import AgentConfigError, backend_kind
+from alpha_research.agents.configuration import RoleRoutingConfig
 from alpha_research.application.model_factory import ModelProviderRegistry
 from alpha_research.integrations.model.prompts import KNOWLEDGE_POLICY
 from alpha_research.integrations.model.prompts import TASK_INSTRUCTIONS

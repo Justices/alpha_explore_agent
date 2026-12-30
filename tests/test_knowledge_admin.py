@@ -18,15 +18,15 @@ class TestKnowledgeAdmin(AuditCase):
         reader=EvidenceRetriever(journal)
         with self.assertRaises(KnowledgeError):notes.put_note("operator","rank","new","manual",replace=True)
         notes.put_note("operator","rank","new","manual",replace=True,reason="changed")
-        self.assertEqual(reader.lookup_operator("rank")["content"],"new")
+        self.assertEqual(notes.read_store("operator")["rank"]["content"],"new")
         self.assertEqual(sorted(r["validity"] for r in reader.index_documents()),["valid","void"])
 
-    def test_remedies_require_explicit_review_and_matching_facts(self):
-        self.assertEqual(self.remedy()["status"],"pending_review")
-        self.assertFalse(self.rules.lookup_remedies(["S_TURNOVER_HI"],self.facts)["verified"])
-        self.verify_remedy()
-        self.assertEqual(len(self.rules.lookup_remedies(["S_TURNOVER_HI"],self.facts)["verified"]),1)
-        self.assertFalse(self.rules.lookup_remedies(["S_TURNOVER_HI"],{})["verified"])
+    def test_remedy_review_preserves_its_field_preconditions(self):
+        self.assertEqual(self.remedy()["status"], "pending_review")
+        reviewed = self.rules.view(self.verify_remedy())
+        self.assertEqual(reviewed["status"], "verified")
+        self.assertEqual(reviewed["evidence_state"], "current")
+        self.assertEqual(reviewed["preconditions"], self.facts)
 
     def test_verified_remedy_requires_structured_historical_evidence(self):
         self.remedy(complete=False,evidence=[])
@@ -62,16 +62,15 @@ class TestKnowledgeAdmin(AuditCase):
         notes.put_note("operator","rank","first","manual")
         reader=EvidenceRetriever(journal)
         with self.assertRaises(TaskStorageError):journal.annotate("operator_note","rank",{},None,{"action":"add_note"})
-        self.assertEqual(reader.lookup_operator("rank")["content"],"first")
+        self.assertEqual(notes.read_store("operator")["rank"]["content"],"first")
         self.assertEqual(len(reader.index_documents()),1)
 
     def test_log_replace_failure_preserves_previous_log_and_note(self):
         notes=NoteRepository(journal:=self.journal())
         notes.put_note("operator","rank","first","manual")
-        reader=EvidenceRetriever(journal)
         with patch.object(journal,"annotate",side_effect=TaskStorageError("DATABASE_UNAVAILABLE")):
             with self.assertRaises(TaskStorageError):notes.put_note("operator","rank","new","manual",replace=True,reason="revision")
-        self.assertEqual(reader.lookup_operator("rank")["content"],"first")
+        self.assertEqual(notes.read_store("operator")["rank"]["content"],"first")
 
     def test_evidence_validity_requires_existing_id_and_preserves_history(self):
         notes=NoteRepository(journal:=self.journal())
@@ -81,6 +80,7 @@ class TestKnowledgeAdmin(AuditCase):
         identity=reader.index_documents()[0]["id"]
         with self.assertRaises(KnowledgeError):validity.set_evidence_validity("missing","void","bad reference")
         validity.set_evidence_validity(identity,"void","disproved")
-        self.assertIsNone(reader.lookup_operator("rank"))
+        self.assertEqual(reader.index_documents()[0]["validity"], "void")
         validity.set_evidence_validity(identity,"valid","restored")
-        self.assertEqual(reader.lookup_operator("rank")["content"],"first")
+        self.assertEqual(reader.index_documents()[0]["validity"], "valid")
+        self.assertEqual(notes.read_store("operator")["rank"]["content"],"first")

@@ -182,7 +182,7 @@ class ResearchScopeTests(unittest.TestCase):
                 args = parser.parse_args(command + ["--allow-brain-simulation", *flags])
                 resolved = ResearchRequestResolver({}).resolve(args)
                 self.assertEqual(args.simulation_slots, 1)
-                self.assertFalse(resolved.needs_model)
+                self.assertEqual(resolved.request.mode, "field_prestudy")
                 self.assertEqual(resolved.request.dataset_ids, ("analyst10",))
                 self.assertEqual(resolved.request.max_simulations, expected)
                 args.allow_brain_simulation = False

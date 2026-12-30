@@ -126,15 +126,6 @@ class CognitionDiscoveryTests(ProfileCase):
             binding=SimpleNamespace(parameters={}), fields=self.partition["rows"])
         self.assertTrue(any(item["kind"] == "field_semantics" and item["field_id"] == "eps_revision"
                             for item in hints["items"]))
-        from workbench.application.intelligence import WorkbenchIntelligence
-        app = WorkbenchIntelligence.__new__(WorkbenchIntelligence)
-        app.catalog = SimpleNamespace(field_partition=lambda **kwargs: self.partition)
-        app.field_semantics = query
-        page = {"scope": self.partition["scope"], "partition_dataset_id": "demo",
-                "snapshot_sha256": self.partition["snapshot_sha256"], "items": exact}
-        self.assertEqual(app.enrich_fields(page)["items"][0]["semantic_status"], "PROPOSED")
-        self.assertEqual(app.enrich_fields({**page, "snapshot_sha256": "e" * 64})["items"][0]["semantic_status"],
-                         "UNAVAILABLE")
         missing = KnowledgeKey.from_evidence(self.partition["evidence"], "field_semantics", "opaque")
         self.assertEqual(repository.latest(missing)["status"],"AVAILABLE")
         opaque = [{"id": "opaque", "definition_sha256": fingerprint_json(self.partition["rows"][1])}]

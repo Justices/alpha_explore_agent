@@ -1,6 +1,7 @@
 """Role-to-model mappings for the canonical alpha_research models inspect CLI."""
 
-from alpha_research.agents.configuration import RoleRoutingConfig, backend_kind
+from alpha_research.agents.backend_validation import backend_kind
+from alpha_research.agents.configuration import RoleRoutingConfig
 
 
 def inspect_roles(model_config, tasks):

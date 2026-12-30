@@ -23,7 +23,6 @@ class GuardedWireProtocolTests(unittest.TestCase):
             guarded_protocol.GUARDED_ORCHESTRATION_READS,
             brain_driver.GUARDED_ORCHESTRATION_READS,
         )
-        self.assertIs(guarded_protocol.GUARDED_FORBIDDEN_CLAIMS, brain_driver.GUARDED_FORBIDDEN_CLAIMS)
 
         self.assertIs(
             brain_driver.guarded_request_allowed,

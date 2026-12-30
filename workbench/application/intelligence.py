@@ -42,20 +42,6 @@ class WorkbenchIntelligence:
         self.research = ResearchIntelligence(catalog, self.repository)
         self.graph = ClassificationGraph(catalog, catalog, self.repository)
 
-    def enrich_fields(self, result):
-        if not result.get("items"):
-            return result
-        scope, dataset_id = result["scope"], result["partition_dataset_id"]
-        try:
-            partition = self.catalog.field_partition(**scope, dataset_id=dataset_id)
-            if partition["snapshot_sha256"] != result["snapshot_sha256"]:
-                raise ValueError("field query and semantic evidence snapshots differ")
-            items = self.field_semantics.read(partition, result["items"])
-        except (OSError, RuntimeError, ValueError, KeyError, TypeError):
-            items = [{**row, "semantic_status": "UNAVAILABLE", "semantic_sha256": None,
-                      "semantic_claims": [], "semantic_observations_status": "UNKNOWN"} for row in result["items"]]
-        return {**result, "items": items}
-
     def field_member_page(self, *, region, delay, universe, dataset_id, page=1, page_size=25,
                           q="", axis=None, label=None, version=None):
         """Read one bounded page from exact catalog and optional taxonomy evidence."""

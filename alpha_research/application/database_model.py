@@ -149,12 +149,6 @@ class RecordedDecisions:
         self._lock = RLock()
 
     @contextmanager
-    def provider_turn(self, grant, batch, request, *, position):
-        """Hold a process lane during a new provider wait. Never hold a database transaction."""
-        with self._turn(grant, batch, request, position) as (ticket, _):
-            yield ticket
-
-    @contextmanager
     def _turn(self, grant, batch, request, position):
         key = (grant.research_id, grant.launch_id, required_id(batch.get("batch_id") or position))
         lane = decision_lane(request, batch_key=key)

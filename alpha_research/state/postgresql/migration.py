@@ -56,7 +56,7 @@ def readonly_snapshot(connection):
         queries = Queries(connection)
         try:
             queries.run(READ)
-            queries.run(sql.PIN_FORMAT)
+            queries.run(inventory.PIN_FORMAT)
             yield queries
         finally:
             queries.expire()

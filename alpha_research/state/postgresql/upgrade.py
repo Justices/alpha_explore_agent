@@ -8,7 +8,7 @@ from .deployment import (catalog_digest, deployment_checks, inspect_schema, publ
                          script_manifest)
 from .migration import OWNERS, capture, compare, discrepancies, queued_commands
 from .pool import Queries
-from .sql import Statement, deployment, inventory, migration, upgrade
+from .sql import Statement, deployment, inventory, upgrade
 
 
 # Original scripts, after LF normalization and the fixed deployment role substitutions.
@@ -131,7 +131,7 @@ def upgrade_schema(source, restored, reference, *, roles, scripts, legacy_script
         queries.run(upgrade.lock_business(sorted(OWNERS)))
         if queries.one(inventory.ACTIVE_USERS)[0] or queries.one(inventory.OPEN_LEASES)[0]:
             raise ValueError("Source sessions or leases have not drained")
-        queries.run(migration.PIN_FORMAT)
+        queries.run(inventory.PIN_FORMAT)
         checked = capture(queries, as_of=datetime.fromisoformat(base["data"]["as_of"]))
         if discrepancies(base, checked):
             raise ValueError("Source changed after the recovery checkpoint")

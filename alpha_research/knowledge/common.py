@@ -20,15 +20,6 @@ def rule_document(name: str, raw: bytes) -> dict:
     return {"name": name, "sha256": knowledge_digest(raw), "date": match.group(0) if match else "unknown", "text": text}
 
 
-def matches_preconditions(expected, observed):
-    """Match an exact nested subset; missing facts never satisfy a condition."""
-    if isinstance(expected, dict):
-        return (isinstance(observed, dict) and
-                all(key in observed and matches_preconditions(value, observed[key])
-                    for key, value in expected.items()))
-    return expected == observed
-
-
 def knowledge_tokens(text: str):
     text = str(text).casefold()
     tokens = re.findall(r"[a-z0-9_]+", text)
