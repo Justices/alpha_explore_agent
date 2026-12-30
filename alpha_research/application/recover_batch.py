@@ -5,6 +5,7 @@ from uuid import uuid4
 
 from alpha_research.domain.task_execution import TaskStorageError
 from alpha_research.simulation.members import verified_readback
+from alpha_research.workflows.optimization.source import require_source_unchanged
 
 
 def recovery_scope(grant, inputs):
@@ -120,7 +121,7 @@ def recover_batch(grant, batch, *, generation, redispatch, collect):
     return current, packets
 
 
-def recover_intent(grant, batches, target, *, read, submit, reconcile, check_stop):
+def recover_intent(grant, batches, target, *, read, submit, reconcile, check_stop, read_source=None):
     """Only the identified original attempt can receive a proven-unsent retry."""
     for batch in batches:
         for key in batch["groups"]:
@@ -129,6 +130,15 @@ def recover_intent(grant, batches, target, *, read, submit, reconcile, check_sto
                 continue
             if original["attempt_status"] == "PROVEN_UNSENT":
                 check_stop()
+                if (original["research_id"], original["batch_id"], original["group_key"]) != (
+                        grant.research_id, batch["batch_id"], key):
+                    raise TaskStorageError("RECOVERY_TARGET_CHANGED")
+                if original["kind"] == "optimization":
+                    if read_source is None:
+                        raise TaskStorageError("RECOVERY_AUTHORIZATION_REQUIRED")
+                    source = read_source(original["group"]["origin_alpha_id"], batch["region"])
+                    require_source_unchanged(source, batch["source_properties_sha"])
+                    check_stop()
                 submit(grant, original, retry_attempt=original["attempt_id"])
             return reconcile(grant.research_id, key)
     raise TaskStorageError("RECOVERY_TARGET_CHANGED")

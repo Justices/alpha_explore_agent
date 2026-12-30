@@ -751,7 +751,7 @@ BEGIN
     FOR row IN SELECT d.profile_id,d.content,d.profile_sha,d.key_sha,v.publication_no FROM research_batch b
         JOIN research_evidence input ON input.account_id=a AND input.project_id=p AND input.evidence_id=coalesce(b.pool_id,b.inputs_id)
         JOIN data_profile d ON d.account_id=a AND d.kind='native_research_feedback' AND d.status='HISTORICAL'
-          AND (d.region,d.delay,d.universe)=(input.region,input.delay,input.universe)
+          AND profile_scope_matches(d,input,r.workflow)
         JOIN research_evidence src ON src.account_id=a AND src.evidence_id=d.source_id AND src.project_id=p
         JOIN LATERAL (SELECT publication_no FROM profile_publication
             WHERE account_id=a AND profile_id=d.profile_id AND decision='PUBLISHED' AND mode='MANUAL'
@@ -760,6 +760,10 @@ BEGIN
           AND d.content#>>'{feedback,workflow}'=r.workflow
           AND d.content#>>'{feedback,source_alpha_id}' IS NOT DISTINCT FROM r.source_alpha_id
           AND d.content#>>'{feedback,research_id}'<>r.research_id
+          AND (r.workflow<>'optimization' OR EXISTS (
+                SELECT FROM research_batch origin WHERE origin.account_id=a
+                    AND origin.research_id=d.content#>>'{feedback,research_id}'
+                    AND origin.batch_id=d.content#>>'{feedback,batch_id}' AND origin.properties_sha=b.properties_sha))
           AND EXISTS (SELECT FROM visible_run origin WHERE origin.account_id=a AND origin.project_id=p
                 AND origin.research_id=d.content#>>'{feedback,research_id}')
         ORDER BY d.created_at DESC,d.profile_id LIMIT 8 LOOP
@@ -774,7 +778,8 @@ END $$;
 
 CREATE FUNCTION ar.native_evidence(a uuid,p uuid,w jsonb,bid text) RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,ar,pg_temp AS $$
-DECLARE r research_run:=authorized_run(a,p,w,'model',bid); b research_batch%ROWTYPE; original jsonb; saved jsonb;
+DECLARE r research_run:=authorized_run(a,p,w,'model',bid); b research_batch%ROWTYPE;
+        original jsonb; saved jsonb; previous jsonb; baseline jsonb;
 BEGIN
     SELECT * INTO STRICT b FROM research_batch WHERE account_id=a AND research_id=r.research_id
         AND batch_id=bid AND status='running' AND native_run_id IS NOT NULL FOR UPDATE;
@@ -790,11 +795,52 @@ BEGIN
             RAISE EXCEPTION 'Native input cannot be reconstructed' USING ERRCODE='23514';
         END IF;
         saved:=consume_advisories(a,p,w,bid);
+        IF b.attempt_no>1 THEN
+            -- A decision belongs to its original readback and review, never to a later reassessment.
+            SELECT jsonb_build_object('research_id',prev.research_id,'batch_id',prev.batch_id,
+                'iteration',prev.attempt_no,'result_id',x.result_id,'alpha_id',x.alpha_id,'review_id',h.review_id,
+                'readback_id',x.readback_id,'receipt_sha256',receipt.bytes_sha,
+                'payload',unit_group(i)#>'{members,0,payload}',
+                'metrics',evidence_json(a,x.readback_id)#>'{members,0,metrics}',
+                'decision',prev.outcome->'iteration_decision','failures',h.audit#>'{gate,failures}',
+                'preferred_failures',h.audit#>'{preferred,failures}',
+                'correlations',jsonb_strip_nulls(jsonb_build_object('prod',h.prod_corr,'self',h.self_corr)),
+                'qualification_authority',false,'causal_effect_proven',false),
+                CASE WHEN r.workflow='optimization' THEN jsonb_build_object(
+                       'source_snapshot_id',prev.source_snapshot_id,
+                       'metrics',evidence_json(a,prev.inputs_id)#>'{inputs,evidence,source_diagnosis,metrics}')
+                   WHEN evidence_json(a,g.evidence_id)#>'{prior_super_findings,payload,settings}'
+                           =unit_group(i)#>'{members,0,payload,settings}'
+                   THEN jsonb_build_object('readback_id',evidence_json(a,g.evidence_id)#>'{prior_super_findings,readback_id}',
+                       'metrics',evidence_json(a,g.evidence_id)#>'{prior_super_findings,metrics}') END
+            INTO STRICT previous,baseline
+            FROM research_batch prev JOIN simulation_intent i USING(account_id,research_id,batch_id)
+            JOIN alpha_result x USING(account_id,research_id,unit_id,readback_id)
+            JOIN alpha_review h USING(account_id,project_id,result_id)
+            JOIN research_evidence receipt ON receipt.account_id=a AND receipt.project_id=p
+                AND receipt.evidence_id=x.readback_id AND receipt.kind='readback'
+            JOIN research_evidence g ON g.account_id=a AND g.project_id=p AND g.owner_kind='batch'
+                AND g.owner_id=prev.batch_id AND g.usage_key='native-generation' AND g.parent_id=prev.inputs_id
+            WHERE prev.account_id=a AND prev.research_id=r.research_id AND prev.attempt_no=b.attempt_no-1
+              AND prev.status='completed' AND prev.outcome#>>'{iteration_decision,action}'='continue'
+              AND prev.properties_sha IS NOT DISTINCT FROM b.properties_sha AND x.project_id=p
+              AND h.review_id::text=prev.outcome->>'review' AND i.kind=r.workflow
+              AND i.status='READ_BACK' AND i.member_count=1 AND x.member_no=1
+              AND (i.effective_type<>'REGULAR' OR x.tag_receipt_id IS NOT NULL)
+              AND (r.workflow='super' OR EXISTS (SELECT FROM optimization_branch ob WHERE ob.account_id=a
+                   AND ob.branch_id=i.branch_id AND ob.batch_id=prev.batch_id AND ob.aftercheck_id IS NOT NULL));
+            IF jsonb_typeof(baseline->'metrics')='object' AND baseline->'metrics'<>'{}'::jsonb THEN
+                previous:=previous||jsonb_build_object('baseline',baseline,'metric_deltas',(
+                    SELECT jsonb_object_agg(m.key,m.value::numeric-ref.value::numeric)
+                    FROM jsonb_each_text(previous->'metrics') m JOIN jsonb_each_text(baseline->'metrics') ref USING(key)));
+            END IF;
+            saved:=saved||jsonb_build_object('prior_'||r.workflow||'_findings',previous);
+        END IF;
         PERFORM task_proof(a,p,'batch',bid,'native-generation','native_generation_input',
             convert_to(saved::text,'UTF8'),b.inputs_id);
     END IF;
     RETURN coalesce(original#>'{inputs,evidence}','{}'::jsonb)
-        ||jsonb_build_object('advisory_feedback',saved->'advisory_feedback')
+        ||(saved-'knowledge_sources')
         ||CASE WHEN r.workflow='optimization' THEN jsonb_build_object('frozen_source',original->'source')
                ELSE '{}'::jsonb END;
 END $$;

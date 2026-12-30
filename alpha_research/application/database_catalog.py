@@ -102,8 +102,8 @@ class DatabaseCatalog:
 
     def source(self, alpha_id, region):
         details = self._read_alpha(alpha_id)
-        validate_source_details(details, alpha_id, region)
-        return details
+        family, _ = validate_source_details(details, alpha_id, region)
+        return dict(details, type=family)
 
     def super_scope(self, region, delay):
         settings = self.document(CatalogKey("settings"), prepare=True)[1]
@@ -112,18 +112,30 @@ class DatabaseCatalog:
         if not choices or not {"selectionHandling", "selectionLimit", "componentActivation"} <= set(
                 settings["simulation_settings_schema"]):
             raise CatalogStorageError("SUPER_SCOPE_UNAVAILABLE")
-        eligible = []
+        eligible = {}
+        supported_delays = {row["Delay"] for row in choices}
         for item in self._submitted():
             if item.get("status") != "ACTIVE":
                 continue
-            scope = item.get("settings") or {}
-            if not scope.get("region"):
+            scope = item.get("settings")
+            if not isinstance(scope, dict) or not scope.get("region"):
                 raise CatalogStorageError("SUPER_POOL_INCOMPLETE")
-            if scope["region"] == region and (delay is None or scope.get("delay") == delay):
-                eligible.append({k: item.get(k) for k in ("id", "settings", "type", "is", "tags", "classifications")})
+            if scope["region"] != region:
+                continue
+            if type(scope.get("delay")) is not int:
+                raise CatalogStorageError("SUPER_POOL_INCOMPLETE")
+            if scope["delay"] not in supported_delays:
+                continue
+            key = item.get("id")
+            if not isinstance(key, str) or not key.strip():
+                raise CatalogStorageError("SUPER_POOL_INCOMPLETE")
+            row = {k: item.get(k) for k in ("id", "settings", "type", "is", "tags", "classifications")}
+            if key in eligible and eligible[key] != row:
+                raise CatalogStorageError("SUPER_POOL_INCOMPLETE")
+            eligible[key] = row
         if not eligible:
             raise CatalogStorageError("SUPER_POOL_EMPTY")
-        return {"eligible_alphas": eligible, "supported_combinations": choices, "region": region, "delay": delay}
+        return {"eligible_alphas": list(eligible.values()), "supported_combinations": choices, "region": region, "delay": delay}
 
     def source_fields(self, source, *, dataset_id=None):
         try:

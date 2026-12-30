@@ -68,7 +68,8 @@ class ResearchWorker:
             if command == "intent":
                 batches = original_batches(grant.task_id, self.reader.batches, None)
                 return recover_intent(grant, batches, inputs["target"], read=groups.read, submit=groups.submit,
-                                      reconcile=groups.reconcile, check_stop=check_stop)
+                                      reconcile=groups.reconcile, check_stop=check_stop,
+                                      read_source=self.catalog.source if mode == "optimization" else None)
 
             full = command in FULL_RESEARCH_COMMANDS
             steps = scope["steps"] if scope else ()

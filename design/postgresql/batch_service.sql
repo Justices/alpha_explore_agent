@@ -114,7 +114,9 @@ CREATE FUNCTION ar.batch_view(b research_batch) RETURNS jsonb
 LANGUAGE sql STABLE SET search_path=pg_catalog,ar,pg_temp AS $$
     SELECT jsonb_build_object('batch_id',b.batch_id,'research_id',b.research_id,'case_id',b.case_id,
         'attempt_no',b.attempt_no,'round_no',b.round_no,'revision',b.revision,'status',b.status,
-        'reason',b.reason_code,'started_at',b.started_at,'settled_at',b.settled_at,'pool_id',b.pool_id,
+        'reason',coalesce(b.reason_code,b.outcome#>>'{iteration_decision,reason}'),
+        'iteration_decision',b.outcome->'iteration_decision','source_properties_sha',b.properties_sha,
+        'started_at',b.started_at,'settled_at',b.settled_at,'pool_id',b.pool_id,
         'combination_id',b.combination_id,'frozen_pool_id',coalesce(b.pool_id,c.pool_id),
         'case_key',k.case_key,'platform_run_id',k.platform_run_id,
         'item_index',c.item_index,'dataset_id',coalesce(c.dataset_id,k.dataset_id),
@@ -408,6 +410,29 @@ BEGIN
                WHERE x.account_id=a AND i.batch_id=bid AND i.effective_type='REGULAR' AND x.tag_receipt_id IS NULL) THEN
         RAISE EXCEPTION 'Provenance tags outstanding' USING ERRCODE='23514';
     END IF;
+    IF report ? 'iteration_decision' THEN
+        IF r.workflow NOT IN ('super','optimization')
+           OR coalesce(report#>>'{iteration_decision,action}','') NOT IN ('continue','stop')
+           OR nullif(btrim(report#>>'{iteration_decision,reason}'),'') IS NULL
+           OR (report#>>'{iteration_decision,action}'='continue' AND
+               (b.attempt_no>=r.max_iterations OR r.parent_research_id IS NOT NULL OR EXISTS (
+                    SELECT FROM task_execution WHERE account_id=a AND launch_id=w->>'launch_id' AND command_kind='batch')))
+           OR NOT EXISTS (
+               SELECT FROM simulation_intent i JOIN alpha_result x USING(account_id,research_id,unit_id,readback_id)
+               JOIN alpha_review h USING(account_id,project_id,result_id)
+               WHERE i.account_id=a AND i.research_id=r.research_id AND i.batch_id=bid
+                 AND i.kind=r.workflow AND i.status='READ_BACK' AND i.member_count=1 AND x.project_id=p
+                 AND h.review_id::text=report->>'review'
+                 AND (report#>>'{iteration_decision,action}'='stop' OR
+                     (h.candidate_status=report#>>'{iteration_decision,candidate_status}'
+                      AND h.preferred_status=report#>>'{iteration_decision,preferred_status}'
+                      AND h.candidate_status NOT IN ('EVALUATION_PENDING','PAIRWISE_CONFLICT')
+                      AND h.preferred_status IN ('NOT_PREFERRED','NOT_CANDIDATE')))
+                 AND (r.workflow='super' OR EXISTS (SELECT FROM optimization_branch ob WHERE ob.account_id=a
+                       AND ob.branch_id=i.branch_id AND ob.batch_id=bid AND ob.aftercheck_id IS NOT NULL))) THEN
+            RAISE EXCEPTION 'Invalid native iteration settlement' USING ERRCODE='23514';
+        END IF;
+    END IF;
     IF r.mode IN ('case','campaign','batch') THEN
         IF EXISTS (SELECT FROM research_evidence WHERE account_id=a AND project_id=p AND owner_kind='batch'
               AND owner_id=bid AND kind='generation_input') AND NOT EXISTS (
@@ -489,6 +514,10 @@ BEGIN
         IF b.status<>'running' OR evidence_json(a,b.inputs_id) IS DISTINCT FROM spec
            OR fields IS DISTINCT FROM b.context_id THEN RAISE EXCEPTION 'Native replay conflict' USING ERRCODE='23514'; END IF;
         RETURN batch_view(b);
+    END IF;
+    IF EXISTS (SELECT FROM research_batch prior WHERE prior.account_id=a AND prior.research_id=r.research_id
+               AND prior.outcome#>>'{iteration_decision,action}'='stop') THEN
+        RAISE EXCEPTION 'Native iteration already stopped' USING ERRCODE='23514';
     END IF;
     IF r.workflow='optimization' THEN
         IF r.parent_research_id IS NULL AND NOT EXISTS (SELECT FROM research_task t
@@ -588,8 +617,10 @@ BEGIN
                 parent,ob.candidate_sha,NULL,NULL,'{}',prop);
             UPDATE optimization_branch SET aftercheck_id=proof,status='verified',revision=revision+1
                 WHERE account_id=a AND branch_id=branch;
-        ELSIF action NOT IN ('before','after') OR evidence_json(a,CASE WHEN action='before' THEN ob.precheck_id
-                  ELSE ob.aftercheck_id END) IS DISTINCT FROM doc THEN
+        ELSIF action NOT IN ('before','after')
+            OR (action='before' AND (ob.candidate_sha IS DISTINCT FROM candidate
+                OR evidence_json(a,ob.precheck_id)->'proposal' IS DISTINCT FROM doc->'proposal'))
+            OR (action='after' AND evidence_json(a,ob.aftercheck_id) IS DISTINCT FROM doc) THEN
             RAISE EXCEPTION 'Branch replay conflict' USING ERRCODE='23514';
         END IF;
     END IF;

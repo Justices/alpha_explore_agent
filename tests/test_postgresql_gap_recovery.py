@@ -459,6 +459,48 @@ class GapRecoveryTests(DatabaseCase):
     def test_targeted_super(self):
         self.drive_native(True, interrupt_review=True)
 
+    def test_retry_of_unsent_optimization_cannot_send_against_a_changed_source(self):
+        from alpha_research.domain.requests import OptimizationRequest
+        from alpha_research.simulation.settings import to_platform_settings
+
+        runtime, config = self.production_fixture()
+        source = dict(id="SRC", type="REGULAR", regular="z", settings=to_platform_settings(self.settings))
+        self.alphas["/alphas/SRC"] = dict(source)
+
+        def complete(invocation):
+            if invocation.task == "review_native_signal":
+                return self.native_review_response(invocation)
+            return ProviderResponse.create(dict(hypothesis="test", rationale="synthetic", failure_criterion="test",
+                expression="rank(z)", research=self.variant()["research"], **self.optimization_experiment()))
+
+        def timeout(method, path, **kwargs):
+            if method == "POST":
+                raise requests.ConnectTimeout()
+            return self.network(method, path, **kwargs)
+
+        app = self.enterContext(database_application(environment=self.env, runtime=runtime,
+                                model_factory=lambda model: SimpleNamespace(complete=complete)))
+        task = self.register(resolved(OptimizationRequest("opt", "SRC")), configuration=config, source_details=source)
+        tid, rid = task["task_id"], task["research_id"]
+        with patch.object(self.client, "request", side_effect=timeout):
+            app.supervisor.dispatch()
+            self.assertEqual(app.supervisor.wait(tid)["status"], "unresolved")
+        batch, = self.reader.batches(tid)["rows"]
+        key, = batch["groups"]
+        original = self.groups.read(rid, key)
+        self.assertEqual(original["attempt_status"], "PROVEN_UNSENT")
+        self.alphas["/alphas/SRC"]["regular"] = "rank(z)"
+        app.supervisor.resume(tid, command="intent", target=original["intent_id"], **self.action(tid))
+        self.assertEqual(app.supervisor.wait(tid)["status"], "unresolved")
+        self.assertEqual(self.groups.read(rid, key)["attempt_id"], original["attempt_id"])
+        self.assertEqual(self.posts, [])
+        self.alphas["/alphas/SRC"] = dict(source, **{"is": {"sharpe": 1.1}})
+        app.supervisor.resume(tid, command="intent", target=original["intent_id"], **self.action(tid))
+        app.supervisor.wait(tid)
+        retried = self.groups.read(rid, key)
+        self.assertEqual(retried["intent_id"], original["intent_id"])
+        self.assertEqual((retried["attempt_no"], retried["status"], len(self.posts)), (2, "READ_BACK", 1))
+
     def test_targeted_optimization(self):
         self.drive_native(False, interrupt_review=True)
 

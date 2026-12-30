@@ -35,7 +35,7 @@ class DatasetReviewTests(DatabaseCase):
                     selection_reason="Test whether reducing turnover retains the source signal."))
             if invocation.task == "optimize_alpha":
                 return ProviderResponse.create(dict(hypothesis="test", rationale="synthetic", failure_criterion="test",
-                    expression="z", research=self.variant()["research"]))
+                    expression="z", research=self.variant()["research"], **self.optimization_experiment()))
             if invocation.task == "review_native_signal":
                 return self.native_review_response(invocation)
             return self.provider(invocation)
@@ -52,7 +52,32 @@ class DatasetReviewTests(DatabaseCase):
         queued = self.register(resolved(RegularRequest("Check turnover", "USA", universe="TOP", max_batches=1,
             max_simulations=budget, optimize_selected=authorized)), configuration=config)
         tid = queued["task_id"]
-        if interrupt:
+        if interrupt == "before_send":
+            from alpha_research.integrations.brain.runtime.database_groups import DatabaseGroups
+
+            prepare = DatabaseGroups.prepare
+
+            def interrupt_child(groups, grant, batch, packet):
+                if packet["kind"] == "optimization":
+                    raise TaskStorageError("DATABASE_UNAVAILABLE")
+                return prepare(groups, grant, batch, packet)
+
+            with patch.object(DatabaseGroups, "prepare", interrupt_child):
+                app.supervisor.dispatch()
+                self.assertEqual(app.supervisor.wait(tid)["status"], "unresolved")
+            self.assertEqual(len(self.posts), 1)
+            self.assertEqual(self.sql("SELECT status FROM ar.simulation_intent WHERE account_id=%s "
+                                      "AND kind='optimization'"), "PUBLISHED")
+            previous = self.alphas["/alphas/AA"]["regular"]
+            self.alphas["/alphas/AA"]["regular"] = "changed"
+            before = list(calls)
+            app.supervisor.resume(tid, command="resume", **self.action(tid))
+            self.assertEqual(app.supervisor.wait(tid)["status"], "unresolved")
+            self.assertEqual((len(self.posts), calls), (1, before))
+            self.alphas["/alphas/AA"]["regular"] = previous
+            self.alphas["/alphas/AA"]["is"]["turnover"] = .24
+            app.supervisor.resume(tid, command="resume", **self.action(tid))
+        elif interrupt:
             with patch.object(NativeResearchRun, "finish_native", side_effect=RuntimeError("interrupted after child readback")):
                 app.supervisor.dispatch()
                 self.assertEqual(app.supervisor.wait(tid)["status"], "unresolved")
@@ -103,6 +128,11 @@ class DatasetReviewTests(DatabaseCase):
     def test_selection_respects_exhausted_task_budget(self):
         _, review = self.run_campaign(authorized=True, budget=1)
         self.assertEqual((len(self.posts), review["branch"]), (1, "budget_exhausted"))
+
+    def test_published_child_rechecks_the_source_before_sending_the_original_group(self):
+        _, review = self.run_campaign(authorized=True, budget=2, interrupt="before_send")
+        self.assertEqual((len(self.posts), review["child_status"]), (2, "completed"))
+        self.assertEqual(self.sql("SELECT count(*) FROM ar.optimization_branch WHERE account_id=%s"), 1)
 
     def test_targeted_child_does_not_reopen_selection_or_generate(self):
         _, review = self.run_campaign(authorized=True, budget=2, interrupt=True, targeted=True)

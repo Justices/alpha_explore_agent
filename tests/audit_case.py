@@ -19,14 +19,14 @@ def review_references(packet, ordinal, review_id, namespace, details, refs):
                      review_id=str(review_id), workflow=packet["kind"], account_namespace=namespace), **refs)
 
 
-def synthetic_ra_rules():
+def synthetic_ra_rules(family="REGULAR"):
     from unittest.mock import patch
     from alpha_research.qualification.applicability import APPROVED_RULES, RA_CHECK_NAMES
 
     rule = dict(reference="synthetic-RA-v1", required=["LOW_SHARPE"],
                 excluded=sorted(RA_CHECK_NAMES - {"LOW_SHARPE"}))
     return patch.dict(APPROVED_RULES, {
-        (workflow, "REGULAR", region, 1): rule for region in ("USA", "GLB")
+        (workflow, family, region, 1): rule for region in ("USA", "GLB")
         for workflow in ("regular", "super", "optimization")
     })
 

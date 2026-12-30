@@ -5,7 +5,7 @@ from uuid import uuid4
 from alpha_research.agents.decisions import DecisionIdentity, DecisionRequest
 from alpha_research.application.database_model import BatchDecisions
 from alpha_research.application.native_research_run import NativeResearchRun
-from alpha_research.application.recover_batch import check_position, recover_batch, recover_remaining_results
+from alpha_research.application.recover_batch import recover_batch, recover_remaining_results
 from alpha_research.application.regular_feedback import RegularFeedback
 from alpha_research.application.regular_generation import sealed_groups
 from alpha_research.application.task_actions import FULL_RESEARCH_COMMANDS
@@ -125,7 +125,7 @@ class RegularResearchRun:
 
     def _child_run(self, grant, request, business):
         inputs = dict(self.inputs, mode="optimization", workflow="optimization", request=request,
-                      business_research_id=business)
+                      business_research_id=business, parent_research_id=self.grant.research_id)
         return NativeResearchRun(grant, inputs, self.config, catalog=self.catalog, schedule=self.schedule,
                                  results=self.results, assess=self.assess, check_stop=self.check_stop,
                                  submission=self.submission, evaluate=self.evaluate)
@@ -141,7 +141,9 @@ class RegularResearchRun:
             child = self.schedule.recovery_child(self.grant, scope["batch_id"])
             if not child:
                 raise TaskStorageError("RECOVERY_TARGET_CHANGED")
-            return self.finish_child(*child)
+            grant, item = child
+            request = dict(source_alpha_id=item["source_alpha_id"])
+            return self._child_run(grant, request, item["business"]).recover_position(item["batch"], scope)
         if scope["steps"] == ["attribution", "settle"]:
             if batch["status"] != "completed":
                 raise TaskStorageError("RECOVERY_TARGET_CHANGED")
@@ -171,18 +173,3 @@ class RegularResearchRun:
         current = self.schedule.redispatch(self.grant, batch, dispatch_id=uuid4().hex)
         remaining = None if limit is None else max(0, limit - self.schedule.cursor(self.grant)["charged"])
         return self.execute_plan(current, remaining)
-
-    def finish_child(self, grant, item):
-        # This grant has no authority to open a new branch, run a model or submit a group.
-        batch = item["batch"]
-        check_position(self.inputs["scope"], batch)
-        if (batch["batch_id"] != self.inputs["target"] or len(batch["groups"]) != 1
-                or grant.research_id != item["research_id"]):
-            raise TaskStorageError("NATIVE_READBACK_REQUIRED")
-        if self.inputs["scope"]["steps"] == ["settle"]:
-            if batch["status"] != "completed":
-                raise TaskStorageError("RECOVERY_TARGET_CHANGED")
-            return self.schedule.complete_scope(grant, batch)
-        request = dict(source_alpha_id=item["source_alpha_id"], selection_reason="existing_branch")
-        child = self._child_run(grant, request, item["business"])
-        child.recover_position(batch, self.inputs["scope"])

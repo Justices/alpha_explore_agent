@@ -79,13 +79,17 @@ class ResearchCatalogTests(unittest.TestCase):
         item = {"status": "ACTIVE", "settings": {"region": "USA", "delay": 1}}
         self.account.submitted.return_value = [
             dict(item, id="yes"),
+            dict(item, id="yes"),
             dict(item, id="inactive", status="IS"),
             dict(item, id="delay", settings={"region": "USA", "delay": 0}),
             dict(item, id="region", settings={"region": "EUR", "delay": 1}),
         ]
         pool = self.catalog.super_scope("USA", 1)
         self.assertEqual([row["id"] for row in pool["eligible_alphas"]], ["yes"])
-        for rows, code in (([], "SUPER_POOL_EMPTY"), ([dict(item, settings={})], "SUPER_POOL_INCOMPLETE")):
+        for rows, code in (([], "SUPER_POOL_EMPTY"), ([dict(item, settings={})], "SUPER_POOL_INCOMPLETE"),
+                           ([item], "SUPER_POOL_INCOMPLETE"),
+                           ([dict(item, id="one", settings={"region": "USA"})], "SUPER_POOL_INCOMPLETE"),
+                           ([dict(item, id="one"), dict(item, id="one", tags=["a"])], "SUPER_POOL_INCOMPLETE")):
             with self.subTest(code=code), self.assertRaisesRegex(CatalogStorageError, code):
                 self.account.submitted.return_value = rows
                 self.catalog.super_scope("USA", 1)
@@ -176,16 +180,26 @@ class ResearchCatalogTests(unittest.TestCase):
     def test_native_iteration_rejects_scope_conflicts_before_freezing_batch(self):
         from alpha_research.application.native_research_run import NativeResearchRun
 
-        inputs = dict(workflow="optimization", business_research_id="optimization:test", request={})
+        from alpha_research.domain.optimization import source_properties_digest
+
+        source = dict(id="SRC", type="REGULAR", regular="rank(signal)", settings=self.scope)
+        self.account.alpha.return_value = source
+        inputs = dict(workflow="optimization", business_research_id="optimization:test", region="USA",
+                      configuration={"properties_sha": source_properties_digest(source)},
+                      request={"source_alpha_id": "SRC"})
         schedule = Mock()
         run = NativeResearchRun(None, inputs, {"scope": {"dataset_id": "different"}},
                                 catalog=self.catalog, schedule=schedule, results=None,
                                 assess=self.fail, check_stop=self.fail)
-        run.source = lambda: dict(type="REGULAR", regular="rank(signal)", settings=self.scope)
         with self.assertRaisesRegex(CatalogStorageError, "SOURCE_DATASET_UNRESOLVED"):
             run.native_iteration()
         run.request["dataset_id"] = "demo"
         with self.assertRaisesRegex(ValueError, "Dataset"):
+            run.native_iteration()
+        from alpha_research.domain.task_execution import TaskStorageError
+
+        self.account.alpha.return_value = dict(source, regular="signal")
+        with self.assertRaisesRegex(TaskStorageError, "OPTIMIZATION_SOURCE_CHANGED"):
             run.native_iteration()
         schedule.start_native.assert_not_called()
 

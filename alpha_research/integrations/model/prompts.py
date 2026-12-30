@@ -247,6 +247,21 @@ def task_instruction(task, context=None):
             "an identical request or chase an in-sample score. When no distinct test is justified, return "
             "an empty variants list and a nonempty reason."
         )
+    if task == "optimize_alpha" and context and "source_diagnosis" in context:
+        instruction += (
+            " Use a nonempty list of citation names in experiment.evidence_refs. source_alpha means source. "
+            "Cite source_diagnosis only for supplied metrics or checks, and optimization_feedback only "
+            "for supplied advisory_feedback. Use a short text or a list "
+            "of descriptions for each expected_effect, acceptable_tradeoffs and falsification. "
+            "Return a changed definition and preserve all source settings."
+        )
+    if task in ("construct_super", "optimize_alpha") and context and (
+            context.get("prior_super_findings") or context.get("prior_optimization_findings")):
+        instruction += (
+            " In rationale cite the prior iteration's alpha_id and address its measured failure or preference "
+            "gap. Propose a distinct test, explain the expected effect and tradeoff, and identify what would "
+            "falsify it. Metric deltas are descriptive IS observations relative to the supplied baseline."
+        )
     return instruction
 
 

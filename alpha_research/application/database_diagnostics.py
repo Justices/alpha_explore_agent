@@ -8,7 +8,7 @@ from alpha_research.knowledge.field_probe_cache import probe_condition
 from alpha_research.simulation.cache import BacktestCache
 from alpha_research.state.fingerprint import fingerprint_json
 from alpha_research.simulation.platform_cache import cache_record, submission_key
-from alpha_research.simulation.settings import to_platform_settings
+from alpha_research.simulation.settings import simulation_payload
 from alpha_research.workflows.regular.field_probe_plan import candidates, diagnostic_policy
 
 
@@ -29,7 +29,7 @@ def diagnostic_conditions(account, scope, dataset, fields, *, config, options, o
         condition, definition, doc = probe_condition(account=account, dataset=dataset, field=index[name],
                                                       probe=probe, settings=settings, operators=operators,
                                                       ttl_days=ttl_days, operator_digest=operator_digest)
-        payload = {"type": "REGULAR", "settings": to_platform_settings(settings), "regular": probe["expression"]}
+        payload = simulation_payload("REGULAR", settings, probe)
         history = BacktestCache.fingerprint(**cache_record(payload))
         result.append({"key": condition_key(targets[name], probe), "condition": condition,
                        "definition": definition, "plan": doc, "supported": supported,

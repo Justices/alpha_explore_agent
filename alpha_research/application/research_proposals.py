@@ -8,7 +8,9 @@ from alpha_research.expressions.super_alpha import validate_super_expressions
 from alpha_research.expressions.validator import Parser, walk, expression_fields
 from alpha_research.knowledge.research_hint_projection import project_research_hints, valid_knowledge_refs
 from alpha_research.simulation.matching import SETTING_KEYS
+from alpha_research.simulation.settings import simulation_payload
 from alpha_research.workflows.native_review import construct_reviewed_native, review_native
+from alpha_research.workflows.optimization.source import validate_experiment
 from alpha_research.workflows.regular.batch_feedback import packet_feedback, request_key
 from alpha_research.workflows.regular.contracts import production_runner_variant
 from alpha_research.workflows.regular.field_pipeline.common import pack_signal_families
@@ -121,7 +123,7 @@ def _selection_units(variants):
                 yield family
 
 
-def native_proposal(decisions, request, facts, source, evidence):
+def native_proposal(decisions, request, facts, source, evidence, *, stopped):
     regular = source is not None and source["type"] == "REGULAR"
     workflow = ("optimization_regular" if regular else "optimization_super") if source else "super"
     context = {"request": request, "objective": request["objective"], "region": facts["region"],
@@ -129,16 +131,31 @@ def native_proposal(decisions, request, facts, source, evidence):
                "settings_schema": facts["settings"]["simulation_settings_schema"], **evidence}
     reverse = {value: key for key, value in SETTING_KEYS.items()}
 
+    def canonical(raw):
+        normalized = {reverse.get(k, k): v for k, v in raw.items()}
+        if len(normalized) != len(raw):
+            raise ValueError("Duplicate native setting")
+        return normalized
+
     def construct(feedback):
         task = "optimize_alpha" if source else "construct_super"
-        proposal = decisions.decide(task, {**context, **feedback}).decision
-        settings = source["settings"] if source else proposal["settings"]
-        settings = {reverse.get(k, k): v for k, v in settings.items()}
-        if settings["region"] != facts["region"] or (
-                request.get("delay") is not None and settings["delay"] != request["delay"]):
+        proposal = dict(decisions.decide(task, {**context, **feedback}).decision)
+        settings = canonical(source["settings"] if source else proposal["settings"])
+        if source and "settings" in proposal and canonical(proposal["settings"]) != settings:
+            raise ValueError("Optimization source settings changed")
+        if (type(settings.get("delay")) is not int or settings["region"] != facts["region"]
+                or request.get("delay") is not None and settings["delay"] != request["delay"]
+                or any(settings.get(k) != v for k, v in evidence.get("fixed_settings", {}).items())):
             raise ValueError("Native scope changed")
         if not regular:
             validate_super_expressions(proposal["selection"], proposal["combo"], facts["operators"])
+            if not any(row["settings"]["delay"] == settings["delay"] for row in evidence["eligible_alphas"]):
+                raise ValueError("No eligible Super inputs at the selected Delay")
+        if source and "source_diagnosis" in evidence:
+            validate_experiment(proposal, source, evidence)
+        prior = evidence.get("prior_optimization_findings" if source else "prior_super_findings")
+        if prior and simulation_payload("REGULAR" if regular else "SUPER", settings, proposal) == prior["payload"]:
+            raise ValueError("Native iteration repeated the previous simulation")
         proposal["settings"] = settings
         return proposal, settings
 
@@ -147,9 +164,11 @@ def native_proposal(decisions, request, facts, source, evidence):
                              settings=proposal["settings"], evidence=context,
                              knowledge_pack={"advisories": evidence.get("advisory_feedback", [])})
 
-    proposal, settings = construct_reviewed_native(construct, review, review_required=True)
+    proposal, settings = construct_reviewed_native(construct, review, review_required=True, stopped=stopped)
     parts = ("expression",) if regular else ("selection", "combo")
     research = dict(proposal.get("research") or {})
     research.update({k: proposal[k] for k in ("hypothesis", "rationale", "failure_criterion", "economic_review")})
+    if source and "source_diagnosis" in evidence:
+        research.update(changes=proposal["changes"], experiment=proposal["experiment"])
     variant = {"name": "candidate", "research": research, **{k: proposal[k] for k in parts}}
     return proposal, settings, variant

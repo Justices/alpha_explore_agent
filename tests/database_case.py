@@ -445,10 +445,16 @@ class DatabaseCase(unittest.TestCase):
             overall_hypothesis_consistent=True, overall_reason="synthetic",
             overall_material_risk_unresolved=False, overall_risks=[]))
 
+    @staticmethod
+    def optimization_experiment():
+        return dict(changes=["Change the ranking to measure turnover sensitivity."],
+                    experiment=dict(target_category="performance", evidence_refs=["source_alpha"],
+                                    expected_effect="Lower turnover", acceptable_tradeoffs=["Lower coverage"],
+                                    falsification="Turnover does not decrease."))
+
     def drive_native(self, super_alpha, *, interrupt_review=False):
         from alpha_research.application.task_composition import database_application
         from alpha_research.simulation.settings import to_platform_settings
-        from alpha_research.integrations.brain.runtime.history import SimulationHistory
 
         runtime, config = self.production_fixture()
         source = {
@@ -466,13 +472,7 @@ class DatabaseCase(unittest.TestCase):
             self.alphas["/alphas/AA"] = dict(
                 id="AA",
                 tags=[],
-                **SimulationHistory.payloads(
-                    {
-                        "settings": settings,
-                        "type": "SUPER",
-                        "variants": [{"selection": "turnover", "combo": "1"}],
-                    }
-                )[0],
+                type="SUPER", settings=to_platform_settings(settings), selection="turnover", combo="1",
             )
 
         def complete(invocation):
@@ -482,7 +482,8 @@ class DatabaseCase(unittest.TestCase):
             if super_alpha:
                 proposal.update(selection="turnover", combo="1", settings=settings)
             else:
-                proposal.update(expression="rank(z)", research=self.variant()["research"])
+                proposal.update(expression="rank(z)", research=self.variant()["research"],
+                                **self.optimization_experiment())
             return ProviderResponse.create(proposal)
 
         with database_application(
@@ -491,10 +492,10 @@ class DatabaseCase(unittest.TestCase):
             model_factory=lambda model: SimpleNamespace(complete=complete),
         ) as app:
             queued = (
-                self.register(resolved(SuperRequest("super", "USA")), configuration=config)
+                self.register(resolved(SuperRequest("super", "USA", max_iterations=3)), configuration=config)
                 if super_alpha
                 else self.register(
-                    resolved(OptimizationRequest("opt", "SRC")), configuration=config, source_details=source
+                    resolved(OptimizationRequest("opt", "SRC", max_iterations=3)), configuration=config, source_details=source
                 )
             )
             tid = queued["task_id"]
@@ -513,6 +514,12 @@ class DatabaseCase(unittest.TestCase):
             self.assertEqual(receipt["status"], "completed", receipt)
             self.assertEqual(len(self.posts), 1)
             self.assertTrue(self.reader.report("reviews")["rows"])
+            batch, = self.reader.batches(tid)["rows"]
+            decision = batch["iteration_decision"]
+            self.assertEqual(decision["action"], "stop")
+            self.assertIn(decision["reason"], {"EVALUATION_PENDING", "EVIDENCE_PENDING"})
+            projected, = self.reader.report("batches", task_id=tid)["rows"]
+            self.assertEqual(projected["attrs"]["iteration_decision"], decision)
 
     def native_super_group(self):
         self.setup_groups()

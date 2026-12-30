@@ -4,10 +4,10 @@ from alpha_research.domain.task_execution import required_id
 from alpha_research.domain.simulation_limits import GROUP_SIZE
 from alpha_research.integrations.brain.common import PlatformError
 from alpha_research.integrations.brain.runtime.admission import SimulationAdmission
-from alpha_research.integrations.brain.runtime.history import SimulationHistory
 from alpha_research.integrations.brain.runtime.settings import SimulationSettings
 from alpha_research.simulation.cache import BacktestCache
 from alpha_research.simulation.platform_cache import cache_record, submission_key
+from alpha_research.simulation.settings import simulation_payload
 from alpha_research.domain.inline_secrets import refuse_inline_secrets
 from alpha_research.state.fingerprint import fingerprint_json
 
@@ -57,9 +57,8 @@ def checked_group(context, batch, group_key, settings, variants, *, diagnostic=F
             request, context["fields"] or [], context["operators"], ppa=context["ppa"])]
     if settings["region"] != context["region"]:
         raise PlatformError("Research region mismatch")
-    payloads = SimulationHistory.payloads(request)
-    members = [_member(request, v, wire, check, kind)
-               for v, wire, check in zip(variants, payloads, checks, strict=True)]
+    members = [_member(request, v, simulation_payload(request["type"], settings, v), check, kind)
+               for v, check in zip(variants, checks, strict=True)]
     if len({m["key_sha"] for m in members}) != len(members):
         raise PlatformError("Duplicate platform requests")
     return {"batch_id": batch["batch_id"], "dispatch_id": batch["dispatch_id"],

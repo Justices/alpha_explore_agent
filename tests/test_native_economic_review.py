@@ -19,6 +19,45 @@ REVIEW = {
 
 
 class NativeEconomicReviewTests(unittest.TestCase):
+    def test_only_settled_negative_assessments_authorize_another_iteration(self):
+        from alpha_research.application.native_research_run import decide_native_iteration
+
+        for candidate, preferred, action in (
+            ("CANDIDATE", "NOT_PREFERRED", "continue"),
+            ("METRICS_FAILED", "NOT_CANDIDATE", "continue"),
+            ("CANDIDATE", "PREFERRED", "stop"),
+            ("CANDIDATE", "PENDING_PREFERRED", "stop"),
+            ("PAIRWISE_CONFLICT", "NOT_CANDIDATE", "stop"),
+            ("SUPERSEDED", "NOT_CANDIDATE", "stop"),
+            ("UNKNOWN", "NOT_CANDIDATE", "stop"),
+        ):
+            with self.subTest(candidate=candidate, preferred=preferred):
+                assessment = dict(candidate_status=candidate, preferred_status=preferred)
+                opts = dict(iteration=1, limit=2, child=False, recovery_only=False)
+                self.assertEqual(decide_native_iteration(assessment, **opts)["action"], action)
+                if action == "continue":
+                    for constraints, reason in ((dict(child=True), "CHILD_COMPLETE"),
+                                                (dict(recovery_only=True), "RECOVERY_ONLY"),
+                                                (dict(limit=1), "ITERATION_LIMIT")):
+                        decision = decide_native_iteration(assessment, **dict(opts, **constraints))
+                        self.assertEqual((decision["action"], decision["reason"]), ("stop", reason))
+
+    def test_optimization_must_change_the_definition_and_cite_frozen_evidence(self):
+        from alpha_research.workflows.optimization.source import validate_experiment
+        from alpha_research.workflows.optimization.contracts import OptimizationError
+
+        source = dict(type="REGULAR", regular={"code": "z"})
+        evidence = {"source_diagnosis": {"metrics": {}}}
+        experiment = dict(target_category="performance", evidence_refs=["source_alpha"], expected_effect="Lower risk",
+                          acceptable_tradeoffs="Lower coverage", falsification="Larger drawdown")
+        proposal = dict(expression="rank(z)", changes=["Rank the signal"], experiment=experiment)
+        validate_experiment(proposal, source, evidence)
+        for update in (dict(expression=" z "), dict(changes=[]), dict(experiment=dict(experiment, falsification=" ")),
+                       dict(experiment=dict(experiment, evidence_refs=["prior_optimization_findings"])),
+                       dict(experiment=dict(experiment, evidence_refs=["source_diagnosis"]))):
+            with self.subTest(update=update), self.assertRaises(OptimizationError):
+                validate_experiment(dict(proposal, **update), source, evidence)
+
     def test_exact_parts_and_combined_gate(self):
         for mutation in ("none", "missing", "changed", "component", "risk"):
             with self.subTest(mutation=mutation):

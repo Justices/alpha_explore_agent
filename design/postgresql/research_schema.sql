@@ -6241,6 +6241,27 @@ RETURNS text LANGUAGE sql SECURITY DEFINER SET search_path=pg_catalog,ar,pg_temp
     SELECT coalesce((SELECT decision FROM event),'UNCHANGED')
 $$;
 
+-- The consuming query and the relation guard must accept exactly the same frozen scope.
+CREATE FUNCTION profile_scope_matches(d data_profile,src research_evidence,workflow text) RETURNS boolean
+LANGUAGE plpgsql STABLE SET search_path=pg_catalog,ar,pg_temp AS $$
+DECLARE inputs jsonb;
+BEGIN
+    IF (src.instrument_type,src.region,src.delay,src.universe)
+        IS NOT DISTINCT FROM ('EQUITY'::text,d.region,d.delay,d.universe) THEN RETURN true; END IF;
+    IF workflow IS DISTINCT FROM 'super' OR d.kind<>'native_research_feedback'
+       OR d.content#>>'{feedback,workflow}' IS DISTINCT FROM 'super'
+       OR src.kind<>'native_inputs' OR src.owner_kind<>'batch' OR src.region IS DISTINCT FROM d.region
+       OR src.delay IS NOT NULL OR src.universe IS NOT NULL OR coalesce(src.instrument_type,'EQUITY')<>'EQUITY' THEN
+        RETURN false;
+    END IF;
+    inputs:=evidence_json(src.account_id,src.evidence_id)->'inputs';
+    RETURN coalesce(inputs#>>'{request,delay}',d.delay::text)=d.delay::text
+       AND coalesce(inputs#>>'{evidence,fixed_settings,universe}',d.universe)=d.universe
+       AND EXISTS (SELECT FROM jsonb_array_elements(inputs#>'{evidence,supported_combinations}') opt
+                   WHERE opt->>'InstrumentType'='EQUITY' AND opt->>'Region'=d.region
+                     AND opt->>'Delay'=d.delay::text AND opt->'Universe' ? d.universe);
+END $$;
+
 -- 首次提交发布裁决后封存内容关系。同一研究对既有结论的引用有独立生命周期。
 -- V21 检索不建关系。批前按研究输入登记咨询，批中从冻结字段池或原生输入推导证据。
 CREATE FUNCTION guard_relation() RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog,ar,pg_temp AS $$
@@ -6284,8 +6305,7 @@ BEGIN
             RAISE EXCEPTION 'Only published knowledge can be cited' USING ERRCODE='23514';
         END IF;
         IF (run_row.request_region IS NOT NULL AND run_row.request_region<>d.region)
-           OR (input_row.instrument_type,input_row.region,input_row.delay,input_row.universe)
-              IS DISTINCT FROM ('EQUITY'::text,d.region,d.delay,d.universe)
+           OR profile_scope_matches(d,input_row,run_row.workflow) IS NOT TRUE
            OR (d.dataset_id IS NOT NULL AND d.dataset_id IS DISTINCT FROM input_row.dataset_id AND NOT (
                 d.kind='dataset_semantics' AND input_row.kind='datasets' AND EXISTS (
                     SELECT FROM evidence_member m WHERE m.account_id=d.account_id AND m.evidence_id=input_ref

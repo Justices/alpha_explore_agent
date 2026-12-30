@@ -560,6 +560,12 @@ class PostgreSQLTasks(DatabaseCase):
             source=source,
             proposal={"payload": candidate, "rationale": "synthetic"},
         )
+        self.schedule.native_action(grant, batch, action="before", branch_id="branch",
+                                    source=dict(source, **{"is": {"sharpe": 1.2}}),
+                                    proposal={"payload": candidate, "rationale": "synthetic"})
+        with self.assertRaises(TaskStorageError):
+            self.schedule.native_action(grant, batch, action="before", branch_id="branch", source=source,
+                                        proposal={"payload": candidate, "rationale": "changed"})
         self.client.request = self.network
         packet = self.groups.publish(
             grant,
@@ -679,23 +685,25 @@ class PostgreSQLTasks(DatabaseCase):
         self.assertEqual(receipt, review.accept(decision))
         with self.assertRaises(TaskStorageError):
             review.accept(dict(decision, review_note="changed disposition"))
-        other, consuming = self.start(
-            self.register(resolved(SuperRequest("new objective", "USA", max_iterations=1)))
-        )
-        self.assertEqual(self.task_progress(other)["native_simulations"], {})
         scope = {k: self.settings[k] for k in ("instrument_type", "region", "delay", "universe")}
-        current = self.schedule.start_native(
-            consuming,
-            batch_id="next",
-            run_id="next-run",
-            inputs={"scope": scope},
-            dispatch_id="next-dispatch",
-        )
-        items = self.schedule.native_evidence(consuming, current)["advisory_feedback"]
-        self.assertEqual(len(items), 1)
-        self.assertFalse(items[0]["qualification_authority"])
-        self.assertEqual(items, self.schedule.native_evidence(consuming, current)["advisory_feedback"])
-        self.assertEqual(self.sql("SELECT count(*) FROM ar.profile_relation WHERE account_id=%s"), 1)
+        choices = [{"InstrumentType": "EQUITY", "Region": "USA", "Delay": 1, "Universe": ["TOP"]}]
+        for label, inputs, expected in (
+            ("fixed", {"scope": scope}, 1),
+            ("supported", {"evidence": {"supported_combinations": choices}}, 1),
+            ("excluded", {"evidence": {"supported_combinations": choices, "fixed_settings": {"universe": "OTHER"}}}, 0),
+        ):
+            with self.subTest(scope=label):
+                other, consuming = self.start(self.register(resolved(SuperRequest(label, "USA", max_iterations=1))))
+                self.assertEqual(self.task_progress(other)["native_simulations"], {})
+                current = self.schedule.start_native(
+                    consuming, batch_id=label, run_id=label+"-run", inputs=inputs, dispatch_id=label+"-dispatch")
+                items = self.schedule.native_evidence(consuming, current)["advisory_feedback"]
+                self.assertEqual(len(items), expected)
+                if expected:
+                    self.assertFalse(items[0]["qualification_authority"])
+                self.assertEqual(items, self.schedule.native_evidence(consuming, current)["advisory_feedback"])
+                self.assertEqual(self.sql("SELECT count(*) FROM ar.profile_relation WHERE account_id=%s AND batch_id=%s",
+                                          label), expected)
 
     def test_database_profiles(self):
         from alpha_research.application.database import database_scope
@@ -1410,6 +1418,82 @@ class PostgreSQLTasks(DatabaseCase):
         self.assertEqual(self.posts[0]["regular"], "rank(z)")
         self.assertEqual(self.sql("SELECT count(*) FROM ar.submission_attempt WHERE account_id=%s"), 1)
         self.assertEqual(self.sql("SELECT count(*) FROM ar.alpha_result WHERE account_id=%s"), 1)
+
+    def test_super_feedback_uses_only_the_preceding_verified_iteration(self):
+        self.run_super_iterations(optimize=False)
+
+    def test_super_source_optimization_retains_definition_and_compares_with_source(self):
+        self.run_super_iterations(optimize=True)
+
+    def run_super_iterations(self, *, optimize):
+        from copy import deepcopy
+        from alpha_research.application.task_composition import database_application
+        from alpha_research.simulation.settings import to_platform_settings
+        from tests.audit_case import synthetic_ra_rules
+
+        self.enterContext(synthetic_ra_rules("SUPER"))
+        runtime, config = self.production_fixture()
+        settings = dict(self.settings, selectionHandling="POSITIVE", componentActivation="IS", selectionLimit=3)
+        wire = to_platform_settings(settings)
+        source = dict(id="SRC", type="SUPER", selection={"code": "fitness"}, combo={"code": "1"},
+                      settings=wire, **{"is": {"sharpe": 1.5}})
+        self.alphas["/alphas/SRC"] = deepcopy(source)
+        runtime.submitted = lambda: [dict(id="INPUT", status="ACTIVE", type="REGULAR", settings=wire)]
+        observations = []
+        parts = ["turnover", "sharpe", "fitness"]
+        count = 2 if optimize else 3
+        for i, identity in enumerate(["AA", "BB", "CC"][:count]):
+            path = "/simulations/one" if i == 0 else f"/simulations/group{i+1}"
+            self.reads[path] = dict(status="COMPLETE", alpha=identity)
+            metrics = dict(sharpe=.5 + .25*i, checks=[dict(name="LOW_SHARPE", result="FAIL")])
+            self.alphas["/alphas/" + identity] = dict(id=identity, type="SUPER", selection=parts[i], combo="1",
+                                                   settings=wire, tags=[], **{"is": metrics})
+
+        def complete(invocation):
+            if invocation.task == "review_native_signal":
+                self.assertEqual([p["part"] for p in invocation.context["parts"]], ["selection", "combo"])
+                return self.native_review_response(invocation)
+            self.assertEqual(invocation.task, "optimize_alpha" if optimize else "construct_super")
+            proposal = dict(selection=parts[len(observations)], combo="1", hypothesis="Test stability.",
+                            rationale="Test ranking sensitivity.", failure_criterion="Sharpe declines.")
+            observations.append(invocation.context)
+            proposal.update(self.optimization_experiment() if optimize else dict(settings=settings))
+            return ProviderResponse.create(proposal)
+
+        app = self.enterContext(database_application(environment=self.env, runtime=runtime,
+                                model_factory=lambda model: SimpleNamespace(complete=complete)))
+        request = OptimizationRequest("opt", "SRC", max_iterations=count) if optimize else (
+            SuperRequest("super", "USA", max_iterations=count))
+        task = self.register(resolved(request), configuration=config, source_details=source if optimize else None)
+        app.supervisor.dispatch()
+        receipt = app.supervisor.wait(task["task_id"], external_timeout=60)
+        self.assertEqual(receipt["status"], "completed", receipt)
+        self.assertEqual([p["selection"] for p in self.posts], parts[:count])
+        self.assertEqual(self.alphas["/alphas/SRC"], source)
+        batches = self.reader.batches(task["task_id"])["rows"]
+        self.assertEqual([b["iteration_decision"]["action"] for b in batches], ["continue"]*(count-1)+["stop"])
+        self.assertEqual(batches[-1]["reason"], "ITERATION_LIMIT")
+        key = "prior_optimization_findings" if optimize else "prior_super_findings"
+        self.assertNotIn(key, observations[0])
+        self.assertEqual(len(observations), count)
+        for i, context in enumerate(observations[1:]):
+            prior = context[key]
+            self.assertEqual(prior["batch_id"], batches[i]["batch_id"])
+            self.assertEqual(prior["payload"], self.posts[i])
+            self.assertEqual(prior["decision"]["reason"], "RA_FAILED")
+            self.assertIn("ra:LOW_SHARPE", prior["failures"])
+            self.assertFalse(prior["qualification_authority"])
+            self.assertFalse(prior["causal_effect_proven"])
+            self.assertEqual(context["advisory_feedback"], [])
+            self.assertIsNone(context["fields"])
+        if optimize:
+            self.assertEqual(observations[1][key]["metric_deltas"], {"sharpe": -1})
+            self.assertTrue(all(item["settings"] == wire for item in self.posts))
+            self.assertEqual(self.sql("SELECT count(*) FROM ar.optimization_branch "
+                                      "WHERE account_id=%s AND aftercheck_id IS NOT NULL"), count)
+        else:
+            self.assertNotIn("metric_deltas", observations[1][key])
+            self.assertEqual(observations[2][key]["metric_deltas"], {"sharpe": .25})
 
     def test_super_timeout_never_reposts_or_invents_a_result(self):
         task, grant, batch, packet = self.native_super_group()

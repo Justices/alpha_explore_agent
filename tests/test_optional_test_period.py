@@ -4,6 +4,7 @@ import unittest
 from alpha_research.integrations.brain.common import PlatformError
 from alpha_research.integrations.brain.runtime.settings import SimulationSettings
 from alpha_research.simulation.platform_cache import submission_key
+from alpha_research.simulation.settings import to_platform_settings
 from alpha_research.workflows.regular.contracts import platform_settings
 from alpha_research.workflows.regular.settings_validation import validate_test_period
 from alpha_research.workflows.regular.errors import ResearchError
@@ -25,15 +26,15 @@ class OptionalTestPeriodTests(unittest.TestCase):
                     settings = platform_settings(scope, probe=probe)
                     self.assertNotIn("test_period", settings)
                     self.assertTrue(SimulationSettings.validate(settings)["compatible"])
-                    self.assertNotIn("testPeriod", SimulationSettings.to_platform(settings))
-                    self.assertNotIn("testPeriod", SimulationSettings.to_platform(
+                    self.assertNotIn("testPeriod", to_platform_settings(settings))
+                    self.assertNotIn("testPeriod", to_platform_settings(
                         {**settings, "test_period": None}))
 
     def test_explicit_period_survives_wire_and_cache_key(self):
         settings = platform_settings({**self.scope, "test_period": "P1Y0M0D"})
         self.assertTrue(SimulationSettings.validate(settings)["compatible"])
-        explicit = SimulationSettings.to_platform(settings)
-        omitted = SimulationSettings.to_platform(platform_settings(self.scope))
+        explicit = to_platform_settings(settings)
+        omitted = to_platform_settings(platform_settings(self.scope))
         self.assertEqual(explicit["testPeriod"], "P1Y0M0D")
         self.assertNotIn("testPeriod", omitted)
         payload = {"type": "REGULAR", "regular": "rank(x)", "settings": explicit}

@@ -254,10 +254,12 @@ deploy/ · scripts/ · tests/                   部署、维护与验证
 
 1. `NativeResearchRun.native_iteration` 读取 `super_scope` 或 `source`。Super 验证原生设置和 ACTIVE 输入池。指定优化从[只读源](../alpha_research/workflows/optimization/source.py)确定 Region、类型与设置，拒绝冲突。Regular 来源须唯一确定覆盖原表达式全部字段的 Dataset，Super 来源沿用原生机制。
 2. `start_native → native_evidence → native_proposal` 固定本轮事实。`construct_super` 或 `optimize_alpha` 提案后经 [native_review](../alpha_research/workflows/native_review.py) 独立评审。只有明确要求修订时允许在同一设置下修订一次。Super 的 [selection 和 combo](../alpha_research/expressions/super_alpha.py) 分别校验。优化保存原始快照、问题依据、改动、取舍和证伪条件，回测前后复核来源摘要，变化即停。
-3. `finish_native` 完成成员审核和结批。`native_research_run.py` 内的 `decide_native_iteration` 读取当前资格、目标、预算和阻断原因。优选、目标已达、冲突、审核未决或未知状态停止自动推进，分别记录原因。明确失败或 Candidate 明确未达 Preferred 时可在剩余额度内继续。独立任务上限为 1 至 20 轮，每轮一个变体。未执行的扰动计划不算实测。
-4. Campaign 的 `review_dataset` 最多选择一个实测来源。仅非持续模式显式启用 `optimize_selected`、还有额度且允许新实验时，才能开同范围、一次迭代的独立子研究。`open_child` 绑定父研究、Dataset 子任务和来源结果。完整续作用原分支，定向恢复只交付原目标的读回、审核或结算能力。两条路径共用同一子研究构造逻辑，禁止再次选源、改源或额外领槽。
+3. `finish_native` 完成成员审核和结批。`decide_native_iteration` 按有效审核结论、授权和剩余轮次生成 `iteration_decision`，与审核引用同批结算，由 CLI 和工作台只读投影。优选、冲突、审核未决、未知状态、定向恢复或额度耗尽均停止自动推进，分别记录原因。v5 的自然语言目标只参与提案，不能由模型判定达标。明确失败或 Candidate 明确未达 Preferred 时可在剩余额度内继续。独立任务上限为 1 至 20 轮，每轮一个变体。未执行的扰动计划不算实测。
+4. Campaign 的 `review_dataset` 最多选择一个实测来源。仅非持续模式显式启用 `optimize_selected`、还有额度且允许新实验时，才能开同范围、一次迭代的独立子研究。`open_child` 绑定父研究、Dataset 子任务和来源结果。完整续作用原分支，定向恢复只交付原目标的读回、审核或结算能力。两条路径共用同一子研究构造逻辑，禁止再次选源、改源或额外领槽。以父研究标识区分子研究，选源理由只作研究证据。
 
-**原生迭代的反馈。** 在同一研究允许继续时，将上一轮已核验的原生变体、实测差异、失败或未优选原因及结果引用，随下一轮 [native_evidence](postgresql/profile_service.sql) 首次冻结。只引用当前研究的已结批轮次，优化还要核对同一来源及定义。提案说明本次解决的问题、预期改善和取舍，不凭单次低收益推断过拟合。与跨研究人工采纳的参考反馈分开标识，缺少历史时不补造结果，不另开模型调用。恢复沿用原输入，不在重放中追加后来取得的经验。
+**来源与发送。** [来源校验](../alpha_research/workflows/optimization/source.py)以源 ID、类型、定义和设置核对冻结摘要，允许指标刷新。新提案须指向已提供的证据并说明实际改动。优化分支预检和共享回测交付使用同一个 [simulation_payload](../alpha_research/simulation/settings.py)。新发送、已发布未发送组的续作和已证实未送达的重试都要复核源。结果未明只核对原回执，读回后通过来源后检再审核。
+
+**原生迭代的反馈。** [native_evidence](postgresql/profile_service.sql) 在下一轮第一次生成时冻结同一研究紧邻上一轮的单成员回执、变体、实测指标、审核结论及未通过或未优选的原因。优化核对源定义及后检，按当轮源快照计算差异。Super 仅比较有效设置一致的两次读回。差异只取双方都有的指标，不能证明因果或替代审核。跨研究人工采纳的参考反馈独立装载。查询与落库共用 [profile_scope_matches](postgresql/research_schema.sql) 核对范围。已固定的范围须精确匹配，只有 Super 尚未选定原生设置时可按冻结的可用组合和用户约束匹配。优化还须匹配源定义摘要。提案说明问题、预期改善、取舍和证伪条件。没有历史时不推断结果，不另开模型调用。恢复只重放原有冻结输入。
 
 <a id="ar-knowledge"></a>
 
