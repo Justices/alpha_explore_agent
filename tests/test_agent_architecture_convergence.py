@@ -161,8 +161,8 @@ class WorkflowTests(TestCase):
             seed.pop("knowledge_contract")
             seed.pop("knowledge")
             seed.pop("prior_batch")
-            run.execute_plan(batch, 2)
-            self.assertIsNone(proposal.call_args.kwargs["knowledge"])
+            with self.assertRaisesRegex(TaskStorageError, "GENERATION_INPUTS_CHANGED"):
+                run.execute_plan(batch, 2)
             capture.assert_called_once()
             self.assertEqual(len(frozen), 1)
 
@@ -175,13 +175,15 @@ class WorkflowTests(TestCase):
             {"kind": "signal_pattern", "field_ids": ["other"]},
             {"kind": "research_method", "id": "m"}], "advisory_only": True}
         regular_proposal(decisions, {"objective": "test"}, facts, {}, fields=FIELDS[:1],
-                         evidence=profiles, remaining=1, knowledge=knowledge)
+                         evidence=profiles, remaining=1, knowledge=knowledge, prior={"observations": []})
         context = decisions.decide.call_args.args[1]
         self.assertEqual(context["probe_results"], {})
         self.assertEqual(context["field_profiles"], PROFILES)
         self.assertEqual(context["research_knowledge"]["items"], [knowledge["items"][1]])
         regular_proposal(decisions, {"objective": "test"}, facts, {}, fields=FIELDS[:1],
-                         evidence=profiles, remaining=1)
+                         evidence=profiles, remaining=1, prior={"observations": []},
+                         knowledge={"status": "NOT_FOUND", "items": [], "advisory_only": True})
         context = decisions.decide.call_args.args[1]
-        self.assertEqual(context["probe_results"], profiles)
-        self.assertNotIn("field_profiles", context)
+        self.assertEqual(context["probe_results"], {})
+        self.assertEqual(context["field_profiles"], PROFILES)
+        self.assertEqual(context["research_knowledge"]["items"], [])

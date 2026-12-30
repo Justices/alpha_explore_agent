@@ -6,9 +6,8 @@ No tools, retries, BRAIN calls or implicit provider fallbacks are authorized.
 """
 
 from copy import deepcopy
-from alpha_research.agents.model_contracts import ProviderReceipt, ProviderResponse
+from alpha_research.agents.model_contracts import ModelError, ProviderReceipt, ProviderResponse
 
-from alpha_research.integrations.model.errors import ModelError
 from alpha_research.integrations.model.json import decode_decision
 from alpha_research.integrations.model.prompt_layout import render_prompt, prompt_metadata
 from alpha_research.integrations.model.usage_metrics import sdk_cache_metrics

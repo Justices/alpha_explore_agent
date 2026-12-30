@@ -187,9 +187,6 @@ def database_application(arguments=(), *, runtime=None, environment=None, model_
                            if "REVIEW" in roles else None)
                 yield batches, groups, calls, reviews
 
-        def dispose(request):
-            return SimulationStore(db.role("DISPOSITION")).dispose(request)
-
         def settle(snapshot):
             return SimulationStore(db.role("SUPERVISOR")).settle_disposed(snapshot)
 
@@ -198,9 +195,9 @@ def database_application(arguments=(), *, runtime=None, environment=None, model_
                                 delivery=lambda grant: supervisor.delivery_for(grant))
         supervisor = TaskSupervisor(
             reader, writer, runtime.runtime_id, worker.run,
-            observe=_observation(db, runtime), available=db.available,
+            available=db.available,
             receipts=runtime.acknowledgements, runtime_closing=runtime.is_closing,
-            dispose=dispose if db.available("DISPOSITION") else None, settle=settle)
+            settle=settle)
         try:
             yield DatabaseApplication(supervisor, configuration, catalog, profiles, register=writer, receipts=reader,
                                       identify=runtime.account_namespace, replace_credentials=runtime.replace_credentials)

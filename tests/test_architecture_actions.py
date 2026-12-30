@@ -210,7 +210,7 @@ class ActionContracts(DatabaseCase):
                 "alpha_research.agents.readiness.check_registered_roles", return_value={"status": "READY_LOCAL"}):
             row = app.start(request, roles, operation_id=op, slots=8, entry="http")
             self.assertEqual(row["slots"], 8)
-            app.supervisor.rename(row["task_id"], "改名")
+            app.supervisor.controls.rename_task(row["task_id"], "改名")
             with patch.object(app.configuration, "snapshot", side_effect=AssertionError), patch.object(
                     app.supervisor, "dispatch", side_effect=AssertionError):
                 receipt = app.start(args, roles, operation_id=op)
@@ -444,7 +444,7 @@ class ActionContracts(DatabaseCase):
             first, second = (row["task_id"] for row in rows)
             try:
                 self.assertTrue(all(event.wait(10) for event in launched.values()))
-                supervisor.stop(first, launch_id=rows[0]["launch_id"])
+                supervisor.controls.stop(first, launch_id=rows[0]["launch_id"])
                 with permits[first].handoff("model", "next") as allowed:
                     self.assertFalse(allowed)
                 self.assertEqual(permits[first].inflight(), (dict(kind="model", reference=first),))

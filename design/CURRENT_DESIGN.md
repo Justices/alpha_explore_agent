@@ -60,7 +60,7 @@ alpha_research/
 │   ├── task_composition.py · catalog_composition.py · knowledge_composition.py
 │   ├── database.py · runtime_host.py          连接与宿主生命周期
 │   ├── database_application.py · database_tasks.py   计划、受理与原号重放
-│   ├── research_arguments.py · research_requests.py   请求解析
+│   ├── research_arguments.py · research_requests.py   CLI 参数、请求解析
 │   ├── task_configuration.py · task_actions.py        配置快照与动作所需权限
 │   ├── task_supervisor.py · launch_handoff.py         领取、交接、停止与收尾
 │   ├── task_recovery.py · recover_batch.py            核对、处置与定向恢复
@@ -158,7 +158,7 @@ deploy/ · scripts/ · tests/                   部署、维护与验证
 
 ### 2.1 受理和重放
 
-**研究启动路径（AR-03、04）**　[CLI](../alpha_research/application/cli.py) 或 [WorkbenchCommands](../workbench/application/commands.py) → `DatabaseApplication.start` → `ResearchRequestResolver` → [register_research](../alpha_research/application/database_tasks.py) → `TaskSupervisor.dispatch`。同号重放在解析新默认值之前返回。研究预检调用 `plan`，查询走只读投影，画像计划和字段预研走[各自的受理入口](#profiles)。
+**研究启动路径（AR-03、04）**　[CLI](../alpha_research/application/cli.py) 或 [WorkbenchCommands](../workbench/application/commands.py) → `DatabaseApplication.start` → [resolve_request](../alpha_research/application/research_requests.py) → [register_research](../alpha_research/application/database_tasks.py) → `TaskSupervisor.dispatch`。同号重放在解析新默认值之前返回。研究预检调用 `plan`，查询走只读投影，画像计划和字段预研走[各自的受理入口](#profiles)。
 
 | 标识 | 生命周期 | 用途 |
 | --- | --- | --- |
@@ -171,7 +171,9 @@ deploy/ · scripts/ · tests/                   部署、维护与验证
 | `group_key / intent_id / attempt_id` | 计划组、一次业务意图、一次发送尝试 | 组定义可重读。扣额随原意图，发送许可与 ACK 绑定具体尝试 |
 | `result_id / readback_id / review_id` | 成员成果、读回与本轮审核 | 按成员追溯定义、指标、标签和资格。一个 Alpha 可有多轮审核 |
 
-[受理入口](../alpha_research/application/database_application.py)先按 `operation_id` 查原决定，再解析默认值、校验配置和[登记任务](../alpha_research/application/database_tasks.py)。研究请求比较类别和显式输入，忽略入口差异，区分省略与显式默认值。旧回执无法区分时拒绝猜测。同号异文拒绝，同号同文返回首次受理时间和初始代次，不再次调度。已删除任务只返回删减后的回执。
+[工作台请求解析](../workbench/api/requests.py)直接生成应用参数，CLI 由各自命令解析参数。预检与启动共用范围及类型校验，预检不接受启动预算和达标条件。预检只查询范围或来源，不读取角色就绪状态。启动沿用同一份配置快照验证角色、解析请求和登记，保留未指定次数与显式一次的区别。
+
+[受理入口](../alpha_research/application/database_application.py)先按 `operation_id` 查原决定，再解析默认值、校验配置和[登记任务](../alpha_research/application/database_tasks.py)。研究请求比较类别和显式输入，忽略入口差异，区分省略与显式默认值。旧回执无法区分时拒绝猜测。`resolve_request` 只生成领域请求。正式登记由 `ResolvedResearch.for_workspace` 一次绑定业务身份，Campaign 采用范围和预算摘要，其他研究采用原操作对应的工作区标识。预研沿用独立父计划。同号异文拒绝，同号同文返回首次受理时间和初始代次，不再次调度。已删除任务只返回删减后的回执。
 
 **跨操作号的研究防重（AR-03、F13–F21）**　工作台与 CLI 新建研究共用[登记事务](../alpha_research/state/postgresql/tasks.py)。同一账号、项目内按已解析的研究请求、实际槽位和首次受理的 Lead、Executor 标识匹配全部未删除研究，涵盖终态和未决任务。仅比较时去除文本首尾空白、按集合比较 Dataset、将 Regular 空延迟按 1 处理。保留执行顺序、原输入和授权上下文。任务名称、入口、操作号、工作目录和动态平台快照不参与匹配。预研及认知计划使用独立受理规则，续作不经过新建。
 
@@ -190,7 +192,8 @@ deploy/ · scripts/ · tests/                   部署、维护与验证
 1. [任务服务](postgresql/task_service.sql)按项目列出等待任务，以创建时间、任务号排序。领取时复核执行契约、请求原件和命令资格。账号尚未核准、已暂停或配额不足时保留等待原因。零槽任务和仅处理自身未决占用的恢复有独立的准入判断。
 2. [监督器](../alpha_research/application/task_supervisor.py)通过专用控制连接持有 LIVE 账号的会话锁。跨项目共用同一账号的执行容量。领取时先预约完整配额，再准备执行并经[线程交接](../alpha_research/application/launch_handoff.py)激活本代一次启动权。准备或激活确认丢失时核对原代次。
 3. 停止排队任务直接取消，停止运行中任务撤销新增交付并等待在途工作收尾。暂停账号需要控制权限和操作号，解除暂停还要校验队列修订。不带任务号的 CLI `resume` 仅解除暂停，`resume-queue` 随后尝试派发。`check-queue` 也可能派发，查看等待列表用 `db-task --waiting`。
-4. 收尾时分别核对在途交付、执行结果和预约关闭。持锁连接丢失后其他连接不能沿用原许可。仍有未关闭预约（含零槽任务）时新持有者不能直接接管。退出未确认时保留代次、未完成步骤和可能已被远端接受的请求。
+4. [任务控制与恢复](../alpha_research/application/task_recovery.py)按权限分别提供停止与改名、原号只读核对、明确处置及补结算。监督器只为本地停止提供撤销回调，续作必须有动作号、原代次和修订。会话退出未确认时由原持有者核对或提供隔离凭证，不允许手工修改代次状态。历史 `execution_unknown` 继续保留占用。
+5. 收尾时分别核对在途交付、执行结果和预约关闭。持锁连接丢失后其他连接不能沿用原许可。仍有未关闭预约（含零槽任务）时新持有者不能直接接管。退出未确认时保留代次、未完成步骤和可能已被远端接受的请求。
 
 **执行分派（AR-01 至 AR-04、07）**　`TaskSupervisor` 在授权代次内将 `ExecutionGrant`、冻结输入和停止检查交给 `ResearchWorker.run`。装配函数按[动作所需角色](../alpha_research/application/task_actions.py)向工作线程注入能力，缺少必要角色即拒绝。非首次命令先核对原工作，只有 `start / resume / continue` 有机会进入完整流程，仍受[具体模式](#recovery-actions)限制。调用方等待超时不代表远端已取消，持有者须完成收尾或明确报告未决。
 
@@ -240,7 +243,7 @@ deploy/ · scripts/ · tests/                   部署、维护与验证
 | ① 冻结范围 | `RegularResearchRun.start` → [discover_schedule](../alpha_research/application/database_schedule.py) → [save_regular_scope](postgresql/batch_service.sql) | 未指定 Dataset 时枚举所有合格 Dataset。缺 Category 或 Universe 时按平台有效组合展开。持久化目录版本、组合清单及顺序 |
 | ② 领取位置 | `cursor → reserve → dispatch_selected` → [DatabaseCatalog.pool](../alpha_research/application/database_catalog.py) | 每轮每个 Dataset 取一个组合。按实际组合筛选字段，最多 100 个全取，更多时均匀无放回抽取 100 个。固定字段池，同案和恢复复用 |
 | ③ 规划实验 | [sealed_groups](../alpha_research/application/regular_generation.py) → `RegularFeedback.snapshot`、[ResearchKnowledge.capture_profiles](../alpha_research/application/research_knowledge.py) → `regular_settings` | 首份输入固定目录、字段池、算子、预算、可选知识和历史。先定有效设置，再按每包最多 10 个字段遍历全池 |
-| ④ 构建与筛选 | `regular_proposal` → `construct_batch` → 请求去重 → `review_signal_expressions` → [经济性校验](../alpha_research/expressions/economic_review.py) | 预先声明机制、方向、期限、依据和失败条件。评审每包最多 8 个变体。单 Dataset、字段和算子约束由程序检查。成套对照整套准入，记录未选、重复及额度不足原因 |
+| ④ 构建与筛选 | `regular_proposal` → `construct_batch` → [确定评审单元](../alpha_research/workflows/regular/signal_families.py) → 请求去重 → `review_signal_expressions` → [经济性校验](../alpha_research/expressions/economic_review.py) | 预先声明机制、方向、期限、依据和失败条件。评审每包最多 8 个变体。单 Dataset、字段和算子约束由程序检查。同族独立信号逐项评审，成套对照整套准入。通过评审后仅按实际剩余额度组包一次，记录未选、重复及额度不足原因 |
 | ⑤ 封存与交付 | `generation_progress` → `execute_plan` → `simulation_execution` → [组准入](../alpha_research/integrations/brain/runtime/group_validation.py) → [账号 Runtime](#ar-recovery) | 先封存分段和组键，再按配额交付。空闲时从有界队列补位，保持原范围和设置。恢复先查原组、已封存分段和游标，禁止另建替代组 |
 | ⑥ 审核与结批 | `collect` → `assess_members` → [complete_position](postgresql/batch_service.sql) → [RegularFeedback.requests](../alpha_research/application/regular_feedback.py) | 首次执行和定向恢复共用同一结批入口。按计划汇集所有成员，核对正式读回与标签，取得同批对照后逐成员初审。结批事务核对完整计划。结批后按原分片归因，归因可单独恢复 |
 | ⑦ 复盘与下一步 | `finish_regular` → [目标判断](#research-goal) → `complete_scope / dataset_selection` → 有条件地 `open_child` 或返回排程 | 每个 Dataset 只在最后一个计划位置完成且原归因齐全后进入最终复盘。保留来源选择、未选理由和分支授权。未完成范围单列。再次领取前复核停止条件 |
@@ -266,9 +269,9 @@ deploy/ · scripts/ · tests/                   部署、维护与验证
 ### 3.2 模型调用和研究知识
 
 - [任务配置](../alpha_research/application/task_configuration.py)核对 Lead 和 Executor 的明确选择，要求本地检查达到 `READY_LOCAL`，固定模型配置摘要。本地就绪只证明配置通过检查。[模型装配](../alpha_research/application/model_factory.py)按角色和注册的传输方式选择本地 CLI、OpenAI 兼容接口、Antigravity 或模拟适配器。传给模型适配器的环境会移除数据库配置。
-- [调用账本](../alpha_research/application/database_model.py)按研究和调用位置核对任务、会话、批次或画像项、模型路由、输入与知识摘要。首次预约生成 `IN_FLIGHT` 记录，将一次性交付许可仅交给当前调用方。发送前检查停止状态。响应、审计和用量一并结算，独立授权预算另行检查。
-- 确认丢失时按原号查回。只有原始请求指纹、响应和审计相符时才能回放。未知费用保持未决，未报告的用量不能填零。查询和回放不产生新许可。
-- Regular 在首次分段输入中原子固定实际消费的字段画像和版本引用，包括空选择。冻结前，[只读适配器](../alpha_research/state/postgresql/knowledge.py)按本项目和字段池预读已发布画像的目录来源。[研究知识](../alpha_research/application/research_knowledge.py)核对保留的目录和字段定义，把方向、方法和模式的有限摘要随输入一次冻结。使用时再比对实际消费的来源，缺失、不可读或不一致则舍弃建议。按字段包隔离推断与实测，恢复沿用原始输入和模型指纹。
+- [调用账本](../alpha_research/application/database_model.py)按研究和调用位置核对任务、会话、批次或画像项、模型路由、输入与知识摘要。首次预约生成 `IN_FLIGHT` 记录，将一次性交付许可仅交给当前调用方。发送前检查停止状态。响应、审计和用量一并结算。治理配置保留原值和指纹，累计用量只作观测。画像使用计划明示的授权上限，研究认知按已授权的模型阶段核算。
+- 确认丢失时按原号查回。只有原始请求指纹、响应和审计相符时才能回放。供应方明确返回、但未通过解析的响应按原回执记录错误和用量，不保存原文。联系结果未知时保留未决，未报告的用量不能填零。查询和回放不产生新许可。
+- Regular 在首次分段输入中原子固定实际消费的字段画像和版本引用，包括空选择。冻结前，[只读适配器](../alpha_research/state/postgresql/knowledge.py)按本项目和字段池预读已发布画像的目录来源。[研究知识](../alpha_research/application/research_knowledge.py)核对保留的目录和字段定义，把方向、方法和模式的有限摘要随输入一次冻结。使用时再比对实际消费的来源，缺失、不可读或不一致则舍弃建议。按字段包隔离推断与实测，恢复只接受当前执行契约的原始输入和模型指纹。缺少必要的冻结记录时保留未决。已记录为空的可选知识不阻断执行。
 - 原生流程按自身范围读取参考反馈，优化还需匹配来源和定义。Regular 审核产生反馈提案，原生结果可作为历史观察提交复核。发布核对原摘要、前驱和逐项决定。未采纳提案不供下游使用，知识不能改变资格。
 
 **研究反馈与纠错（AR-11、12）**
@@ -346,7 +349,7 @@ deploy/ · scripts/ · tests/                   部署、维护与验证
 1. 先核验代次、停止、权限及在途动作。用户停止或失权立即撤销新增交付。未知发送或费用保留原号，禁止以目标达成为由释放占用。证据不足只阻断依赖该证据的动作。
 2. 达标或额度耗尽时停止新增实验，记录原因、判定时刻、条件、已用额度、依据和未覆盖组合。已满足复盘条件的 Dataset 仍保存复盘结果，选择实测来源与获准开分支分开记录。`dataset_selection` 在记录分支授权前核验停止事实，`open_child`、`reserve_regular` 和 `start_native` 在写事务中同样核验。
 3. 将本次停止依据写入原研究的 `research_evidence`，绑定请求、任务代次、决策位置和证据版本。写入时锁定当前修订，重读最新审核、有效期与父子关系。到期冲突使本次写入回滚，下一次必须重新读取。相同位置重放只返回已保存的决定。重启先恢复未结工作和原停止决定，禁止恢复后越过它开新实验。已授权分支不得消失，已开启的分支按原许可收尾。仅获授权而未开始的分支须保留未执行原因和原授权引用，不伪造子研究完成。
-4. `ResearchWorker.run` 交回实际退出原因与证据引用。监督器在 `drain` 后区分未开展的计划和已经产生的义务。数据库在[会话结算](postgresql/task_service.sql)及[任务终态约束](postgresql/research_schema.sql)中复核。继续沿用完整完成判据，不将工作线程正常返回直接映射为业务成功。
+4. `ResearchWorker.run` 交回实际退出原因与证据引用。单独归因和定向结批没有下一轮游标。会话排空时，数据库在原代次和授权范围内对已结批、归因齐全的 Regular 研究复用 `research_boundary`，不赋予恢复命令新增研究权限。监督器在 `drain` 后区分未开展的计划和已经产生的义务。数据库在[会话结算](postgresql/task_service.sql)及[任务终态约束](postgresql/research_schema.sql)中复核。继续沿用完整完成判据，不将工作线程正常返回直接映射为业务成功。
 
 | 情形 | 任务结算与用户可见结果 |
 | --- | --- |
@@ -461,7 +464,7 @@ Python 与 SQL 同时使用执行契约 v6，工作台按服务端能力展示�
 
 1. [迁移检查](../alpha_research/state/postgresql/migration.py)固定一致快照、UTC 判定时刻、对象权限和跨项目依赖。除摘要一致外，分别验证两端原件、父链、历史唯一性、资格、预算、队列和恢复动作。
 2. [隔离恢复](../alpha_research/state/postgresql/recovery.py)使用独立空目标，限制连接，保留业务权限并排除源部署身份。演练副本无执行权。另在可丢弃副本上比较恢复后的首笔写入、乱序拒绝和历史键冲突。
-3. [原地升级](../alpha_research/state/postgresql/upgrade.py)只接受有来源凭证的 SQL 组合。先验证恢复副本、隔离旧写入方并排空连接，再在锁内复查。旧队列逐条判断，不能领取的命令保留原代次。失败回滚，确认丢失查登记。
+3. [原地升级](../alpha_research/state/postgresql/upgrade.py)只接受有来源凭证的 SQL 组合，包括按完整脚本摘要确认的 v6 介质。新装与升级暴露相同的最小函数和授权集合，保留既有任务版本、受理授权和回执。先验证恢复副本、隔离旧写入方并排空连接，再在锁内复查。旧队列逐条判断，不能领取的命令保留原代次。失败回滚，确认丢失查登记。
 4. 生产接管须独立核实唯一写入者、在途与迟到回执、外部预约、账号和目标身份。当前工具不开放生产接管、双写、跨引擎装载或独立授权库搬迁。发生增量分歧时冻结两端重新对账。
 
 <a id="workbench"></a>

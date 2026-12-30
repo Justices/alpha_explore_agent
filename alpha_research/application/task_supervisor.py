@@ -8,7 +8,7 @@ from time import monotonic
 
 from alpha_research.application.launch_handoff import DeliveryGate, Launch
 from alpha_research.application.task_actions import required_roles
-from alpha_research.application.task_recovery import TaskControls, TaskObservation, TaskDispositions, current_task
+from alpha_research.application.task_recovery import TaskControls
 from alpha_research.domain.catalog_storage import CatalogStorageError
 from alpha_research.domain.research_contract import RESEARCH_CONTRACT_VERSION
 from alpha_research.domain.task_execution import ResearchExit, ExecutionGrant, TaskStorageError
@@ -21,7 +21,7 @@ def failure_code(exc):
 
 
 class TaskSupervisor:
-    def __init__(self, reader, writer, runtime_id, execute, *, observe=None, dispose=None, settle=None, available=None,
+    def __init__(self, reader, writer, runtime_id, execute, *, settle=None, available=None,
                  confirmation_timeout=10, receipts=None, runtime_closing=None):
         self.reader = reader
         self._writer = writer
@@ -40,24 +40,11 @@ class TaskSupervisor:
         self._monitor = None
         self._resident = False
         self.controls = TaskControls(reader, writer, self._revoke)
-        self.reconcile = TaskObservation(reader, observe).reconcile
-        dispositions = TaskDispositions(reader, dispose, settle)
-        self.dispose = dispositions.dispose
-        self.settle_batch = dispositions.settle_batch
         self._settle = settle
         self._closing = False
         self._shutdown = Event()
         self._deferred = None
         self._failures = {}
-
-    def current(self, task_id, **expected):
-        return current_task(self.reader, task_id, **expected)
-
-    def rename(self, task_id, name, **expected):
-        return self.controls.rename_task(task_id, name, **expected)
-
-    def stop(self, task_id, **expected):
-        return self.controls.stop(task_id, **expected)
 
     def _local(self, task_id, launch_id):
         item = self._pending.get(task_id)
@@ -81,7 +68,7 @@ class TaskSupervisor:
 
     def resume(self, task_id, *, command, target=None, workflow=None, mode=None, action_id=None, **expected):
         if command == "reconcile":
-            return self.reconcile(task_id, workflow=workflow, **expected)
+            raise TaskStorageError("OBSERVATION_ONLY")
         if not action_id or not expected.get("launch_id") or not expected.get("revision"):
             raise TaskStorageError("PRECONDITION_REQUIRED")
         # The original generation must be used even if another continuation has since completed.

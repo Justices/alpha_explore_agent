@@ -1,6 +1,6 @@
 """Offline separation tests for CLI Agents and OpenAI Python SDK models."""
 
-from alpha_research.agents.model_contracts import ProviderRequest
+from alpha_research.agents.model_contracts import ModelError, ProviderRequest
 import json
 import unittest
 from pathlib import Path
@@ -8,7 +8,6 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from alpha_research.application.model_factory import ModelProviderRegistry
-from alpha_research.integrations.model.errors import ModelError
 from alpha_research.integrations.model.json import decode_decision
 from alpha_research.integrations.model.prompts import KNOWLEDGE_POLICY
 

@@ -8,13 +8,13 @@ from unittest import TestCase
 from unittest.mock import Mock, patch
 
 from alpha_research.agents.model_contracts import (
+    ModelError,
     ProviderReceipt,
     ProviderRequest,
     ProviderResponse,
 )
 from alpha_research.application.model_factory import ModelProviderRegistry
 from alpha_research.domain.task_execution import TaskStorageError
-from alpha_research.integrations.model.errors import ModelError
 from tests.model_case import ModelCase
 
 
@@ -77,17 +77,23 @@ class TestConfiguredModelClient(ModelCase):
             self.reserve(model=self.reopen({"model": config}))
 
 
-    def test_openai_sdk_invalid_text_preserved_in_durable_error_evidence(self):
+    def test_rejected_provider_response_retains_usage_and_cannot_be_redelivered(self):
         self.route()
-        ticket = self.reserve()
-        receipt = ProviderReceipt.capture(
-            response_text="invalid", request_metadata={"reason": "invalid_json"}
-        )
-        self.model.settle(ticket, error_code="INVALID_JSON", error_receipt=receipt)
+        receipt = ProviderReceipt.capture(response_text="invalid-private-output", usage={"input_tokens": 7},
+                                          request_metadata={"reason": "invalid_json"})
+        provider = Mock(side_effect=ModelError("invalid decision", receipt=receipt))
+        with self.assertRaises(ModelError):
+            self.invoke(provider)
+        ticket = self.model.lookup(self.grant.research_id, self.position)
         saved = self.model.read(ticket)
         self.assertEqual(saved["response"]["receipt"]["request_metadata"]["reason"], "invalid_json")
-        self.assertEqual(saved["ticket"]["status"], "ERROR")
-
+        self.assertEqual((saved["ticket"]["status"], saved["response"]["error_code"]), ("ERROR", "INVALID_DECISION"))
+        self.assertNotIn("invalid-private-output", json.dumps(saved, default=str))
+        self.assertEqual(self.totals()["reported_input"], 7)
+        self.assertIsNone(saved["response"]["token_out"])
+        with self.assertRaises(TaskStorageError):
+            self.invoke(provider, model=self.reopen())
+        self.assertEqual(provider.call_count, 1)
 
     def test_real_provider_timeout_does_not_implicitly_retry_on_recovery(self):
         self.route()

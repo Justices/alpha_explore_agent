@@ -1,7 +1,7 @@
 """Validate live platform test-period evidence without guessing calendar days."""
 import re
 
-from alpha_research.workflows.regular.errors import ResearchError
+from alpha_research.errors import ResearchError
 
 
 def _duration_parts(value):

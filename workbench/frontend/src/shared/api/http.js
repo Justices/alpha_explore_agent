@@ -11,7 +11,7 @@ export function bindWorkspace(revision) {
 }
 function stale() { return new DOMException('工作区已变化，请重新加载后核对原操作', 'AbortError') }
 
-export class ApiError extends Error {
+class ApiError extends Error {
   constructor(status, message) { super(message); this.name = 'ApiError'; this.status = status }
 }
 // Only a definite rejection of this submission permits a new confirmation.

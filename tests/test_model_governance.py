@@ -130,13 +130,6 @@ class ModelLedgerTests(ModelCase):
 
 
 class ModelPolicyTests(TestCase):
-    def test_legacy_numeric_policy_does_not_opt_in_to_a_token_limit(self):
-        from alpha_research.agents.governance import ModelCallPolicy
-        from tests.database_case import POLICY
-
-        policy = ModelCallPolicy(POLICY)
-        self.assertIsNone(policy.reported_token_limit)
-
     def test_automatic_failover_policy_is_disallowed(self):
         with self.assertRaisesRegex(ModelBudgetError, "automatic model failover"):
             validate_policy(dict(POLICY, failover="automatic"))

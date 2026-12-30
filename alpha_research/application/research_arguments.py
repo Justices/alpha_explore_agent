@@ -1,4 +1,4 @@
-"""Shared grammar for launch and planning requests from either user interface."""
+"""CLI grammar for research admission and planning."""
 
 import argparse
 import json
@@ -46,11 +46,11 @@ def register_launch_arguments(sub):
     campaign.add_argument("--category")
     campaign.add_argument("--delay", type=int)
     campaign.add_argument("--universe")
-    campaign.add_argument("--max-batches", type=int, help="optional legacy attempt limit per Dataset")
+    campaign.add_argument("--max-batches", type=int, help="optional attempt limit per Dataset")
     campaign.add_argument("--optimize-selected", action="store_true", default=None, help="authorize one measured optimization per completed Dataset")
     campaign.add_argument("--continuous", action="store_true", default=None,
                           help="continue generating Dataset rounds until stopped or an explicit budget/blocker is reached")
-    campaign.add_argument("--max-simulations", type=int, help="total expression attempts across all Datasets, probes and optimization branches")
+    campaign.add_argument("--max-simulations", type=int, help="total expression attempts across all Datasets and optimization branches")
     campaign.add_argument("--simulation-slots", type=int, choices=range(1, MAX_SLOTS + 1),
                           help="Regular field pipeline slot allocation (1–8; saved on resume)")
     campaign.add_argument("--ppa", action=argparse.BooleanOptionalAction, default=None,

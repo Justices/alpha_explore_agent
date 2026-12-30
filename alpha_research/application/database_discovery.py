@@ -3,7 +3,7 @@
 import json
 from types import SimpleNamespace
 
-from alpha_research.agents.governance import ModelCallPolicy
+from alpha_research.agents.governance import validate_policy
 from alpha_research.agents.registry import assert_live_model_routes
 from alpha_research.application.database_profile_steps import ProfileDecisions, profile_configuration, profile_position
 from alpha_research.application.research_cognition import ResearchCognition
@@ -27,14 +27,12 @@ def _contract(request, snapshot):
     config = profile_configuration(roles, snapshot)
     refuse_inline_secrets(config)
     assert_live_model_routes(config["model"])
-    policy = ModelCallPolicy(config["model_governance"])
+    validate_policy(config["model_governance"])
     tasks = [DIRECTIONS, PATTERNS] if request["include_signal_patterns"] else [DIRECTIONS]
-    if policy.model_call_limit and policy.model_call_limit < len(tasks):
-        raise ProfilePlanConflict("研究认知超出模型调用额度")
     digest = fingerprint_json({"config": config, "instructions": {t: TASK_INSTRUCTIONS[t] for t in tasks},
                                "knowledge_policy": KNOWLEDGE_POLICY, "prompt_layout": PROMPT_LAYOUT_VERSION})
     return config, {"sha256": digest, "budget": {"max_model_calls": len(tasks),
-                                                "max_reported_tokens": policy.reported_token_limit or 2**60}}
+                                                "max_reported_tokens": 2**60}}
 
 
 def _spec(stage, plan, context, parent=None):

@@ -47,16 +47,20 @@ def run_application(args, arguments):
             if command == "stop":
                 return writer.control_queue("pause", args.operation_id or uuid4().hex)
             return writer.control_queue("resume", args.operation_id, args.expected_queue_revision)
-    if command.startswith("recover") and all(getattr(args, option, None) is None
-            for option in ("intent_id", "batch_id", "prestudy_batch_id")):
-        from alpha_research.application.task_recovery import TaskObservation
-        if getattr(args, "recovery_target", None) is not None:
-            raise ValueError("A recovery target requires an original batch")
-        # A cold CLI has no verified platform session to borrow. It must not POST a login.
-        with open_database_tasks() as reader:
-            return TaskObservation(reader).reconcile(args.task_id, workflow=getattr(args, "workflow", None),
-                                                      launch_id=args.expected_launch_id,
-                                                      revision=args.expected_revision)
+    recovery = None
+    if command.startswith("recover"):
+        recovery = next(((kind, getattr(args, option)) for kind, option in (
+            ("intent", "intent_id"), ("batch", "batch_id"), ("prestudy", "prestudy_batch_id"))
+            if getattr(args, option, None) is not None), None)
+        if recovery is None:
+            from alpha_research.application.task_recovery import TaskObservation
+            if getattr(args, "recovery_target", None) is not None:
+                raise ValueError("A recovery target requires an original batch")
+            # A cold CLI has no verified platform session to borrow. It must not POST a login.
+            with open_database_tasks() as reader:
+                return TaskObservation(reader).reconcile(args.task_id, workflow=getattr(args, "workflow", None),
+                                                          launch_id=args.expected_launch_id,
+                                                          revision=args.expected_revision)
     with database_application(arguments, drain_on_exit=True) as app:
         if getattr(args, "brain_credentials_stdin", False):
             app.replace_credentials(json.loads(sys.stdin.readline()))
@@ -89,10 +93,10 @@ def run_application(args, arguments):
             from alpha_research.application.research_requests import campaign_recovery
 
             row = continuation(**campaign_recovery(args))
-        elif command.startswith("recover") or command == "resume":
-            action, target = next(((kind, getattr(args, option)) for kind, option in (
-                ("intent", "intent_id"), ("batch", "batch_id"), ("prestudy", "prestudy_batch_id"))
-                if getattr(args, option, None) is not None), ("resume" if command == "resume" else "reconcile", None))
+        elif command == "resume":
+            row = continuation(task_id=args.task_id, command="resume", target=None, workflow=getattr(args, "workflow", None))
+        elif recovery:
+            action, target = recovery
             authorization = getattr(args, "recovery_target", None)
             if action in {"batch", "prestudy"}:
                 scope = json.loads(authorization) if authorization else None

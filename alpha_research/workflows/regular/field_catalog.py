@@ -1,6 +1,6 @@
 """Deterministic field-catalog admission and persisted Campaign field pools."""
 
-from alpha_research.workflows.regular.errors import ResearchError
+from alpha_research.errors import ResearchError
 
 
 def _admissible_field_rows(rows, dataset_id, *, allow_missing_metadata=False, allow_empty=False):

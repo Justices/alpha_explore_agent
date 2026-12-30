@@ -1,11 +1,9 @@
 """Construct and independently review proposals from one frozen database dispatch."""
 
-from itertools import groupby
-
 from alpha_research.domain.simulation_limits import GROUP_SIZE
 from alpha_research.expressions.economic_review import component_inventory, validate_review
 from alpha_research.expressions.super_alpha import validate_super_expressions
-from alpha_research.expressions.validator import Parser, walk, expression_fields
+from alpha_research.expressions.validator import expression_fields
 from alpha_research.knowledge.research_hint_projection import project_research_hints, valid_knowledge_refs
 from alpha_research.simulation.matching import SETTING_KEYS
 from alpha_research.simulation.settings import simulation_payload
@@ -13,7 +11,7 @@ from alpha_research.workflows.native_review import construct_reviewed_native, re
 from alpha_research.workflows.optimization.source import validate_experiment
 from alpha_research.workflows.regular.batch_feedback import packet_feedback, request_key
 from alpha_research.workflows.regular.contracts import production_runner_variant
-from alpha_research.workflows.regular.field_pipeline.common import pack_signal_families
+from alpha_research.workflows.regular.signal_families import selection_units
 
 
 # Independent of the simulation packet size and structural comparison limits.
@@ -21,21 +19,17 @@ SIGNAL_REVIEW_PACKET_SIZE = 8
 
 
 def regular_proposal(decisions, request, facts, settings, *, fields, evidence, remaining,
-                     prior=None, planned=(), knowledge=None):
+                     prior, knowledge, planned=()):
     core = [row["id"] for row in fields]
-    # Already frozen calls without a history section retain their exact input.
-    if prior is not None or knowledge is not None:
-        evidence = {key: evidence[key] for key in core if key in evidence}
     context = {"objective": request["objective"], "scope": settings,
                "research_type": "PPA" if facts["ppa"] else "REGULAR", "dataset_id": facts["dataset_id"],
                "core_fields": core, "fields": fields, "operator_catalog": facts["operators"],
-               "probe_results": evidence, "remaining_simulations": remaining}
-    if knowledge is not None:
-        context.update(probe_results={}, field_profiles=evidence,
-                       research_knowledge=project_research_hints(knowledge, set(core)),
-                       research_knowledge_policy="Field profiles and research knowledge are optional inferences. "
-                       "Do not treat them as measurements, platform rules or permission to use other fields.")
-    history = packet_feedback(prior, core, settings) if prior else None
+               "probe_results": {}, "remaining_simulations": remaining,
+               "field_profiles": {key: evidence[key] for key in core if key in evidence},
+               "research_knowledge": project_research_hints(knowledge, set(core)),
+               "research_knowledge_policy": "Field profiles and research knowledge are optional inferences. "
+                                            "Do not treat them as measurements, platform rules or permission to use other fields."}
+    history = packet_feedback(prior, core, settings)
     proposal = decisions.decide("construct_batch", {**context, "prior_campaign_findings": history}
                                 if history else context).decision
     rows = proposal["variants"]
@@ -48,7 +42,7 @@ def regular_proposal(decisions, request, facts, settings, *, fields, evidence, r
         if "knowledge_refs" in raw or "knowledge_refs" in research:
             refs = raw.get("knowledge_refs", research.get("knowledge_refs"))
             if (refs != research.get("knowledge_refs", refs)
-                    or not valid_knowledge_refs(refs, context.get("research_knowledge"))):
+                    or not valid_knowledge_refs(refs, context["research_knowledge"])):
                 invalid_refs.add(candidate["name"])
             else:
                 candidate["research"] = {**research, "knowledge_refs": refs}
@@ -56,14 +50,13 @@ def regular_proposal(decisions, request, facts, settings, *, fields, evidence, r
             candidate.update(comparison=raw["comparison"], field_id=raw.get("field_id"))
     rejected, approved = [], set()
     families = []
-    for family in _selection_units(variants):
+    for family in selection_units(variants):
         if any(row["name"] in invalid_refs for row in family):
             rejected.append({"expressions": [row["expression"] for row in family],
                              "reason": "knowledge_reference_mismatch"})
         else:
             families.append(family)
-    if prior is not None:
-        families = list(_novel_families(families, settings, planned, rejected))
+    families = list(_novel_families(families, settings, planned, rejected))
     variants = [v for family in families for v in family]
     for index in range(0, len(variants), SIGNAL_REVIEW_PACKET_SIZE):
         candidates = variants[index:index + SIGNAL_REVIEW_PACKET_SIZE]
@@ -87,10 +80,7 @@ def regular_proposal(decisions, request, facts, settings, *, fields, evidence, r
             groups.append([])
         groups[-1].extend(family)
         for row in family:
-            if knowledge is not None:
-                used.update(expression_fields(row["expression"]))
-            else:  # Old generation checkpoints preserve their original coverage contract.
-                used.update(n.value for n, _ in walk(Parser(row["expression"]).parse()) if n.kind == "ident")
+            used.update(expression_fields(row["expression"]))
         if remaining is not None:
             remaining -= len(family)
     rejected.extend({"field_id": row["id"], "reason": proposal.get("reason") or "no_admitted_expression"}
@@ -109,18 +99,6 @@ def _novel_families(families, settings, planned, rejected):
             continue
         seen.update(keys)
         yield family
-
-
-def _selection_units(variants):
-    for declared, run in groupby(variants, key=lambda row: "comparison" in row):
-        if not declared:
-            yield from ([row] for row in run)
-            continue
-        for family in pack_signal_families(list(run), single_family=True):
-            if family[0]["comparison"]["stage"] == "signal":
-                yield from ([row] for row in family)
-            else:
-                yield family
 
 
 def native_proposal(decisions, request, facts, source, evidence, *, stopped):

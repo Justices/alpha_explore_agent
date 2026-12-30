@@ -33,5 +33,4 @@ CLAIM_LAUNCH = Statement("SELECT ar.claim_launch(%s,%s,%s::jsonb,%s,%s::bigint,%
 PREPARE_LAUNCH = Statement("SELECT ar.prepare_launch(%s,%s,%s::jsonb,%s,%s::integer) AS result")
 ADVANCE_SESSION = Statement("SELECT ar.advance_session(%s,%s,%s::jsonb,%s,%s,%s::bytea) AS result")
 STOP_TASK = Statement("SELECT ar.stop_task(%s,%s,%s::jsonb,%s) AS result")
-MARK_LAUNCH_UNKNOWN = Statement("SELECT ar.mark_launch_unknown(%s,%s,%s::jsonb,%s,%s) AS result")
 CLOSE_LAUNCH = Statement("SELECT ar.close_launch(%s,%s,%s::jsonb,%s,%s) AS result")

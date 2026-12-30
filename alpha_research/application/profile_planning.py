@@ -1,7 +1,7 @@
 """Resolve exact targets and work items using only prepared, retained local catalogs."""
 from typing import Protocol
 
-from alpha_research.agents.governance import ModelCallPolicy
+from alpha_research.agents.governance import validate_policy
 from alpha_research.agents.registry import assert_live_model_routes
 from alpha_research.application.task_configuration import model_for_roles
 from alpha_research.domain.catalog import dataset_category
@@ -30,16 +30,14 @@ class PlanningCatalog(Protocol):
 
 
 def model_contract(request, snapshot):
-    policy = ModelCallPolicy(snapshot["config"]["model_governance"])
+    policy = validate_policy(snapshot["config"]["model_governance"])
     profile = model_for_roles(snapshot, request.lead, request.executor)
     assert_live_model_routes(profile)
     selection = {**request.roles, "profile_sha256": fingerprint_json(profile)}
-    budget = {"max_model_calls": min(request.max_model_calls, policy.model_call_limit or request.max_model_calls),
-              "max_reported_tokens": min(request.max_reported_tokens,
-                                         policy.reported_token_limit or request.max_reported_tokens)}
+    budget = {"max_model_calls": request.max_model_calls, "max_reported_tokens": request.max_reported_tokens}
     contract = {"selection": selection, "input_schema": "profile_items_v2",
                 "instructions": {t: TASK_INSTRUCTIONS[t] for t in (MODEL_TASK, *TASKS.values())}, "knowledge_policy": KNOWLEDGE_POLICY,
-                "prompt_layout": PROMPT_LAYOUT_VERSION, "governance": policy.values,
+                "prompt_layout": PROMPT_LAYOUT_VERSION, "governance": policy,
                 "registry_sha256": fingerprint_json(snapshot["registry"]),
                 "research_contract_version": RESEARCH_CONTRACT_VERSION}
     return {"selection": selection, "sha256": fingerprint_json(contract), "budget": budget}

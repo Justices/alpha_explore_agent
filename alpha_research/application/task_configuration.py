@@ -5,7 +5,6 @@ or credentials. No function here invokes a model or BRAIN endpoint.
 """
 
 
-from alpha_research.state.fingerprint import fingerprint_json
 
 from alpha_research.config import default_config, load_config
 from alpha_research.state.paths import expand_path
@@ -57,17 +56,6 @@ def listed_models(agent_args):
     return describe_registry(load_registry(registry_path(agent_args)))
 
 
-def checked_selection(payload, agent_args):
-    """Return immutable role IDs and the effective profile fingerprint.
-
-    This preflight checks local prerequisites only. A healthy executable or
-    present API key does not assert remote login or provider readiness.
-    """
-    if not isinstance(payload, dict) or set(payload) != {"lead", "executor"}:
-        raise ValueError("研究启动必须明确选择 Lead 与 Executor 模型")
-    return TaskConfiguration(arguments=agent_args).snapshot(payload)["selection"]
-
-
 def model_for_roles(snapshot, lead, executor):
     if "selection" in snapshot:
         selected = snapshot["selection"]
@@ -101,7 +89,6 @@ def _pin_selection(snapshot, selection):
     return {**snapshot, "selection": pinned, "model": model}
 
 
-
 class TaskConfiguration:
     def __init__(self, *, arguments):
         self.arguments = tuple(arguments)
@@ -116,5 +103,3 @@ class TaskConfiguration:
             "registry": load_registry(source),
         }
         return snapshot if selection is None else _pin_selection(snapshot, selection)
-
-    digest = staticmethod(fingerprint_json)

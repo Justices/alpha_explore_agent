@@ -76,12 +76,16 @@ class WorkbenchRecoveryTests(unittest.TestCase):
         task = dict(task_id=self.task, contract_compatible=True, status="completed", mode="campaign",
                     action_launch_id="current", action_revision="rev", available_actions=[])
         self.views.task = Mock(return_value=task)
-        self.reader.inspect.return_value = dict(launch_id="current", revision="rev", status="completed", closed_at="now")
+        progress = dict(status="pending", matched_count=None, reason_code="GOAL_SNAPSHOT_UNAVAILABLE")
+        self.reader.detail.return_value = dict(launch_id="current", revision="rev", status="completed",
+                                               closed_at="now", goal_progress=progress)
         self.reader.recovery.return_value = dict(targets=[
             dict(unit_id="group", attempt_id="latest", allowed_actions=["reconcile"], transport_conflicts=[conflict]),
             dict(unit_id="other", allowed_actions=["abandon_group"])], recovery_actions=[dict(action="batch")])
         self.roles.update({"OBSERVER", "SUPERVISOR", "DISPOSITION"})
         result = self.views.query(f"/api/tasks/{self.task}/detail", {"view": "overview"})
+        self.reader.detail.assert_called_once_with(self.task)
+        self.assertEqual(result["goal_progress"], progress)
         target, = result["targets"]
         self.assertEqual(target["transport_conflicts"], [conflict])
         self.assertEqual((target["allowed_actions"], result["available_actions"], result["recovery_actions"]), ([], [], []))

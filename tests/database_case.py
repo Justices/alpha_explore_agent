@@ -12,7 +12,7 @@ from alpha_research.agents.decisions import DecisionIdentity, DecisionRequest
 from alpha_research.agents.model_contracts import ProviderResponse
 from alpha_research.application.catalog_composition import open_catalog_maintenance
 from alpha_research.application.database_tasks import register_research
-from alpha_research.application.research_requests import ResolvedResearch, regular_campaign_id
+from alpha_research.application.research_requests import ResolvedResearch
 from alpha_research.application.task_composition import (
     open_database_batches,
     open_database_calls,
@@ -40,10 +40,7 @@ CONFIG = {
 
 
 def resolved(request):
-    business = request.workflow + ":" + uuid4().hex
-    if getattr(request, "mode", None) == "campaign":
-        business = "regular:campaign:" + regular_campaign_id(request)
-    return ResolvedResearch(request, business)
+    return ResolvedResearch.for_workspace(request, uuid4())
 
 
 def feedback_request(result_id, draft):

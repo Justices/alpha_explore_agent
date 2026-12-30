@@ -8,7 +8,7 @@ from alpha_research.integrations.brain.runtime.database_account import DatabaseA
 
 
 class ResearchServiceHost:
-    def __init__(self, *, arguments=(), transport=None, environment=None, databases=None, account=None, **_):
+    def __init__(self, *, arguments=(), transport=None, environment=None, databases=None, account=None):
         self.arguments, self.environment = arguments, environment
         self._databases = databases
         self._local = None

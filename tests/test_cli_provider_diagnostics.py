@@ -7,8 +7,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
 from alpha_research.integrations.model.providers.cli import CliModelProvider, LocalCliModelTool, _cli_failure_kind
-from alpha_research.agents.model_contracts import ProviderRequest
-from alpha_research.integrations.model.errors import ModelError
+from alpha_research.agents.model_contracts import ModelError, ProviderRequest
 from alpha_research.integrations.model.providers.executable import CliModelError
 from alpha_research.integrations.model.providers.cli_environment import resolve_cli_environment
 

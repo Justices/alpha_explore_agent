@@ -276,10 +276,6 @@ class TaskSupervisorStore:
     def stop(self, snapshot, *, reason):
         return self._transition(snapshot, sql.STOP_TASK, required_id(reason))
 
-    def mark_unknown(self, snapshot, lease, *, reason):
-        return self._transition(snapshot, sql.MARK_LAUNCH_UNKNOWN,
-                                lease, required_id(reason))
-
     def close(self, snapshot, lease, *, receipt):
         expected = {"task_id", "launch_id", "runtime_id", "runtime_epoch", "process_id", "kind", "reason"}
         if not isinstance(receipt, dict) or receipt.get("kind") not in {"launch_exit", "launch_isolation"}:

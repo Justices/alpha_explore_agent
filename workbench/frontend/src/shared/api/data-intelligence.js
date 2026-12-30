@@ -59,7 +59,7 @@ export async function datasetProfile(scope,dataset,signal){
   return body
 }
 
-export function buildGraphQuery(scope,{
+function buildGraphQuery(scope,{
   datasetId='',categoryId='',axis='',offset=0,limit=12,version=null
 }={}) {
   if(Boolean(datasetId)===Boolean(categoryId))throw new Error('图谱必须指定唯一 Dataset 或 Category')

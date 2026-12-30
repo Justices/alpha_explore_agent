@@ -15,7 +15,7 @@ from alpha_research.agents.model_contracts import (
 )
 from alpha_research.agents.router import RoleRouter
 from alpha_research.application.model_factory import ModelProviderRegistry
-from alpha_research.integrations.model.errors import ModelError
+from alpha_research.agents.model_contracts import ModelError
 from alpha_research.integrations.model.providers.antigravity import (
     AntigravityAdapterError,
     AntigravityModelProvider,

@@ -6,6 +6,9 @@ from alpha_research.domain.research_goal import validate_goal
 from alpha_research.domain.field_selection import validate_missing_probes, validate_selection
 
 
+MAX_NATIVE_ITERATIONS = 20
+
+
 def _text(value, label):
     if not isinstance(value, str) or not value.strip():
         raise ValueError(label + " is required")
@@ -14,6 +17,20 @@ def _text(value, label):
 def _budget(value, label, maximum=None):
     if type(value) is not int or value < 1 or (maximum is not None and value > maximum):
         raise ValueError(label + " is outside the research budget")
+
+
+def regular_datasets(values):
+    """Keep input order. An explicit empty or ambiguous scope must never mean all Datasets."""
+    if not isinstance(values, (list, tuple)) or not values:
+        raise ValueError("Dataset selection must be a nonempty sequence or omitted")
+    for value in values:
+        _text(value, "Dataset")
+        if "\x00" in value:
+            raise ValueError("Invalid Dataset")
+    ids = tuple(value.strip() for value in values)
+    if len(set(ids)) != len(ids):
+        raise ValueError("Duplicate Dataset")
+    return ids
 
 
 @dataclass(frozen=True)
@@ -51,13 +68,7 @@ class RegularRequest:
         if self.delay is not None and (type(self.delay) is not int or self.delay != 1):
             raise ValueError("Regular research requires Delay 1")
         if self.dataset_ids is not None:
-            if not isinstance(self.dataset_ids, (list, tuple)) or not self.dataset_ids:
-                raise ValueError(
-                    "Dataset selection must be a nonempty sequence or omitted"
-                )
-            for item in self.dataset_ids:
-                _text(item, "Dataset")
-            object.__setattr__(self, "dataset_ids", tuple(self.dataset_ids))
+            object.__setattr__(self, "dataset_ids", regular_datasets(self.dataset_ids))
         if self.mode not in {"campaign", "case", "batch", "field_prestudy"}:
             raise ValueError("unsupported Regular research mode")
         if self.max_batches is not None:
@@ -132,7 +143,7 @@ class SuperRequest:
         if self.goal_criteria is not None:
             object.__setattr__(self, "goal_criteria", validate_goal(self.goal_criteria))
         _text(self.region, "Region")
-        _budget(self.max_iterations, "iteration limit", 20)
+        _budget(self.max_iterations, "iteration limit", MAX_NATIVE_ITERATIONS)
         if self.delay is not None and (type(self.delay) is not int or self.delay < 0):
             raise ValueError("Super Delay is invalid")
 
@@ -151,7 +162,7 @@ class OptimizationRequest:
         if self.goal_criteria is not None:
             object.__setattr__(self, "goal_criteria", validate_goal(self.goal_criteria))
         _text(self.source_alpha_id, "source Alpha")
-        _budget(self.max_iterations, "iteration limit", 20)
+        _budget(self.max_iterations, "iteration limit", MAX_NATIVE_ITERATIONS)
         if self.region is not None:
             _text(self.region, "Region")
 

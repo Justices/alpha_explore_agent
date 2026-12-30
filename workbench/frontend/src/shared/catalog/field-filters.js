@@ -1,4 +1,4 @@
-export const fieldFilterKeys=['field_type','coverage_min','coverage_max','date_coverage_min','date_coverage_max','alpha_count_min','alpha_count_max','date_created_from','date_created_to','theme','underutilized']
+const fieldFilterKeys=['field_type','coverage_min','coverage_max','date_coverage_min','date_coverage_max','alpha_count_min','alpha_count_max','date_created_from','date_created_to','theme','underutilized']
 export function appendFieldFilters(params,filters={}){
   for(const key of fieldFilterKeys){
     const value=filters[key]

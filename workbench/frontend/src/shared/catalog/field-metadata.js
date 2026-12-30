@@ -3,21 +3,21 @@ export function coverageLabel(value){
   return typeof value==='number'&&Number.isFinite(value)&&value>=0&&value<=1
     ? (value*100).toFixed(2)+'%' : '未知'
 }
-export function alphaCountLabel(value){
+function alphaCountLabel(value){
   return Number.isSafeInteger(value)&&value>=0?value.toLocaleString('en-US'):'未知'
 }
-export function entityLabel(value){
+function entityLabel(value){
   if(typeof value==='string'&&value.trim())return value
   return value?.name||value?.id||'未知'
 }
-export function themesLabel(row){
+function themesLabel(row){
   if(Array.isArray(row.themes))return row.themes.length?row.themes.map(entityLabel).join('、'):'无'
   return row.theme===true?'是（旧标记）':row.theme===false?'无（旧标记）':'未知'
 }
-export function multiplierLabel(value){
+function multiplierLabel(value){
   return typeof value==='number'&&Number.isFinite(value)&&value>=0?String(value)+'×':'未知'
 }
-export function flagLabel(value){return value===true?'是':value===false?'否':'未知'}
+function flagLabel(value){return value===true?'是':value===false?'否':'未知'}
 export const fieldAttributeColumns=[
   {key:'type',label:'类型'},
   {key:'alpha_count',label:'Alpha 数量',class:'field-numeric'},

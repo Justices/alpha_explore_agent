@@ -130,24 +130,24 @@ class WorkbenchCommands:
                              gap_sha256=request["gap_sha256"], max_simulations=limit,
                              replayed=receipt.get("replayed", False)))
 
-    def task_action(self, supervisor, request):
+    def task_action(self, service, request):
         action = request.get("action")
         if action == "resume-queue":
-            return accepted(supervisor.resume_queue(request.get("operation_id"), request.get("expected_queue_revision")))
+            return accepted(service.resume_queue(request.get("operation_id"), request.get("expected_queue_revision")))
         if action == "check-queue":
             if len(request) != 1:
                 raise ValueError("检查队列不接受状态变更")
-            supervisor.dispatch()
-            return 200, supervisor.queue_status()
+            service.dispatch()
+            return 200, service.queue_status()
         if action == "settle_batch":
             if set(request) != {"action", "task_id", "operation_id"} or not request["task_id"]:
                 raise ValueError("请按原任务和处置号结算批次")
             op = request["operation_id"]
             if not isinstance(op, str) or not op.strip() or "\x00" in op:
                 raise ValueError("结算批次需要原处置号")
-            return 200, supervisor.settle_batch(request["task_id"], op)
+            return 200, service.settle_batch(request["task_id"], op)
         if action in ("abandon_group", "settle_probe"):
-            return accepted(supervisor.dispose(request))
+            return accepted(service.dispose(request))
         if "recovery_token" in request or "action_token" in request:
             raise ValueError("请按原任务代次和目标核对")
         continuations = {"resume", "continue", "attribute", "batch", "prestudy", "intent"}
@@ -160,19 +160,19 @@ class WorkbenchCommands:
         if not all(isinstance(v, str) and v for v in expected.values()):
             raise TaskStorageError("PRECONDITION_REQUIRED")
         if action in ("recover", "reconcile"):
-            return 200, supervisor.reconcile(task_id, **expected)
+            return 200, service.reconcile(task_id, **expected)
         if action in continuations:
             if set(request) - {"action", "task_id", "launch_id", "revision", "action_id", "target"}:
                 raise ValueError("续作不能修改研究参数")
             if not request.get("action_id"):
                 raise TaskStorageError("PRECONDITION_REQUIRED")
             operation_id(request["action_id"])
-            return accepted(supervisor.resume(task_id, command="attribution" if action == "attribute" else action,
+            return accepted(service.resume(task_id, command="attribution" if action == "attribute" else action,
                                                action_id=request.get("action_id"), target=request.get("target"), **expected))
         if action == "rename":
-            return 200, supervisor.rename_task(task_id, request.get("task_name"), **expected)
+            return 200, service.rename_task(task_id, request.get("task_name"), **expected)
         if action == "stop":
-            return 202, supervisor.stop(task_id, **expected)
+            return 202, service.stop(task_id, **expected)
         if action == "delete":
             row = current_task(self.workspace.database.reader, task_id, **expected)
             if request.get("confirm") is not True or request.get("contract_version") != row["contract_version"]:

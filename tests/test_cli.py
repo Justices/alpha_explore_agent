@@ -8,14 +8,14 @@ from unittest.mock import Mock
 
 from alpha_research.application.database_application import DatabaseApplication
 
-from alpha_research.application.research_requests import ResearchRequestResolver, campaign_recovery
+from alpha_research.application.research_requests import campaign_recovery, regular_campaign_id, resolve_request
 from alpha_research.cli_commands.parser import build_parser
 
 
 class ResearchScopeTests(unittest.TestCase):
     def resolve(self, command, *args, **scope):
         parsed = build_parser().parse_args([command, "--objective", "inspect margins", *args])
-        return ResearchRequestResolver({"scope": scope}).resolve(parsed)
+        return resolve_request(parsed, {"scope": scope})
 
     def test_campaign_pins_dataset_order_budget_and_ppa_to_identity(self):
         args = [
@@ -35,17 +35,16 @@ class ResearchScopeTests(unittest.TestCase):
             "10",
         ]
         plain = self.resolve("run-campaign", *args)
-        scoped = self.resolve("run-campaign", *args, "--ppa")
-        req = scoped.request
+        req = self.resolve("run-campaign", *args, "--ppa")
         self.assertEqual((req.dataset_ids, req.universe, req.delay), (("one", "two"), "TOP", 1))
         self.assertEqual((req.max_batches, req.max_simulations), (2, 10))
         self.assertTrue(req.ppa_profile)
-        self.assertFalse(plain.request.ppa_profile)
-        self.assertNotEqual(plain.research_id, scoped.research_id)
-        self.assertEqual(self.resolve("run-campaign", *args).research_id, plain.research_id)
+        self.assertFalse(plain.ppa_profile)
+        self.assertNotEqual(regular_campaign_id(plain), regular_campaign_id(req))
+        self.assertEqual(regular_campaign_id(self.resolve("run-campaign", *args)), regular_campaign_id(plain))
 
     def test_omitted_scope_stays_open_for_discovery(self):
-        req = self.resolve("run-campaign", "--continuous", region="USA").request
+        req = self.resolve("run-campaign", "--continuous", region="USA")
         self.assertTrue(req.continuous)
         for field in ("dataset_ids", "category", "universe", "max_batches", "max_simulations"):
             self.assertIsNone(getattr(req, field), field)
@@ -66,9 +65,9 @@ class ResearchScopeTests(unittest.TestCase):
                 self.resolve(cmd, *fields, **scope)
 
     def test_native_requests_preserve_family_and_source(self):
-        native = self.resolve("run-super", "--region", "USA", "--max-iterations", "20").request
+        native = self.resolve("run-super", "--region", "USA", "--max-iterations", "20")
         self.assertEqual((native.workflow, native.region, native.max_iterations), ("super", "USA", 20))
-        opt = self.resolve("run-optimization", "--alpha-id", "source").request
+        opt = self.resolve("run-optimization", "--alpha-id", "source")
         self.assertEqual((opt.workflow, opt.source_alpha_id), ("optimization", "source"))
         self.assertIsNone(opt.region)
 
@@ -86,7 +85,7 @@ class ResearchScopeTests(unittest.TestCase):
                 app = DatabaseApplication(None, configuration, catalog, None)
                 args = build_parser().parse_args(["plan-" + family, "--objective", "inspect", *flags])
                 app.plan(args)
-                run = self.resolve("run-" + family, *flags, **configured).request
+                run = self.resolve("run-" + family, *flags, **configured)
                 if family == "super":
                     catalog.super_scope.assert_called_once_with(*expected)
                     self.assertEqual((run.region, run.delay), expected)
@@ -132,7 +131,7 @@ class ResearchScopeTests(unittest.TestCase):
                     "alpha_research.application.cli.database_application", return_value=nullcontext(app)
                 ):
                     with self.assertRaisesRegex(ValueError, "original database task"):
-                        ResearchRequestResolver({}).resolve(args)
+                        resolve_request(args, {})
                     run_application(args, [])
                     app.supervisor.resume.assert_called_once_with(task_id="original", command=kind, target=target,
                                                                   workflow=None, action_id="a"*32,
@@ -151,6 +150,7 @@ class ResearchScopeTests(unittest.TestCase):
             ["--continuous", "--attribution-only"],
             ["--region", "USA"],
             ["--ppa"],
+            ["--no-ppa"],
             ["--dataset", "other"],
             ["--simulation-slots", "2"],
             ["--max-simulations", "10"],
@@ -180,11 +180,11 @@ class ResearchScopeTests(unittest.TestCase):
         for flags, expected in (([], 240), (["--max-simulations", "24"], 24)):
             with self.subTest(budget=expected):
                 args = parser.parse_args(command + ["--allow-brain-simulation", *flags])
-                resolved = ResearchRequestResolver({}).resolve(args)
+                resolved = resolve_request(args, {})
                 self.assertEqual(args.simulation_slots, 1)
-                self.assertEqual(resolved.request.mode, "field_prestudy")
-                self.assertEqual(resolved.request.dataset_ids, ("analyst10",))
-                self.assertEqual(resolved.request.max_simulations, expected)
+                self.assertEqual(resolved.mode, "field_prestudy")
+                self.assertEqual(resolved.dataset_ids, ("analyst10",))
+                self.assertEqual(resolved.max_simulations, expected)
                 args.allow_brain_simulation = False
                 with self.assertRaises(ValueError):
-                    ResearchRequestResolver({}).resolve(args)
+                    resolve_request(args, {})

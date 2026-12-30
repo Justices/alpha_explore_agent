@@ -451,11 +451,25 @@ END $$;
 CREATE FUNCTION ar.advance_session(a uuid,p uuid,expected jsonb,lease uuid,destination text,outcome bytea)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,ar,pg_temp AS $$
 DECLARE t research_task:=checked_task(a,p,expected); l task_execution:=leased_launch(t,expected,lease);
-        result_id uuid; doc jsonb:=convert_from(outcome,'UTF8')::jsonb;
+        result_id uuid; doc jsonb:=convert_from(outcome,'UTF8')::jsonb; r research_run%ROWTYPE;
 BEGIN
     IF NOT holds_runtime_lock(a) OR l.status<>'running' OR l.execution_id IS NULL OR destination IS NULL
        OR (destination IN ('running','draining'))<>(outcome IS NULL) THEN
         RAISE EXCEPTION 'Session transition unavailable' USING ERRCODE='23514';
+    END IF;
+    -- Targeted recovery never requests the next cursor. Recheck the same stop
+    -- boundary after the final attribution, without granting scheduling authority.
+    IF destination='draining' AND t.stop_requested_at IS NULL AND
+       (l.command_kind='attribution' OR (l.command_kind='batch' AND
+           evidence_json(a,l.manifest_id)#>'{action,authorization,steps}' ? 'settle')) THEN
+        SELECT * INTO STRICT r FROM research_run WHERE account_id=a AND project_id=p AND task_id=t.task_id
+            AND research_id=l.research_id AND parent_research_id IS NULL;
+        IF r.mode IN ('campaign','case','batch') AND EXISTS (
+            SELECT FROM research_batch b WHERE b.account_id=a AND b.research_id=r.research_id
+                AND b.status='completed' AND (l.command_kind='attribution' OR b.batch_id=l.target_ref)
+        ) THEN
+            PERFORM research_boundary(r,l.launch_id,'recovery:'||coalesce(l.target_ref,l.launch_id));
+        END IF;
     END IF;
     IF outcome IS NOT NULL THEN
         IF doc->>'execution_id' IS DISTINCT FROM l.execution_id OR doc->>'status' IS DISTINCT FROM destination
@@ -493,18 +507,6 @@ BEGIN
             WHERE account_id=a AND launch_id=l.launch_id;
     END IF;
     PERFORM bump_task(t,CASE WHEN l.status='queued' THEN 'cancelled' ELSE t.status END,reason,true);
-    RETURN task_snapshot(a,p,t.task_id);
-END $$;
-
-CREATE FUNCTION ar.mark_launch_unknown(a uuid,p uuid,expected jsonb,lease uuid,reason text) RETURNS jsonb
-LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,ar,pg_temp AS $$
-DECLARE t research_task:=checked_task(a,p,expected); l task_execution:=leased_launch(t,expected,lease);
-BEGIN
-    IF l.status NOT IN ('starting','running') OR nullif(btrim(reason),'') IS NULL THEN
-        RAISE EXCEPTION 'Invalid unknown transition' USING ERRCODE='23514';
-    END IF;
-    UPDATE task_execution SET status='execution_unknown' WHERE account_id=a AND launch_id=l.launch_id;
-    PERFORM bump_task(t,'execution_unknown',reason);
     RETURN task_snapshot(a,p,t.task_id);
 END $$;
 

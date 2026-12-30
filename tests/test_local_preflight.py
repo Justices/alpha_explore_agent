@@ -14,7 +14,6 @@ from alpha_research.state.fingerprint import fingerprint_json
 
 from alpha_research.application.task_configuration import (
     TaskConfiguration,
-    checked_selection,
     listed_models,
     registry_path,
     initialize_research_config,
@@ -43,20 +42,20 @@ class PreflightTests(unittest.TestCase):
         ):
             with self.subTest(selection=selection):
                 with self.assertRaises(ValueError):
-                    checked_selection(selection, self.arguments)
+                    TaskConfiguration(arguments=self.arguments).snapshot(selection)
 
     def test_api_credentials_must_be_local_but_are_never_exposed(self):
         with patch.dict(
             os.environ, {"ZAI_API_KEY": "offline-secret", "MOONSHOT_API_KEY": "offline-secret"}
         ):
-            ready = checked_selection({"lead": "glm", "executor": "kimi"}, self.arguments)
+            ready = TaskConfiguration(arguments=self.arguments).snapshot({"lead": "glm", "executor": "kimi"})["selection"]
         self.assertEqual(ready["lead"], "glm")
         self.assertEqual(ready["executor"], "kimi")
         self.assertEqual(len(ready["profile_sha256"]), 64)
         self.assertNotIn("offline-secret", json.dumps(ready))
         with patch.dict(os.environ, {"ZAI_API_KEY": "", "MOONSHOT_API_KEY": ""}):
             with self.assertRaisesRegex(ValueError, "本地条件"):
-                checked_selection({"lead": "glm", "executor": "kimi"}, self.arguments)
+                TaskConfiguration(arguments=self.arguments).snapshot({"lead": "glm", "executor": "kimi"})
 
     def test_explicit_registry_overrides_default_and_changes_fingerprint(self):
         baseline = listed_models(self.arguments)
@@ -66,11 +65,11 @@ class PreflightTests(unittest.TestCase):
         altered = self.root / "custom-registry.json"
         altered.write_text(json.dumps(customized), encoding="utf-8")
         with patch.dict(os.environ, {"ZAI_API_KEY": "offline", "MOONSHOT_API_KEY": "offline"}):
-            before = checked_selection({"lead": "glm", "executor": "kimi"}, self.arguments)
+            before = TaskConfiguration(arguments=self.arguments).snapshot({"lead": "glm", "executor": "kimi"})["selection"]
             customized["entries"]["glm"]["model"] = "glm-offline-fixture-new"
             altered.write_text(json.dumps(customized), encoding="utf-8")
             new_args = [*self.arguments, "--registry", str(altered)]
-            after = checked_selection({"lead": "glm", "executor": "kimi"}, new_args)
+            after = TaskConfiguration(arguments=new_args).snapshot({"lead": "glm", "executor": "kimi"})["selection"]
         self.assertNotEqual(before["profile_sha256"], after["profile_sha256"])
         self.assertEqual(registry_path(new_args), altered.absolute())
 
@@ -78,7 +77,8 @@ class PreflightTests(unittest.TestCase):
         path = self.root / "registry.json"
         path.write_bytes(registry_path([]).read_bytes())
         arguments = ["--registry", str(path)]
-        app = DatabaseApplication(Mock(), TaskConfiguration(arguments=arguments), Mock(), None)
+        store = Mock()
+        app = DatabaseApplication(Mock(), TaskConfiguration(arguments=arguments), Mock(), None, register=store)
         args = build_parser().parse_args(["run-super", "--objective", "check", "--region", "USA"])
         roles = {"lead": "glm", "executor": "kimi"}
 
@@ -90,25 +90,24 @@ class PreflightTests(unittest.TestCase):
             return current
 
         with patch.dict(os.environ, {"ZAI_API_KEY": "offline", "MOONSHOT_API_KEY": "offline"}):
-            approved = app.selection(roles)
-            with (
-                patch("alpha_research.application.task_configuration.load_registry", side_effect=read_then_replace) as read,
-                patch("alpha_research.application.database_application.register_research") as register,
-            ):
+            approved = app.configuration.snapshot(roles)["selection"]
+            with patch("alpha_research.application.task_configuration.load_registry", side_effect=read_then_replace) as read:
                 queued = dict(task_id="task", launch_id="original", new_admission=True,
                               accepted_at="2026-01-01T00:00:00Z", request_sha256="a" * 64)
-                register.return_value = queued
+                store.register.return_value = queued
                 app.supervisor.dispatch.return_value = dict(queued, status="queued")
-                receipt = app.start(args, approved)
+                receipt = app.start(args, roles)
                 app.supervisor.dispatch.assert_called_once_with(queued)
                 self.assertEqual(receipt["initial_launch_id"], "original")
                 self.assertEqual(receipt["request_sha256"], queued["request_sha256"])
                 read.assert_called_once_with(path)
-                saved = register.call_args.kwargs["configuration"]["model"]
+                record = store.register.call_args.args[0]
+                saved = record.configuration["model"]
+                self.assertEqual(record.spec["business_research_id"], "super:" + record.spec["workspace_id"].replace("-", ""))
                 self.assertEqual(fingerprint_json(saved), approved["profile_sha256"])
                 with self.assertRaisesRegex(ValueError, "model selection changed"):
                     app.start(args, approved)
-                register.assert_called_once()
+                store.register.assert_called_once()
 
     def test_default_configuration_has_no_side_effects_and_custom_input_is_read_only(self):
         path = self.root / "custom.json"

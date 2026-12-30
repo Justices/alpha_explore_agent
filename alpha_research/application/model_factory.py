@@ -5,7 +5,7 @@ from copy import deepcopy
 from alpha_research.state.deployment_environment import without_database_settings
 from alpha_research.agents.backend_validation import PROVIDERS
 from alpha_research.agents.router import RoleRouter
-from alpha_research.integrations.model.errors import ModelError
+from alpha_research.agents.model_contracts import ModelError
 from alpha_research.integrations.model.providers.cli import (
     CliModelProvider,
     LocalCliModelTool,

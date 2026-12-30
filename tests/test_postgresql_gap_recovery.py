@@ -18,7 +18,8 @@ from alpha_research.agents.model_contracts import ProviderResponse
 from alpha_research.application.database_catalog import DatabaseCatalog
 from alpha_research.application.research_proposals import regular_proposal
 from alpha_research.application.qualification_review import RecordedReviews
-from alpha_research.application.task_composition import database_application
+from alpha_research.application.database import database_scope
+from alpha_research.application.task_composition import database_application, observation_service
 from alpha_research.domain.catalog_storage import CatalogKey, CatalogStorageError
 from alpha_research.domain.requests import RegularRequest
 from alpha_research.domain.task_execution import TaskStorageError
@@ -52,15 +53,18 @@ class FieldPoolTests(TestCase):
 
 
 class ComparisonBudgetTests(TestCase):
-    def proposal(self, stages, budget, failed=None, planned=(), *, knowledge=None, refs=None):
-        fields = [{"id": "z"}]
+    def proposal(self, stages, budget, failed=None, planned=(), *, knowledge=None, refs=None, fields=("z",)):
+        fields = [{"id": name} for name in fields]
         rows = []
-        for index, stage in enumerate(stages):
-            comparison = dict(relationship_id="r", stage=stage)
-            if stage == "signal":
-                comparison.update(signal_index=index + 1, signal_count=len(stages), parent_expression=None,
-                                  structure_fingerprint=str(index) * 64)
-            rows.append(dict(field_id="z", research={}, expression=("rank(z)", "z", "-z")[index], comparison=comparison))
+        for field in fields:
+            name = field["id"]
+            for index, stage in enumerate(stages):
+                comparison = dict(relationship_id=name, stage=stage)
+                if stage == "signal":
+                    comparison.update(signal_index=index + 1, signal_count=len(stages), parent_expression=None,
+                                      structure_fingerprint=str(index) * 64)
+                rows.append(dict(field_id=name, research={}, expression=(f"rank({name})", name, f"-{name}")[index],
+                                 comparison=comparison))
 
         if refs is not None:
             rows[0]["knowledge_refs"] = refs
@@ -78,7 +82,7 @@ class ComparisonBudgetTests(TestCase):
         return regular_proposal(SimpleNamespace(decide=self.decide), {"objective": "synthetic"},
                                 {"dataset_id": "demo", "ppa": False, "operators": []}, {},
                                 fields=fields, evidence={}, remaining=budget, planned=planned,
-                                prior={"observations": []}, knowledge=knowledge)
+                                prior={"observations": []}, knowledge=knowledge or {"items": []})
 
     def test_adoption_requires_an_exact_reference_in_the_current_field_packet(self):
         stages = ["baseline", "mechanism", "control"]
@@ -116,14 +120,27 @@ class ComparisonBudgetTests(TestCase):
                 groups, _ = self.proposal(stages, budget, failed)
                 self.assertEqual(sum(map(len, groups)), expected)
 
+    def test_three_comparisons_do_not_split_at_eight(self):
+        groups, rejected = self.proposal(["baseline", "mechanism", "control"], 9, fields=("a", "b", "c"))
+        self.assertEqual(rejected, [])
+        self.assertEqual([[v["field_id"] for v in g] for g in groups], [["a"] * 3 + ["b"] * 3, ["c"] * 3])
+        self.assertEqual([v["expression"] for g in groups for v in g],
+                         ["rank(a)", "a", "-a", "rank(b)", "b", "-b", "rank(c)", "c", "-c"])
+
     def test_independent_signals_can_use_the_last_place(self):
         groups, _ = self.proposal(["signal"] * 3, 1, failed=0)
         self.assertEqual([[v["expression"] for v in group] for group in groups], [["z"]])
 
 
 class GapRecoveryTests(DatabaseCase):
-    def start_app(self, *, datasets=("demo",)):
+    def start_app(self, *, datasets=("demo",), qualified=False):
         runtime, config = self.production_fixture(datasets=datasets)
+        self.brain_account = runtime
+        if qualified:
+            from tests.audit_case import goal_audit
+            goal_audit(self, runtime, "REGULAR")
+            self.alphas["/alphas/AA"]["is"].update(sharpe=2.1, fitness=1.4, sharpe_2y=2.0, turnover=.25,
+                margin=.001, checks=[{"name": "LOW_SHARPE", "result": "PASS"}])
         provider = Mock(side_effect=self.provider)
         app = self.enterContext(database_application(environment=self.env, runtime=runtime,
             model_factory=lambda model: SimpleNamespace(complete=provider)))
@@ -196,8 +213,9 @@ class GapRecoveryTests(DatabaseCase):
         key, = batch["groups"]
         original = self.groups.read(rid, key)
         self.assertEqual(original["attempt_status"], "PROVEN_UNSENT")
-        app.supervisor.resume(tid, command="reconcile")
-        app.supervisor.wait(tid)
+        with database_scope(self.env) as db:
+            observed = observation_service(db, self.brain_account).reconcile(tid)
+        self.assertEqual(observed["launch_id"], self.reader.inspect(tid)["launch_id"])
         self.assertEqual(self.groups.read(rid, key)["attempt_id"], original["attempt_id"])
         self.assertEqual(self.posts, [])
         app.supervisor.resume(tid, command="intent", target=original["intent_id"], **self.action(tid))
@@ -354,9 +372,11 @@ class GapRecoveryTests(DatabaseCase):
                                                  select_fields=Mock(side_effect=AssertionError("unexpected catalog read")))
         self.assertEqual(reused["pool_id"], one["pool_id"])
 
-    def targeted_regular(self, mode):
-        app, config, provider = self.start_app()
-        request = resolved(RegularRequest("test", "USA", universe="TOP", mode=mode, max_batches=1))
+    def targeted_regular(self, mode, *, stop_reason=None):
+        goal = {"qualification": "CANDIDATE", "count": 1} if stop_reason == "GOAL_REACHED" else None
+        app, config, provider = self.start_app(qualified=bool(goal))
+        request = resolved(RegularRequest("test", "USA", universe="TOP", mode=mode,
+            max_batches=2 if stop_reason else 1, max_simulations=1 if stop_reason else None, goal_criteria=goal))
         tid, batch = self.interrupt(app, config, RecordedReviews, "assess", request=request)
         with self.assertRaises(TaskStorageError):
             app.supervisor.resume(tid, command="batch", target="different-batch", **self.action(tid))
@@ -387,10 +407,18 @@ class GapRecoveryTests(DatabaseCase):
             JOIN ar.simulation_intent u ON u.account_id=l.account_id AND u.batch_id=l.target_ref
             WHERE l.account_id=%s AND l.task_id=%s AND l.command_kind='batch' AND u.kind='regular'
         """, tid))
+        self.assertIsNone(self.reader.inspect(tid)["research_stop"])
         scope = self.recovery_target(tid, batch["batch_id"], steps=["attribution", "settle"])
         app.supervisor.resume(tid, command="batch", target=scope, **self.action(tid))
         final = app.supervisor.wait(tid)
-        self.assertEqual(final["status"], "completed", final)
+        self.assertEqual(final["status"], "partial" if stop_reason else "completed", final)
+        if stop_reason:
+            stop = final["research_stop"]
+            self.assertEqual((stop["reason_code"], stop["charged"], stop["remaining_iterations"]),
+                             (stop_reason, 1, 1))
+            self.assertEqual(stop["position"], "recovery:" + batch["batch_id"])
+            self.assertEqual(stop["launch_id"], final["launch_id"])
+            self.assertEqual([ref["alpha_id"] for ref in stop["evidence_refs"]], ["AA"] if goal else [])
         self.assertEqual([c.args[0].task for c in provider.call_args_list], ["attribute_results"])
         self.assertEqual(len(self.posts), 1)
         self.assertEqual(self.reader.batches(tid)["rows"][0]["attribution"], "complete")
@@ -402,6 +430,12 @@ class GapRecoveryTests(DatabaseCase):
 
     def test_targeted_case(self):
         self.targeted_regular("case")
+
+    def test_goal_at_targeted_case_settlement_precedes_spent_budget(self):
+        self.targeted_regular("case", stop_reason="GOAL_REACHED")
+
+    def test_budget_at_targeted_case_settlement_without_another_cursor(self):
+        self.targeted_regular("case", stop_reason="EXPRESSION_LIMIT_REACHED")
 
     def test_review_only_never_redispatches_tags_attributes_or_completes(self):
         app, config, provider = self.start_app()

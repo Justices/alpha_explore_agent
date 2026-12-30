@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from alpha_research.config import DEFAULT_CONFIG
 from alpha_research.domain.task_execution import TaskStorageError
 from alpha_research.qualification.gates import evaluate_candidate
-from alpha_research.workflows.regular.errors import ResearchError
+from alpha_research.errors import ResearchError
 from alpha_research.workflows.regular.scope_resolver import RegularScopeResolver
 from alpha_research.workflows.regular.settings_validation import validate_test_period
 from tests.simulation_case import SimulationCase

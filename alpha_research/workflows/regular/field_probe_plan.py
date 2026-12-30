@@ -10,7 +10,7 @@ from alpha_research.knowledge.field_probe_cache import (
 from alpha_research.state.fingerprint import fingerprint_json
 from alpha_research.domain.field_probe_policy import DEFAULT_DIAGNOSTIC_POLICY as DEFAULT_POLICY, MAX_PROBES_PER_FIELD
 from alpha_research.workflows.regular.contracts import platform_settings
-from alpha_research.workflows.regular.errors import BatchRecoveryRequired
+from alpha_research.errors import BatchRecoveryRequired
 
 PLAN_CONTRACT = "deterministic_field_probes_v1"
 

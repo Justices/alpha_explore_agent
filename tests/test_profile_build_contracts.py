@@ -21,7 +21,10 @@ class ProfileContracts(ProfileCase):
 
     def test_101_objects_are_not_truncated_and_budget_resumes_new_plan(self):
         self.fields[:]=[dict(self.fields[0],id=f"f{i}") for i in range(101)]
+        self.snapshot["config"]["model_governance"].update(max_calls=1, max_reported_tokens=1,
+                                                            enforce_reported_token_limit=True)
         plan=self.preview(maximum=100,max_model_calls=2)
+        self.assertEqual(plan["effective_budget"], {"max_model_calls": 2, "max_reported_tokens": 50000})
         self.assertEqual((plan["planned_items"],plan["pack_count"],plan["status"]),(101,2,"PARTIAL"))
         with self.assertRaises((ValueError,TaskStorageError)):self.accept()
 

@@ -194,7 +194,7 @@ class PostgreSQLTasks(DatabaseCase):
         self.assertEqual(self.reader.inspect(closed["task_id"])["launch_id"], closed["launch_id"])
         self.assertEqual(self.occupied(), 0)
 
-    def test_stop_unknown_exit_and_fence_hold_capacity(self):
+    def test_stop_and_unconfirmed_owner_hold_capacity_until_verified_fence(self):
         running, grant = self.start()
         stopped = self.writer.stop(running, reason="user stop")
         self.assertTrue(stopped["session_stop_at"])
@@ -206,16 +206,16 @@ class PostgreSQLTasks(DatabaseCase):
         closed = self.finish(stopped, "stopped")
         self.assertEqual(closed["stop_reason"], "user stop")
         new = self.claim(self.writer.requeue(closed, action_id=uuid4().hex, command="resume"))
-        unknown = self.writer.mark_unknown(new, self.lease, reason="process lost")
-        self.assertEqual(unknown["status"], "execution_unknown")
+        unconfirmed = self.reader.observe(new["task_id"], new["launch_id"])
+        self.assertEqual(unconfirmed["launch_status"], "starting")
         with self.assertRaises(TaskStorageError):
-            self.writer.requeue(unknown, action_id=uuid4().hex, command="resume")
+            self.writer.requeue(new, action_id=uuid4().hex, command="resume")
         with self.assertRaises(TaskStorageError):
-            self.writer.close(unknown, self.lease, receipt=self.receipt(running))
+            self.writer.close(new, self.lease, receipt=self.receipt(running))
         self.assertEqual(self.occupied(), 2)
-        fence = self.receipt(unknown, kind="launch_isolation", process_id=None, fence_id="confirmed")
+        fence = self.receipt(new, kind="launch_isolation", process_id=None, fence_id="confirmed")
         del fence["exit_code"]
-        self.assertEqual(self.writer.close(unknown, self.lease, receipt=fence)["launch_status"], "isolated")
+        self.assertEqual(self.writer.close(new, self.lease, receipt=fence)["launch_status"], "isolated")
         self.assertEqual(self.occupied(), 0)
 
     def test_unverified_lease_cannot_freeze_and_verified_empty_cannot_complete(self):
@@ -1404,7 +1404,7 @@ class PostgreSQLTasks(DatabaseCase):
             self.assertEqual(report["items"][0]["status"], "EVIDENCE_PENDING")
             self.assertFalse((self.root / "state" / "tasks").exists())
             self.assertEqual(self.occupied(), 0)
-            self.assertEqual(app.supervisor.rename(queued["task_id"], "已完成")["task_name"], "已完成")
+            self.assertEqual(app.supervisor.controls.rename_task(queued["task_id"], "已完成")["task_name"], "已完成")
 
     def test_continuous_campaign_ends_partial_after_attribution_with_unvisited_dataset(self):
         from alpha_research.application.task_composition import database_application
@@ -1721,7 +1721,8 @@ class PostgreSQLTasks(DatabaseCase):
             self.assertFalse(root.exists())
 
     def test_database_driver_reconcile(self):
-        from alpha_research.application.task_composition import database_application
+        from alpha_research.application.database import database_scope
+        from alpha_research.application.task_composition import database_application, observation_service
         from alpha_research.state.postgresql.simulations import SimulationStore
 
         runtime, config = self.production_fixture()
@@ -1742,8 +1743,9 @@ class PostgreSQLTasks(DatabaseCase):
             key = self.reader.batches(queued["task_id"])["rows"][0]["groups"][0]
             original = self.groups.read(queued["research_id"], key)
             self.assertIsNone(original["location"])
-            app.supervisor.resume(queued["task_id"], command="reconcile")
-            app.supervisor.wait(queued["task_id"])
+            with database_scope(self.env) as db:
+                observation_service(db, runtime).reconcile(queued["task_id"])
+            self.assertEqual(self.reader.inspect(queued["task_id"])["launch_id"], interrupted["launch_id"])
             attached = self.groups.read(queued["research_id"], key)
             self.assertEqual(attached["attempt_id"], original["attempt_id"])
             self.assertEqual(attached["location"], "/simulations/one")
@@ -1890,7 +1892,7 @@ class PostgreSQLTasks(DatabaseCase):
             app.supervisor.dispatch()
             try:
                 self.assertTrue(requested.wait(10))
-                app.supervisor.stop(task_id)
+                app.supervisor.controls.stop(task_id)
             finally:
                 release.set()
             receipt = app.supervisor.wait(task_id)

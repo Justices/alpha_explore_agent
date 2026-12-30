@@ -1,14 +1,14 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {coverageLabel,alphaCountLabel,fieldMetadataLabel,fieldMetadataColumns} from '../src/shared/catalog/field-metadata.js'
+import {coverageLabel,fieldMetadataLabel,fieldMetadataColumns} from '../src/shared/catalog/field-metadata.js'
 test('metadata preserves numeric zero and treats missing values as unknown',()=>{
   assert.equal(coverageLabel(.8575),'85.75%')
   assert.equal(coverageLabel(0),'0.00%')
   assert.equal(coverageLabel(null),'未知')
   assert.equal(coverageLabel(2),'未知')
-  assert.equal(alphaCountLabel(0),'0')
-  assert.equal(alphaCountLabel(1234),'1,234')
-  assert.equal(alphaCountLabel(null),'未知')
+  assert.equal(fieldMetadataLabel({alpha_count:0},'alpha_count'),'0')
+  assert.equal(fieldMetadataLabel({alpha_count:1234},'alpha_count'),'1,234')
+  assert.equal(fieldMetadataLabel({alpha_count:null},'alpha_count'),'未知')
 })
 
 test('native fields use one column schema and preserve empty themes, date and zero',()=>{

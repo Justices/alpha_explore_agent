@@ -9,7 +9,7 @@ from uuid import UUID
 from alpha_research.agents.configuration import RoleRoutingConfig
 from alpha_research.agents.decisions import DecisionIdentity, DecisionRequest, DecisionResult
 from alpha_research.agents.invocation import model_route_digest, provider_usage
-from alpha_research.agents.model_contracts import ProviderReceipt, ProviderRequest, ProviderResponse
+from alpha_research.agents.model_contracts import ModelError, ProviderReceipt, ProviderRequest, ProviderResponse
 from alpha_research.agents.parallel_calls import CampaignCalls
 from alpha_research.clock import utc_now_iso
 from alpha_research.domain.task_execution import TaskStorageError, required_id
@@ -46,6 +46,8 @@ class ModelJournal(ModelReader, Protocol):
     def reserve(self, grant, identity, context, dispatch_id) -> dict: ...
     def settle(self, ticket, payload, audit) -> dict: ...
     def adopt(self, ticket) -> dict: ...
+
+
 @dataclass(frozen=True)
 class ModelDelivery:
     """The guard runs before even constructing a possibly networked provider."""
@@ -73,13 +75,17 @@ def model_delivery(factory, config, check_stop, handoff):
     return ModelDelivery(check_stop, complete, prepare=prepare, handoff=handoff)
 
 
+def _same_ticket(current, ticket):
+    return all(current.get(field) == value for field, value in ticket.items()
+               if field not in {"status", "new_reservation"})
+
+
 def _verified_result(saved, ticket, expected):
     if ticket.get("invocation_sha") != expected:
         raise TaskStorageError("MODEL_INVOCATION_CHANGED")
     current, response, audit = saved["ticket"], saved["response"], saved["audit"]
     if (current["status"] != "OK" or current["call_id"] != ticket["call_id"]
-            or any(current.get(field) != value for field, value in ticket.items()
-                   if field not in {"status", "new_reservation"})
+            or not _same_ticket(current, ticket)
             or current["invocation_sha"] != expected or not response or not audit
             or response.get("status") != "ok" or not isinstance(response.get("result"), dict)
             or audit.get("status") != "OK" or audit.get("call_id") != current["call_id"]
@@ -190,11 +196,9 @@ class RecordedDecisions:
         turn = (nullcontext(self._reserve(grant, item, request, position))
                 if item.get("item_id") else self._turn(grant, item, request, position))
         with turn as (ticket, permit):
-            saved = None
             if ticket["new_reservation"]:
-                saved = self._deliver_once(delivery, request, ticket, permit)
-            result = _verified_result(saved if saved is not None else self._journal.read(ticket),
-                                      ticket, ticket["invocation_sha"])
+                self._deliver_once(delivery, request, ticket, permit)
+            result = _verified_result(self.read(ticket), ticket, ticket["invocation_sha"])
         if request.task == "attribute_results":
             self.adopt_attribution(ticket)
         return result
@@ -213,33 +217,24 @@ class RecordedDecisions:
             if not allowed:
                 self._undelivered(ticket, permit)
                 raise TaskStorageError("TASK_STOPPED")
-            # Any injected preparer or provider constructor may already make a
-            # network request. No exception beyond this point proves non-delivery.
+            # A preparer may already have contacted the provider. Only an
+            # explicit provider receipt can distinguish rejection from ambiguity.
+            invoking = False
             try:
                 if delivery.prepare:
                     request = delivery.prepare(request, ticket["call_id"])
                     if delivery.check_stop():
                         raise TaskStorageError("TASK_STOPPED")
+                invoking = True
                 response = delivery.invoke(request, ticket["call_id"])
-            except Exception:
-                self.confirm_unknown(ticket, reason="provider response unavailable")
+            except Exception as exc:
+                if (invoking and isinstance(exc, ModelError) and isinstance(exc.receipt, ProviderReceipt)
+                        and exc.call_id in (None, ticket["call_id"])):
+                    self.settle(ticket, error_code="INVALID_DECISION", error_receipt=exc.receipt)
+                else:
+                    self.confirm_unknown(ticket, reason="provider response unavailable")
                 raise
-        # A lost settlement response is a readback problem. Never record a
-        # second outcome over a possibly committed provider response.
-        payload, audit = self._outcome(ticket, response=response)
-        try:
-            self._journal.settle(ticket, payload, audit)
-        except TaskStorageError as exc:
-            if exc.code not in {"DATABASE_UNAVAILABLE", "COMMIT_UNKNOWN", "DATABASE_COMMIT_UNKNOWN"}:
-                raise
-            saved = self.read(ticket)
-            _verified_result(saved, ticket, ticket["invocation_sha"])
-            if (saved.get("response_sha") != audit["response_sha"]
-                    or saved.get("audit_sha") != fingerprint_json(audit)
-                    or fingerprint_json(saved["response"]) != saved["response_sha"]
-                    or fingerprint_json(saved["audit"]) != saved["audit_sha"]):
-                raise TaskStorageError("MODEL_RECONCILIATION_REQUIRED") from exc
-            return saved
+        self.settle(ticket, response=response)
 
     def _undelivered(self, ticket, permit):
         payload = {"status": "error", "error_code": "NOT_DISPATCHED"}
@@ -254,7 +249,22 @@ class RecordedDecisions:
     def settle(self, ticket, *, response=None, error_code=None, error_receipt=None, duration_ms=None):
         payload, audit = self._outcome(ticket, response=response, error_code=error_code,
                                        error_receipt=error_receipt, duration_ms=duration_ms)
-        return self._journal.settle(ticket, payload, audit)
+        try:
+            return self._journal.settle(ticket, payload, audit)
+        except TaskStorageError as exc:
+            if exc.code not in {"DATABASE_UNAVAILABLE", "COMMIT_UNKNOWN", "DATABASE_COMMIT_UNKNOWN"}:
+                raise
+            # A lost acknowledgement can only be recovered by reading the exact
+            # response and audit of this invocation. Never issue a second write.
+            saved = self.read(ticket)
+            current = saved["ticket"]
+            if (not _same_ticket(current, ticket) or current.get("status") != audit["status"]
+                    or saved.get("response_sha") != audit["response_sha"]
+                    or saved.get("audit_sha") != fingerprint_json(audit)
+                    or fingerprint_json(saved["response"]) != saved["response_sha"]
+                    or fingerprint_json(saved["audit"]) != saved["audit_sha"]):
+                raise TaskStorageError("MODEL_RECONCILIATION_REQUIRED") from exc
+            return current
 
     @staticmethod
     def _outcome(ticket, *, response=None, error_code=None, error_receipt=None, duration_ms=None):

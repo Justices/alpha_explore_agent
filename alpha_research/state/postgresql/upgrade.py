@@ -106,6 +106,17 @@ GOAL_PREDECESSOR = {
 }
 
 
+# First v6 release. The amended session drain retains its schema and execution identity.
+INITIAL_V6_MEDIA = {
+    **GOAL_PREDECESSOR,
+    "research_schema": "cbdd9a67659d1d4644bf2efe3719e76eb2a2797a278db0ad3a326dadaeadd17c",
+    "task_service": "ddffad94b2a3ae5dc434cabe51c5f67f4f1c0adf4f70f545a35b17948a77f023",
+    "batch_service": "acd96d72fed30925887f4d61db76f253e67134f717f32545f8586af00667ef01",
+    "simulation_service": "95bde3c60ca5a13d1c3d995ba969724ed3d90fb2761779e68fc91cfa59940def",
+    "task_access": "581cf6f1cdccdd3f6d4dc0f8efdac0bfb19396cc928ab7d86ea664dd2b6075ef",
+}
+
+
 def baseline_scripts(scripts):
     if script_manifest(scripts) != [{"name": k, "sha256": v} for k, v in BASELINE.items()]:
         raise ValueError("Unrecognized legacy script set")
@@ -146,7 +157,7 @@ def upgrade_schema(source, restored, reference, *, roles, scripts, legacy_script
     if revision in (2, 3):
         media = script_manifest(legacy_scripts)
         approved = (REVISION_TWO,) if revision == 2 else (
-            PRIOR_THREE, PACKAGED_THREE, REGULAR_V5_MEDIA, SERIAL_MODEL_MEDIA, NATIVE_V5_MEDIA, GOAL_PREDECESSOR,
+            PRIOR_THREE, PACKAGED_THREE, REGULAR_V5_MEDIA, SERIAL_MODEL_MEDIA, NATIVE_V5_MEDIA, GOAL_PREDECESSOR, INITIAL_V6_MEDIA,
         )
         if all(media != [{"name": k, "sha256": v} for k, v in release.items()] for release in approved):
             raise ValueError("Unrecognized revision two release" if revision == 2 else "Unrecognized revision three release")

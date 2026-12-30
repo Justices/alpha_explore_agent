@@ -8,8 +8,6 @@ A reservation is persisted BEFORE calling a model. A crashed / ambiguous
 in-flight reservation is never retried automatically. The reservation and settlement
 transactions are owned by the PostgreSQL model service.
 """
-import json
-from dataclasses import dataclass
 
 
 class ModelBudgetError(ValueError):
@@ -32,24 +30,3 @@ def validate_policy(policy):
     if type(policy.get("enforce_reported_token_limit", False)) is not bool:
         raise ModelBudgetError("token limit enforcement must be an explicit boolean")
     return dict(policy)
-
-
-@dataclass(frozen=True, init=False)
-class ModelCallPolicy:
-    """Preserve recorded policy identity while reporting unlimited usage."""
-    policy_json: str
-
-    def __init__(self, policy):
-        object.__setattr__(self, "policy_json", json.dumps(validate_policy(policy), sort_keys=True))
-
-    @property
-    def values(self):
-        return json.loads(self.policy_json)
-
-    @property
-    def reported_token_limit(self):
-        return None
-
-    @property
-    def model_call_limit(self):
-        return None

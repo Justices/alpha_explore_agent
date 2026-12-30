@@ -1,7 +1,7 @@
 """Run local CLI model tools and normalize their decision envelopes."""
 
 from alpha_research.agents.backend_validation import CLI_COMMANDS
-from alpha_research.agents.model_contracts import ProviderReceipt, ProviderResponse
+from alpha_research.agents.model_contracts import ModelError, ProviderReceipt, ProviderResponse
 
 import json
 import math
@@ -16,7 +16,6 @@ from alpha_research.integrations.model.providers.executable import CliModelError
 from alpha_research.integrations.model.providers.executable import (
     resolve_cli_executable,
 )
-from alpha_research.integrations.model.errors import ModelError
 from alpha_research.integrations.model.json import decode_decision
 from alpha_research.integrations.model.prompt_layout import render_prompt, prompt_metadata
 from alpha_research.observability import get_logger, failure_detail

@@ -3,9 +3,8 @@ import { defineStore } from 'pinia'
 import { readLaunchStatus, readCredentialStatus } from '../api/workbench.js'
 import { readSlots } from '../api/research.js'
 
-export function pageReads(name){
-  return {slots:['research','system','prestudy'].includes(name)}
-}
+const slotPages = new Set(['research', 'system', 'prestudy'])
+
 export const useWorkbenchStore = defineStore('workbenchRead', {
   state: () => ({
     pageName:null,launchStatus:null,credentials:null,slots:null,
@@ -55,7 +54,7 @@ export const useWorkbenchStore = defineStore('workbenchRead', {
     },
     async refreshLaunchState(){
       const sequence=++this.launchRequestSequence
-      if(!pageReads(this.pageName).slots||!this.credentials||this.credentials.account_ready===false){this.slots=null;return}
+      if(!slotPages.has(this.pageName)||!this.credentials||this.credentials.account_ready===false){this.slots=null;return}
       try{
         const value=await readSlots()
         if(sequence!==this.launchRequestSequence)return

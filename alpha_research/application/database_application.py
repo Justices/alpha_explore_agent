@@ -1,14 +1,14 @@
 """Admission boundary shared by CLI and Workbench. No workspace or file-backed tasks."""
 
 import re
-from dataclasses import replace
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from alpha_research.application.database_tasks import register_research
-from alpha_research.application.research_requests import ResearchRequestResolver, native_region, regular_scope, super_request
-from alpha_research.application.task_configuration import checked_selection
+from alpha_research.application.research_requests import (
+    ResolvedResearch, native_region, regular_scope, resolve_request, super_request,
+)
 from alpha_research.domain.field_selection import prestudy_fields
-from alpha_research.domain.requests import OptimizationRequest, RegularRequest
+from alpha_research.domain.requests import OptimizationRequest
 from alpha_research.domain.simulation_limits import simulation_slots
 from alpha_research.domain.task_execution import TaskStorageError, required_id
 from alpha_research.domain.inline_secrets import refuse_inline_secrets
@@ -78,10 +78,6 @@ class DatabaseApplication:
         self.catalog = catalog
         self.profiles = profiles
 
-    def selection(self, roles):
-        return checked_selection({k: roles.get(k) for k in ("lead", "executor")},
-                                 self.configuration.arguments)
-
     def plan(self, args):
         config = self.configuration.snapshot(None)["config"]
         if args.command == "plan-regular":
@@ -146,23 +142,20 @@ class DatabaseApplication:
         prior = self._replay(operation, admission)
         if prior:
             return prior
-        snapshot = self.configuration.snapshot(selection)
-        config = snapshot["config"]
-        resolved = ResearchRequestResolver(config).resolve(args)
-        if resolved is None:
-            raise ValueError("A new request is required")
-        request = resolved.request
-        self._identify()
         if not selection:
             raise ValueError("Lead and Executor are required")
+        snapshot = self.configuration.snapshot(selection)
+        config = snapshot["config"]
+        request = resolve_request(args, config)
+        workspace = workspace_id(operation)
+        resolved = ResolvedResearch.for_workspace(request, workspace)
+        self._identify()
         source = None
         if isinstance(request, OptimizationRequest):
             source = self.catalog.source(request.source_alpha_id, request.region)
-        if not (isinstance(request, RegularRequest) and request.mode == "campaign"):
-            resolved = replace(resolved, research_id=request.workflow + ":" + workspace_id(operation).hex)
         slots = simulation_slots(supplied if supplied is not None else (slots if slots is not None else 1))
         queued = register_research(self._register, resolved, operation_id=operation,
-                                   workspace_id=workspace_id(operation), slots=slots, task_name=task_name,
+                                   workspace_id=workspace, slots=slots, task_name=task_name,
                                    configuration={**config, "model": snapshot["model"]}, governance=config["model_governance"],
                                    source_details=source, admission=admission)
         if queued.get("new_admission") is False:
@@ -185,7 +178,7 @@ class DatabaseApplication:
         if prior:
             return dict(prior, replayed=True)
         config = self.configuration.snapshot(None)["config"]
-        request = ResearchRequestResolver(config).resolve(args).request
+        request = resolve_request(args, config)
         self._identify()
         scope = dict(region=request.region, delay=request.delay, universe=request.universe)
         dataset = request.dataset_ids[0]

@@ -4,7 +4,9 @@ import unittest
 from contextlib import nullcontext
 from unittest.mock import Mock
 
-from workbench.api.requests import plan_arguments, research_arguments
+from alpha_research.application.research_requests import resolve_request
+from alpha_research.application.task_recovery import TaskObservation
+from workbench.api.requests import launch_request
 from workbench.application.commands import WorkbenchCommands
 from workbench.persistence.records import validate_workbench_records
 
@@ -23,83 +25,33 @@ class WorkbenchArgumentTests(unittest.TestCase):
         commands.execute("/api/launch", dict(region="USA", objective="x"), None)
         self.assertIsNone(app.start.call_args.args[0].dataset)
 
-    def test_regular_arguments_preserve_user_scope_and_ppa_profile(self):
-        workflow, args, primary = research_arguments(
-            {
-                "workflow": "regular",
-                "region": "USA",
-                "objective": "quality",
-                "dataset_ids": ["analyst10", "fundamental6"],
-                "category": "Financial",
-                "delay": 1,
-                "universe": "TOP3000",
-                "max_batches": 2,
-                "ppa": True,
-            }
+    def test_launch_resolves_user_scope_and_budgets_for_each_workflow(self):
+        cases = (
+            ("regular", "run-campaign", dict(region="USA", objective="quality", max_batches=2, ppa=True,
+                dataset_ids=["analyst10", "fundamental6"], category="Financial", delay=1, universe="TOP3000")),
+            ("super", "run-super", dict(region="USA", objective="selection research", delay=1, max_iterations=4)),
+            ("optimization", "run-optimization", dict(alpha_id="YPaepL9o", objective="reduce turnover",
+                                                     region="USA", max_iterations=3)),
         )
-        self.assertEqual(workflow, "regular")
-        self.assertIsNone(primary)
-        self.assertEqual(
-            args,
-            [
-                "run-campaign",
-                "--region=USA",
-                "--objective=quality",
-                "--max-batches=2",
-                "--category=Financial",
-                "--delay=1",
-                "--universe=TOP3000",
-                "--dataset=analyst10",
-                "--dataset=fundamental6",
-                "--ppa",
-            ],
-        )
-
-    def test_super_arguments_are_bounded_and_keep_native_scope(self):
-        workflow, args, primary = research_arguments(
-            {
-                "workflow": "super",
-                "region": "USA",
-                "objective": "selection research",
-                "delay": 1,
-                "max_iterations": 4,
-            }
-        )
-        self.assertEqual(workflow, "super")
-        self.assertIsNone(primary)
-        self.assertEqual(
-            args,
-            [
-                "run-super",
-                "--region=USA",
-                "--objective=selection research",
-                "--max-iterations=4",
-                "--delay=1",
-            ],
-        )
-
-    def test_optimization_requires_source_alpha_and_returns_it_as_primary_id(self):
-        workflow, args, primary = research_arguments(
-            {
-                "workflow": "optimization",
-                "alpha_id": "YPaepL9o",
-                "objective": "reduce turnover",
-                "region": "USA",
-                "max_iterations": 3,
-            }
-        )
-        self.assertEqual(workflow, "optimization")
-        self.assertEqual(primary, "YPaepL9o")
-        self.assertEqual(
-            args,
-            [
-                "run-optimization",
-                "--alpha-id=YPaepL9o",
-                "--objective=reduce turnover",
-                "--max-iterations=3",
-                "--region=USA",
-            ],
-        )
+        for workflow, command, data in cases:
+            with self.subTest(workflow=workflow):
+                original = dict(data, workflow=workflow)
+                kind, args = launch_request(original, planning=False)
+                self.assertEqual((kind, args.command), (workflow, command))
+                request = resolve_request(args, {})
+                self.assertEqual((request.workflow, request.objective, request.region),
+                                 (workflow, data["objective"], "USA"))
+                if workflow == "regular":
+                    self.assertEqual(request.dataset_ids, ("analyst10", "fundamental6"))
+                    self.assertEqual((request.category, request.delay, request.universe, request.max_batches,
+                                      request.ppa_profile), ("Financial", 1, "TOP3000", 2, True))
+                    self.assertEqual(original["dataset_ids"], list(request.dataset_ids))
+                else:
+                    self.assertEqual(request.max_iterations, data["max_iterations"])
+                    if workflow == "super":
+                        self.assertEqual(request.delay, 1)
+                    else:
+                        self.assertEqual(request.source_alpha_id, "YPaepL9o")
 
     def test_invalid_workflow_budgets_and_unknown_fields_are_rejected(self):
         invalid = [
@@ -126,109 +78,50 @@ class WorkbenchArgumentTests(unittest.TestCase):
         ]
         for request in invalid:
             with self.subTest(request=request), self.assertRaises(ValueError):
-                research_arguments(request)
+                launch_request(request, planning=False)
 
 
 class WorkbenchPlanTests(unittest.TestCase):
-    def test_regular_plan_keeps_only_explicit_scope_constraints(self):
-        workflow, args, primary = plan_arguments(
-            {
-                "workflow": "regular",
-                "region": "USA",
-                "dataset_ids": ["analyst10", "fundamental6"],
-                "category": "Financial",
-                "delay": 1,
-                "universe": "TOP3000",
-            }
-        )
-        self.assertEqual(workflow, "regular")
-        self.assertIsNone(primary)
-        self.assertEqual(
-            args,
-            [
-                "plan-regular",
-                "--region=USA",
-                "--delay=1",
-                "--dataset=analyst10",
-                "--dataset=fundamental6",
-                "--category=Financial",
-                "--universe=TOP3000",
-            ],
-        )
-
-    def test_super_plan_uses_native_platform_selection_preflight(self):
-        workflow, args, primary = plan_arguments(
-            {
-                "workflow": "super",
-                "region": "USA",
-                "objective": "selection research",
-                "delay": 1,
-            }
-        )
-        self.assertEqual(workflow, "super")
-        self.assertIsNone(primary)
-        self.assertEqual(
-            args,
-            [
-                "plan-super",
-                "--region=USA",
-                "--objective=selection research",
-                "--delay=1",
-            ],
-        )
-
-    def test_optimization_plan_pins_the_source_alpha(self):
-        workflow, args, primary = plan_arguments(
-            {
-                "workflow": "optimization",
-                "alpha_id": "YPaepL9o",
-                "objective": "reduce turnover",
-                "region": "USA",
-            }
-        )
-        self.assertEqual(workflow, "optimization")
-        self.assertEqual(primary, "YPaepL9o")
-        self.assertEqual(
-            args,
-            [
-                "plan-optimization",
-                "--alpha-id=YPaepL9o",
-                "--objective=reduce turnover",
-                "--region=USA",
-            ],
-        )
+    def test_planning_preserves_explicit_scope_without_launch_defaults(self):
+        workspace = Mock()
+        commands = WorkbenchCommands(workspace)
+        app = workspace.open.return_value
+        app.plan.return_value = {"status": "planned"}
+        for workflow, data in (
+            ("regular", dict(region="USA", dataset_ids=["analyst10", "fundamental6"],
+                             category="Financial", universe="TOP3000")),
+            ("super", dict(region="USA", objective="selection research", delay=0)),
+            ("optimization", dict(alpha_id="YPaepL9o", objective="reduce turnover", region="USA")),
+            ("optimization", dict(alpha_id="source")),
+        ):
+            with self.subTest(workflow=workflow, scope=data):
+                status, result = commands.execute("/api/plan", dict(data, workflow=workflow), None)
+                self.assertEqual((status, result), (200, {"status": "planned"}))
+                args = app.plan.call_args.args[0]
+                self.assertEqual(args.command, "plan-" + workflow)
+                for key, value in data.items():
+                    self.assertEqual(getattr(args, "dataset" if key == "dataset_ids" else key), value)
+                if workflow == "regular":
+                    self.assertEqual(args.delay, 1)
+                self.assertFalse(hasattr(args, "max_iterations"))
+        app.start.assert_not_called()
 
     def test_preflight_rejects_ambiguous_or_unsupported_scope(self):
         invalid = [
-            {"workflow": "regular", "region": "USA", "dataset_ids": []},
-            {
-                "workflow": "regular",
-                "region": "USA",
-                "dataset_ids": ["analyst10", "analyst10"],
-            },
-            {"workflow": "regular", "region": "USA", "delay": 0},
-            {
-                "workflow": "super",
-                "region": "USA",
-                "objective": "x",
-                "dataset_ids": ["analyst10"],
-            },
-            {"workflow": "optimization", "alpha_id": "A", "surprise": True},
+            dict(region="USA", delay=0), dict(region="USA", category="  "), dict(region="USA", universe=42),
+            dict(workflow="super", region="USA", objective="x", dataset_ids=["analyst10"]),
+            dict(workflow="super", region="USA", objective="x", delay=-1),
+            dict(workflow="super", region="USA", objective="x", delay=False),
+            dict(workflow="optimization", alpha_id="A", surprise=True),
+            dict(workflow="optimization", alpha_id="A", region="USA\x00"),
+            dict(workflow="optimization", alpha_id="A", objective=[]),
         ]
+        workspace = Mock()
+        commands = WorkbenchCommands(workspace)
         for request in invalid:
             with self.subTest(request=request), self.assertRaises(ValueError):
-                plan_arguments(request)
-
-    def test_planning_does_not_resolve_roles_or_start_execution(self):
-        workspace = Mock()
-        app = workspace.open.return_value
-        app.plan.return_value = {"status": "planned"}
-        request = {"workflow": "regular", "region": "USA", "dataset_ids": ["a", "b"]}
-        status, _ = WorkbenchCommands(workspace).execute("/api/plan", request, None)
-        self.assertEqual(status, 200)
-        self.assertEqual(app.plan.call_args.args[0].dataset, ["a", "b"])
-        app.start.assert_not_called()
-        app.selection.assert_not_called()
+                commands.execute("/api/plan", request, None)
+        workspace.open.assert_not_called()
 
     def test_launch_preserves_operation_and_slots_outside_model_selection(self):
         workspace = Mock()
@@ -277,7 +170,7 @@ class TaskAuthorizationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "未知任务动作"):
             commands.execute("/api/tasks", dict(action="adopt", task_id="original", launch_id="launch",
                                                  revision="current"), None)
-        app.supervisor.current.assert_not_called()
+        app.supervisor.resume.assert_not_called()
         workspace.database.remove.assert_not_called()
         app.start.assert_not_called()
 
@@ -293,7 +186,7 @@ class TaskAuthorizationTests(unittest.TestCase):
         supervisor = TaskSupervisor(reader, writer, "fixture", Mock())
         workspace.open.return_value.supervisor = supervisor
         workspace.controls.side_effect = lambda: nullcontext(supervisor.controls)
-        workspace.observer.return_value = supervisor
+        workspace.observer.return_value = TaskObservation(reader)
         workspace.database.reader = reader
         for action in ("stop", "resume", "recover", "delete", "rename"):
             request = dict(action=action, task_id="original", launch_id="previous", revision="stale")

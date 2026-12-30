@@ -31,7 +31,7 @@ def refresh(roles, scripts):
         DROP FUNCTION IF EXISTS ar.reserve_model_decision(uuid,uuid,jsonb,bytea,bytea,text,text[],bytea),
             ar.consent_snapshot(uuid,uuid,text), ar.visible_assessments(uuid,uuid,text,bigint,integer),
             ar.lookup_note(uuid,uuid,text,text), ar.rule_sources(uuid,uuid), ar.batch_session_ids(uuid,text),
-            ar.correct_usage(uuid,uuid,bytea);
+            ar.correct_usage(uuid,uuid,bytea), ar.mark_launch_unknown(uuid,uuid,jsonb,uuid,text);
         DROP VIEW IF EXISTS ar.manual_case, ar.manual_alpha, ar.theme_recommendations,
             ar.plan_progress, ar.dataset_work, ar.simulation_summary, ar.field_results;
     """)

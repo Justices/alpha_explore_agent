@@ -11,9 +11,9 @@ from alpha_research.workflows.regular.contracts import FIXED_FIELD_PACKET_SIZE a
 
 
 def _advisory(seed):
-    if "knowledge_contract" not in seed:
-        return None
-    if seed["knowledge_contract"] != "regular_advisory_v1":
+    if (seed.get("knowledge_contract") != "regular_advisory_v1"
+            or not isinstance(seed.get("knowledge"), dict)
+            or not isinstance(seed["knowledge"].get("items"), list)):
         raise TaskStorageError("GENERATION_INPUTS_CHANGED")
     hints = seed["knowledge"]
     profiles = seed["evidence"]
@@ -56,9 +56,10 @@ def sealed_groups(grant, batch, remaining, *, request, config, generation, check
     remaining = seed["budget"]
     advisory = _advisory(seed)
     prior = seed.get("prior_batch")
-    if prior is not None and prior["scope"] != case_scope(batch):
+    if (not isinstance(prior, dict) or prior.get("scope") != case_scope(batch)
+            or not isinstance(prior.get("observations"), list)):
         raise TaskStorageError("GENERATION_INPUTS_CHANGED")
-    planned = {row["request_key"] for row in prior["observations"]} if prior else set()
+    planned = {row["request_key"] for row in prior["observations"]}
     segments = {s["offset"]: s for s in progress["segments"]}
     groups = []
     choices = decisions_at("settings")

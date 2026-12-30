@@ -43,8 +43,6 @@ def register_research(store: RegistrationPort, resolved: ResolvedResearch, *, op
             raise ValueError("新研究尚不支持绑定原研究的诊断、补救或超轮次授权")
         if request.mode == "field_prestudy":
             raise ValueError("Prestudy requires separate plan admission")
-        if request.dataset_ids and len(set(request.dataset_ids)) != len(request.dataset_ids):
-            raise ValueError("Duplicate Dataset")
         if request.mode == "campaign":
             campaign_id = regular_campaign_id(request)
             if resolved.research_id != "regular:campaign:" + campaign_id:

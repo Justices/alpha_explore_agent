@@ -16,11 +16,11 @@ from alpha_research.application.catalog_composition import open_catalog_maintena
 from alpha_research.application.database import ResearchDatabases
 from alpha_research.domain.catalog_storage import CatalogStorageError, CatalogUse, EvidenceOwner
 from alpha_research.state.fingerprint import canonical_json_bytes, fingerprint_json
-from alpha_research.state.postgresql.deployment import inspect_schema, install_schema
+from alpha_research.state.postgresql.deployment import inspect_schema, install_schema, script_manifest
 from alpha_research.state.postgresql.migration import compare, dependency_plan, discrepancies, snapshot
 from alpha_research.state.postgresql.recovery import rehearse
 from alpha_research.state.postgresql.roles import LOGINS
-from alpha_research.state.postgresql.upgrade import baseline_scripts, upgrade_schema
+from alpha_research.state.postgresql.upgrade import INITIAL_V6_MEDIA, baseline_scripts, upgrade_schema
 from alpha_research.state.sealed import seal_state
 from scripts.install_postgresql import install, release_scripts
 from tests.postgresql_instance import fixture_runtime, fixture_target, temporary_postgres
@@ -115,6 +115,8 @@ class DeploymentTests(unittest.TestCase):
         target = install_schema(copy, roles, scripts)
         report = inspect_schema(copy, scripts=scripts)
         self.assertEqual((report["state"], report["tables"], report["target"]), ("active", 38, target))
+        self.assertIsNone(copy.execute(
+            "SELECT to_regprocedure('ar.mark_launch_unknown(uuid,uuid,jsonb,uuid,text)')").fetchone()[0])
         self.assertEqual(set(report["roles"]), set(LOGINS.values()))
         with self.assertRaises(ValueError):
             install(copy)
@@ -777,10 +779,14 @@ class DeploymentTests(unittest.TestCase):
 
     @unittest.skipUnless(os.environ.get("ALPHA_RESEARCH_TEST_SQL_V3"), "prior revision three release media required")
     def test_recognized_revision_three_refreshes_without_rewriting_originals(self):
+        for path in os.environ["ALPHA_RESEARCH_TEST_SQL_V3"].split(os.pathsep):
+            with self.subTest(release=path):
+                self.refresh_release(Path(path))
+
+    def refresh_release(self, old_root):
         from tempfile import TemporaryDirectory
         from zipfile import ZipFile
 
-        old_root = Path(os.environ["ALPHA_RESEARCH_TEST_SQL_V3"])
         roles, scripts = release_scripts()
         if old_root.suffix == ".whl":
             folder = Path(self.enterContext(TemporaryDirectory()))
@@ -792,12 +798,23 @@ class DeploymentTests(unittest.TestCase):
         _, live = database(self.source, self)
         _, backup = database(self.target, self)
         _, reference = database(self.target, self)
-        first = install_schema(live, roles, old)
+        from tests.migration_case import queued_history
+        version = 6 if {r["name"]: r["sha256"] for r in script_manifest(old)} == INITIAL_V6_MEDIA else 5
+        with patch("alpha_research.state.postgresql.deployment.RESEARCH_CONTRACT_VERSION", version):
+            first = install_schema(live, roles, old)
         p, a = project(live, "prior-three")
+        launch = queued_history(live, a, p, version, "start")
+        retired = "SELECT to_regprocedure('ar.mark_launch_unknown(uuid,uuid,jsonb,uuid,text)')"
+        if version == 6:
+            self.assertIsNotNone(live.execute(retired).fetchone()[0])
         self.assertTrue(rehearse(live, backup, binaries=TOOLS)["verified"])
         result = upgrade_schema(live, backup, reference, roles=roles, scripts=scripts, legacy_scripts=old)
         self.assertTrue(result["changed"])
         self.assertNotEqual(result["target"], first)
+        self.assertIsNone(live.execute(retired).fetchone()[0])
+        expected = "normal_checks" if version == 6 else "hold_original"
+        self.assertEqual([(row["launch"], row["disposition"]) for row in result["queue"]], [(launch, expected)])
+        self.assertEqual(live.execute("SELECT contract_version FROM ar.research_task WHERE account_id=%s", (a,)).fetchone(), (version,))
         self.assertEqual(live.execute("SELECT project_id,account_id FROM ar.project CROSS JOIN ar.platform_account")
                          .fetchall(), [(p, a)])
         self.assertEqual(live.execute("SELECT decision FROM ar_deploy.release WHERE target=%s", (first,)).fetchone(),
@@ -811,7 +828,8 @@ class DeploymentTests(unittest.TestCase):
         _, reference = database(self.target, self)
         roles, scripts = release_scripts()
         _, old = release_scripts(root=Path(os.environ["ALPHA_RESEARCH_TEST_SQL_V2"]))
-        with patch("alpha_research.state.postgresql.deployment.SCHEMA_VERSION", 2):
+        with patch("alpha_research.state.postgresql.deployment.SCHEMA_VERSION", 2), \
+                patch("alpha_research.state.postgresql.deployment.RESEARCH_CONTRACT_VERSION", 5):
             previous = install_schema(live, roles, old)
         # Exercise a previous registry that predates the fast structure check.
         live.execute("ALTER TABLE ar_deploy.release DROP COLUMN structure_sha")
@@ -839,7 +857,12 @@ class DeploymentTests(unittest.TestCase):
         with live.transaction():
             for statement in baseline_scripts(old):
                 live.execute(statement.text)
-        generation = legacy_generation(dsn, live)
+        # Seed the original installation with its own writer contract. The upgrade and all
+        # subsequent reads run under the current version without re-signing any old task.
+        self.assertEqual(live.execute("SELECT ar.executable_contract()").fetchone(), (5,))
+        with patch("alpha_research.domain.research_contract.RESEARCH_CONTRACT_VERSION", 5), \
+                patch("alpha_research.application.database_tasks.RESEARCH_CONTRACT_VERSION", 5):
+            generation = legacy_generation(dsn, live)
         p, a = project(live, "legacy")
         legacy = canonical_json_bytes(seal_state(dict(request={"research_id": "legacy"}, mode="offline_mock")))
         live.execute("SELECT ar.offline_checkpoint(%s,%s,'legacy',NULL,%s)", (a, p, legacy))

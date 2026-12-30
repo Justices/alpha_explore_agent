@@ -7,7 +7,7 @@ from alpha_research.simulation.platform_cache import submission_key
 from alpha_research.simulation.settings import to_platform_settings
 from alpha_research.workflows.regular.contracts import platform_settings
 from alpha_research.workflows.regular.settings_validation import validate_test_period
-from alpha_research.workflows.regular.errors import ResearchError
+from alpha_research.errors import ResearchError
 
 
 class OptionalTestPeriodTests(unittest.TestCase):

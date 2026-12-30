@@ -16,7 +16,7 @@ GRANT EXECUTE ON FUNCTION ar.reserve_model_decision(uuid,uuid,jsonb,bytea,bytea,
 GRANT EXECUTE ON FUNCTION ar.admit_research(uuid,uuid,jsonb,bytea,bytea,bytea),
     ar.requeue_task(uuid,uuid,jsonb,text,text), ar.claim_launch(uuid,uuid,jsonb,text,bigint,uuid),
     ar.prepare_launch(uuid,uuid,jsonb,uuid,integer), ar.advance_session(uuid,uuid,jsonb,uuid,text,bytea),
-    ar.stop_task(uuid,uuid,jsonb,text), ar.mark_launch_unknown(uuid,uuid,jsonb,uuid,text),
+    ar.stop_task(uuid,uuid,jsonb,text),
     ar.close_launch(uuid,uuid,jsonb,uuid,bytea) TO :"task_supervisor";
 
 GRANT SELECT ON ar.platform_catalog, ar.current_scope_options, ar.current_dataset TO :"task_dispatcher";

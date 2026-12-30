@@ -133,7 +133,7 @@ class WorkbenchCapacityTests(DatabaseCase):
             self.assertEqual(self.views.slots()["queued"], 1)
             self.assertEqual(self.views.slots()["available"], 0)
             self.assertEqual(self.posts, [])
-            stopped = app.supervisor.stop(row["task_id"], launch_id=row["launch_id"], revision=row["revision"])
+            stopped = app.supervisor.controls.stop(row["task_id"], launch_id=row["launch_id"], revision=row["revision"])
             self.assertEqual(stopped["status"], "cancelled")
             self.assertEqual(self.views.slots()["queued"], 0)
 

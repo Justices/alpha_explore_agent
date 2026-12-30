@@ -4,7 +4,7 @@ import math
 from alpha_research.config import DEFAULT_CONFIG
 from alpha_research.workflows.regular.contracts import platform_settings
 from alpha_research.workflows.regular.scope import regular_delay
-from alpha_research.workflows.regular.errors import ResearchError
+from alpha_research.errors import ResearchError
 from alpha_research.workflows.regular.settings_validation import validate_test_period
 
 

@@ -158,7 +158,7 @@ class BoundSimulationTests(SimulationCase):
 
         def stop_owner(writer, grant, *args):
             marker = approve(writer, grant, *args)
-            stopped.append(app.supervisor.stop(grant.task_id, launch_id=grant.launch_id))
+            stopped.append(app.supervisor.controls.stop(grant.task_id, launch_id=grant.launch_id))
             return marker
 
         with (database_application(environment=self.env, runtime=runtime,

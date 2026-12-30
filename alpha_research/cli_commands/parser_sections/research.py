@@ -34,7 +34,7 @@ def register_research_commands(sub):
     run = sub.add_parser("run-once", help="execute one admitted research batch")
     run.add_argument("--objective", required=True)
     run.add_argument("--dataset")
-    run.add_argument("--max-simulations", type=int, help="total expression attempts, including diagnostic probes and optimization")
+    run.add_argument("--max-simulations", type=int, help="total expression attempts in this batch")
     series = sub.add_parser("run", help="execute a bounded serial research case")
     series.add_argument("--objective", required=True)
     series.add_argument("--dataset")
