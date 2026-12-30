@@ -1,0 +1,160 @@
+"""Offline contract tests for the production workflow boundary and optional knowledge."""
+
+from types import SimpleNamespace
+from unittest import TestCase
+from unittest.mock import Mock, patch
+
+from alpha_research.application.database_proposals import regular_proposal
+from alpha_research.application.database_research import research_run_type
+from alpha_research.application.database_supervisor import DatabaseSupervisor
+from alpha_research.application.native_research_run import NativeResearchRun
+from alpha_research.application.prestudy_research_run import PrestudyResearchRun
+from alpha_research.application.regular_research_run import RegularResearchRun
+from alpha_research.application.research_execution import ResearchExecution
+from alpha_research.application.research_knowledge import ResearchKnowledge
+from alpha_research.domain.research_contract import RESEARCH_CONTRACT_VERSION
+from alpha_research.domain.task_execution import TaskStorageError
+
+
+SCOPE = {"region": "USA", "delay": 1, "universe": "TOP"}
+FIELDS = [{"id": "z", "type": "MATRIX"}, {"id": "other", "type": "MATRIX"}]
+SOURCE = {"kind": "field_catalog", "dataset_id": "demo", "scope": SCOPE,
+          "retained": True, "sha256": "a" * 64, "account_namespace": "b" * 64, "origin": "https://example.invalid"}
+PROFILES = {"z": {"evidence": SOURCE, "body": {"evaluation": "PROPOSED"}}}
+
+
+class KnowledgeCaptureTests(TestCase):
+    def test_capture_only_same_pool_and_published_assets(self):
+        repository = Mock()
+        repository.verified.return_value = FIELDS
+        repository.directions.return_value = {"items": [
+            {"status": "AVAILABLE", "direction_id": "rev", "sha256": "c" * 64,
+             "direction": {"mechanism": "Hypothesis", "field_roles": [
+                 {"role": "signal", "information_type": "revision", "candidate_fields": ["z", "other"]}]}},
+            {"status": "STALE", "direction_id": "old"}],
+            "next_cursor": None, "unavailable_records": 0}
+        repository.research_assets.side_effect = [
+            {"items": [{"status": "AVAILABLE", "id": "m", "sha256": "d" * 64, "asset": {
+                "name": "Research method", "purpose": "test", "preconditions": "known",
+                "limitations": "inferred"}}], "next_cursor": None, "unavailable_records": 0},
+            {"items": [{"status": "AVAILABLE", "id": "s", "sha256": "e" * 64, "asset": {
+                "direction_id": "rev", "field_ids": ["other"], "construction": "test",
+                "falsification": "test", "limitations": "inferred"}}], "next_cursor": None, "unavailable_records": 0}]
+        result = ResearchKnowledge(repository).capture_profiles(
+            scope=SCOPE, dataset_id="demo", fields=FIELDS[:1], profiles=PROFILES)
+        self.assertEqual(result["status"], "PARTIAL")
+        self.assertTrue(result["advisory_only"])
+        self.assertEqual([x["kind"] for x in result["items"]], ["research_direction", "research_method"])
+        self.assertEqual(result["items"][0]["field_roles"][0]["candidate_fields"], ["z"])
+        repository.verified.assert_called_once_with(SOURCE)
+        repository.latest.assert_not_called()
+
+    def test_missing_profile_changed_scope_and_changed_definition_do_not_gate(self):
+        repository = Mock()
+        repository.verified.return_value = [{"id": "z", "type": "VECTOR"}]
+        service = ResearchKnowledge(repository)
+        for profiles, scope, reason in (
+            ({}, SCOPE, "NO_CONSUMED_FIELD_PROFILE"),
+            (PROFILES, {**SCOPE, "universe": "OTHER"}, "PROFILE_SCOPE_MISMATCH"),
+            (PROFILES, SCOPE, "FIELD_DEFINITION_MISMATCH"),
+        ):
+            with self.subTest(reason=reason):
+                result = service.capture_profiles(scope=scope, dataset_id="demo", fields=FIELDS[:1], profiles=profiles)
+                self.assertEqual(result["reason"], reason)
+                self.assertEqual(result["items"], [])
+        repository.directions.assert_not_called()
+        repository.verified.side_effect = RuntimeError("database unavailable")
+        self.assertEqual(service.capture_profiles(scope=SCOPE, dataset_id="demo", fields=FIELDS[:1],
+                                                  profiles=PROFILES)["status"], "UNAVAILABLE")
+
+
+class WorkflowTests(TestCase):
+    def run_instance(self, run_type, command="start", **options):
+        return run_type(SimpleNamespace(research_id="r"), {"request": {"objective": "test"},
+            "business_research_id": "regular:test", "command": command, "target": "b",
+            "mode": "campaign"}, {}, Mock(), Mock(), Mock(), Mock(), Mock(), Mock(), Mock(), **options)
+
+    def test_workflow_dispatch_and_shared_execution(self):
+        expected = {"case": RegularResearchRun, "batch": RegularResearchRun, "campaign": RegularResearchRun,
+                    "super": NativeResearchRun, "optimization": NativeResearchRun, "field_prestudy": PrestudyResearchRun}
+        for mode, cls in expected.items():
+            self.assertIs(research_run_type(mode), cls)
+            self.assertIs(cls.simulate, ResearchExecution.simulate)
+            self.assertIs(cls.collect, ResearchExecution.collect)
+        with self.assertRaisesRegex(TaskStorageError, "UNSUPPORTED_RESEARCH_MODE"):
+            research_run_type("unknown")
+
+    def test_intent_recovery_does_not_resend_unknown(self):
+        run = self.run_instance(RegularResearchRun, "intent")
+        run.collect = Mock()
+        run.groups.read.side_effect = [
+            {"intent_id": "a", "attempt_status": "PROVEN_UNSENT", "attempt_id": "a1"},
+            {"intent_id": "b", "attempt_status": "UNKNOWN", "attempt_id": "b1"}]
+        run.recover({"batch_id": "x", "status": "running", "groups": ["a", "b"]})
+        run.groups.submit.assert_not_called()
+        run.collect.assert_called_once_with("b")
+
+    def test_seed_recovery_does_not_recapture_knowledge(self):
+        capture = Mock(return_value={"status": "AVAILABLE", "items": [], "advisory_only": True})
+        run = self.run_instance(RegularResearchRun, knowledge=capture)
+        batch = {"batch_id": "b", "dataset_id": "demo", **SCOPE}
+        facts = {"pool_id": "p", "settings_id": "s", "operators_id": "o",
+                 "dataset_id": "demo", "fields": FIELDS[:1]}
+        run.groups.context.return_value = facts
+        run.schedule.generation.return_value = {}
+        seed = None
+        def generation_progress(*args, **kwargs):
+            nonlocal seed
+            if kwargs.get("offset") == -1:
+                seed = kwargs["checkpoint"]
+                return seed
+            if kwargs.get("offset") == 0:
+                return kwargs["checkpoint"]
+            return {"input": seed, "segments": []}
+        run.schedule.generation_progress.side_effect = generation_progress
+        run.schedule.consume_fields.return_value = PROFILES
+        with patch("alpha_research.application.regular_research_run.regular_settings", return_value={}), \
+                patch("alpha_research.application.regular_research_run.regular_proposal", return_value=([], [])) as proposal:
+            list(run.sealed_groups(batch, 2))
+            self.assertEqual(seed["knowledge_contract"], "regular_advisory_v1")
+            self.assertIn("knowledge", proposal.call_args.kwargs)
+            list(run.sealed_groups(batch, 2))
+            capture.assert_called_once()
+            run.schedule.consume_fields.assert_called_once()
+            self.assertEqual(proposal.call_args.kwargs["knowledge"], seed["knowledge"])
+            seed.pop("knowledge_contract")
+            seed.pop("knowledge")
+            list(run.sealed_groups(batch, 2))
+            self.assertNotIn("knowledge", proposal.call_args.kwargs)
+
+    def test_new_context_separates_inference_and_probes_and_filters_packet(self):
+        decisions = Mock()
+        decisions.decide.return_value = SimpleNamespace(decision={"variants": [], "reason": "no signal"})
+        facts = {"dataset_id": "demo", "ppa": False, "operators": []}
+        profiles = {**PROFILES, "other": {"evidence": SOURCE}}
+        knowledge = {"status": "AVAILABLE", "items": [
+            {"kind": "signal_pattern", "field_ids": ["other"]},
+            {"kind": "research_method", "id": "m"}], "advisory_only": True}
+        regular_proposal(decisions, {"objective": "test"}, facts, {}, fields=FIELDS[:1],
+                         evidence=profiles, remaining=1, knowledge=knowledge)
+        context = decisions.decide.call_args.args[1]
+        self.assertEqual(context["probe_results"], {})
+        self.assertEqual(context["field_profiles"], PROFILES)
+        self.assertEqual(context["research_knowledge"]["items"], [knowledge["items"][1]])
+        regular_proposal(decisions, {"objective": "test"}, facts, {}, fields=FIELDS[:1],
+                         evidence=profiles, remaining=1)
+        context = decisions.decide.call_args.args[1]
+        self.assertEqual(context["probe_results"], profiles)
+        self.assertNotIn("field_profiles", context)
+
+
+class WaitContractTests(TestCase):
+    def test_active_owner_zero_timeout_does_not_wait_or_stop(self):
+        reader, writer = Mock(), Mock()
+        reader.observe.return_value = {"launch_status": "running", "contract_version": RESEARCH_CONTRACT_VERSION}
+        supervisor = DatabaseSupervisor(reader, writer, "rt", Mock())
+        supervisor._workers["task"] = "launch"
+        self.assertEqual(supervisor.wait("task", launch_id="launch", external_timeout=0)["wait_status"], "timed_out")
+        self.assertEqual(supervisor._workers, {"task": "launch"})
+        writer.stop.assert_not_called()
+        writer.close.assert_not_called()

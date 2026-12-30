@@ -173,11 +173,11 @@ class ResearchCatalogTests(unittest.TestCase):
         profiles.prestudy.assert_not_called()
 
     def test_native_iteration_rejects_scope_conflicts_before_freezing_batch(self):
-        from alpha_research.application.database_research import ResearchRun
+        from alpha_research.application.native_research_run import NativeResearchRun
 
         inputs = dict(workflow="optimization", business_research_id="optimization:test", request={})
         schedule = Mock()
-        run = ResearchRun(None, inputs, {"scope": {"dataset_id": "different"}}, self.catalog,
+        run = NativeResearchRun(None, inputs, {"scope": {"dataset_id": "different"}}, self.catalog,
                           schedule, None, None, None, None, None)
         run.source = lambda: dict(type="REGULAR", regular="rank(signal)", settings=self.scope)
         with self.assertRaisesRegex(CatalogStorageError, "SOURCE_DATASET_UNRESOLVED"):

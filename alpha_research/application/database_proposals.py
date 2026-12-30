@@ -12,7 +12,8 @@ from alpha_research.workflows.regular.batch_feedback import packet_feedback, req
 from alpha_research.workflows.regular.contracts import platform_settings, production_runner_variant
 from alpha_research.workflows.regular.field_pipeline.common import pack_signal_families
 from alpha_research.workflows.regular.scope_resolver import RegularScopeResolver
-from alpha_research.expressions.validator import Parser, walk
+from alpha_research.expressions.validator import Parser, walk, expression_fields
+from alpha_research.knowledge.research_hint_projection import project_research_hints
 
 
 # Independent of the simulation packet size and structural comparison limits.
@@ -95,7 +96,10 @@ def regular_proposal(decisions, request, facts, settings, *, fields, evidence, r
             groups.append([])
         groups[-1].extend(family)
         for row in family:
-            used.update(n.value for n, _ in walk(Parser(row["expression"]).parse()) if n.kind == "ident")
+            if knowledge is not None:
+                used.update(expression_fields(row["expression"]))
+            else:  # Old generation checkpoints preserve their original coverage contract.
+                used.update(n.value for n, _ in walk(Parser(row["expression"]).parse()) if n.kind == "ident")
         if remaining is not None:
             remaining -= len(family)
     rejected.extend({"field_id": row["id"], "reason": proposal.get("reason") or "no_admitted_expression"}

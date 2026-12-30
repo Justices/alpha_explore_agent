@@ -9,7 +9,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from alpha_research.agents.model_contracts import ProviderResponse
-from alpha_research.application.database_research import ResearchRun
+from alpha_research.application.native_research_run import NativeResearchRun
 from alpha_research.application.task_composition import database_application, open_database_reviews, open_database_tasks
 from alpha_research.domain.requests import RegularRequest, SuperRequest
 from alpha_research.domain.task_execution import TaskStorageError
@@ -53,7 +53,7 @@ class DatasetReviewTests(DatabaseCase):
             max_simulations=budget, optimize_selected=authorized)), configuration=config)
         tid = queued["task_id"]
         if interrupt:
-            with patch.object(ResearchRun, "finish_native", side_effect=RuntimeError("interrupted after child readback")):
+            with patch.object(NativeResearchRun, "finish_native", side_effect=RuntimeError("interrupted after child readback")):
                 app.supervisor.dispatch()
                 self.assertEqual(app.supervisor.wait(tid)["status"], "unresolved")
             self.assertEqual(len(self.posts), 2)
