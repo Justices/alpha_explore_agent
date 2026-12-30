@@ -1,18 +1,12 @@
 """No live credentials, runtime or simulation requests."""
 
-from datetime import datetime, timedelta, timezone
-from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock
-from tests.postgresql_instance import checkpoint_evidence
 from unittest.mock import patch
 
 from alpha_research.domain.field_diagnostics import diagnostic_progress, templates
 from alpha_research.domain.requests import RegularRequest, request_record
-from alpha_research.knowledge.field_probe_cache import make_observation
 from alpha_research.knowledge.field_profiles import catalog_profile
-from alpha_research.workflows.regular.errors import BatchRecoveryRequired
-from alpha_research.workflows.regular.field_probe_plan import build_plan, candidates, validate_plan
 from alpha_research.domain.task_execution import TaskStorageError
 from workbench.application.commands import WorkbenchCommands
 
@@ -62,59 +56,10 @@ class DiagnosticFillTests(unittest.TestCase):
             "description": "Synthetic field",
         }
         self.account = "a" * 64
-        self.repo = Mock()
-        self.ctx = SimpleNamespace(
-            scope={
-                **self.scope,
-                "decay": 0,
-                "neutralization": "NONE",
-                "truncation": 0.08,
-                "pasteurization": "ON",
-                "unit_handling": "VERIFY",
-                "nan_handling": "OFF",
-                "max_trade": "OFF",
-                "_supported_neutralizations": ["NONE"],
-            },
-            fields=[self.field],
-            operators={"vec_avg"},
-            operator_catalog=[],
-            dataset_id="d",
-            memory_account_namespace=self.account,
-            field_diagnostics_contract="field_diagnostics_v3",
-        )
-        self.entries = [(probe, True) for probe, supported in candidates(self.ctx)]
         self.diagnostics = catalog_profile(self.field)["diagnostics"]
 
     def progress(self):
         return diagnostic_progress(self.account, self.scope, "d", self.field, self.diagnostics)
-
-    def select(self, missing):
-        self.ctx.field_prestudy = {"missing_probes": [row["key"] for row in missing]}
-        self.ctx.field_diagnostic_policy = {
-            "max_probes": len(missing),
-            "ttl_days": 7,
-            "production_reserve": 0,
-        }
-
-    def publish(self, probe, days):
-        identity = probe["probe_identity"]
-
-        source = {
-            "account_namespace": self.account,
-            **{k: "1" * 64 for k in ("receipt_sha256", "response_sha256", "intent_sha256")},
-        }
-        record = make_observation(
-            identity,
-            {
-                "expression": identity["expression"],
-                "alpha_id": "a",
-                "success": True,
-                "details": {"is": {"longCount": 0, "shortCount": 0}},
-            },
-            source,
-            (datetime.now(timezone.utc) - timedelta(days=days)).isoformat(),
-        )
-        return checkpoint_evidence(record=record)["record"]
 
     def test_zero_counts_repeated_rows_and_missing_counts_are_distinct(self):
         def add(name, parameter, counts):
@@ -167,37 +112,6 @@ class DiagnosticFillTests(unittest.TestCase):
         no_plan = diagnostic_progress(self.account, self.scope, "d", self.field, self.diagnostics, availability={})
         self.assertIsNone(no_plan["target_sha256"])
         self.assertEqual(no_plan["missing"], [])
-
-    def test_no_replay_after_expiry_or_new_observation_and_no_budget_substitution(self):
-        self.select(self.progress()["missing"][:3])
-        old = self.publish(self.entries[1][0], 9)
-        recent = self.publish(self.entries[2][0], 1)
-        self.repo.previous_conditions.return_value = {
-            (old["identity"]["dimension"], old["identity"]["parameter"])
-        }
-        self.repo.lookup.side_effect = lambda key, ttl_days: recent if key == recent["identity"] else None
-        self.repo.claim_or_lookup.return_value = ("claimed", None)
-        with patch(
-            "alpha_research.workflows.regular.field_probe_plan.candidates", return_value=self.entries
-        ):
-            plan = build_plan(self.ctx, self.repo, {"task_id": "new"})
-            self.assertEqual(
-                [(r["dimension"], r["parameter"]) for r in plan["probes"]], [("update_cadence", 21)]
-            )
-            self.assertEqual(len(plan["reused_observations"]), 1)
-            self.assertIn("PREVIOUSLY_TESTED", [r["status"] for r in plan["skipped_observations"]])
-            validate_plan(self.ctx, plan)
-            plan["probes"] = [self.entries[4][0]]
-            with self.assertRaises(BatchRecoveryRequired):
-                validate_plan(self.ctx, plan)
-            self.repo.claim_or_lookup.assert_called_once()
-
-    def test_scope_change_invalidates_confirmation_before_claim(self):
-        self.select(self.progress()["missing"])
-        self.ctx.scope["region"] = "USA"
-        with self.assertRaises(BatchRecoveryRequired):
-            build_plan(self.ctx, self.repo, {"task_id": "new"})
-        self.repo.claim_or_lookup.assert_not_called()
 
     def test_fill_requires_one_field_and_exact_budget_without_changing_old_request_shape(self):
         args = dict(

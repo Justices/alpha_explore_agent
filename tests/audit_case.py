@@ -1,12 +1,11 @@
 """Review a recorded simulation and inspect the bound current evaluation through SQL."""
-from contextlib import closing
 from datetime import datetime, timezone
 from uuid import uuid4
 
-from alpha_research.application.task_composition import open_database_reviews, open_knowledge_journal
+from alpha_research.application.task_composition import open_database_reviews, open_feedback_review, open_knowledge_journal
 from alpha_research.config import default_config
-from alpha_research.integrations.brain.runtime.qualification_jobs import QualificationReadJobs
 from alpha_research.qualification.contracts import QualificationEvidence
+from tests.database_case import feedback_request
 from tests.simulation_case import SimulationCase
 
 
@@ -92,36 +91,24 @@ class AuditCase(SimulationCase):
         return {**{k:row[k] for k in ("review_id","evidence_sha")},"verified":True,
                 "valid_until":(datetime.now(timezone.utc) + timedelta(minutes=10)).isoformat(), **changes}
 
+    def open_feedback(self):
+        self.env["ALPHA_RESEARCH_DB_REVIEW_DSN"] = self.dsn + " user=task_review"
+        return self.enterContext(open_feedback_review(environment=self.env))
+
     def feedback(self):
         self.drive_native(True)
-        self.review=self.open_review()
-        self.result_id=self.review.feedback()["items"][0]["result_id"]
-        self.draft=self.review.advisory_proposal(self.result_id)
-        self.digest=self.draft["proposal_sha256"]
+        self.inbox_service = self.open_feedback()
+        self.result_id = self.inbox_service.inbox()["items"][0]["result_id"]
+        self.draft = self.inbox_service.advisory_proposal(self.result_id)
+        self.target = feedback_request(self.result_id, self.draft)
         return self.draft
 
     def accept_feedback(self):
-        return self.review.accept_advisory(self.result_id,expected_sha=self.digest,review_note="Reviewed synthetic observations")
+        return self.inbox_service.accept(dict(self.target, review_note="Reviewed synthetic observations"))
 
     def journal(self):
         self.env["ALPHA_RESEARCH_DB_REVIEW_DSN"]=self.dsn+" user=task_review"
         return self.enterContext(open_knowledge_journal(environment=self.env))
-
-    def lane(self,enabled=True):
-        self.jobs=self.enterContext(closing(QualificationReadJobs(enabled=enabled)))
-        self.params={"case_key":"case","run_id":"run","alpha_id":"AA"}
-        return self.jobs
-
-    def offer(self, dispatch, command="get_alpha_yearly_stats"):
-        self.job=self.jobs.start({"operation":command,"params":self.params},dispatch)
-        return self.job
-
-    def collect(self):
-        for _ in range(80):
-            row=self.jobs.collect({"job_id":self.job["job_id"],"wait_seconds":.05})
-            if row["status"]=="COMPLETE":
-                return row["result"]
-        self.fail("read did not finish")
 
     def remedy(self, *, complete=True, evidence=None):
         from alpha_research.knowledge.remedies import RemedyRepository

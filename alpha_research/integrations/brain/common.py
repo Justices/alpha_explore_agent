@@ -2,7 +2,7 @@
 import re
 
 from alpha_research.domain.platform_failures import (
-    PlatformError, ManualCatalogRequired,
+    PlatformError,
     NETWORK_FAILURE_MESSAGES, SIMULATION_FAILURE_MESSAGES,
 )
 

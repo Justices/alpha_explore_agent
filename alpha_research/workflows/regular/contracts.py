@@ -21,15 +21,6 @@ def platform_settings(scope, *, probe=False):
     }
 
 
-def has_complete_runner_research(research):
-    required = ("idea", "data_rationale", "operator_rationale",
-                "field_relationship", "settings_rationale",
-                "expected_behavior", "failure_criterion")
-    return (isinstance(research, dict) and all(
-        isinstance(research.get(key), str) and research[key].strip()
-        for key in required))
-
-
 def production_runner_variant(proposal, variant, dataset_id, index):
     if "field_id" in variant:
         return {"name": f"variant_{index}", "expression": variant["expression"],

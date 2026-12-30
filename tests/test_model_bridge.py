@@ -1,59 +1,10 @@
 """Regression contracts for model bridge."""
 
-from unittest.mock import Mock, patch
 
-from alpha_research.agents.model_contracts import ProviderResponse
 from alpha_research.application.catalog_composition import open_catalog_queries
 from alpha_research.application.database_catalog import DatabaseCatalog
-from alpha_research.application.model_probe import ModelProbeError, offline_probe, prepare_probe
 from alpha_research.domain.catalog_storage import CatalogKey, CatalogStorageError
-from alpha_research.orchestration.evidence.gateway import (
-    READ_ACTIONS,
-    ModelGatewayPermissionError,
-    _digest,
-)
-from alpha_research.state.sealed import is_sealed_state
-from tests.database_case import CONFIG
 from tests.model_case import ModelCase
-from tests.test_postgresql_catalog import _cli
-
-
-class ModelProbeTests(ModelCase):
-    def test_dry_run_never_constructs_or_invokes_backend(self):
-        effective, report = prepare_probe(CONFIG["model"], role="research_lead")
-        self.assertEqual(report["provider"], "mock")
-        self.assertEqual(effective["task_roles"]["model_probe"], "research_lead")
-        self.assertEqual(self.client.calls, [])
-
-    def test_exact_mock_contract_is_audited_once(self):
-        self.probe_route()
-        provider = Mock(return_value=self.response)
-        roles = ["research_lead"]
-        state = offline_probe(self.journal, "check", roles, provider)
-        self.assertEqual(offline_probe(self.journal, "check", roles, provider), state)
-        provider.assert_called_once()
-        self.assertEqual(state["attempts"][0]["response"], self.response.decision)
-        self.assertEqual(state["status"], "COMPLETE")
-        self.assertTrue(is_sealed_state(self.journal.read("check")))
-
-    def test_model_response_is_strictly_checked_not_executed(self):
-        self.probe_route()
-        before = list(self.client.calls)
-        provider = Mock(return_value=ProviderResponse.create(dict(self.response.decision, tools=[{"action":"simulate_batch"}])))
-        with self.assertRaisesRegex(ModelProbeError, "CONTRACT_MISMATCH"):
-            offline_probe(self.journal,"check",["research_lead","research_executor"],provider)
-        self.assertEqual(self.client.calls, before)
-        self.assertEqual(self.journal.read("check")["status"], "CONTRACT_MISMATCH")
-
-    def test_probe_requires_a_known_role(self):
-        for role in (None, "unknown"):
-            with self.subTest(role=role), self.assertRaises(ModelProbeError):
-                prepare_probe(CONFIG["model"], role=role)
-
-    def test_cli_smoke_is_always_offline_without_authorization(self):
-        with patch("subprocess.run",side_effect=AssertionError), self.assertRaises(SystemExit) as exc:
-            _cli(self.root, "models","smoke","--role","research_lead")
-        self.assertEqual(exc.exception.code,2)
 
 
 class ModelEvidenceGatewayTests(ModelCase):
@@ -68,7 +19,6 @@ class ModelEvidenceGatewayTests(ModelCase):
 
     def test_model_cannot_request_simulation_recovery_tag_or_submit(self):
         for command in ("simulate_batch","simulate_super","resume_simulation_batch","tag_alpha","submit_alpha","set_case","get_user_alphas"):
-            self.assertNotIn(command, READ_ACTIONS)
             with self.assertRaises(ValueError):
                 DatabaseCatalog(None,None,None).call(command)
         self.assertEqual(self.client.calls,[])
@@ -79,8 +29,3 @@ class ModelEvidenceGatewayTests(ModelCase):
         with self.assertRaises(CatalogStorageError):
             CatalogKey("fields","USA",1,"TOP","")
         self.assertEqual(self.client.calls,[])
-
-    def test_bad_response_is_not_stored_as_verified_evidence(self):
-        with self.assertRaises(ModelGatewayPermissionError):
-            _digest({"broken":float("nan")})
-        self.assertEqual(self.sql("SELECT count(*) FROM ar.research_evidence WHERE account_id=%s"),0)

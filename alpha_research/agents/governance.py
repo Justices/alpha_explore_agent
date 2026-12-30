@@ -53,17 +53,3 @@ class ModelCallPolicy:
     @property
     def model_call_limit(self):
         return None
-
-    @property
-    def call_usage_mode(self):
-        return "observe"
-
-    @property
-    def token_usage_mode(self):
-        return "observe"
-
-    def accepts_recorded_token_limit(self, value):
-        """Accept unchanged signed legacy encoding, never rewrite its claims."""
-        if value is None:
-            return self.reported_token_limit is None
-        return type(value) is int and value == self.values["max_reported_tokens"]

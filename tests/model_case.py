@@ -7,7 +7,6 @@ from unittest.mock import Mock, patch
 
 from alpha_research.agents.model_contracts import ProviderResponse
 from alpha_research.application.database_model import ModelDelivery
-from alpha_research.application.database_execution import DatabaseExecution
 from alpha_research.application.task_composition import open_database_calls
 from alpha_research.domain.task_execution import TaskStorageError
 from tests.database_case import CONFIG, DatabaseCase
@@ -36,10 +35,9 @@ class ModelCase(DatabaseCase):
                                              position=position or self.position)
 
     def invoke(self, provider, *, model=None, request=None, position=None):
-        worker = DatabaseExecution(model or self.model, None)
         if not isinstance(provider, ModelDelivery):
             provider = ModelDelivery(lambda: False, provider)
-        return worker.decision(self.grant, self.batch, request or self.request,
+        return (model or self.model).evaluate(self.grant, self.batch, request or self.request,
                                position=position or self.position, invoke=provider)
 
     def cli(self, *args, expected=0):
@@ -217,8 +215,3 @@ with open_database_calls(configuration=config) as calls:
         other.setUp()
         other.route()
         return other
-
-    def probe_route(self):
-        from tests.postgresql_instance import offline_checkpoints
-        self.journal = self.enterContext(offline_checkpoints(self.dsn, self.admin))
-        self.response = ProviderResponse.create({"ready": True, "contract": "model_probe_v1"})

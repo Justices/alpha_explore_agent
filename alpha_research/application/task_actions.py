@@ -1,6 +1,9 @@
 """Minimum service roles for an action. Database authorization remains authoritative."""
 
 
+FULL_RESEARCH_COMMANDS = frozenset({"start", "resume", "continue"})
+
+
 def required_roles(command, target=None, *, mode=None):
     if command == "reconcile":
         return frozenset({"TASK_READ"} if mode == "profile" else {"TASK_READ", "OBSERVER"})
@@ -11,7 +14,7 @@ def required_roles(command, target=None, *, mode=None):
         roles.add("CONTROL")
     elif command in {"abandon_group", "settle_probe", "settle_batch"}:
         roles.add("DISPOSITION")
-    elif command in {"start", "resume", "continue"}:
+    elif command in FULL_RESEARCH_COMMANDS:
         if mode == "profile":
             roles.update(("PROFILE", "MODEL"))
         elif mode == "field_prestudy":

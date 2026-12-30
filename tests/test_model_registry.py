@@ -179,21 +179,11 @@ class ModelRegistryTests(unittest.TestCase):
                 "research_lead": "deepseek", "research_executor": "deepseek",
             })
 
-    def test_preflight_readiness_uses_canonical_roles_with_legacy_config(self):
-        from alpha_research.agents.readiness import inspect_live_model_roles
-        from alpha_research.config import DEFAULT_CONFIG
-        cfg = copy.deepcopy(DEFAULT_CONFIG)
-        cfg["model"] = {
-            "provider": "openai_sdk",
-            "model": "obsolete-inline-backend",
-            "base_url": "https://api.deepseek.com",
-            "api_key_env": "OBSOLETE_API_KEY",
-        }
-        with patch("alpha_research.agents.doctor._openai_sdk_present",
-                   return_value=True):
-            result = inspect_live_model_roles(
-                cfg, bundled_registry_path(),
-                lead="deepseek", executor="deepseek",
+    def test_preflight_readiness_uses_registered_roles(self):
+        from alpha_research.agents.readiness import inspect_model_profile, registered_model_profile
+        with patch("alpha_research.agents.doctor._openai_sdk_present", return_value=True):
+            result = inspect_model_profile(
+                registered_model_profile(registry(), "deepseek", "deepseek"),
                 environment={"DEEPSEEK_API_KEY": "test-only-secret"},
             )
         self.assertEqual(result["status"], "READY_LOCAL")

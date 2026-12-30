@@ -1,1 +1,0 @@
-"""Authorization domain ownership."""

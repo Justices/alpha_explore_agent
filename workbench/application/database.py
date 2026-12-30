@@ -3,7 +3,7 @@
 import json
 
 from alpha_research.application.database import ResearchDatabases
-from alpha_research.application.task_composition import open_database_feedback, open_database_reviews
+from alpha_research.application.task_composition import open_feedback_review
 from alpha_research.domain.catalog_storage import CatalogStorageError
 from alpha_research.state.postgresql.catalog import catalog_reader
 from alpha_research.domain.task_execution import TaskStorageError
@@ -18,10 +18,6 @@ class DatabaseWorkbench:
     def __init__(self, environment=None, *, databases=None):
         self._databases = databases if databases is not None else ResearchDatabases(environment)
         self._owned = databases is None
-
-    @property
-    def queue_control(self):
-        return self._databases.available("CONTROL")
 
     def permits(self, role):
         return self._databases.available(role)
@@ -67,15 +63,8 @@ class DatabaseWorkbench:
         with catalog_reader(self._database("READ")) as reader:
             return tuple(reader.document(key, choice=True) for key in keys)
 
-    def feedback(self, batch_id):
-        return open_database_feedback(batch_id, databases=self._databases)
-
-    def reviews(self, configuration):
-        return open_database_reviews(configuration=configuration, databases=self._databases)
-
-    @property
-    def cleanup_enabled(self):
-        return self._databases.available("CLEANUP")
+    def feedback(self):
+        return open_feedback_review(databases=self._databases)
 
     def close(self):
         if self._owned:

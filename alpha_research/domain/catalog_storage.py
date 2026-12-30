@@ -117,12 +117,6 @@ class CatalogUse:
             if len(set(self.members)) != len(self.members):
                 raise CatalogStorageError("INVALID_CATALOG_SELECTION")
 
-    def lock_order(self):
-        version = self.version
-        level = {"datasets": 1, "fields": 2}.get(version.key.kind, 0)
-        return (level, version.scope_id or version.account_id, version.catalog_id, self.usage_key)
-
-
 @dataclass(frozen=True)
 class FrozenCatalog:
     evidence_id: UUID

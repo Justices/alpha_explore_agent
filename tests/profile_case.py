@@ -1,19 +1,14 @@
 """Profile preview, authorization and retained evidence under independent database roles."""
-from contextlib import closing
 from uuid import uuid4
 
 from alpha_research.agents.model_contracts import ProviderResponse
 from alpha_research.agents.registry import bundled_registry_path, load_registry
-from alpha_research.application.database import open_database
+from alpha_research.application.database import database_scope
 from alpha_research.application.task_composition import open_database_profiles
 from alpha_research.config import default_config
 from alpha_research.domain.task_execution import ExecutionGrant,TaskStorageError
 from alpha_research.state.postgresql.knowledge import KnowledgeStore
 from alpha_research.state.postgresql.profiles import ProfileStore
-from types import SimpleNamespace
-from alpha_research.workflows.regular import semantic_field_plan as packets
-from alpha_research.workflows.regular.semantic_contracts import DATASET_ATTRIBUTES,FIELD_ATTRIBUTES,stable_semantic_inputs
-from tests.postgresql_instance import checkpoint_evidence
 from tests.catalog_case import CatalogCase,FIELDS
 from tests.profile_request_fixture import payload
 
@@ -31,10 +26,9 @@ class ProfileCase(CatalogCase):
         self.fields[0]["description"]="Synthetic earnings"
 
     def directory(self, *, writable=True):
-        binding,db=open_database("PROFILE",self.env)
-        self.enterContext(closing(db))
-        _,reader=open_database("TASK_READ",self.env)
-        self.enterContext(closing(reader))
+        resources = self.enterContext(database_scope(self.env))
+        binding = resources.binding
+        db, reader = resources.role("PROFILE"), resources.role("TASK_READ")
         self.repo=KnowledgeStore(reader,binding,db if writable else None)
         self.source=ProfileStore(db,binding)
         return self.repo
@@ -107,44 +101,3 @@ class ProfileCase(CatalogCase):
             self.build(stop=halt)
         self.assertFalse(self.invocations)
         self.assertEqual(self.sql("SELECT count(*) FROM ar.model_call WHERE account_id=%s"),0)
-
-    def inputs(self, count=10):
-        return checkpoint_evidence(dataset_id="analyst",scope=self.scope,
-            dataset_description="Analyst earnings forecasts and revisions",
-            fields=[{"id": f"f{i}", "type": "MATRIX", "description": f"Earnings forecast {i}",
-                "units": "USD"} for i in range(count)])
-
-    def profile(self):
-        return {"fields":decision("analyze_field_semantics",self.inputs(3)).decision["fields"]}
-
-    def dependency(self, inputs, field="f0", dataset=None, account=None):
-        saved=stable_semantic_inputs(inputs)
-        request=packets._request(saved,dataset or {"interpretation":"Forecast"},
-                                 [item["id"] for item in saved["fields"]],0)
-        return packets._key(account or self.namespace,packets._dependency(request,field))
-
-    def packing(self,count):
-        data=self.inputs(count)
-        source=[row["id"] for row in data["fields"]]
-        plan=packets._entries(data,{}, {},None,packing=packets.FIXED_PACKING)
-        self.assertEqual([f for p in plan for f in p["field_ids"]],source)
-        self.assertEqual(len(plan),(count+9)//10)
-        cached=packets._entries(data,{},dict.fromkeys(source,{"hit":True}),None,packing=packets.FIXED_PACKING)
-        self.assertEqual(len(cached),count)
-        self.assertTrue(all(p["kind"]=="cached" for p in cached))
-
-
-def decision(task, request, **kwargs):
-    if task == "analyze_dataset_semantics":
-        response = {"dataset": {"description_excerpt": "Analyst earnings forecasts",
-                    "interpretation": "Expected earnings", "uncertainties": ["Publication lag unknown"],
-                    "attributes": {key: None for key in DATASET_ATTRIBUTES}}}
-    else:
-        response = {"fields": [{"field_id": row["id"], "description_excerpt": row["description"],
-                     "semantic_role": "expectation", "signal_use": "signal",
-                     "interpretation": "Forecast level", "uncertainties": ["Horizon unknown"],
-                     "attributes": {**dict.fromkeys(FIELD_ATTRIBUTES),
-                                    "unit": {"value": row["units"], "source_key": "units"}}}
-                    for row in request["fields"]]}
-    return SimpleNamespace(decision=response, call_id=task + str(request.get("round_index", 0)),
-                           identity=SimpleNamespace(session_id="test-session"))

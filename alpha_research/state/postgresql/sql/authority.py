@@ -17,7 +17,6 @@ CONSUME = Statement("""
     RETURNING seq
 """)
 ACKNOWLEDGE = Statement("UPDATE research_grant_consumptions SET ack_json=%s WHERE seq=%s")
-ACK = Statement("SELECT ack_json FROM research_grant_consumptions WHERE grant_id=%s")
 REVOKE = Statement("""
     INSERT INTO research_grant_revocations (grant_id, recorded_at)
     VALUES (%s, %s) ON CONFLICT (grant_id) DO NOTHING

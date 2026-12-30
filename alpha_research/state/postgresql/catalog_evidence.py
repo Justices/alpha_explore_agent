@@ -1,18 +1,11 @@
 """Verify exact, previously consumed catalog inputs without consulting current rows."""
 
-from contextlib import contextmanager
 from hashlib import sha256
 import json
 
 from alpha_research.domain.catalog_storage import CatalogStorageError, FrozenCatalog
 from alpha_research.state.fingerprint import fingerprint_json
 from .sql import catalog as sql
-
-
-@contextmanager
-def catalog_inputs(database, *, readonly):
-    with database.transaction(readonly=readonly) as session:
-        yield CatalogInputReader(session) if readonly else CatalogEvidence(session)
 
 
 def _invalid():

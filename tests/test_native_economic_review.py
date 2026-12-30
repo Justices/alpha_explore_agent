@@ -1,8 +1,21 @@
 import unittest
 from types import SimpleNamespace
 from alpha_research.agents.decisions import DecisionIdentity, DecisionResult
-from alpha_research.orchestration.execution.mock import native_review_fixture
+from copy import deepcopy
 from alpha_research.workflows.native_review import construct_reviewed_native, review_native
+
+
+REVIEW = {
+    "reviews": [
+        {"part": part, "expression": expression, "verdict": "PASS", "reason": "Consistent ranking.",
+         "hypothesis_consistent": True, "material_risk_unresolved": False, "risks": [],
+         "components": [{"component_id": "c1", "operator": "rank", "assessment": "informative",
+                         "contribution": "Normalize cross-sectional scores."}]}
+        for part, expression in (("selection", "rank(a)"), ("combo", "rank(b)"))
+    ],
+    "overall_verdict": "PASS", "overall_reason": "Compatible selection and weighting.",
+    "overall_hypothesis_consistent": True, "overall_material_risk_unresolved": False, "overall_risks": [],
+}
 
 
 class NativeEconomicReviewTests(unittest.TestCase):
@@ -10,7 +23,7 @@ class NativeEconomicReviewTests(unittest.TestCase):
         for mutation in ("none", "missing", "changed", "component", "risk"):
             with self.subTest(mutation=mutation):
                 def invoke(request):
-                    decision = native_review_fixture(request.context)
+                    decision = deepcopy(REVIEW)
                     if mutation == "missing":
                         decision["reviews"].pop()
                     elif mutation == "changed":
@@ -46,7 +59,7 @@ class NativeEconomicReviewTests(unittest.TestCase):
 
                 def invoke(request):
                     reviews.append(request.context)
-                    decision = native_review_fixture(request.context)
+                    decision = deepcopy(REVIEW)
                     if outcome in ("REVISE", "repeat", "settings") and (len(reviews) == 1 or outcome == "repeat"):
                         decision["overall_verdict"] = "REVISE"
                     elif outcome == "REJECT":

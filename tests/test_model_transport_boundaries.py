@@ -7,7 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from alpha_research.application.model_factory import build_model_provider
+from alpha_research.application.model_factory import ModelProviderRegistry
 from alpha_research.integrations.model.errors import ModelError
 from alpha_research.integrations.model.json import decode_decision
 from alpha_research.integrations.model.prompts import KNOWLEDGE_POLICY
@@ -48,20 +48,16 @@ class ModelTransportBoundaryTests(unittest.TestCase):
             options.append(kwargs)
             return sdk
 
-        client = build_model_provider(
-            {
+        client = ModelProviderRegistry(sdk_factory=factory, environ={"TEST_API_KEY": "fixture"} if environ is None else environ).build({
                 "provider": "openai_sdk",
                 "model": "offline",
                 "base_url": "https://api.example.invalid/v1",
                 "api_key_env": "TEST_API_KEY",
-            },
-            sdk_factory=factory,
-            environ={"TEST_API_KEY": "fixture"} if environ is None else environ,
-        )
+            })
         return client, sdk, options
 
     def test_cli_agent_keeps_tools_disabled_and_never_reaches_sdk(self):
-        client = build_model_provider({"provider": "codex_cli"}, environ={})
+        client = ModelProviderRegistry(environ={}).build({"provider": "codex_cli"})
         result = (
             '{"classification":"offline"}',
             {"input_tokens": 5, "output_tokens": 2},
@@ -131,14 +127,14 @@ class ModelTransportBoundaryTests(unittest.TestCase):
             "alpha_research.integrations.model.providers.openai.OpenAIModelProvider.complete"
         ) as sdk:
             with self.assertRaisesRegex(ModelError, "unsupported model provider"):
-                build_model_provider({"provider": "unsupported_transport"}, environ={})
+                ModelProviderRegistry(environ={}).build({"provider": "unsupported_transport"})
             sdk.assert_not_called()
 
     def test_malformed_provider_type_is_a_model_error(self):
         for bad in ([], {}, None, 42):
             with self.subTest(provider=bad):
                 with self.assertRaisesRegex(ModelError, "model provider"):
-                    build_model_provider({"provider": bad}, environ={})
+                    ModelProviderRegistry(environ={}).build({"provider": bad})
 
     def test_shared_decoder_rejects_multiple_json_blocks(self):
         fence = chr(96) * 3
@@ -186,7 +182,7 @@ class ModelTransportBoundaryTests(unittest.TestCase):
         self.assertEqual(len(sdk.requests), 2)
 
     def test_invalid_cli_json_uses_canonical_model_error(self):
-        client = build_model_provider({"provider": "claude_cli"}, environ={})
+        client = ModelProviderRegistry(environ={}).build({"provider": "claude_cli"})
         with patch(
             "alpha_research.integrations.model.providers.cli.LocalCliModelTool.invoke",
             return_value=("nonsense", None, None, None),

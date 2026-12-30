@@ -15,7 +15,7 @@ from alpha_research.agents.model_contracts import (
 )
 from alpha_research.agents.router import RoleRouter
 from alpha_research.application.model_factory import (
-    build_model_provider,
+    ModelProviderRegistry,
     build_model_runtime,
 )
 from alpha_research.domain.task_execution import TaskStorageError
@@ -169,7 +169,7 @@ class TestConfigurableAgents(TestCase):
             return OfflineSDK(options, traces)
 
         def build(backend):
-            return build_model_provider(backend, sdk_factory=factory, environ=credentials)
+            return ModelProviderRegistry(sdk_factory=factory, environ=credentials).build(backend)
 
         router = RoleRouter(cfg, backend_factory=build)
         self.assertEqual(router.route_for("plan_experiments").role, "research_lead")
@@ -244,7 +244,7 @@ class TestConfigurableAgents(TestCase):
             seen.append(options)
             return OfflineSDK(options, [])
 
-        client = build_model_provider(cfg, sdk_factory=factory, environ={"TEST_API_KEY": "fixture"})
+        client = ModelProviderRegistry(sdk_factory=factory, environ={"TEST_API_KEY": "fixture"}).build(cfg)
         # OfflineSDK returns a canonical plan/attribute JSON object.
         self.assertEqual(
             (

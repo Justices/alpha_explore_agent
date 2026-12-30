@@ -5,20 +5,20 @@ from functools import partial
 from threading import RLock
 
 from alpha_research.application.launch_handoff import DeliveryGate
-from alpha_research.application.database_execution import DatabaseExecution
 from alpha_research.application.database import ResearchDatabases, database_scope, uses_brain_login
 from alpha_research.application.database_profiles import DatabaseProfiles
 from alpha_research.state.postgresql.profiles import ProfileStore
 from alpha_research.state.postgresql.offline import OfflineCheckpoints
 from alpha_research.state.postgresql.knowledge_journal import KnowledgeJournal
 from alpha_research.knowledge.research_feedback import FeedbackProposalStore
-from alpha_research.application.database_reviews import RecordedReviews
+from alpha_research.application.qualification_review import RecordedReviews
+from alpha_research.application.feedback_review import FeedbackReview
 from alpha_research.state.postgresql.reviews import ReviewStore
 from alpha_research.application.database_model import RecordedDecisions
 from alpha_research.application.database_schedule import continuation_checkpoint, discover_schedule
 from alpha_research.integrations.brain.runtime.database_groups import DatabaseGroups
 from alpha_research.state.postgresql.simulations import SimulationStore
-from alpha_research.state.postgresql.batches import RegularBatchStore
+from alpha_research.state.postgresql.batches import ResearchBatchStore
 from alpha_research.state.postgresql.model_calls import ModelDecisionStore, ProfileDecisionReader
 from alpha_research.state.postgresql.tasks import TaskQueries, TaskSupervisorStore
 from alpha_research.application.task_configuration import TaskConfiguration
@@ -32,9 +32,10 @@ def open_knowledge_journal(*, environment=None, databases=None):
 
 
 @contextmanager
-def open_database_feedback(batch_id, *, environment=None, databases=None):
-    with open_knowledge_journal(environment=environment, databases=databases) as journal:
-        yield FeedbackProposalStore(journal, batch_id)
+def open_feedback_review(*, environment=None, databases=None):
+    with database_scope(environment, databases) as db:
+        role = db.role("REVIEW")
+        yield FeedbackReview(ReviewStore(role), partial(FeedbackProposalStore, KnowledgeJournal(role)))
 
 
 @contextmanager
@@ -57,7 +58,7 @@ def open_database_supervisor(*, environment=None, databases=None):
 @contextmanager
 def open_database_batches(*, environment=None, databases=None):
     with database_scope(environment, databases) as db:
-        yield RegularBatchStore(db.role("DISPATCH"), discover_schedule, continuation_checkpoint)
+        yield ResearchBatchStore(db.role("DISPATCH"), discover_schedule, continuation_checkpoint)
 
 
 @contextmanager
@@ -82,15 +83,6 @@ def open_database_simulations(*, runtime, environment=None, databases=None, appr
                              approve_submission=approve_submission, revoked=revoked, handoff=handoff,
                              acknowledgements=runtime.acknowledgements,
                              tags=SimulationStore(db.role("TAGS")) if allow_tags and db.available("TAGS") else None)
-
-
-@contextmanager
-def open_database_execution(*, runtime, configuration, environment=None, approve_submission=None, revoked=None):
-    with (database_scope(environment) as db,
-          open_database_calls(configuration=configuration, databases=db) as calls,
-          open_database_simulations(runtime=runtime, databases=db, approve_submission=approve_submission,
-                                    revoked=revoked) as groups):
-        yield DatabaseExecution(calls, groups)
 
 
 @contextmanager
@@ -144,14 +136,13 @@ def database_application(arguments=(), *, runtime=None, environment=None, model_
     from alpha_research.application.catalog_composition import open_catalog_maintenance, open_catalog_queries
     from alpha_research.application.database_application import DatabaseApplication
     from alpha_research.application.database_catalog import DatabaseCatalog
-    from alpha_research.application.database_research import ResearchWorker, research_run_type
-    from alpha_research.application.regular_research_run import RegularResearchRun
+    from alpha_research.application.research_worker import ResearchWorker
     from alpha_research.application.research_knowledge import ResearchKnowledge
     from alpha_research.domain.catalog_storage import CatalogStorageError
     from alpha_research.domain.task_execution import TaskStorageError
     from alpha_research.state.postgresql.knowledge import KnowledgeStore
-    from alpha_research.application.task_actions import required_roles
-    from alpha_research.application.database_supervisor import DatabaseSupervisor
+    from alpha_research.application.task_actions import FULL_RESEARCH_COMMANDS, required_roles
+    from alpha_research.application.task_supervisor import TaskSupervisor
     from alpha_research.application.model_factory import build_model_runtime
     from alpha_research.integrations.brain.runtime.database_account import DatabaseAccount
 
@@ -182,7 +173,7 @@ def database_application(arguments=(), *, runtime=None, environment=None, model_
         def execution(config, inputs, delivery):
             command = inputs["command"]
             roles = required_roles(command, inputs.get("scope") or inputs.get("target"), mode=inputs["mode"])
-            can_send = command in {"start", "resume", "continue", "intent"}
+            can_send = command in FULL_RESEARCH_COMMANDS or command == "intent"
             with ExitStack() as resources:
                 batches = resources.enter_context(open_database_batches(databases=db)) if "DISPATCH" in roles else None
                 reader_role = next((role for role in ("RUNTIME", "DISPATCH", "TAGS", "REVIEW") if role in roles), None)
@@ -194,12 +185,7 @@ def database_application(arguments=(), *, runtime=None, environment=None, model_
                          if "MODEL" in roles and config.get("model") else None)
                 reviews = (resources.enter_context(open_database_reviews(configuration=config, databases=db))
                            if "REVIEW" in roles else None)
-                run_type = research_run_type(inputs["mode"])
-                options = {}
-                if run_type is RegularResearchRun:
-                    options.update(read_decision=calls.recorded if calls else None, knowledge=capture_knowledge)
-                yield partial(run_type, schedule=batches, groups=groups, worker=DatabaseExecution(calls, groups),
-                              reviews=reviews, **options)
+                yield batches, groups, calls, reviews
 
         def dispose(request):
             return SimulationStore(db.role("DISPOSITION")).dispose(request)
@@ -208,9 +194,9 @@ def database_application(arguments=(), *, runtime=None, environment=None, model_
             return SimulationStore(db.role("SUPERVISOR")).settle_disposed(snapshot)
 
         worker = ResearchWorker(catalog, reader, configuration, profiles, execution, model_factory or build_model_runtime,
-                                qualify=runtime.qualification, account_namespace=runtime.account_namespace,
+                                qualify=runtime.qualification, account_namespace=runtime.account_namespace, knowledge=capture_knowledge,
                                 delivery=lambda grant: supervisor.delivery_for(grant))
-        supervisor = DatabaseSupervisor(
+        supervisor = TaskSupervisor(
             reader, writer, runtime.runtime_id, worker.run,
             observe=_observation(db, runtime), available=db.available,
             receipts=runtime.acknowledgements, runtime_closing=runtime.is_closing,

@@ -7,11 +7,8 @@ from threading import Condition, Lock
 import requests
 from alpha_research.integrations.brain.common import PlatformError, PlatformNetworkError
 from alpha_research.domain.platform_failures import CatalogRateLimitError
-from alpha_research.progress import write_progress
 from alpha_research.observability import get_logger, failure_detail
-from alpha_research.integrations.brain.runtime.observations import (
-    endpoint_kind as _endpoint_kind, observe_request, record_observation,
-)
+from alpha_research.integrations.brain.runtime.observations import endpoint_kind as _endpoint_kind
 
 logger = get_logger(__name__)
 _CATALOG_ENDPOINTS = frozenset({"DATASETS", "DATA_FIELDS", "OPERATORS", "THEMES"})
@@ -79,8 +76,7 @@ class BrainTransport:
         safe_method = method if isinstance(method, str) and method in {"GET", "OPTIONS", "POST", "PUT", "PATCH", "DELETE", "HEAD"} else "OTHER"
         endpoint = _endpoint_kind(path)
         try:
-            response = observe_request("transport_operation", method, path, self._request,
-                                       method, path, retry_stop=retry_stop, **kwargs)
+            response = self._request(method, path, retry_stop=retry_stop, **kwargs)
             logger.debug("BRAIN HTTP %s endpoint=%s status=%s elapsed_ms=%.1f", safe_method,
                          endpoint, response.status_code, (time.monotonic() - started) * 1000)
             return response
@@ -107,8 +103,7 @@ class BrainTransport:
             remaining = self._catalog_blocked_until - time.monotonic()
             if remaining > 0:
                 raise CatalogRateLimitError(math.ceil(remaining))
-        response = observe_request("transport_attempt", method, path,
-                                   self.client.request, method, path, **kwargs)
+        response = self.client.request(method, path, **kwargs)
         if getattr(response, "status_code", None) == 429:
             delay = _catalog_retry_after(response)
             with self._catalog_lock:
@@ -128,8 +123,7 @@ class BrainTransport:
                 if method == "GET" and _endpoint_kind(path) in _CATALOG_ENDPOINTS:
                     response = self._catalog_attempt(method, path, kwargs)
                 else:
-                    response = observe_request("transport_attempt", method, path,
-                                               lambda: self.client.request(method, path, **kwargs))
+                    response = self.client.request(method, path, **kwargs)
             except Exception as exc:
                 cause = exc.__cause__ if isinstance(exc, PlatformError) else exc
                 # This diagnostic may come from authentication. Only the bound
@@ -144,10 +138,9 @@ class BrainTransport:
                         raise PlatformNetworkError(code) from cause
                     delay = self.retry_delays[attempt]
                     logger.warning("BRAIN 网络重试 reason=%s attempt=%s delay_s=%s", code, attempt + 1, delay)
-                    write_progress(f"{'连接超时' if unconnected else '平台查询超时或断线'}，{delay} 秒后重试 · {attempt + 1}/{len(self.retry_delays)}")
-                    started_wait = time.monotonic()
+                    logger.info("%s，%s 秒后重试 · %s/%s", "连接超时" if unconnected else "平台查询超时或断线",
+                                delay, attempt + 1, len(self.retry_delays))
                     time.sleep(delay)
-                    record_observation("retry_wait", method, path, (time.monotonic() - started_wait) * 1000)
                     if retry_stop and retry_stop():
                         raise PlatformNetworkError(code) from cause
                     continue
@@ -172,9 +165,7 @@ class BrainTransport:
                     delay = self.retry_delays[attempt]
                 logger.warning("BRAIN HTTP 重试 status=%s attempt=%s delay_s=%s",
                                response.status_code, attempt + 1, delay)
-                started_wait = time.monotonic()
                 time.sleep(delay)
-                record_observation("retry_wait", method, path, (time.monotonic() - started_wait) * 1000)
                 continue
             if not 200 <= response.status_code < 300:
                 raise PlatformError(

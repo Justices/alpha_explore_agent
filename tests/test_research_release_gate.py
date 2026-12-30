@@ -11,14 +11,6 @@ from tests.grant_case import GrantCase
 class ReleaseGateOfflineTests(GrantCase):
     def test_fresh_task_has_no_live_read_or_dispatch_authority(self):
         before = self.runner.load(self.task_id)
-        ready = self.ready()
-        self.assertEqual(ready["scope"]["region"], "USA")
-        self.assertEqual(ready["status"], "RESEARCH_LIVE_BLOCKED")
-        self.assertIn("RESEARCH_ONLY_GRANT_NOT_INDEPENDENTLY_PROVISIONED", ready["blockers"])
-        for flag in ("brain_read_authorized", "model_call_authorized", "permission_to_dispatch"):
-            self.assertFalse(ready[flag])
-        self.verify()
-        self.sdk()
         report = self.production()
         self.assertEqual(report["status"], "PRODUCTION_BLOCKED")
         self.assertEqual(report["components"]["simulation_recovery"]["status"], "NO_ATTEMPT")

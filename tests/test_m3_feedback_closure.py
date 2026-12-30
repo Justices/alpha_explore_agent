@@ -20,14 +20,14 @@ class FeedbackClosureTests(AuditCase):
     def test_rejected_feedback_never_publishes_and_deferral_is_archived(self):
         self.feedback()
         for decision in ("NEEDS_EVIDENCE","REJECTED"):
-            row=self.review.disposition(self.result_id,self.digest,decision,"uncertain")
+            row=self.inbox_service.disposition(dict(self.target, decision=decision, review_note="uncertain"))
             self.assertEqual(row["status"],decision)
         self.assertEqual(self.sql("SELECT count(*) FROM ar.profile_relation WHERE account_id=%s"),0)
 
     def test_native_history_scope_account_and_source_filters(self):
         self.drive_native(True)
-        review=self.open_review()
-        row=review.feedback()["items"][0]
+        review=self.open_feedback()
+        row=review.inbox()["items"][0]
         self.assertEqual(row["workflow"],"super")
         with self.assertRaises(TaskStorageError):review.advisory_proposal(uuid4())
 
@@ -35,18 +35,18 @@ class FeedbackClosureTests(AuditCase):
         self.feedback()
         row=self.accept_feedback()
         self.assertEqual(row["status"],"HISTORICAL")
-        self.assertFalse(self.review.current(pool="candidate"))
+        self.assertFalse(self.open_review().current(pool="candidate"))
 
     def test_feedback_inbox_filters_completed_and_paginates_sources(self):
         self.env["ALPHA_RESEARCH_DB_REVIEW_DSN"]=self.dsn+" user=task_review"
-        self.assertEqual(self.open_review().feedback(limit=1)["items"],[])
+        self.assertEqual(self.open_feedback().inbox(limit=1)["items"],[])
         self.feedback()
-        self.assertEqual(len(self.review.feedback(limit=1)["items"]),1)
-        with self.assertRaises(ValueError):self.review.feedback(limit=0)
+        self.assertEqual(len(self.inbox_service.inbox(limit=1)["items"]),1)
+        with self.assertRaises(ValueError):self.inbox_service.inbox(limit=0)
 
     def test_embedded_optimization_inbox_dispatches_native_review(self):
         self.drive_native(False)
-        self.assertEqual(self.open_review().feedback()["items"][0]["workflow"],"optimization")
+        self.assertEqual(self.open_feedback().inbox()["items"][0]["workflow"],"optimization")
 
     def test_research_knowledge_missing_or_mismatched_catalog_is_optional(self):
         self.observed()
@@ -68,5 +68,5 @@ class FeedbackClosureTests(AuditCase):
 
     def test_platform_ledger_and_consumption_reject_modified_evidence(self):
         self.feedback()
-        with self.assertRaises(ValueError):self.review.accept_advisory(self.result_id,expected_sha="0"*64,review_note="changed")
-        self.assertEqual(self.review.advisory_proposal(self.result_id),self.draft)
+        with self.assertRaises(ValueError):self.inbox_service.accept(dict(self.target, sha256="0"*64, review_note="changed"))
+        self.assertEqual(self.inbox_service.advisory_proposal(self.result_id),self.draft)

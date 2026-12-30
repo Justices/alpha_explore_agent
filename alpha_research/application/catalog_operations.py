@@ -1,11 +1,10 @@
-"""Catalog maintenance and consumption. External reads never hold a database lease."""
+"""Catalog maintenance. External reads never hold a database lease."""
 
 from contextlib import AbstractContextManager
 from typing import Callable, Protocol
 
 from alpha_research.domain.catalog_storage import (
-    CatalogBinding, CatalogDocument, CatalogKey, CatalogStorageError, CatalogUse,
-    CatalogVersion, EvidenceOwner, FrozenCatalog,
+    CatalogBinding, CatalogDocument, CatalogKey, CatalogStorageError, CatalogVersion,
 )
 
 
@@ -19,10 +18,6 @@ class CatalogStatus(Protocol):
 
 class CatalogPublication(Protocol):
     def publish_catalog(self, version: CatalogVersion, document: CatalogDocument) -> CatalogVersion: ...
-
-
-class CatalogInputs(Protocol):
-    def freeze_catalog_input(self, owner: EvidenceOwner, use: CatalogUse) -> FrozenCatalog: ...
 
 
 class CatalogMaintenance:
@@ -42,14 +37,3 @@ class CatalogMaintenance:
         with self.write() as publisher:
             committed = publisher.publish_catalog(version, document)
         return {"committed": True, "version": committed, "count": document.count}
-
-
-def freeze_catalog_inputs(transaction: CatalogInputs, owner: EvidenceOwner, uses):
-    """Caller can write the consuming plan in the same transaction before commit."""
-    uses = tuple(uses)
-    if not uses or len({use.usage_key for use in uses}) != len(uses):
-        raise CatalogStorageError("INVALID_CATALOG_USAGES")
-    frozen = {}
-    for use in sorted(uses, key=CatalogUse.lock_order):
-        frozen[use.usage_key] = transaction.freeze_catalog_input(owner, use)
-    return tuple(frozen[use.usage_key] for use in uses)

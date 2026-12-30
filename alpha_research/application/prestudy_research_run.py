@@ -1,11 +1,20 @@
 """Independent field diagnostics. Only the original probe groups can be recovered."""
 
+from uuid import uuid4
+
 from alpha_research.application.probe_execution import execute_probes
-from alpha_research.application.research_execution import ResearchExecution, new_id
 from alpha_research.domain.task_execution import TaskStorageError
 
 
-class PrestudyResearchRun(ResearchExecution):
+class PrestudyResearchRun:
+    def __init__(self, grant, inputs, config, *, schedule, prepare_catalogs, context, claim_probe, close_probe,
+                 account_namespace, check_stop, collect=None, simulate=None):
+        self.grant, self.inputs, self.config = grant, inputs, config
+        self.schedule, self.prepare_catalogs, self.context = schedule, prepare_catalogs, context
+        self.claim_probe, self.close_probe = claim_probe, close_probe
+        self.account_namespace, self.check_stop = account_namespace, check_stop
+        self.collect, self.simulate = collect, simulate
+
     def start(self):
         self.check_stop()
         self.prepare_catalogs()
@@ -15,15 +24,13 @@ class PrestudyResearchRun(ResearchExecution):
         if (not scope or scope["parent_research_id"] or self.inputs["command"] != "prestudy"
                 or batch["status"] not in {"running", "pending"}):
             raise TaskStorageError("RECOVERY_TARGET_CHANGED")
-        return self.probes(self.schedule.redispatch(self.grant, batch, dispatch_id=new_id()))
+        return self.probes(self.schedule.redispatch(self.grant, batch, dispatch_id=uuid4().hex))
 
     def probes(self, batch=None):
-        operation = {"collect": self.collect}
         if batch is None:
-            batch = self.schedule.prestudy(self.grant, batch_id=new_id(), dispatch_id=new_id(), platform_run_id=new_id())
-            operation = {"simulate": self.simulate}
-        return execute_probes(self.grant, batch, facts=self.groups.context(self.grant, batch), config=self.config,
+            batch = self.schedule.prestudy(self.grant, batch_id=uuid4().hex, dispatch_id=uuid4().hex, platform_run_id=uuid4().hex)
+        return execute_probes(self.grant, batch, facts=self.context(self.grant, batch), config=self.config,
                               plan=self.inputs["plan"], limit=self.inputs["expression_limit"], namespace=self.account_namespace(),
-                              claim_probe=self.groups.claim_probe, close_probe=self.groups.close_probe,
+                              claim_probe=self.claim_probe, close_probe=self.close_probe,
                               complete=self.schedule.complete, change=self.schedule.change, check_stop=self.check_stop,
-                              **operation)
+                              simulate=self.simulate, collect=self.collect)

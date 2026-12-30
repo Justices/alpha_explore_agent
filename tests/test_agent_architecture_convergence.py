@@ -1,15 +1,15 @@
 """Offline contract tests for the production workflow boundary and optional knowledge."""
 
+from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
-from alpha_research.application.database_proposals import regular_proposal
-from alpha_research.application.database_research import research_run_type
+from alpha_research.application.research_proposals import regular_proposal
+from alpha_research.application.research_worker import ResearchWorker, research_run_type
 from alpha_research.application.native_research_run import NativeResearchRun
 from alpha_research.application.prestudy_research_run import PrestudyResearchRun
 from alpha_research.application.regular_research_run import RegularResearchRun
-from alpha_research.application.research_execution import ResearchExecution
 from alpha_research.application.research_knowledge import ResearchKnowledge
 from alpha_research.domain.task_execution import TaskStorageError
 from alpha_research.state.fingerprint import fingerprint_json
@@ -68,42 +68,58 @@ class KnowledgeCaptureTests(TestCase):
 
 
 class WorkflowTests(TestCase):
-    def run_instance(self, run_type, command="start", **options):
-        return run_type(SimpleNamespace(research_id="r", task_id="task"), {"request": {"objective": "test"},
-            "business_research_id": "regular:test", "command": command, "target": "b",
-            "mode": "campaign", "slots": 1}, {}, Mock(), Mock(), Mock(), Mock(), Mock(), Mock(), Mock(), **options)
-
     def test_workflow_dispatch_and_shared_execution(self):
         expected = {"case": RegularResearchRun, "batch": RegularResearchRun, "campaign": RegularResearchRun,
                     "super": NativeResearchRun, "optimization": NativeResearchRun, "field_prestudy": PrestudyResearchRun}
         for mode, cls in expected.items():
             self.assertIs(research_run_type(mode), cls)
-            self.assertIs(cls.simulate, ResearchExecution.simulate)
-            self.assertIs(cls.collect, ResearchExecution.collect)
+            self.assertFalse(hasattr(cls, "submit_new"))
+            self.assertFalse(hasattr(cls, "collect"))
         with self.assertRaisesRegex(TaskStorageError, "UNSUPPORTED_RESEARCH_MODE"):
             research_run_type("unknown")
 
     def test_intent_recovery_does_not_resend_unknown(self):
-        run = self.run_instance(RegularResearchRun, "intent")
-        run.groups.read.side_effect = [
+        reader, groups = Mock(), Mock()
+        reader.batches.return_value = {"rows": [{"batch_id": "x", "status": "running", "groups": ["a", "b"]}]}
+        groups.read.side_effect = [
             {"intent_id": "a", "attempt_status": "PROVEN_UNSENT", "attempt_id": "a1"},
             {"intent_id": "b", "attempt_status": "UNKNOWN", "attempt_id": "b1"}]
-        batch = {"batch_id": "x", "status": "running", "groups": ["a", "b"]}
-        run.recover(lambda task_id, **kw: {"rows": [batch]})
-        run.groups.submit.assert_not_called()
-        run.worker.reconcile.assert_called_once_with("r", "b")
-        run.invoke.assert_not_called()
+        worker = ResearchWorker(None, reader, None, self.fail, lambda *_: nullcontext((None, groups, None, None)),
+                                self.fail, qualify=self.fail, account_namespace=self.fail, knowledge=self.fail,
+                                delivery=lambda _: Mock())
+        worker.run(SimpleNamespace(task_id="task", research_id="r"),
+                   dict(command="intent", mode="campaign", workflow="regular", configuration={}, target="b"))
+        groups.submit.assert_not_called()
+        groups.reconcile.assert_called_once_with("r", "b")
+        groups.publish.assert_not_called()
+
+    def test_attribution_only_needs_no_simulation_or_new_model_for_settled_batches(self):
+        reader = Mock()
+        reader.batches.return_value = {"rows": [{"status": "completed", "attribution": "complete"}]}
+        groups = SimpleNamespace(read=self.fail)
+        calls = SimpleNamespace(recorded=self.fail, evaluate=self.fail)
+        worker = ResearchWorker(None, reader, None, self.fail, lambda *_: nullcontext((None, groups, calls, None)),
+                                self.fail, qualify=self.fail, account_namespace=self.fail, knowledge=self.fail,
+                                delivery=lambda _: Mock())
+        worker.run(SimpleNamespace(task_id="task", research_id="r"),
+                   dict(command="attribution", mode="campaign", workflow="regular", configuration={},
+                        request={"objective": "test"}, business_research_id="regular:test"))
+        reader.batches.assert_called_once_with("task", offset=0, limit=100)
 
     def test_seed_recovery_does_not_recapture_knowledge(self):
         capture = Mock(return_value={"status": "AVAILABLE", "items": [{"kind": "research_method", "id": "m"}],
                                      "source_sha256": fingerprint_json(SOURCE), "advisory_only": True})
-        run = self.run_instance(RegularResearchRun, knowledge=capture)
+        run = RegularResearchRun(SimpleNamespace(research_id="r", task_id="task"),
+                                 {"request": {"objective": "test"}, "business_research_id": "regular:test",
+                                  "mode": "campaign", "command": "start", "slots": 1}, {},
+                                 catalog=Mock(), schedule=Mock(), results=Mock(), assess=self.fail,
+                                 check_stop=lambda: False, knowledge=capture, evaluate=self.fail, submission=Mock())
         run.close_regular = Mock()
         batch = {"batch_id": "b", "dataset_id": "demo", "case_id": "case", "pool_id": "p", "groups": [],
                  "research_id": "r", "combination_id": "one", **SCOPE}
         facts = {"pool_id": "p", "settings_id": "s", "operators_id": "o",
                  "dataset_id": "demo", "fields": FIELDS[:1]}
-        run.groups.context.return_value = facts
+        run.results.context.return_value = facts
         run.schedule.generation.return_value = {}
         seed = None
         frozen = []

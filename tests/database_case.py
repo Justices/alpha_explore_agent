@@ -46,6 +46,12 @@ def resolved(request):
     return ResolvedResearch(request, business)
 
 
+def feedback_request(result_id, draft):
+    observation = draft["observation"]
+    return dict(result_id=str(result_id), task_id=observation["task_id"], batch_ref=observation["batch_id"],
+                sha256=draft["proposal_sha256"])
+
+
 def options():
     return dict(
         operation_id=uuid4().hex,
@@ -334,7 +340,7 @@ class DatabaseCase(unittest.TestCase):
         self.assertEqual(self.alphas["/alphas/AA"]["tags"], ["existing", "DS:demo", "ORG_ALPHA"])
         self.assertEqual(self.groups.reconcile(grant.research_id, "one"), verified)
 
-    def production_fixture(self):
+    def production_fixture(self, *, datasets=("demo",)):
         from alpha_research.config import default_config
         from alpha_research.integrations.brain.runtime.database_account import DatabaseAccount
 
@@ -363,7 +369,7 @@ class DatabaseCase(unittest.TestCase):
         ):
             schema[key] = {"choices": [{"value": value}]}
         self.client._schema = lambda: schema
-        self.seed()
+        self.seed(datasets)
         self.env.update(
             ALPHA_RESEARCH_DB_READ_DSN=self.dsn + " user=catalog_reader",
             ALPHA_RESEARCH_DB_REVIEW_DSN=self.dsn + " user=task_review",
@@ -494,7 +500,7 @@ class DatabaseCase(unittest.TestCase):
             tid = queued["task_id"]
             if interrupt_review:
                 from unittest.mock import patch
-                from alpha_research.application.database_reviews import RecordedReviews
+                from alpha_research.application.qualification_review import RecordedReviews
                 with patch.object(RecordedReviews, "assess", side_effect=RuntimeError("interrupted before review")):
                     app.supervisor.dispatch()
                     self.assertEqual(app.supervisor.wait(tid, external_timeout=60)["status"], "unresolved")

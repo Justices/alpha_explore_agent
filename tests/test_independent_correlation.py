@@ -6,7 +6,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from alpha_research.qualification.correlation import (
-    parse_pnl_recordset, pairwise_pnl_correlation, prepare_pnl_series, correlate_prepared_pnl,
+    parse_pnl_recordset, prepare_pnl_series, correlate_prepared_pnl,
 )
 from alpha_research.qualification.gates import local_self_correlation_state, parse_correlations
 
@@ -20,7 +20,8 @@ def pnl(values):
 
 class TestLocalPairwise(unittest.TestCase):
     def test_correlation_uses_daily_changes_of_cumulative_pnl(self):
-        result = pairwise_pnl_correlation(pnl([0, 1, 3, 6]), pnl([0, 2, 6, 12]))
+        result = correlate_prepared_pnl(
+            prepare_pnl_series(pnl([0, 1, 3, 6])), prepare_pnl_series(pnl([0, 2, 6, 12])))
         self.assertAlmostEqual(result["correlation"], 1.0)
         self.assertEqual(result["observations"], 3)
         self.assertEqual(result["source"], "daily_pnl")
@@ -31,17 +32,15 @@ class TestLocalPairwise(unittest.TestCase):
         right["records"][2][0] = "2024-01-06"
         a, b = prepare_pnl_series(left), prepare_pnl_series(right)
         for window in (None, 4):
-            self.assertEqual(correlate_prepared_pnl(a, b, window_years=window),
-                             pairwise_pnl_correlation(left, right, window_years=window))
-        measured = correlate_prepared_pnl(a, b)
-        self.assertEqual(measured["observations"], 2)
-        self.assertAlmostEqual(measured["correlation"], -1.0)
+            measured = correlate_prepared_pnl(a, b, window_years=window)
+            self.assertEqual(measured["observations"], 2)
+            self.assertAlmostEqual(measured["correlation"], -1.0)
         with self.assertRaises(TypeError):
             a.changes[a.latest] = None
 
     def test_large_finite_pnl_does_not_overflow_the_denominator(self):
-        result = pairwise_pnl_correlation(pnl([0, 1e77, 3e77, 6e77]),
-                                          pnl([0, 2e77, 6e77, 12e77]))
+        result = correlate_prepared_pnl(
+            prepare_pnl_series(pnl([0, 1e+77, 3e+77, 6e+77])), prepare_pnl_series(pnl([0, 2e+77, 6e+77, 1.2e+78])))
         self.assertAlmostEqual(result["correlation"], 1.0)
 
     def test_recent_window_excludes_intervals_starting_before_cutoff(self):
@@ -51,7 +50,8 @@ class TestLocalPairwise(unittest.TestCase):
         for recordset in (left, right):
             for row, day in zip(recordset["records"], dates):
                 row[0] = day
-        result = pairwise_pnl_correlation(left, right, window_years=4)
+        result = correlate_prepared_pnl(
+            prepare_pnl_series(left), prepare_pnl_series(right), window_years=4)
         self.assertAlmostEqual(result["correlation"], 1.0)
         self.assertEqual(result["observations"], 3)
 
@@ -63,9 +63,12 @@ class TestLocalPairwise(unittest.TestCase):
         for invalid in (None, incomplete, duplicate):
             with self.subTest(invalid=invalid):
                 self.assertIsNone(parse_pnl_recordset(invalid))
-                self.assertIsNone(pairwise_pnl_correlation(invalid, pnl([0, 1, 3])))
-        self.assertIsNone(pairwise_pnl_correlation(pnl([0, 1, 2, 3]), pnl([0, 2, 4, 6])))
-        self.assertIsNone(pairwise_pnl_correlation(pnl([0, 1]), pnl([0, 2])))
+                self.assertIsNone(correlate_prepared_pnl(
+                    prepare_pnl_series(invalid), prepare_pnl_series(pnl([0, 1, 3]))))
+        self.assertIsNone(correlate_prepared_pnl(
+            prepare_pnl_series(pnl([0, 1, 2, 3])), prepare_pnl_series(pnl([0, 2, 4, 6]))))
+        self.assertIsNone(correlate_prepared_pnl(
+            prepare_pnl_series(pnl([0, 1])), prepare_pnl_series(pnl([0, 2]))))
 
     def test_gate_parser_accepts_only_measured_local_pairwise_evidence(self):
         raw = {"checks": {"production": {"correlation_data": {"max": 0.2}},

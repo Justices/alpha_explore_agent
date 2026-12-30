@@ -10,7 +10,9 @@ import unittest
 from unittest.mock import patch
 from uuid import uuid4
 
-from alpha_research.application.catalog_composition import open_catalog_maintenance, open_catalog_inputs
+from alpha_research.application.database import database_scope
+from alpha_research.state.postgresql.catalog_evidence import CatalogEvidence
+from alpha_research.application.catalog_composition import open_catalog_maintenance
 from alpha_research.application.database import ResearchDatabases
 from alpha_research.domain.catalog_storage import CatalogStorageError, CatalogUse, EvidenceOwner
 from alpha_research.state.fingerprint import canonical_json_bytes, fingerprint_json
@@ -218,8 +220,8 @@ class DeploymentTests(unittest.TestCase):
             for kind in (SETTINGS, DATASETS, FIELDS):
                 fields = writer.refresh(kind, runtime.catalog_maintenance)["version"]
         selection = ("a", "z")
-        with open_catalog_inputs(environment=env) as inputs:
-            old = inputs.freeze_catalog_input(EvidenceOwner("plan", "legacy", "fixture"),
+        with database_scope(env) as db, db.role("EVIDENCE").transaction(readonly=False) as session:
+            old = CatalogEvidence(session).freeze_catalog_input(EvidenceOwner("plan", "legacy", "fixture"),
                                              CatalogUse(fields, "selection", selection))
         peer = uuid4()
         original.execute("INSERT INTO ar.project(project_id,project_key) VALUES(%s,%s)", (peer, peer.hex))
@@ -719,8 +721,8 @@ class DeploymentTests(unittest.TestCase):
         self.assertFalse(report["active"])
 
     def test_child_native_advisory_uses_its_own_inputs_and_field_pool(self):
-        from alpha_research.application.task_composition import open_database_reviews
-        from alpha_research.config import default_config
+        from alpha_research.application.task_composition import open_feedback_review
+        from tests.database_case import feedback_request
         from alpha_research.domain.requests import OptimizationRequest
         from tests.database_case import DatabaseCase, resolved
         from tests.migration_case import start_child_optimization
@@ -754,10 +756,10 @@ class DeploymentTests(unittest.TestCase):
         case.schedule.complete(grant, batch, cursor=0, report={"source_verified": True})
         case.finish(task, "completed")
         case.env["ALPHA_RESEARCH_DB_REVIEW_DSN"] = dsn + " user=task_review"
-        with open_database_reviews(configuration=default_config(), environment=case.env) as service:
+        with open_feedback_review(environment=case.env) as service:
             result = verified["results"][0]["result_id"]
             draft = service.advisory_proposal(result)
-            service.accept_advisory(result, expected_sha=draft["proposal_sha256"], review_note="checked offline")
+            service.accept(dict(feedback_request(result, draft), review_note="checked offline"))
         feedback = case.schedule.native_evidence(child, position)
         self.assertEqual(len(feedback["advisory_feedback"]), 1)
         self.assertEqual(case.schedule.native_evidence(child, position), feedback)

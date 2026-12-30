@@ -7,14 +7,34 @@ from typing import Callable, Protocol
 from uuid import UUID
 
 from alpha_research.agents.configuration import RoleRoutingConfig
-from alpha_research.agents.decisions import DecisionRequest
+from alpha_research.agents.decisions import DecisionIdentity, DecisionRequest, DecisionResult
 from alpha_research.agents.invocation import model_route_digest, provider_usage
-from alpha_research.agents.model_contracts import ProviderReceipt, ProviderResponse
+from alpha_research.agents.model_contracts import ProviderReceipt, ProviderRequest, ProviderResponse
 from alpha_research.agents.parallel_calls import CampaignCalls, decision_lane
 from alpha_research.clock import utc_now_iso
 from alpha_research.domain.task_execution import TaskStorageError, required_id
 from alpha_research.domain.inline_secrets import refuse_inline_secrets
 from alpha_research.state.fingerprint import fingerprint_json
+
+
+class BatchDecisions:
+    def __init__(self, evaluate, grant, batch, business_id, *, position=None):
+        self._evaluate, self.grant, self.batch = evaluate, grant, batch
+        self.identity = DecisionIdentity.for_research(business_id, dataset_id=batch.get("dataset_id"))
+        self._counts = {}
+        self.prefix = batch["batch_id"] if position is None else f"{batch['batch_id']}:{position}"
+        self.calls = []
+
+    def invoke(self, request):
+        task = request.task
+        self._counts[task] = self._counts.get(task, 0) + 1
+        position = f"{self.prefix}:{task}:{self._counts[task]}"
+        decision, call_id = self._evaluate(self.grant, self.batch, request, position=position)
+        self.calls.append(call_id)
+        return DecisionResult.create(self.identity, call_id, decision)
+
+    def decide(self, task, context, *, identity=None):
+        return self.invoke(DecisionRequest.create(task, context, identity=identity or self.identity))
 
 
 class ModelReader(Protocol):
@@ -37,6 +57,23 @@ class ModelDelivery:
     invoke: Callable
     prepare: Callable | None = None
     handoff: Callable | None = None
+
+
+def model_delivery(factory, config, check_stop, handoff):
+    """Construct the provider only when an authorized call actually needs delivery."""
+    model = None
+
+    def complete(prepared, _):
+        nonlocal model
+        if model is None:
+            model = factory(config["model"])
+            check_stop()
+        return model.complete(prepared)
+
+    def prepare(request, call_id):
+        return ProviderRequest.create(request.task, request.context, call_id=call_id)
+
+    return ModelDelivery(check_stop, complete, prepare=prepare, handoff=handoff)
 
 
 def _verified_result(saved, ticket, expected):

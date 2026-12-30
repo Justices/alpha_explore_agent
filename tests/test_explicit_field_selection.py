@@ -5,10 +5,6 @@ import unittest
 from alpha_research.domain.field_selection import field_refs
 from alpha_research.domain.requests import RegularRequest, request_record
 from alpha_research.state.fingerprint import fingerprint_json
-from alpha_research.workflows.regular.errors import ResearchError
-from alpha_research.workflows.regular.explicit_field_selection import (
-    select_explicit_fields,
-)
 from tests.postgresql_instance import checkpoint_evidence
 
 
@@ -17,16 +13,6 @@ class ExplicitFieldSelectionTests(unittest.TestCase):
         self.rows = [{"id": "a", "type": "MATRIX"}, {"id": "b", "type": "VECTOR"}, {"id": "c", "type": "MATRIX"}]
         self.refs = [("c", fingerprint_json(self.rows[2])), ("a", fingerprint_json(self.rows[0]))]
         self.scope = {"region": "USA", "delay": 1, "universe": "TOP3000"}
-
-    def test_exact_noncontiguous_members_and_changed_definition(self):
-        rows, selection = select_explicit_fields(list(reversed(self.rows)), self.refs)
-        self.assertEqual([row["id"] for row in rows], ["a", "c"])
-        self.assertEqual(selection["mode"], "explicit")
-        self.assertEqual(selection["selected_count"], 2)
-        with self.assertRaises(ResearchError):
-            select_explicit_fields(self.rows[1:], self.refs)
-        with self.assertRaises(ResearchError):
-            select_explicit_fields([{**self.rows[0], "type": "VECTOR"}, *self.rows[1:]], self.refs)
 
     def test_bounded_selection_contract(self):
         params = dict(objective="prestudy", dataset_ids=("d1",), mode="field_prestudy",

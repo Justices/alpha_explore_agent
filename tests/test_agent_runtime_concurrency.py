@@ -14,7 +14,7 @@ from alpha_research.agents.model_contracts import (
     ProviderResponse,
 )
 from alpha_research.agents.router import RoleRouter
-from alpha_research.application.model_factory import build_model_provider
+from alpha_research.application.model_factory import ModelProviderRegistry
 from alpha_research.integrations.model.errors import ModelError
 from alpha_research.integrations.model.providers.antigravity import (
     AntigravityAdapterError,
@@ -317,16 +317,12 @@ class ConcurrentRouterTests(TestCase):
                     ],
                 )
 
-        client = build_model_provider(
-            {
+        client = ModelProviderRegistry(sdk_factory=lambda **kwargs: OfflineSDK(), environ={"TEST_MODEL_KEY": "fixture"}).build({
                 "provider": "openai_sdk",
                 "base_url": "https://api.example.invalid/v1",
                 "model": "offline",
                 "api_key_env": "TEST_MODEL_KEY",
-            },
-            sdk_factory=lambda **kwargs: OfflineSDK(),
-            environ={"TEST_MODEL_KEY": "fixture"},
-        )
+            })
         first_finished = threading.Event()
         second_finished = threading.Event()
 

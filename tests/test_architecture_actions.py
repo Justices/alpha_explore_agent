@@ -9,9 +9,9 @@ from unittest.mock import Mock, patch
 from uuid import uuid4
 
 from alpha_research.application.cli import run_application
-from alpha_research.application.database_supervisor import DatabaseSupervisor
+from alpha_research.application.task_supervisor import TaskSupervisor
 from alpha_research.application.launch_handoff import Handoff
-from alpha_research.application.research_arguments import parse_research_arguments
+from alpha_research.cli_commands.parser import build_parser
 from alpha_research.application.task_composition import database_application
 from alpha_research.domain.task_execution import TaskStorageError
 from alpha_research.state.fingerprint import canonical_json_bytes
@@ -102,6 +102,7 @@ class ActionContracts(DatabaseCase):
 
         base = dict(region="USA", objective="synthetic", universe="TOP", simulation_slots=2,
                     max_batches=1, lead="codex", executor="codex", dataset_ids=["one", "two"])
+        first = None
         for previous in (None, "repeat"):
             bodies = [dict(base, operation_id=uuid4().hex, task_name="A"),
                       dict(base, operation_id=uuid4().hex, task_name="B", dataset_ids=["two", "one"],
@@ -152,7 +153,7 @@ class ActionContracts(DatabaseCase):
             self.writer.control_queue("resume", uuid4().hex)
         with self.assertRaisesRegex(TaskStorageError, "OPERATION_CONFLICT"):
             self.register(operation_id=op)
-        with closing(DatabaseSupervisor(self.reader, self.writer, "blocked", self.fail)) as supervisor:
+        with closing(TaskSupervisor(self.reader, self.writer, "blocked", self.fail)) as supervisor:
             self.register()
             supervisor.dispatch()
             self.assertEqual(self.occupied(), 0)
@@ -185,7 +186,7 @@ class ActionContracts(DatabaseCase):
     def test_missing_delivery_role_refuses_new_generation_but_preserves_action_receipt(self):
         active, _ = self.start()
         closed = self.finish(active, "unresolved")
-        supervisor = DatabaseSupervisor(self.reader, self.writer, "local", Mock(),
+        supervisor = TaskSupervisor(self.reader, self.writer, "local", Mock(),
                                         available=lambda role: role != "RUNTIME")
         original = dict(task_id=closed["task_id"], launch_id=closed["launch_id"], revision=closed["revision"],
                         command="resume", action_id=uuid4().hex)
@@ -203,7 +204,7 @@ class ActionContracts(DatabaseCase):
         roles = dict(lead="codex", executor="codex")
         op = uuid4().hex
         _, request = launch_request(options, planning=False)
-        args = parse_research_arguments(["run-campaign", "--region", "USA", "--universe", "TOP",
+        args = build_parser().parse_args(["run-campaign", "--region", "USA", "--universe", "TOP",
                                          "--objective", "synthetic", "--max-batches", "1"])
         with database_application(environment=self.env, runtime=runtime) as app, patch(
                 "alpha_research.agents.readiness.check_registered_roles", return_value={"status": "READY_LOCAL"}):
@@ -261,7 +262,7 @@ class ActionContracts(DatabaseCase):
         def run(grant, inputs):
             calls.append(grant.launch_id)
             raise ValueError("synthetic worker exit")
-        with closing(DatabaseSupervisor(self.reader, self.writer, "owner", run)) as supervisor, (
+        with closing(TaskSupervisor(self.reader, self.writer, "owner", run)) as supervisor, (
                 patch.object(self.writer, "claim", side_effect=disconnect_after_return(self.writer.claim))
         ) as claim, patch.object(self.writer, "prepare", side_effect=disconnect_after_return(self.writer.prepare)) as prepare, (
                 patch.object(self.writer, "close", side_effect=disconnect_after_return(self.writer.close))
@@ -282,7 +283,7 @@ class ActionContracts(DatabaseCase):
             done.wait(15)
             raise TaskStorageError("TASK_STOPPED")
 
-        supervisor = DatabaseSupervisor(self.reader, self.writer, "owner", execute)
+        supervisor = TaskSupervisor(self.reader, self.writer, "owner", execute)
         try:
             supervisor.dispatch()
             self.assertTrue(started.wait(10))
@@ -307,7 +308,7 @@ class ActionContracts(DatabaseCase):
         roles = dict(lead="codex", executor="codex")
         op = uuid4().hex
         _, original = launch_request(dict(workflow="super", region="USA", objective="signal"), planning=False)
-        args = parse_research_arguments(["run-super", "--region", "USA", "--objective", "signal"])
+        args = build_parser().parse_args(["run-super", "--region", "USA", "--objective", "signal"])
         with database_application(environment=self.env, runtime=runtime) as app, patch(
                 "alpha_research.agents.readiness.check_registered_roles", return_value={"status": "READY_LOCAL"}):
             saved = app.start(original, roles, entry="http", operation_id=op)
@@ -318,7 +319,7 @@ class ActionContracts(DatabaseCase):
                 app.start(args, roles, operation_id=op)
             with self.assertRaisesRegex(TaskStorageError, "DUPLICATE_RESEARCH"):
                 app.start(args, roles, operation_id=uuid4().hex)
-            repeated = parse_research_arguments(["run-super", "--region", "USA", "--objective", "signal",
+            repeated = build_parser().parse_args(["run-super", "--region", "USA", "--objective", "signal",
                                                  "--confirm-duplicate-of", saved["task_id"]])
             extra = app.start(repeated, roles, confirm_duplicate_of=repeated.confirm_duplicate_of)
             self.assertNotEqual(extra["task_id"], saved["task_id"])
@@ -329,13 +330,13 @@ class ActionContracts(DatabaseCase):
             started.set()
             exit_allowed.wait(10)
             raise ValueError("test shutdown")
-        with closing(DatabaseSupervisor(self.reader, self.writer, "owner", run)) as supervisor:
+        with closing(TaskSupervisor(self.reader, self.writer, "owner", run)) as supervisor:
             supervisor.monitor()
             row = self.register()
             try:
                 self.assertTrue(started.wait(12))
                 writer = Mock()
-                observer = DatabaseSupervisor(self.reader, writer, None, None)
+                observer = TaskSupervisor(self.reader, writer, None, None)
                 observed = observer.wait(row["task_id"], external_timeout=0)
                 self.assertEqual(observed["wait_status"], "timed_out")
                 self.assertEqual(observed["reserved_slots"], row["slots"])
@@ -357,7 +358,7 @@ class ActionContracts(DatabaseCase):
     def test_wait_reports_repeated_confirmation_failure_before_explicit_close(self):
         row = self.register()
         execute = Mock(side_effect=ValueError("worker failure"))
-        supervisor = DatabaseSupervisor(self.reader, self.writer, "owner", execute, confirmation_timeout=0.05)
+        supervisor = TaskSupervisor(self.reader, self.writer, "owner", execute, confirmation_timeout=0.05)
         attempted = Event()
 
         def deny(*args, **kwargs):
@@ -389,7 +390,7 @@ class ActionContracts(DatabaseCase):
         started, draining, proceed = Event(), Event(), Event()
         executed = []
         prepare = TaskSupervisorStore.prepare
-        drain = DatabaseSupervisor.drain
+        drain = TaskSupervisor.drain
 
         def delayed_prepare(writer, *args, **kwargs):
             started.set()
@@ -410,9 +411,9 @@ class ActionContracts(DatabaseCase):
 
         with (ThreadPoolExecutor(max_workers=1) as pool,
               patch("alpha_research.application.cli.database_application", side_effect=application),
-              patch("alpha_research.application.database_research.ResearchWorker.run", run),
+              patch("alpha_research.application.research_worker.ResearchWorker.run", run),
               patch.object(TaskSupervisorStore, "prepare", delayed_prepare),
-              patch.object(DatabaseSupervisor, "drain", retiring)):
+              patch.object(TaskSupervisor, "drain", retiring)):
             command = pool.submit(run_application, SimpleNamespace(command="check-queue"), [])
             try:
                 self.assertTrue(started.wait(10))
@@ -438,7 +439,7 @@ class ActionContracts(DatabaseCase):
                     release.wait(15)
             raise ValueError("test exit")
 
-        with closing(DatabaseSupervisor(self.reader, self.writer, "owner", execute)) as supervisor:
+        with closing(TaskSupervisor(self.reader, self.writer, "owner", execute)) as supervisor:
             supervisor.dispatch()
             first, second = (row["task_id"] for row in rows)
             try:

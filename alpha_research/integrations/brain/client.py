@@ -2,7 +2,6 @@
 
 import json
 import os
-import time
 from concurrent.futures import Future
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -14,9 +13,6 @@ import requests
 from alpha_research.state.paths import expand_path
 from alpha_research.integrations.brain.common import PlatformError
 from alpha_research.integrations.brain.session_view import RequestSessionView
-from alpha_research.integrations.brain.runtime.observations import (
-    observe_request, record_observation,
-)
 
 
 class AuthenticationError(PlatformError):
@@ -113,11 +109,6 @@ class BrainHttpClient:
         self.authenticated = False
 
     @classmethod
-    def configured_account(cls):
-        """Resolve the configured account without creating a transport session."""
-        return cls._file_credentials()[0]
-
-    @classmethod
     def configured_credentials(cls):
         """Read the selected file for explicit import into the user's system vault."""
         username, password = cls._file_credentials()
@@ -157,8 +148,7 @@ class BrainHttpClient:
 
     def _login(self, http, auth):
         try:
-            response = observe_request(
-                "http_request", "POST", "/authentication", http.post,
+            response = http.post(
                 self.base_url + "/authentication",
                 auth=auth,
                 timeout=40,
@@ -236,8 +226,7 @@ class BrainHttpClient:
             self.require_session(ticket)
             if method in {"POST", "PATCH"} and (delivery_closed is None or delivery_closed()):
                 raise PlatformError("Delivery revoked")
-        response = observe_request("http_request", method, path, ticket.session.http.request,
-                                   method, url, timeout=40, allow_redirects=False, **params)
+        response = ticket.session.http.request(method, url, timeout=40, allow_redirects=False, **params)
         with self._state:
             if ticket.generation == self._generation:
                 ticket.session.publish_cookies(self.session)
@@ -295,14 +284,11 @@ class BrainHttpClient:
             return self._account if self._account is not None else self._auth()[0]
 
     def request(self, method, path, *, params=None, json=None):
-        started = time.monotonic()
         with self._state:
             if self._closing:
                 raise PlatformError("platform session is closed")
             self._inflight += 1
         try:
-            record_observation("session_lock_wait", method, path,
-                               (time.monotonic() - started) * 1000)
             return self._request(method, path, params=params, json=json)
         finally:
             with self._state:
@@ -316,8 +302,7 @@ class BrainHttpClient:
         for _ in range(attempts):
             generation, view = self._authenticated_view()
             try:
-                response = observe_request(
-                    "http_request", method, path, view.http.request,
+                response = view.http.request(
                     method, url, params=params, json=json, timeout=40, allow_redirects=False
                 )
             except requests.RequestException as exc:

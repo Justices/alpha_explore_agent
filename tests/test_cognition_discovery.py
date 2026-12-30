@@ -4,13 +4,8 @@ from uuid import uuid4
 
 from alpha_research.agents.model_contracts import ProviderResponse
 from alpha_research.domain.task_execution import ExecutionGrant
-from alpha_research.knowledge.dataset_semantic_discovery import DatasetSemanticDiscovery
-from alpha_research.knowledge.dataset_semantic_query import DatasetSemanticQuery
 from alpha_research.knowledge.direction_discovery import ResearchDirectionDiscovery
-from alpha_research.knowledge.field_semantic_discovery import FieldSemanticDiscovery
 from alpha_research.knowledge.research_pattern_discovery import ResearchPatternDiscovery
-from alpha_research.knowledge.semantic_inputs import dataset_input, field_input
-from alpha_research.knowledge.semantic_rebinding import rebind_dataset, rebind_field
 from alpha_research.knowledge.taxonomy_discovery import TaxonomyDiscovery
 from tests.postgresql_instance import checkpoint_evidence
 from tests.profile_case import ProfileCase
@@ -66,20 +61,6 @@ class CognitionDiscoveryTests(ProfileCase):
         self.answer["directions"][0]["field_roles"][0]["candidate_fields"] = ["invented"]
         with self.assertRaises(ValueError):
             ResearchDirectionDiscovery(self.port()).discover(self.partition)
-
-    def test_discovery_publication_with_existing_recorded_mock(self):
-        from alpha_research.application.data_cognition import DataCognition
-        from alpha_research.knowledge.intelligence_contracts import KnowledgeKey
-        repository=self.bind_fields()
-        fields=SimpleNamespace(field_partition=lambda **kw:self.partition)
-        case=DataCognition(fields,SimpleNamespace(),TaxonomyDiscovery(self.port()),repository)
-        result=case.discover_and_publish(**self.scope,dataset_id="demo")
-        self.assertEqual(result["status"],"PUBLISHED")
-        key=KnowledgeKey.from_evidence(self.partition["evidence"],"dataset_taxonomy","default")
-        saved=repository.latest(key)["record"]["body"]
-        self.assertEqual(saved["discovery"]["lineage"]["research_id"],"intelligence:mock")
-        self.assertEqual(saved["discovery"]["catalog_sha256"],self.partition["snapshot_sha256"])
-        self.assertEqual(saved["classification"]["classified_count"],2)
 
     def test_versioned_semantic_claims_are_proposals_not_observations(self):
         self.partition["cognition_schema_version"] = 2
@@ -158,177 +139,6 @@ class CognitionDiscoveryTests(ProfileCase):
         self.assertEqual(repository.latest(missing)["status"],"AVAILABLE")
         opaque = [{"id": "opaque", "definition_sha256": fingerprint_json(self.partition["rows"][1])}]
         self.assertEqual(query.read(self.partition, opaque)[0]["semantic_status"], "UNKNOWN")
-
-    def test_field_semantics_incrementally_reuse_exact_saved_members(self):
-        from alpha_research.application.data_cognition import DataCognition
-        from alpha_research.knowledge.intelligence_contracts import KnowledgeKey
-        from alpha_research.state.fingerprint import fingerprint_json
-
-        self.partition["rows"] = [{"id": "a_missing", "type": "MATRIX"}] + [
-            {"id": f"f{i}", "name": f"Economic field {i}", "type": "MATRIX"}
-            for i in range(3)]
-        self.partition["dataset"] = {"id": "d1", "name": "Economic Dataset"}
-        self.partition["dataset"]["description"] = "Economic fields"
-        self.partition["cognition_schema_version"] = 3
-        self.partition["knowledge_hints"] = {"status": "NOT_FOUND", "items": []}
-        self.partition["evidence"].update(account_namespace="b" * 64, origin="https://example.invalid",
-            scope=self.partition["scope"], sha256=self.partition["snapshot_sha256"],
-            observed_at="2026-01-01T00:00:00+00:00", retained=True)
-        self.partition["dataset_evidence"] = {**self.partition["evidence"],
-            "kind": "dataset_scope_catalog", "sha256": "d" * 64}
-        answer = {"rules": [], "exclusive_axes": [], "rationale": "No supported rule", "limitations": [],
-                  "semantic_profile": {"claims": [], "relations": []}}
-        calls = []
-        def decide(task, context):
-            calls.append((task, context))
-            decision = answer if task == "discover_data_taxonomy_v2" else {
-                "claims": [{"axis": "information_type", "statement": "Economic information",
-                            "limitations": "Only native descriptions"}], "limitations": []}
-            if task == "discover_field_semantics_v1":
-                decision = {
-                    "claims": [{"axis": "economic_domain", "statement": "Inferred economic measure",
-                                "limitations": "Only the supplied name is known"}], "limitations": []}
-            return {"decision": decision, "call_id": "c" * 32, "research_id": "intelligence:fixture"}
-        records = {}
-        def latest(key):
-            value = records.get((key.kind, key.entity_id))
-            return {"status": "AVAILABLE", **value} if value else {"status": "NOT_FOUND", "sha256": None}
-        def publish(key, record, *, expected):
-            identity = (key.kind, key.entity_id)
-            current = records.get(identity)
-            digest = fingerprint_json(record)
-            if current and current["sha256"] == digest:
-                return {"status": "UNCHANGED", "sha256": digest}
-            if (current or {}).get("sha256") != expected:
-                return {"status": "CONFLICT", "sha256": digest}
-            records[identity] = {"sha256": digest, "record": record}
-            return {"status": "PUBLISHED", "sha256": digest}
-        repository = SimpleNamespace(latest=latest, publish=publish)
-        fields = SimpleNamespace(field_partition=lambda **kwargs: self.partition)
-        service = DataCognition(fields, SimpleNamespace(), TaxonomyDiscovery(SimpleNamespace(decide=decide)),
-                                repository, field_discovery=FieldSemanticDiscovery(SimpleNamespace(decide=decide)),
-                                dataset_discovery=DatasetSemanticDiscovery(SimpleNamespace(decide=decide)),
-                                knowledge=repository)
-        previous = None
-        for expected_remaining in (2, 1, 0):
-            result = service.discover_and_publish(**self.partition["scope"], dataset_id="d1",
-                include_field_semantics=True, include_dataset_semantics=True,
-                field_limit=1, expected=previous)
-            previous = result["sha256"]
-            self.assertEqual(result["field_semantics"]["remaining_count"], expected_remaining)
-            self.assertEqual(result["status"], "PARTIAL")
-            self.assertEqual(result["field_semantics"]["unknown_count"], 1)
-        self.assertEqual([context["field"]["id"] for task, context in calls
-                          if task == "discover_field_semantics_v1"], ["f0", "f1", "f2"])
-        self.assertEqual(sum(task == "discover_data_taxonomy_v2" for task, _ in calls), 1)
-        self.assertEqual(sum(task == "discover_dataset_semantics_v1" for task, _ in calls), 1)
-        for row in self.partition["rows"][1:]:
-            key = KnowledgeKey.from_evidence(self.partition["evidence"], "field_semantics", row["id"])
-            self.assertEqual(repository.latest(key)["record"]["body"]["source_definition_sha256"],
-                             fingerprint_json(row))
-        missing = KnowledgeKey.from_evidence(self.partition["evidence"], "field_semantics", "a_missing")
-        self.assertEqual(repository.latest(missing)["record"]["body"]["reason"], "DESCRIPTION_UNAVAILABLE")
-
-    def test_field_semantics_reject_unsupported_axis(self):
-        self.partition["rows"] = [{"id": "x", "description": "described"}]
-        self.partition["cognition_schema_version"] = 3
-        self.partition["knowledge_hints"] = {"status": "NOT_FOUND", "items": []}
-        port = SimpleNamespace(decide=lambda task, context: {"decision": {"claims": [{"axis": "predictive_power",
-            "statement": "proven", "limitations": "none"}], "limitations": []},
-            "call_id": "c" * 32, "research_id": "intelligence:fixture"})
-        with self.assertRaises(ValueError):
-            FieldSemanticDiscovery(port).discover(self.partition)
-
-    def test_independent_dataset_semantics_bind_native_definition_and_unknown(self):
-        from alpha_research.knowledge.intelligence_contracts import (
-            KnowledgeKey,
-            proposal,
-        )
-        from alpha_research.state.fingerprint import fingerprint_json
-        self.partition["dataset"] = {"id": "d1", "name": "Analyst estimates",
-                                     "description": "Analyst expectations"}
-        self.partition["cognition_schema_version"] = 3
-        self.partition["knowledge_hints"] = {"status": "NOT_FOUND", "items": []}
-        self.partition["evidence"].update(account_namespace="b" * 64, origin="https://example.invalid",
-            scope=self.partition["scope"], sha256=self.partition["snapshot_sha256"],
-            observed_at="2026-01-01T00:00:00+00:00", retained=True)
-        self.partition["dataset_evidence"] = {**self.partition["evidence"],
-            "kind": "dataset_scope_catalog", "sha256": "d" * 64}
-        calls = []
-        def decide(task, context):
-            calls.append((task, context))
-            return {"decision": {"claims": [{"axis": "information_type",
-                    "statement": "Analyst expectations", "limitations": "Native description only"}],
-                    "limitations": []}, "call_id": "c" * 32, "research_id": "intelligence:fixture"}
-        item = DatasetSemanticDiscovery(SimpleNamespace(decide=decide)).discover(self.partition)
-        self.assertEqual(calls[0][0], "discover_dataset_semantics_v1")
-        self.assertEqual(item["source_definition_sha256"], fingerprint_json(self.partition["dataset"]))
-        key = KnowledgeKey.from_evidence(self.partition["evidence"], "dataset_semantics", "default")
-        record = proposal(key, self.partition["evidence"], item, "fixture")
-        saved = SimpleNamespace(latest=lambda target: {"status": "AVAILABLE", "sha256": "e" * 64,
-                                                     "record": record})
-        self.assertEqual(DatasetSemanticQuery(saved).read(self.partition)["status"], "PROPOSED")
-        self.partition["dataset_evidence"]["sha256"] = "f" * 64
-        self.assertEqual(DatasetSemanticQuery(saved).read(self.partition)["status"], "STALE")
-        self.partition["dataset_evidence"]["sha256"] = "d" * 64
-        self.partition["dataset"] = {**self.partition["dataset"], "description": "changed"}
-        self.assertEqual(DatasetSemanticQuery(saved).read(self.partition)["status"], "STALE")
-        self.partition["dataset"]["description"] = ""
-        before = len(calls)
-        self.assertEqual(DatasetSemanticDiscovery(SimpleNamespace(decide=decide)).discover(
-            self.partition)["reason"], "DESCRIPTION_UNAVAILABLE")
-        self.assertEqual(len(calls), before)
-        self.partition["dataset"]["description"] = "Analyst expectations"
-        def unsupported(task, context):
-            return {"decision": {"claims": [{"axis": "verified_predictiveness",
-                    "statement": "yes", "limitations": "none"}], "limitations": []},
-                    "call_id": "c" * 32, "research_id": "intelligence:fixture"}
-        with self.assertRaises(ValueError):
-            DatasetSemanticDiscovery(SimpleNamespace(decide=unsupported)).discover(self.partition)
-
-    def test_stable_semantic_inputs_rebind_without_repeating_model_decisions(self):
-        from alpha_research.knowledge.intelligence_contracts import (
-            KnowledgeKey,
-            proposal,
-        )
-        from alpha_research.state.fingerprint import fingerprint_json
-        old_field = {"id": "eps", "description": "Analyst EPS estimate", "type": "MATRIX",
-                     "userCount": 5}
-        new_field = {**old_field, "userCount": 6}
-        native = {"id": "d1", "name": "Analyst data"}
-        old_evidence = {"kind": "field_catalog", "dataset_id": "d1", "retained": True,
-            "sha256": "a" * 64, "account_namespace": "b" * 64, "origin": "https://example.invalid",
-            "scope": self.partition["scope"], "observed_at": "2026-01-01T00:00:00+00:00"}
-        current = {"evidence": {**old_evidence, "sha256": "d" * 64},
-                   "snapshot_sha256": "d" * 64, "dataset": native,
-                   "rows": [new_field], "scope": self.partition["scope"],
-                   "cognition_schema_version": 3, "knowledge_hints": {"status": "NOT_FOUND", "items": []}}
-        field_key = KnowledgeKey.from_evidence(old_evidence, "field_semantics", "eps")
-        dataset_key = KnowledgeKey.from_evidence(old_evidence, "dataset_semantics", "default")
-        field_body = {"field_id": "eps", "status": "PROPOSED", "claims": [],
-            "source_definition_sha256": fingerprint_json(old_field),
-            "semantic_input_sha256": field_input(old_field), "observations_status": "UNKNOWN",
-            "lineage": {"call_id": "original"}}
-        dataset_body = {"dataset_id": "d1", "status": "PROPOSED", "claims": [],
-            "source_definition_sha256": fingerprint_json(native),
-            "field_catalog_sha256": old_evidence["sha256"],
-            "sample_count": 1, "sample_member_ids": ["eps"],
-            "semantic_input_sha256": dataset_input(native, [old_field]),
-            "observations_status": "UNKNOWN", "lineage": {"call_id": "original"}}
-        records = {"field_semantics": proposal(field_key, old_evidence, field_body, "fixture"),
-                   "dataset_semantics": proposal(dataset_key, old_evidence, dataset_body, "fixture")}
-        reader = SimpleNamespace(latest=lambda key: {"status": "AVAILABLE", "sha256": "e" * 64,
-                                                     "record": records[key.kind]})
-        self.assertIsNone(rebind_field(reader, field_key, "e" * 64, current, new_field))
-        archived = lambda evidence: [old_field] if evidence == old_evidence else []
-        rebound = rebind_field(reader, field_key, "e" * 64, current, new_field,
-                               archived_rows=archived)
-        self.assertEqual(rebound["lineage"], field_body["lineage"])
-        self.assertEqual(rebound["rebound_from_sha256"], "e" * 64)
-        self.assertIsNone(rebind_dataset(reader, dataset_key, "e" * 64, current))
-        changed = {**new_field, "description": "Revised definition"}
-        self.assertIsNone(rebind_field(reader, field_key, "e" * 64, current, changed,
-                                        archived_rows=archived))
 
     def test_research_methods_and_patterns_are_versioned_unverified_assets(self):
         from alpha_research.knowledge.intelligence_contracts import KnowledgeKey

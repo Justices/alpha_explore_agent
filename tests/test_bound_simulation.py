@@ -9,7 +9,7 @@ from uuid import uuid4
 import requests
 
 from alpha_research.application.database import database_scope
-from alpha_research.application.database_research import research_run_type
+from alpha_research.application.recover_batch import recover_member, recovery_scope
 from alpha_research.application.task_actions import required_roles
 from alpha_research.application.task_composition import database_application, open_database_simulations
 from alpha_research.domain.task_execution import TaskStorageError
@@ -54,10 +54,9 @@ class BoundSimulationTests(SimulationCase):
         inputs = self.writer.inputs(grant)
         self.assertEqual(inputs["scope"], scope)
         forbidden = Mock(side_effect=AssertionError("unauthorized side effect"))
-        run = research_run_type(inputs["mode"])(grant, inputs, {}, None, None, self.groups, None, None, None,
-                                                lambda: None, qualify=forbidden)
         with patch.object(self.client, "request", wraps=self.network) as request:
-            run.recover(forbidden)
+            recover_member(grant, recovery_scope(grant, inputs), read=self.groups.read, tag=self.groups.verify_tags,
+                           check_stop=lambda: None, assess=forbidden)
             calls = [c.args[:2] for c in request.call_args_list]
         self.assertEqual(calls, [("GET", "/alphas/A"), ("PATCH", "/alphas/A"), ("GET", "/alphas/A")])
         forbidden.assert_not_called()

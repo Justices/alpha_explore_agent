@@ -132,11 +132,6 @@ def _application_from_config(cfg):
     )
 
 
-def load_pilot_application(config_path):
-    """Backward-compatible entrypoint; never loads live model/BRAIN secrets."""
-    return _application_from_config(load_pilot_config(config_path))
-
-
 def main(argv=None):
     parser = argparse.ArgumentParser(
         description="Isolated read-only research authority LOCAL PILOT; optional mTLS; no live dispatch")

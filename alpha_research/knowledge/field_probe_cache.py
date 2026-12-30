@@ -1,7 +1,4 @@
-"""Verified diagnostic records and durable single-flight ownership."""
-from datetime import datetime
-import math
-import re
+"""Stable identities and conditions for diagnostic probe reuse."""
 
 from alpha_research.state.fingerprint import fingerprint_json
 
@@ -49,47 +46,3 @@ def probe_condition(*, account, dataset, field, probe, settings, operators, ttl_
     doc.update(parameters=probe.get("parameters", {}), field_id=field["id"], settings_sha=fingerprint_json(settings),
                operator_sha=identity["operator_definitions_sha256"], ttl_days=ttl_days)
     return fingerprint_json(identity), identity["field_definition_sha256"], doc
-
-
-def _stamp(value):
-    try:
-        stamp = datetime.fromisoformat(value)
-        return stamp if stamp.tzinfo is not None else None
-    except (TypeError, ValueError):
-        return None
-
-
-def _counts(row):
-    detail = row.get("details")
-    data = detail.get("is") if isinstance(detail, dict) else None
-    if not isinstance(data, dict):
-        return None
-    values = [data.get("longCount"), data.get("shortCount")]
-    if not all(type(v) in (int, float) and math.isfinite(v) and v >= 0 for v in values):
-        return None
-    return {"long_count": values[0], "short_count": values[1]}
-
-
-def valid_observation(record, identity):
-    if not isinstance(record, dict) or record.get("identity") != identity:
-        return False
-    row, source = record.get("readback"), record.get("source")
-    return (isinstance(row, dict) and row.get("expression") == identity["expression"]
-            and row.get("success") is True and isinstance(row.get("alpha_id"), str)
-            and bool(row["alpha_id"]) and isinstance(row.get("details"), dict)
-            and row["details"].get("id", row["alpha_id"]) == row["alpha_id"]
-            and isinstance(source, dict) and source.get("account_namespace") == identity["account_namespace"]
-            and all(isinstance(source.get(k), str) and re.fullmatch(r"[0-9a-f]{64}", source[k])
-                    for k in ("response_sha256", "receipt_sha256", "intent_sha256"))
-            and _stamp(record.get("observed_at")) is not None
-            and record.get("counts") == _counts(row)
-            and record.get("status") == ("PARTIAL" if _counts(row) is not None else "UNKNOWN"))
-
-
-def make_observation(identity, row, source, observed_at):
-    record = {"identity": identity, "readback": row, "source": source,
-              "observed_at": observed_at, "counts": _counts(row),
-              "status": "PARTIAL" if _counts(row) is not None else "UNKNOWN"}
-    if not valid_observation(record, identity):
-        raise ValueError("diagnostic readback is not bound to its exact probe")
-    return record

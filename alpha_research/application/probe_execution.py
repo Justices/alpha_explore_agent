@@ -2,7 +2,7 @@
 
 from types import SimpleNamespace
 
-from alpha_research.application.database_proposals import regular_settings
+from alpha_research.workflows.regular.scope_resolver import diagnostic_settings
 from alpha_research.domain.field_probe_policy import DEFAULT_DIAGNOSTIC_POLICY
 from alpha_research.domain.task_execution import TaskStorageError
 from alpha_research.workflows.regular.field_probe_plan import candidates, fill_selection
@@ -13,8 +13,7 @@ def execute_probes(grant, batch, *, facts, config, plan, limit, namespace, claim
     if (collect is None) == (simulate is None):
         raise TaskStorageError("INVALID_PROBE_AUTHORIZATION")
     recovering = collect is not None
-    settings = regular_settings(config, "Field diagnostic preparation", SimpleNamespace(identity=None),
-                                batch, facts, diagnostic=True)
+    settings = diagnostic_settings(config, batch, facts["settings"])
     target = next(g for g in plan["request"]["groups"] if g["dataset_id"] == facts["dataset_id"])
     context = SimpleNamespace(scope=settings, fields=facts["fields"], dataset_id=facts["dataset_id"],
                               memory_account_namespace=namespace,

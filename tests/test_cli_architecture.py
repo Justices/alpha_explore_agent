@@ -25,9 +25,7 @@ class CliBoundaryTests(unittest.TestCase):
             with self.subTest(argv=argv):
                 self.assertEqual(parser.parse_args(argv).command, argv[0])
 
-    def test_http_and_cli_launch_arguments_match_without_local_state(self):
-        from alpha_research.application.research_arguments import parse_research_arguments
-
+    def test_launch_grammar_excludes_local_state(self):
         for command in (
             ["run-campaign", "--region", "USA", "--objective", "test", "--dataset", "demo"],
             ["plan-regular", "--region", "USA", "--delay", "1"],
@@ -37,12 +35,11 @@ class CliBoundaryTests(unittest.TestCase):
             ["run-optimization", "--alpha-id", "AA", "--objective", "test"],
         ):
             with self.subTest(command=command):
-                http = vars(parse_research_arguments(command))
-                cli = vars(build_parser().parse_args(command))
-                self.assertEqual(http, {k: cli[k] for k in http})
-                self.assertNotIn("state_root", http)
-        with self.assertRaises(ValueError):
-            parse_research_arguments(["recover", "path"])
+                args = build_parser().parse_args(command)
+                self.assertEqual(args.command, command[0])
+                self.assertNotIn("state_root", vars(args))
+        with self.assertRaises(SystemExit), redirect_stderr(io.StringIO()):
+            build_parser().parse_args(["recover", "path"])
 
     def test_status_adapter_requires_no_credentials_or_external_calls(self):
         with tempfile.TemporaryDirectory() as location:
@@ -100,8 +97,8 @@ class CliBoundaryTests(unittest.TestCase):
             "cli.py",
             "task_composition.py",
             "database_application.py",
-            "database_supervisor.py",
-            "database_research.py",
+            "task_supervisor.py",
+            "research_worker.py",
             "database_profiles.py",
         ):
             self.assertTrue((application_root / module).is_file(), module)

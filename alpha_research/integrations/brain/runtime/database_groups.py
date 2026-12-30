@@ -66,11 +66,6 @@ class DatabaseGroups:
     def charge(self, grant, batch, packet):
         return self._store.change(grant, packet, batch["dispatch_id"], "charge")
 
-    def close_unsent(self, grant, batch, packet, *, action, reason):
-        if action not in {"cancel", "block", "skip"}:
-            raise ValueError("Invalid pre-submission outcome")
-        return self._store.change(grant, packet, batch["dispatch_id"], action, reason)
-
     def submit(self, grant, packet, *, retry_attempt=None):
         if (self._approve_submission is None or self._revoked is None or self._handoff is None
                 or self._acknowledgements is None):

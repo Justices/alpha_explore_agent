@@ -16,15 +16,15 @@ import requests
 
 from alpha_research.agents.model_contracts import ProviderResponse
 from alpha_research.application.database_catalog import DatabaseCatalog
-from alpha_research.application.database_proposals import regular_proposal
-from alpha_research.application.database_reviews import RecordedReviews
+from alpha_research.application.research_proposals import regular_proposal
+from alpha_research.application.qualification_review import RecordedReviews
 from alpha_research.application.task_composition import database_application
 from alpha_research.domain.catalog_storage import CatalogKey, CatalogStorageError
 from alpha_research.domain.requests import RegularRequest
 from alpha_research.domain.task_execution import TaskStorageError
 from alpha_research.integrations.brain.runtime.database_groups import DatabaseGroups
 from alpha_research.state.fingerprint import fingerprint_json
-from alpha_research.state.postgresql.batches import RegularBatchStore
+from alpha_research.state.postgresql.batches import ResearchBatchStore
 from alpha_research.state.postgresql.simulations import SimulationStore
 from alpha_research.workflows.regular.batch_feedback import request_key
 from tests.database_case import DatabaseCase, resolved
@@ -99,8 +99,8 @@ class ComparisonBudgetTests(TestCase):
 
 
 class GapRecoveryTests(DatabaseCase):
-    def start_app(self):
-        runtime, config = self.production_fixture()
+    def start_app(self, *, datasets=("demo",)):
+        runtime, config = self.production_fixture(datasets=datasets)
         provider = Mock(side_effect=self.provider)
         app = self.enterContext(database_application(environment=self.env, runtime=runtime,
             model_factory=lambda model: SimpleNamespace(complete=provider)))
@@ -186,20 +186,32 @@ class GapRecoveryTests(DatabaseCase):
         self.assertEqual(app.supervisor.wait(tid)["status"], "completed")
         self.assertEqual(len(self.posts), 1)
 
+    def test_empty_campaign_retains_catalog_proof_without_claiming_completion(self):
+        app, config, provider = self.start_app(datasets=())
+        tid = self.register(configuration=config)["task_id"]
+        app.supervisor.dispatch()
+        self.assertEqual(app.supervisor.wait(tid)["status"], "unresolved")
+        self.assertEqual(self.reader.batches(tid)["rows"], [])
+        self.assertEqual(self.sql("""
+            SELECT ar.evidence_json(account_id,evidence_id)->>'reason' FROM ar.research_evidence
+            WHERE account_id=%s AND kind='empty_scope' AND usage_key='no-dataset'"""), "NO_ELIGIBLE_DATASET")
+        provider.assert_not_called()
+        self.assertEqual(self.posts, [])
+
     def test_scope_after_completed_attribution(self):
-        self.recover_regular(RegularBatchStore, "complete_scope", 1)
+        self.recover_regular(ResearchBatchStore, "complete_scope", 1)
 
     def test_resolve_model_receipts_before_segment_commit(self):
         app, config, provider = self.start_app()
         tid = self.register(configuration=config)["task_id"]
-        save = RegularBatchStore.generation_progress
+        save = ResearchBatchStore.generation_progress
 
         def fail_segment(store, *args, **kwargs):
             if kwargs.get("offset") == 0:
                 raise TaskStorageError("DATABASE_UNAVAILABLE")
             return save(store, *args, **kwargs)
 
-        with patch.object(RegularBatchStore, "generation_progress", fail_segment):
+        with patch.object(ResearchBatchStore, "generation_progress", fail_segment):
             app.supervisor.dispatch()
             self.assertEqual(app.supervisor.wait(tid)["status"], "unresolved")
         self.assertEqual((provider.call_count, len(self.posts)), (2, 0))
@@ -211,14 +223,14 @@ class GapRecoveryTests(DatabaseCase):
     def test_reject_an_unreviewed_segment_then_replay_the_original_calls(self):
         app, config, provider = self.start_app()
         tid = self.register(configuration=config)["task_id"]
-        save = RegularBatchStore.generation_progress
+        save = ResearchBatchStore.generation_progress
 
         def alter_segment(store, *args, offset=None, checkpoint=None):
             if offset == 0:
                 checkpoint["groups"][0]["variants"][0]["expression"] = "z"
             return save(store, *args, offset=offset, checkpoint=checkpoint)
 
-        with patch.object(RegularBatchStore, "generation_progress", alter_segment):
+        with patch.object(ResearchBatchStore, "generation_progress", alter_segment):
             app.supervisor.dispatch()
             self.assertEqual(app.supervisor.wait(tid)["status"], "unresolved")
         self.assertEqual((provider.call_count, len(self.posts)), (2, 0))
@@ -244,7 +256,7 @@ class GapRecoveryTests(DatabaseCase):
         app = self.enterContext(database_application(environment=self.env, runtime=runtime,
             model_factory=lambda model: SimpleNamespace(complete=provider)))
         tid = self.register(configuration=config)["task_id"]
-        save = RegularBatchStore.generation_progress
+        save = ResearchBatchStore.generation_progress
         read_group = DatabaseGroups.reconcile
         def observe(groups, *args):
             packet = read_group(groups, *args)
@@ -257,7 +269,7 @@ class GapRecoveryTests(DatabaseCase):
                     store.complete(grant, batch, cursor=1, report={"generation_complete": True, "generation_outcome": "admitted_families"})
                 raise TaskStorageError("DATABASE_UNAVAILABLE")
             return save(store, grant, batch, offset=offset, checkpoint=checkpoint)
-        with patch.object(DatabaseGroups, "reconcile", observe), patch.object(RegularBatchStore, "generation_progress", stop_second):
+        with patch.object(DatabaseGroups, "reconcile", observe), patch.object(ResearchBatchStore, "generation_progress", stop_second):
             app.supervisor.dispatch()
             self.assertEqual(app.supervisor.wait(tid)["status"], "unresolved")
         self.assertTrue(read.is_set())
@@ -366,8 +378,8 @@ class GapRecoveryTests(DatabaseCase):
         tid, batch = self.interrupt(app, config, RecordedReviews, "assess")
         target = self.recovery_target(tid, batch["batch_id"], steps=["review"])
         provider.reset_mock()
-        with (patch.object(RegularBatchStore, "redispatch") as dispatch,
-              patch.object(RegularBatchStore, "complete") as complete,
+        with (patch.object(ResearchBatchStore, "redispatch") as dispatch,
+              patch.object(ResearchBatchStore, "complete") as complete,
               patch.object(DatabaseGroups, "verify_tags") as tags):
             app.supervisor.resume(tid, command="batch", target=target, **self.action(tid))
             self.assertEqual(app.supervisor.wait(tid)["status"], "unresolved")
@@ -503,9 +515,9 @@ class GapRecoveryTests(DatabaseCase):
         tid, lid = queued["task_id"], queued["launch_id"]
         observe = """import json,sys
 from alpha_research.application.task_composition import open_database_tasks
-from alpha_research.application.database_supervisor import DatabaseSupervisor
+from alpha_research.application.task_supervisor import TaskSupervisor
 with open_database_tasks() as reader:
-    waiter = DatabaseSupervisor(reader, None, None, None)
+    waiter = TaskSupervisor(reader, None, None, None)
     print(waiter.wait(sys.argv[1], launch_id=sys.argv[2], external_timeout=0)['wait_status'], flush=True)
     print(json.dumps(waiter.wait(sys.argv[1], launch_id=sys.argv[2], external_timeout=30)))
 """

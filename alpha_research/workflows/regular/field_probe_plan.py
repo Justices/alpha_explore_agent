@@ -2,10 +2,10 @@
 import json
 from functools import lru_cache
 
-from alpha_research.domain.field_diagnostics import condition_key, has_coverage, target_key, templates
+from alpha_research.domain.field_diagnostics import condition_key, target_key, templates
 from alpha_research.expressions.validator import validate
 from alpha_research.knowledge.field_probe_cache import (
-    probe_cache_scope, probe_field_definition, probe_identity, valid_observation,
+    probe_cache_scope, probe_field_definition, probe_identity,
 )
 from alpha_research.state.fingerprint import fingerprint_json
 from alpha_research.domain.field_probe_policy import DEFAULT_DIAGNOSTIC_POLICY as DEFAULT_POLICY, MAX_PROBES_PER_FIELD
@@ -102,98 +102,3 @@ def fill_selection(context, entries):
     if not allowed or len(allowed) != len(requested):
         raise BatchRecoveryRequired("field supplement target or templates changed")
     return allowed
-
-
-def build_plan(context, repository, owner, *, remaining=None, duplicate=None):
-    policy = context.field_diagnostic_policy
-    allowance = policy["max_probes"]
-    if remaining is not None:
-        allowance = min(allowance, max(0, remaining - policy["production_reserve"]))
-    settings = platform_settings(context.scope, probe=True)
-    platform_ready = ("NONE" in context.scope.get("_supported_neutralizations", [])
-                      and settings.get("nan_handling") == "OFF")
-    probes, reused, skipped = [], [], []
-    fields = {row["id"]: row for row in context.fields}
-    entries = candidates(context)
-    allowed = fill_selection(context, entries)
-    previous = repository.previous_conditions(context.fields[0], owner=owner) if allowed is not None else set()
-    for probe, supported in entries:
-        identity = probe["probe_identity"]
-        hit = repository.lookup(identity, ttl_days=policy["ttl_days"])
-        if hit is not None:
-            reused.append({"probe_key": probe["probe_key"], "record": hit})
-            continue
-        status = None
-        if probe["dimension"] == "nominal_coverage" and has_coverage(fields[probe["field_id"]]):
-            status = "CATALOG_ONLY"
-        elif (probe["dimension"], probe["parameter"]) in previous:
-            status = "PREVIOUSLY_TESTED"
-        elif allowed is not None and probe["probe_key"] not in allowed:
-            status = "NOT_REQUESTED"
-        elif not supported or not platform_ready:
-            status = "UNSUPPORTED"
-        elif len(probes) >= allowance:
-            status = "BUDGET_SKIPPED"
-        elif duplicate is not None and duplicate(probe["expression"], settings):
-            status = "DUPLICATE_UNRESOLVED"
-        else:
-            claim, after = repository.claim_or_lookup(identity, owner, ttl_days=policy["ttl_days"])
-            if claim == "cached":
-                reused.append({"probe_key": probe["probe_key"], "record": after})
-                continue
-            if claim == "pending":
-                status = "CLAIM_PENDING"
-        if status:
-            skipped.append({"probe_key": probe["probe_key"], "field_id": probe["field_id"],
-                            "dimension": probe["dimension"], "parameter": probe["parameter"],
-                            "adapter": probe["adapter"], "status": status})
-        else:
-            probes.append(probe)
-    return {"core_fields": [row["id"] for row in context.fields], "probes": probes,
-            "reason": "deterministic six-dimensional cache-first field diagnostics",
-            "selection_source": PLAN_CONTRACT, "reused_observations": reused,
-            "skipped_observations": skipped, "policy": policy}
-
-
-def validate_plan(context, plan):
-    if (not isinstance(plan, dict) or plan.get("selection_source") != PLAN_CONTRACT
-            or plan.get("core_fields") != [row["id"] for row in context.fields]
-            or plan.get("policy") != context.field_diagnostic_policy):
-        raise BatchRecoveryRequired("deterministic diagnostic plan identity changed")
-    entries = candidates(context)
-    allowed = fill_selection(context, entries)
-    expected = {p["probe_key"]: (p, supported) for p, supported in entries}
-    skip_reasons = {"UNSUPPORTED", "BUDGET_SKIPPED", "DUPLICATE_UNRESOLVED", "CLAIM_PENDING", "CATALOG_ONLY"}
-    if allowed is not None:
-        skip_reasons.update({"PREVIOUSLY_TESTED", "NOT_REQUESTED"})
-    platform_ready = ("NONE" in context.scope.get("_supported_neutralizations", [])
-                      and platform_settings(context.scope, probe=True).get("nan_handling") == "OFF")
-    seen = set()
-    fields = {row["id"]: row for row in context.fields}
-    for kind in ("probes", "reused_observations", "skipped_observations"):
-        rows = plan.get(kind)
-        if not isinstance(rows, list):
-            raise BatchRecoveryRequired("diagnostic plan coverage missing")
-        for row in rows:
-            key = row.get("probe_key") if isinstance(row, dict) else None
-            if key not in expected or key in seen:
-                raise BatchRecoveryRequired("diagnostic plan contains unknown or duplicate probe")
-            seen.add(key)
-            probe, supported = expected[key]
-            catalog_only = probe["dimension"] == "nominal_coverage" and has_coverage(fields[probe["field_id"]])
-            if kind == "probes":
-                if row != probe or not supported or not platform_ready:
-                    raise BatchRecoveryRequired("deterministic probe differs from validated template")
-                if allowed is not None and (key not in allowed or catalog_only):
-                    raise BatchRecoveryRequired("probe outside confirmed field supplement")
-            if kind == "reused_observations" and not valid_observation(row.get("record"), probe["probe_identity"]):
-                raise BatchRecoveryRequired("cached diagnostic evidence changed")
-            if kind == "skipped_observations" and (
-                    any(row.get(k) != probe[k] for k in ("field_id", "dimension", "parameter", "adapter"))
-                    or row.get("status") not in skip_reasons
-                    or (row.get("status") == "NOT_REQUESTED" and key in allowed)
-                    or (row.get("status") == "CATALOG_ONLY" and not catalog_only)):
-                raise BatchRecoveryRequired("diagnostic skip evidence changed")
-    if seen != set(expected) or len(plan["probes"]) > context.field_diagnostic_policy["max_probes"]:
-        raise BatchRecoveryRequired("diagnostic plan coverage or allowance changed")
-    return expected

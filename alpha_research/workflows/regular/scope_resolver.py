@@ -2,11 +2,31 @@
 
 import math
 from alpha_research.config import DEFAULT_CONFIG
+from alpha_research.workflows.regular.contracts import platform_settings
 from alpha_research.workflows.regular.scope import (
     regular_delay, exact_catalog_scope,
 )
 from alpha_research.workflows.regular.errors import ResearchError
 from alpha_research.workflows.regular.settings_validation import validate_test_period
+
+
+def regular_settings(config, objective, decisions, batch, facts):
+    return _settings(config, batch, facts["settings"], objective=objective, decisions=decisions)
+
+
+def diagnostic_settings(config, batch, options):
+    """Resolve the fixed diagnostic profile without granting any model calls."""
+    return _settings(config, batch, options, objective="Field diagnostic preparation", diagnostic=True)
+
+
+def _settings(config, batch, options, *, objective, decisions=None, diagnostic=False):
+    resolver = RegularScopeResolver(gateway=None, config=config, decisions=decisions)
+    resolver.validate_policy()
+    resolver.validate_authorization()
+    scope = {k: batch[k] for k in ("region", "universe", "delay", "dataset_id")}
+    effective = resolver.resolve(objective, scope, options=options, dataset_id=scope["dataset_id"],
+                                 identity=None if diagnostic else decisions.identity, diagnostic_only=diagnostic)
+    return platform_settings(effective, probe=diagnostic)
 
 
 class RegularScopeResolver:
@@ -101,6 +121,8 @@ class RegularScopeResolver:
                     effective[key] = value
             effective["_settings_reason"] = "Explicit diagnostic-only defaults; validate against live schema"
         if any(effective.get(key) is None for key in selected_keys):
+            if diagnostic_only:
+                raise ResearchError("incomplete diagnostic settings")
             if dataset_scope_proof is not None:
                 self._validate_dataset_proof(scope, dataset_id, dataset_scope_proof)
             selected = (

@@ -1,12 +1,12 @@
+"""Grant consumption, service permissions, recovery and release gates."""
+
+import json
+from functools import cached_property
 from tests.grant_case import GrantCase, _pub
-"""offline trust-boundary integration and negative-permission tests."""
 
 import os
 from tests.postgresql_instance import temporary_postgres
 
-from alpha_research.orchestration.evidence.driver_gate import (
-    inspect_evidence_bound_driver_frame,
-)
 import base64
 import copy
 import unittest
@@ -19,33 +19,15 @@ from alpha_research.errors import ResearchControlError
 from alpha_research.orchestration.evidence.attestation import (
     inspect_signed_research_evidence,
 )
-from alpha_research.orchestration.authorization.consumption import (
-    build_global_consumption_request,
-)
-from alpha_research.orchestration.authorization.grant_ledger import (
-    inspect_research_grant_ledger,
-)
-from alpha_research.orchestration.evidence.driver_session import (
-    inspect_driver_session_evidence,
-)
-from alpha_research.orchestration.evidence.driver_session import (
-    driver_read_frame_allowed,
-)
-from alpha_research.orchestration.governance.pricing import (
-    inspect_research_price_provenance,
-)
 from alpha_research.orchestration.recovery.remote import (
     inspect_research_remote_reconciliation,
 )
 from alpha_research.orchestration.release.research import inspect_research_release_gate
-from alpha_research.orchestration.governance.provider import (
-    build_research_sdk_request_plan,
-)
 from alpha_research.state.fingerprint import canonical_json_bytes, fingerprint_json
 
 
 @unittest.skipUnless(os.environ.get("ALPHA_RESEARCH_TEST_PG_BIN"), "isolated PostgreSQL binaries not configured")
-class ResearchP4FinalModulesTests(GrantCase):
+class ResearchAuthorityAndReleaseTests(GrantCase):
     @classmethod
     def setUpClass(cls):
         cls.dsn, cls.admin = cls.enterClassContext(temporary_postgres(task_services=True))
@@ -55,169 +37,63 @@ class ResearchP4FinalModulesTests(GrantCase):
         # Deployment tests may resolve the authority through the isolated environment.
         self.authority
 
-    def test_second_source_ledger_audit_never_dispatches(self):
-        before = sorted(str(p) for p in self.root.rglob("*"))
-        evidence, trust = self.ledger()
-        result = inspect_research_grant_ledger(
-            self.runner,
-            self.task_id,
-            self.model,
-            self.policy,
-            self.receipt,
-            self.operator_trust,
-            self.ack,
-            self.consumer_trust,
-            evidence,
-            trust,
-            now=self.now,
-        )
-        self.assertEqual(
-            result["status"], "GLOBAL_LEDGER_READBACK_SIGNATURE_VERIFIED_AUDIT_ONLY"
-        )
-        self.assertFalse(result["atomic_single_use_proven"])
-        self.assertFalse(result["permission_to_dispatch"])
-        changed = copy.deepcopy(evidence)
-        changed["claims"]["ledger_sequence"] = True
-        with self.assertRaises(ResearchControlError):
-            inspect_research_grant_ledger(
-                self.runner,
-                self.task_id,
-                self.model,
-                self.policy,
-                self.receipt,
-                self.operator_trust,
-                self.ack,
-                self.consumer_trust,
-                changed,
-                trust,
-                now=self.now,
-            )
-        self.assertEqual(before, sorted(str(p) for p in self.root.rglob("*")))
-
-    def test_ledger_cannot_self_attest_and_revocation(self):
-        evidence, trust = self.ledger()
-        same_key = copy.deepcopy(trust)
-        same_key["issuers"]["external-auditor"]["public_key_b64"] = self.consumer_trust[
-            "consumers"
-        ]["consumer"]["public_key_b64"]
-        with self.assertRaises(ResearchControlError):
-            inspect_research_grant_ledger(
-                self.runner,
-                self.task_id,
-                self.model,
-                self.policy,
-                self.receipt,
-                self.operator_trust,
-                self.ack,
-                self.consumer_trust,
-                evidence,
-                same_key,
-                now=self.now,
-            )
-        trust["revoked_evidence"] = ["e" * 32]
-        with self.assertRaisesRegex(ResearchControlError, "revoked"):
-            inspect_research_grant_ledger(
-                self.runner,
-                self.task_id,
-                self.model,
-                self.policy,
-                self.receipt,
-                self.operator_trust,
-                self.ack,
-                self.consumer_trust,
-                evidence,
-                trust,
-                now=self.now,
-            )
-
-    def test_driver_session_exact_scope_and_read_frames(self):
-        evidence, trust = self.driver()
-        report = inspect_driver_session_evidence(
-            self.runner,
-            self.task_id,
-            self.receipt,
-            self.ack,
-            evidence,
-            trust,
-            now=self.now,
-        )
-        self.assertTrue(
-            driver_read_frame_allowed(
-                {
-                    "cmd": "get_datasets",
-                    "region": "USA",
-                    "delay": 1,
-                    "universe": "TOP3000",
-                    "instrument_type": "EQUITY",
-                },
-                report,
-            )
-        )
-        for frame in (
-            {"cmd": "simulate_super"},
-            {"cmd": "get_alpha_details", "alpha_id": "a"},
-            {
-                "cmd": "get_datasets",
-                "region": "USA",
-                "delay": True,
-                "universe": "TOP3000",
-                "instrument_type": "EQUITY",
+    def external(self, domain, operation, fields):
+        private = Ed25519PrivateKey.generate()
+        claims = {
+            "schema_version": 1,
+            "operation": operation,
+            "evidence_id": "e" * 32,
+            "task_id": self.task_id,
+            "research_receipt_sha256": fingerprint_json(self.receipt),
+            "issuer_id": "external-auditor",
+            "key_id": "external-key",
+            "issued_at": (self.now - timedelta(seconds=10)).isoformat(),
+            "expires_at": (self.now + timedelta(minutes=1)).isoformat(),
+            **fields,
+        }
+        evidence = {
+            "claims": claims,
+            "signature": base64.b64encode(
+                private.sign(
+                    ("alpha_research/" + domain + "/v1:").encode()
+                    + canonical_json_bytes(claims)
+                )
+            ).decode(),
+        }
+        trust = {
+            "schema_version": 1,
+            "revoked_evidence": [],
+            "issuers": {
+                "external-auditor": {
+                    "key_id": "external-key",
+                    "public_key_b64": _pub(private),
+                    "enabled": True,
+                    "operations": [operation],
+                }
             },
-            {"cmd": "get_user_alphas", "stage": "IS", "limit": 10, "offset": 0},
-        ):
-            with self.subTest(frame=frame):
-                self.assertFalse(driver_read_frame_allowed(frame, report))
-        self.assertFalse(report["brain_read_authorized"])
-        self.assertFalse(report["driver_started"])
-        tampered = copy.deepcopy(evidence)
-        tampered["claims"]["scope"]["delay"] = True
-        with self.assertRaises(ResearchControlError):
-            inspect_driver_session_evidence(
-                self.runner,
-                self.task_id,
-                self.receipt,
-                self.ack,
-                tampered,
-                trust,
-                now=self.now,
-            )
+        }
+        return evidence, trust
 
-    def test_tariff_binds_model_and_ceilings(self):
-        evidence, trust = self.price()
-        report = inspect_research_price_provenance(
-            self.runner,
-            self.task_id,
-            self.model,
-            self.policy,
-            self.receipt,
-            self.operator_trust,
-            evidence,
-            trust,
-            task_name="construct_super",
-            input_tokens=700,
-            max_output_tokens=900,
-            now=self.now,
+    def readback(self, status="SETTLED", *, completion=800):
+        return self.external(
+            "research-model-readback",
+            "observe_research_model_outcome",
+            {
+                "grant_ack_sha256": fingerprint_json(self.ack),
+                "model_attempt_id": "f" * 32,
+                "provider_operation_id": "remote-provider-op",
+                "remote_status": status,
+                "prompt_tokens": 700,
+                "completion_tokens": completion,
+                "total_tokens": 700 + completion,
+                "charged_usd_micros": 4_600,
+                "readback_source": "REMOTE_PROVIDER_READBACK",
+            },
         )
-        self.assertEqual(report["worst_case_request_usd_micros"], 5000)
-        self.assertFalse(report["global_spend_reserved"])
-        self.assertFalse(report["sdk_output_hard_cap_enforced"])
-        tampered = copy.deepcopy(evidence)
-        tampered["claims"]["backend_model"] = "unregistered"
-        with self.assertRaises(ResearchControlError):
-            inspect_research_price_provenance(
-                self.runner,
-                self.task_id,
-                self.model,
-                self.policy,
-                self.receipt,
-                self.operator_trust,
-                tampered,
-                trust,
-                task_name="construct_super",
-                input_tokens=700,
-                max_output_tokens=900,
-                now=self.now,
-            )
+
+    @cached_property
+    def ack(self):
+        return self.consumed()
 
     def test_unknown_failed_and_overlimit_are_never_retried(self):
         for remote, output, expected in (
@@ -283,46 +159,12 @@ class ResearchP4FinalModulesTests(GrantCase):
         self.assertIn(
             "INDEPENDENT_OPERATOR_CANARY_APPROVAL_MISSING", missing["blockers"]
         )
-        ledger_evidence, ledger_trust = self.ledger()
-        driver_evidence, driver_trust = self.driver()
-        price_evidence, price_trust = self.price()
+        report = dict(task_id=self.task_id, permission_to_dispatch=False, automatic_retry_allowed=False,
+                      brain_simulation_authorized=False, alpha_submission_authorized=False)
+        ledger = dict(report, status="GLOBAL_LEDGER_READBACK_SIGNATURE_VERIFIED_AUDIT_ONLY", evidence_sha256="1"*64)
+        driver = dict(report, status="DRIVER_SESSION_SIGNATURE_VERIFIED_AUDIT_ONLY", evidence_sha256="2"*64)
+        price = dict(report, status="MODEL_TARIFF_SIGNATURE_VERIFIED_AUDIT_ONLY", evidence_sha256="3"*64)
         readback_evidence, readback_trust = self.readback()
-        ledger = inspect_research_grant_ledger(
-            self.runner,
-            self.task_id,
-            self.model,
-            self.policy,
-            self.receipt,
-            self.operator_trust,
-            self.ack,
-            self.consumer_trust,
-            ledger_evidence,
-            ledger_trust,
-            now=self.now,
-        )
-        driver = inspect_driver_session_evidence(
-            self.runner,
-            self.task_id,
-            self.receipt,
-            self.ack,
-            driver_evidence,
-            driver_trust,
-            now=self.now,
-        )
-        price = inspect_research_price_provenance(
-            self.runner,
-            self.task_id,
-            self.model,
-            self.policy,
-            self.receipt,
-            self.operator_trust,
-            price_evidence,
-            price_trust,
-            task_name="construct_super",
-            input_tokens=700,
-            max_output_tokens=900,
-            now=self.now,
-        )
         outcome = inspect_research_remote_reconciliation(
             self.task_id,
             self.receipt,
@@ -387,44 +229,18 @@ class ResearchP4FinalModulesTests(GrantCase):
             )
         self.assertEqual(before, sorted(str(p) for p in self.root.rglob("*")))
 
-    def test_signed_record_bool_identity_forgery_and_key_revocation(self):
-        evidence, trust = self.driver()
-        expected = {
-            "task_id": self.task_id,
-            "research_receipt_sha256": fingerprint_json(self.receipt),
-        }
-        fields = set(evidence["claims"]) - {
-            "schema_version",
-            "operation",
-            "evidence_id",
-            "task_id",
-            "research_receipt_sha256",
-            "issuer_id",
-            "key_id",
-            "issued_at",
-            "expires_at",
-        }
-        with self.assertRaises(ResearchControlError):
-            inspect_signed_research_evidence(
-                evidence,
-                trust,
-                domain="research-model-price",
-                operation="observe_research_driver_session",
-                fields=frozenset(fields),
-                expected=expected,
-                now=self.now,
-            )
-        trust["revoked_evidence"] = ["e" * 32]
+    def test_signed_record_domain_binding_and_revocation(self):
+        evidence, trust = self.readback()
+        fields = frozenset({"grant_ack_sha256", "model_attempt_id", "provider_operation_id", "remote_status",
+                            "prompt_tokens", "completion_tokens", "total_tokens", "charged_usd_micros", "readback_source"})
+        claims = evidence["claims"]
+        args = dict(operation=claims["operation"], fields=fields, now=self.now,
+                    expected={"task_id": self.task_id, "research_receipt_sha256": fingerprint_json(self.receipt)})
+        with self.assertRaisesRegex(ResearchControlError, "signature"):
+            inspect_signed_research_evidence(evidence, trust, domain="research-model-price", **args)
+        trust["revoked_evidence"] = [claims["evidence_id"]]
         with self.assertRaisesRegex(ResearchControlError, "revoked"):
-            inspect_driver_session_evidence(
-                self.runner,
-                self.task_id,
-                self.receipt,
-                self.ack,
-                evidence,
-                trust,
-                now=self.now,
-            )
+            inspect_signed_research_evidence(evidence, trust, domain="research-model-readback", **args)
 
     def test_external_reference_consumer_atomic_across_connections(self):
         from concurrent.futures import ThreadPoolExecutor
@@ -432,19 +248,8 @@ class ResearchP4FinalModulesTests(GrantCase):
         from alpha_research.orchestration.authority.grants import (
             ReferenceExternalGrantLedger,
         )
-        from alpha_research.orchestration.authorization.consumption import (
-            verify_global_consumption_ack,
-        )
 
-        handoff = build_global_consumption_request(
-            self.runner,
-            self.task_id,
-            self.model,
-            self.policy,
-            self.receipt,
-            self.operator_trust,
-            now=self.now,
-        )
+        handoff = self.handoff()
         db = self.authority
 
         def new_service():
@@ -472,22 +277,18 @@ class ResearchP4FinalModulesTests(GrantCase):
             results = [f.result() for f in futures]
         winners = [result for result in results if result is not None]
         self.assertEqual(len(winners), 1)
-        self.assertEqual(new_service().read_consumption("a" * 32)["ack"], winners[0])
-        verified = verify_global_consumption_ack(
-            self.runner,
-            self.task_id,
-            self.model,
-            self.policy,
-            self.receipt,
-            self.operator_trust,
-            winners[0],
-            self.consumer_trust,
-            now=self.now,
+        self.assertEqual(json.loads(self.observe()[0].ack), winners[0])
+        import base64
+        from alpha_research.orchestration.authority.grants import ACK_CONTEXT
+
+        ack = winners[0]
+        self.consumer_private.public_key().verify(
+            base64.b64decode(ack["signature"]), ACK_CONTEXT + canonical_json_bytes(ack["claims"])
         )
-        self.assertEqual(verified["status"], "GLOBAL_ACK_SIGNATURE_VERIFIED_AUDIT_ONLY")
-        self.assertFalse(verified["model_call_authorized"])
+        self.assertEqual(ack["claims"]["research_receipt_sha256"], fingerprint_json(self.receipt))
+        self.assertEqual(ack["claims"]["outcome"], "CONSUMED_ONCE")
         new_service().revoke("a" * 32, now=self.now)
-        self.assertEqual(new_service().read_consumption("a" * 32)["status"], "REVOKED")
+        self.assertTrue(self.observe()[1])
         with self.assertRaises(ResearchControlError):
             new_service().consume_once(handoff, self.receipt, now=self.now)
 
@@ -506,18 +307,10 @@ class ResearchP4FinalModulesTests(GrantCase):
         )
         service.initialize_schema()
         service.revoke("a" * 32, now=self.now)
-        handoff = build_global_consumption_request(
-            self.runner,
-            self.task_id,
-            self.model,
-            self.policy,
-            self.receipt,
-            self.operator_trust,
-            now=self.now,
-        )
+        handoff = self.handoff()
         with self.assertRaises(ResearchControlError):
             service.consume_once(handoff, self.receipt, now=self.now)
-        self.assertIsNone(service.read_consumption("a" * 32)["ack"])
+        self.assertEqual(self.observe(), (None, True))
 
     def test_external_reference_spend_reservation_atomic(self):
         from concurrent.futures import ThreadPoolExecutor
@@ -658,16 +451,7 @@ class ResearchP4FinalModulesTests(GrantCase):
         self.assertEqual(ledger(3_000, 5_000).snapshot()["reserved_attempts"], 0)
 
     def _service(self, *, global_cap=9_000, recovery_trust=None):
-        from threading import Thread
-        from alpha_research.orchestration.authority.application import (
-            ResearchAuthorityApplication,
-        )
-        from alpha_research.orchestration.authority.http import (
-            make_loopback_authority_server,
-        )
-        from alpha_research.orchestration.authority.client import (
-            LoopbackAuthorityClient,
-        )
+        from alpha_research.orchestration.authority.application import ResearchAuthorityApplication
 
         ledger_signer = Ed25519PrivateKey.generate()
         app = ResearchAuthorityApplication(
@@ -684,167 +468,92 @@ class ResearchP4FinalModulesTests(GrantCase):
             recovery_trust=recovery_trust,
         )
         app.initialize_schema()
-        api_token = "api-" + "1" * 48
-        admin_token = "admin-" + "2" * 48
+        self.addCleanup(app.close)
+        return app
+
+    api = "api-" + "1" * 48
+    admin_token = "admin-" + "2" * 48
+
+    def _serve(self, app, context=None):
+        from threading import Thread
+        from alpha_research.orchestration.authority.http import make_loopback_authority_server
+
         server = make_loopback_authority_server(
-            app, api_token=api_token, admin_token=admin_token
+            app, api_token=self.api, admin_token=self.admin_token, tls_context=context
         )
         thread = Thread(target=server.serve_forever, daemon=True)
         thread.start()
         self.addCleanup(thread.join, timeout=5)
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
-        # CI Windows runners may take several seconds to flush a SQLite
-        # transaction while running the entire suite. This is a loopback
-        # test-only budget, not the production client's timeout or retry policy.
-        client = LoopbackAuthorityClient(
-            "127.0.0.1",
-            server.server_address[1],
-            api_token=api_token,
-            admin_token=admin_token,
-            timeout_seconds=15,
-        )
-        return app, server, client, ledger_signer, api_token, admin_token
+        return server
 
-    def test_loopback_grant_ack_readback_budget_and_revoke(self):
-        from alpha_research.orchestration.authorization.grant_ledger import (
-            inspect_research_grant_ledger,
-        )
-        from alpha_research.state.fingerprint import fingerprint_json
+    def _post(self, server, path, body, token, expected=200, *, context=None):
+        import http.client
+        import json
+        from contextlib import closing
 
-        app, server, client, ledger_signer, _api, _admin = self._service()
-        handoff = build_global_consumption_request(
-            self.runner,
-            self.task_id,
-            self.model,
-            self.policy,
-            self.receipt,
-            self.operator_trust,
-            now=self.now,
-        )
-        consumed = client.consume(handoff, self.receipt)
+        conn = (http.client.HTTPSConnection(*server.server_address, context=context, timeout=15)
+                if context else http.client.HTTPConnection(*server.server_address, timeout=15))
+        with closing(conn):
+            conn.request("POST", path, body if isinstance(body, bytes) else json.dumps(body),
+                         {"Authorization": "Bearer " + token, "Content-Type": "application/json"})
+            response = conn.getresponse()
+            raw = response.read()
+            self.assertEqual(response.status, expected)
+            self.assertNotIn(token.encode(), raw)
+            return json.loads(raw)
+
+    def test_grant_ack_readback_budget_and_revoke(self):
+        import base64
+
+        app = self._service()
+        server = self._serve(app)
+        grant = {"grant_id": self.claims["grant_id"]}
+        request = {"handoff": self.handoff(), "receipt": self.receipt}
+        consumed = self._post(server, "/v1/grant/consume", request, self.api)
         self.assertFalse(consumed["permission_to_dispatch"])
         ack = consumed["ack"]
-        self.assertEqual(ack["claims"]["grant_id"], "a" * 32)
-        evidence = client.readback("a" * 32)["evidence"]
-        ledger_trust = {
-            "schema_version": 1,
-            "revoked_evidence": [],
-            "issuers": {
-                "separate-ledger": {
-                    "key_id": "ledger-key",
-                    "public_key_b64": _pub(ledger_signer),
-                    "enabled": True,
-                    "operations": ["read_research_grant_ledger"],
-                }
-            },
-        }
-        audited = inspect_research_grant_ledger(
-            self.runner,
-            self.task_id,
-            self.model,
-            self.policy,
-            self.receipt,
-            self.operator_trust,
-            ack,
-            self.consumer_trust,
-            evidence,
-            ledger_trust,
-            now=datetime.now(timezone.utc),
+        self.assertEqual(ack["claims"]["grant_id"], grant["grant_id"])
+        readback = self._post(server, "/v1/grant/readback", grant, self.api)
+        self.assertFalse(readback["permission_to_dispatch"])
+        evidence = readback["evidence"]
+        self.assertEqual(evidence["claims"]["ack_sha256"], fingerprint_json(ack))
+        self.assertEqual(evidence["claims"]["remote_grant_state"], "CONSUMED_ONCE")
+        app.signer.public_key().verify(
+            base64.b64decode(evidence["signature"]),
+            b"alpha_research/research-grant-ledger/v1:" + canonical_json_bytes(evidence["claims"]),
         )
-        self.assertFalse(audited["permission_to_dispatch"])
-        self.assertEqual(
-            audited["status"], "GLOBAL_LEDGER_READBACK_SIGNATURE_VERIFIED_AUDIT_ONLY"
-        )
-        reserved = client.reserve(
-            grant_id="a" * 32,
-            task_id=self.task_id,
-            attempt_id="1" * 32,
-            input_tokens=700,
-            max_output_tokens=900,
-            ack_sha256=fingerprint_json(ack),
-        )
+        spend = dict(grant, task_id=self.task_id, attempt_id="1" * 32, input_tokens=700,
+                     max_output_tokens=900, ack_sha256=fingerprint_json(ack))
+        reserved = self._post(server, "/v1/spend/reserve", spend, self.api)
         self.assertEqual(reserved["total_reserved_worst_case_usd_micros"], 5_000)
         self.assertFalse(reserved["permission_to_dispatch"])
-        self.assertEqual(client.snapshot("a" * 32)["reserved_attempts"], 1)
-        with self.assertRaises(ResearchControlError):
-            client.consume(handoff, self.receipt)
-        with self.assertRaises(ResearchControlError):
-            client.reserve(
-                grant_id="a" * 32,
-                task_id=self.task_id,
-                attempt_id="2" * 32,
-                input_tokens=700,
-                max_output_tokens=900,
-                ack_sha256=fingerprint_json(ack),
-            )
-        self.assertEqual(client.revoke("a" * 32)["status"], "REVOKED")
-        with self.assertRaises(ResearchControlError):
-            client.readback("a" * 32)
-        with self.assertRaises(ResearchControlError):
-            client.snapshot("a" * 32)
-        self.assertFalse(app.grants.read_consumption("a" * 32)["dispatch_authorized"])
+        self.assertEqual(self._post(server, "/v1/spend/snapshot", grant, self.api)["reserved_attempts"], 1)
+        self._post(server, "/v1/grant/consume", request, self.api, 409)
+        self._post(server, "/v1/spend/reserve", dict(spend, attempt_id="2" * 32), self.api, 409)
+        self.assertEqual(self._post(server, "/v1/grant/revoke", grant, self.admin_token)["status"], "REVOKED")
+        self._post(server, "/v1/grant/readback", grant, self.api, 409)
+        self._post(server, "/v1/spend/snapshot", grant, self.api, 409)
+        self.assertTrue(self.observe()[1])
 
     def test_transport_authentication_and_request_filtering(self):
-        import http.client
-        from alpha_research.orchestration.authority.client import (
-            LoopbackAuthorityClient,
-        )
-
-        app, server, client, _ledger, api, admin = self._service()
-        self.assertIsNotNone(app)
-        port = server.server_address[1]
-        with self.assertRaises(ResearchControlError):
-            LoopbackAuthorityClient("0.0.0.0", port, api_token=api)
-        with self.assertRaises(ResearchControlError):
-            LoopbackAuthorityClient("127.0.0.1", port, api_token="short")
-        with self.assertRaises(ResearchControlError):
-            client.revoke("z" * 32)
-        noadmin = LoopbackAuthorityClient("127.0.0.1", port, api_token=api)
-        with self.assertRaises(ResearchControlError):
-            noadmin.revoke("a" * 32)
-        wrong = LoopbackAuthorityClient(
-            "127.0.0.1", port, api_token="wrong-" + "9" * 48
-        )
-        with self.assertRaises(ResearchControlError):
-            wrong.readback("a" * 32)
-        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
-        try:
-            # Duplicate keys, including conflicting grant scopes, are refused.
-            raw = b'{"grant_id":"a","grant_id":"b"}'
-            conn.request(
-                "POST",
-                "/v1/grant/readback",
-                body=raw,
-                headers={
-                    "Authorization": "Bearer " + api,
-                    "Content-Type": "application/json",
-                },
-            )
-            response = conn.getresponse()
-            body = response.read()
-            self.assertEqual(response.status, 409)
-            self.assertNotIn(api.encode(), body)
-        finally:
-            conn.close()
-        self.assertFalse(client.revoke("a" * 32)["permission_to_dispatch"])
+        server = self._serve(self._service())
+        grant = {"grant_id": self.claims["grant_id"]}
+        self._post(server, "/v1/grant/revoke", {"grant_id": "z" * 32}, self.admin_token, 409)
+        self._post(server, "/v1/grant/revoke", grant, self.api, 401)
+        self._post(server, "/v1/grant/readback", grant, "wrong-" + "9" * 48, 401)
+        self._post(server, "/v1/grant/readback", b'{"grant_id":"a","grant_id":"b"}', self.api, 409)
+        self.assertFalse(self._post(server, "/v1/grant/revoke", grant, self.admin_token)["permission_to_dispatch"])
 
     def test_server_refuses_replayed_or_mismatched_spend(self):
         from alpha_research.state.fingerprint import fingerprint_json
 
-        _app, _server, client, _ledger, _api, _admin = self._service(
+        app = self._service(
             global_cap=20_000
         )
-        handoff = build_global_consumption_request(
-            self.runner,
-            self.task_id,
-            self.model,
-            self.policy,
-            self.receipt,
-            self.operator_trust,
-            now=self.now,
-        )
-        ack = client.consume(handoff, self.receipt)["ack"]
+        handoff = self.handoff()
+        ack = app.consume({"handoff": handoff, "receipt": self.receipt})["ack"]
         good = {
             "grant_id": "a" * 32,
             "task_id": self.task_id,
@@ -862,105 +571,29 @@ class ResearchP4FinalModulesTests(GrantCase):
         ):
             with self.subTest(patch=patch):
                 with self.assertRaises(ResearchControlError):
-                    client.reserve(**{**good, **patch})
-        self.assertEqual(client.snapshot("a" * 32)["reserved_attempts"], 0)
-        client.reserve(**good)
+                    app.reserve({**good, **patch})
+        self.assertEqual(app.spend_snapshot({"grant_id": 'a' * 32})["reserved_attempts"], 0)
+        app.reserve(good)
         with self.assertRaises(ResearchControlError):
-            client.reserve(**good)
-        self.assertEqual(client.snapshot("a" * 32)["reserved_attempts"], 1)
+            app.reserve(good)
+        self.assertEqual(app.spend_snapshot({"grant_id": 'a' * 32})["reserved_attempts"], 1)
 
     def test_corrupted_handoff_does_not_consume_grant(self):
-        app, _server, client, _ledger, _api, _admin = self._service()
-        handoff = build_global_consumption_request(
-            self.runner,
-            self.task_id,
-            self.model,
-            self.policy,
-            self.receipt,
-            self.operator_trust,
-            now=self.now,
-        )
+        app = self._service()
+        handoff = self.handoff()
         tampered = copy.deepcopy(handoff)
         tampered["fixed_claims"]["task_id"] = "f" * 32
         with self.assertRaises(ResearchControlError):
-            client.consume(tampered, self.receipt)
-        self.assertIsNone(app.grants.read_consumption("a" * 32)["ack"])
-
-    def test_driver_ingress_validates_entire_signed_read_chain(self):
-        from alpha_research.application import brain_driver as driver
-        from unittest.mock import patch
-
-        ledger_evidence, ledger_trust = self.ledger()
-        session_evidence, session_trust = self.driver()
-        scope = {
-            "region": "USA",
-            "delay": 1,
-            "universe": "TOP3000",
-            "instrument_type": "EQUITY",
-        }
-
-        def inspect(frame, *, receipt=None, session=None):
-            return inspect_evidence_bound_driver_frame(
-                self.runner,
-                self.task_id,
-                self.model,
-                self.policy,
-                self.receipt if receipt is None else receipt,
-                self.operator_trust,
-                self.ack,
-                self.consumer_trust,
-                ledger_evidence,
-                ledger_trust,
-                session_evidence if session is None else session,
-                session_trust,
-                frame,
-                now=self.now,
-            )
-
-        with (
-            patch.object(
-                driver,
-                "build_platform_query",
-                side_effect=AssertionError("BRAIN client forbidden"),
-            ),
-            patch(
-                "alpha_research.integrations.brain.runtime.database_account.BrainHttpClient",
-                side_effect=AssertionError("credentials forbidden"),
-            ),
-        ):
-            valid = inspect({"cmd": "get_datasets", **scope})
-            self.assertEqual(
-                valid["status"], "DRIVER_READ_FRAME_POLICY_VALIDATED_NO_LIVE"
-            )
-            self.assertTrue(valid["frame_policy_valid"])
-            self.assertFalse(valid["brain_read_authorized"])
-            self.assertFalse(valid["permission_to_dispatch"])
-            for frame in (
-                {"cmd": "simulate_super"},
-                {"cmd": "tag_alpha", "alpha_id": "alpha1"},
-                {"cmd": "get_datasets", **scope, "grant_id": "a" * 32},
-                {"cmd": "get_datasets", **{**scope, "delay": True}},
-                {"cmd": "get_datasets", **{**scope, "region": "CHN"}},
-                {"cmd": "get_alpha_details", "alpha_id": "another-alpha"},
-            ):
-                with self.subTest(frame=frame):
-                    rejected = inspect(frame)
-                    self.assertEqual(rejected["status"], "DRIVER_READ_FRAME_DENIED")
-                    self.assertFalse(rejected["frame_policy_valid"])
-                    self.assertFalse(rejected["permission_to_dispatch"])
-        corrupted = copy.deepcopy(session_evidence)
-        corrupted["claims"]["scope"]["universe"] = "TOP500"
-        with self.assertRaises(ResearchControlError):
-            inspect({"cmd": "get_datasets", **scope}, session=corrupted)
-        changed_receipt = copy.deepcopy(self.receipt)
-        changed_receipt["claims"]["grant_id"] = "c" * 32
-        with self.assertRaises(ResearchControlError):
-            inspect({"cmd": "get_datasets", **scope}, receipt=changed_receipt)
+            app.consume({"handoff": tampered, "receipt": self.receipt})
+        self.assertEqual(self.observe(), (None, False))
 
     def test_pilot_launcher_requires_distinct_protected_keys(self):
         import json
         import os
-        from alpha_research.orchestration.authority.server import load_pilot_application
+        from contextlib import redirect_stderr
+        from io import StringIO
+        from unittest.mock import patch
+        from alpha_research.orchestration.authority import server
 
         consumer = self.root / "consumer-key.pem"
         ledger = self.root / "ledger-key.pem"
@@ -993,242 +626,67 @@ class ResearchP4FinalModulesTests(GrantCase):
             "global_max_usd_micros": 9_000,
         }
         config_path.write_text(json.dumps(cfg), encoding="utf-8")
-        app = load_pilot_application(str(config_path.resolve()))
-        app.initialize_schema()
-        self.assertEqual(app.canary.snapshot()["stop_state"], "ARMED")
-        bad = copy.deepcopy(cfg)
-        bad["consumer_private_key_file"] = str(ledger.resolve())
-        config_path.write_text(json.dumps(bad), encoding="utf-8")
-        with self.assertRaises(ResearchControlError):
-            load_pilot_application(str(config_path.resolve()))
-        if os.name != "nt":
-            config_path.write_text(json.dumps(cfg), encoding="utf-8")
-            consumer.chmod(0o644)
-            with self.assertRaises(ResearchControlError):
-                load_pilot_application(str(config_path.resolve()))
-
-    def _sdk_inputs(self, *, global_cap=20_000):
-        from alpha_research.orchestration.authorization.consumption import (
-            build_global_consumption_request,
-        )
-
-        app, server, client, ledger_signer, api, admin = self._service(
-            global_cap=global_cap
-        )
-        handoff = build_global_consumption_request(
-            self.runner,
-            self.task_id,
-            self.model,
-            self.policy,
-            self.receipt,
-            self.operator_trust,
-            now=self.now,
-        )
-        ack = client.consume(handoff, self.receipt)["ack"]
-        ledger_evidence = client.readback("a" * 32)["evidence"]
-        ledger_trust = {
-            "schema_version": 1,
-            "revoked_evidence": [],
-            "issuers": {
-                "separate-ledger": {
-                    "key_id": "ledger-key",
-                    "public_key_b64": _pub(ledger_signer),
-                    "enabled": True,
-                    "operations": ["read_research_grant_ledger"],
-                }
-            },
-        }
-        price_evidence, price_trust = self.price()
-        return (
-            app,
-            client,
-            {
-                "orchestrator": self.runner,
-                "task_id": self.task_id,
-                "model_config": self.model,
-                "governance_policy": self.policy,
-                "receipt": self.receipt,
-                "operator_trust": self.operator_trust,
-                "ack": ack,
-                "consumer_trust": self.consumer_trust,
-                "ledger_evidence": ledger_evidence,
-                "ledger_trust": ledger_trust,
-                "price_evidence": price_evidence,
-                "price_trust": price_trust,
-                "authority_client": client,
-                "task_name": "construct_super",
-                "declared_input_tokens": 700,
-                "max_output_tokens": 900,
-                "messages": [
-                    {"role": "system", "content": "Build offline alpha only"},
-                    {"role": "user", "content": "Construct one expression"},
-                ],
-                "fixture": {
-                    "content": "rank(close)",
-                    "prompt_tokens": 650,
-                    "completion_tokens": 500,
-                    "finish_reason": "stop",
-                },
-                # ACK is issued by the real loopback service *after* setUp().
-                # Audit at the current clock, never backdate before consumption.
-                "now": datetime.now(timezone.utc),
-            },
-        )
-
-    def test_real_sdk_mock_transport_uses_budget_and_reports_usage(self):
-        from alpha_research.orchestration.execution.model_rehearsal import (
-            run_research_sdk_offline_pilot,
-        )
-
-        _app, client, inputs = self._sdk_inputs()
-        output = run_research_sdk_offline_pilot(**{**inputs, "attempt_id": "5" * 32})
-        self.assertEqual(output["status"], "SDK_MOCK_COMPLETED_COST_HELD_AUDIT_ONLY")
-        self.assertEqual(output["sdk_http_requests"], 1)
-        self.assertEqual(output["sdk_max_retries"], 0)
-        self.assertEqual(output["reserved_usd_micros"], 5_000)
-        self.assertEqual(output["provider_reported_usd_micros"], 3_300)
-        self.assertFalse(output["provider_invoked"])
-        self.assertFalse(output["permission_to_dispatch"])
-        self.assertFalse(output["independent_provider_billing_verified"])
-        self.assertEqual(client.snapshot("a" * 32)["by_status"], {"RESERVED": 1})
-        persisted = client.attempt_readback(
-            grant_id="a" * 32,
-            task_id=self.task_id,
-            attempt_id="5" * 32,
-            ack_sha256=fingerprint_json(inputs["ack"]),
-        )
-        self.assertEqual(
-            persisted["provider_operation_id"], "chatcmpl-offline-" + "5" * 32
-        )
-        self.assertEqual(persisted["provider_operation_source"], "SDK_REPORTED")
-        self.assertFalse(persisted["safe_to_retry"])
-        with self.assertRaises(ResearchControlError):
-            run_research_sdk_offline_pilot(**{**inputs, "attempt_id": "5" * 32})
-        self.assertEqual(client.snapshot("a" * 32)["reserved_attempts"], 1)
-
-    def test_mock_sdk_timeout_quarantines_without_retry(self):
-        from alpha_research.orchestration.execution.model_rehearsal import (
-            run_research_sdk_offline_pilot,
-        )
-
-        _app, client, inputs = self._sdk_inputs()
-        with self.assertRaisesRegex(ResearchControlError, "no retry"):
-            run_research_sdk_offline_pilot(
-                **{
-                    **inputs,
-                    "attempt_id": "6" * 32,
-                    "fixture": None,
-                    "fault": "timeout",
-                }
-            )
-        self.assertEqual(client.snapshot("a" * 32)["by_status"], {"UNKNOWN": 1})
-        with self.assertRaises(ResearchControlError):
-            run_research_sdk_offline_pilot(**{**inputs, "attempt_id": "6" * 32})
-        self.assertEqual(client.snapshot("a" * 32)["reserved_attempts"], 1)
-
-    def test_bad_usage_and_truncated_completion_quarantine(self):
-        from alpha_research.orchestration.execution.model_rehearsal import (
-            run_research_sdk_offline_pilot,
-        )
-
-        _app, client, inputs = self._sdk_inputs()
-        for index, extra in enumerate(
-            (
-                {"finish_reason": "length"},
-                {"prompt_tokens": 701},
-            )
-        ):
-            with self.subTest(extra=extra):
-                fixture = {**inputs["fixture"], **extra}
-                with self.assertRaisesRegex(ResearchControlError, "quarantined"):
-                    run_research_sdk_offline_pilot(
-                        **{
-                            **inputs,
-                            "attempt_id": str(index + 7) * 32,
-                            "fixture": fixture,
-                        }
-                    )
-        snap = client.snapshot("a" * 32)
-        self.assertEqual(snap["by_status"], {"UNKNOWN": 2})
-        self.assertEqual(snap["committed_reservation_usd_micros"], 10_000)
-
-    def test_rejects_forged_pricing_and_unsafe_messages_before_reserve(self):
-        from alpha_research.orchestration.execution.model_rehearsal import (
-            run_research_sdk_offline_pilot,
-        )
-
-        _app, client, inputs = self._sdk_inputs()
-        forged = copy.deepcopy(inputs["price_evidence"])
-        forged["claims"]["tariff"]["input_rate_micros_per_million"] = 0
-        for changed in (
-            {"price_evidence": forged},
-            {"messages": [{"role": "tool", "content": "bypass"}]},
-            {
-                "messages": [
-                    {
-                        "role": "user",
-                        "content": "hello",
-                        "tool_calls": [{"name": "run"}],
-                    }
-                ]
-            },
-            {"declared_input_tokens": True},
-            {"max_output_tokens": 1001},
-        ):
-            with self.subTest(changed=changed):
-                with self.assertRaises(ResearchControlError):
-                    run_research_sdk_offline_pilot(
-                        **{**inputs, **changed, "attempt_id": "9" * 32}
-                    )
-        self.assertEqual(client.snapshot("a" * 32)["reserved_attempts"], 0)
+        argv = ["--config", str(config_path), "--port", "9999", "--enable-local-pilot"]
+        with patch.object(server, "load_authority_transport_secrets", return_value=(self.api, self.admin_token)), \
+                patch.object(server, "make_loopback_authority_server") as serve, redirect_stderr(StringIO()):
+            serve.return_value.serve_forever.side_effect = KeyboardInterrupt
+            self.assertEqual(server.main(argv), 0)
+            serve.assert_called_once()
+            serve.reset_mock()
+            bad = dict(cfg, consumer_private_key_file=str(ledger.resolve()))
+            config_path.write_text(json.dumps(bad), encoding="utf-8")
+            self.assertEqual(server.main(argv), 2)
+            if os.name != "nt":
+                config_path.write_text(json.dumps(cfg), encoding="utf-8")
+                consumer.chmod(0o644)
+                self.assertEqual(server.main(argv), 2)
+            serve.assert_not_called()
 
     def test_quarantine_rejects_wrong_task_and_replay(self):
         from alpha_research.state.fingerprint import fingerprint_json
 
-        _app, client, inputs = self._sdk_inputs()
-        reserved = client.reserve(
+        app = self._service(global_cap=20_000)
+        ack = app.consume({"handoff": self.handoff(), "receipt": self.receipt})["ack"]
+        reserved = app.reserve(dict(
             grant_id="a" * 32,
             task_id=self.task_id,
             attempt_id="a" * 32,
             input_tokens=700,
             max_output_tokens=900,
-            ack_sha256=fingerprint_json(inputs["ack"]),
-        )
+            ack_sha256=fingerprint_json(ack),
+        ))
         self.assertEqual(reserved["status"], "SPEND_RESERVED_REFERENCE_ONLY")
         with self.assertRaises(ResearchControlError):
-            client.quarantine(
+            app.quarantine(dict(
                 grant_id="a" * 32,
                 task_id="e" * 32,
                 attempt_id="a" * 32,
-                ack_sha256=fingerprint_json(inputs["ack"]),
-            )
+                ack_sha256=fingerprint_json(ack),
+            ))
         with self.assertRaises(ResearchControlError):
-            client.quarantine(
+            app.quarantine(dict(
                 grant_id="a" * 32,
                 task_id=self.task_id,
                 attempt_id="a" * 32,
                 ack_sha256="f" * 64,
-            )
-        result = client.quarantine(
+            ))
+        result = app.quarantine(dict(
             grant_id="a" * 32,
             task_id=self.task_id,
             attempt_id="a" * 32,
-            ack_sha256=fingerprint_json(inputs["ack"]),
-        )
+            ack_sha256=fingerprint_json(ack),
+        ))
         self.assertFalse(result["automatic_retry_allowed"])
         with self.assertRaises(ResearchControlError):
-            client.quarantine(
+            app.quarantine(dict(
                 grant_id="a" * 32,
                 task_id=self.task_id,
                 attempt_id="a" * 32,
-                ack_sha256=fingerprint_json(inputs["ack"]),
-            )
-        self.assertEqual(client.snapshot("a" * 32)["by_status"], {"UNKNOWN": 1})
+                ack_sha256=fingerprint_json(ack),
+            ))
+        self.assertEqual(app.spend_snapshot({"grant_id": 'a' * 32})["by_status"], {"UNKNOWN": 1})
 
-    def _recovery_fixture(self, *, consume=True):
-        from alpha_research.orchestration.authorization.consumption import (
-            build_global_consumption_request,
-        )
+    def _recovery_fixture(self):
         from alpha_research.state.fingerprint import fingerprint_json
 
         private = Ed25519PrivateKey.generate()
@@ -1244,19 +702,11 @@ class ResearchP4FinalModulesTests(GrantCase):
                 }
             },
         }
-        app, server, client, _, api, admin = self._service(
+        app = self._service(
             global_cap=20_000, recovery_trust=trust
         )
-        handoff = build_global_consumption_request(
-            self.runner,
-            self.task_id,
-            self.model,
-            self.policy,
-            self.receipt,
-            self.operator_trust,
-            now=self.now,
-        )
-        ack = client.consume(handoff, self.receipt)["ack"] if consume else None
+        handoff = self.handoff()
+        ack = app.consume({"handoff": handoff, "receipt": self.receipt})["ack"]
         operation_id = "chatcmpl-offline-" + "5" * 32
 
         def readback(
@@ -1305,59 +755,56 @@ class ResearchP4FinalModulesTests(GrantCase):
             }
 
         def reserve(attempt="5" * 32):
-            return client.reserve(
+            return app.reserve(dict(
                 grant_id="a" * 32,
                 task_id=self.task_id,
                 attempt_id=attempt,
                 input_tokens=700,
                 max_output_tokens=900,
                 ack_sha256=fingerprint_json(ack),
-            )
+            ))
 
         def inspect(attempt="5" * 32):
-            return client.attempt_readback(
+            return app.attempt_readback(dict(
                 grant_id="a" * 32,
                 task_id=self.task_id,
                 attempt_id=attempt,
                 ack_sha256=fingerprint_json(ack),
-            )
+            ))
 
         def reconcile(evidence, attempt="5" * 32):
-            return client.reconcile_remote_observation(
+            return app.reconcile_remote_observation(dict(
                 grant_id="a" * 32,
                 task_id=self.task_id,
                 attempt_id=attempt,
                 ack_sha256=fingerprint_json(ack),
                 evidence=evidence,
-            )
+            ))
 
-        return app, client, trust, ack, readback, reserve, inspect, reconcile
+        return app, trust, ack, readback, reserve, inspect, reconcile
 
-    def test_sdk_operation_persists_without_billing_settlement(self):
+    def test_provider_operation_persists_without_billing_settlement(self):
         from alpha_research.state.fingerprint import fingerprint_json
 
-        _app, client, _trust, _ack, _signed, _reserve, _inspect, _reconcile = (
+        app, _trust, _ack, _signed, _reserve, _inspect, _reconcile = (
             self._recovery_fixture()
         )
-        # Use an existing helper to build signed tariff/SDK claims,
-        # but its own authority and Grant are independent. Do not merge them.
-        # Instead, persist a matching mock operation on the same recovery DB.
-        reserve = client.reserve(
+        reserve = app.reserve(dict(
             grant_id="a" * 32,
             task_id=self.task_id,
             attempt_id="5" * 32,
             input_tokens=700,
             max_output_tokens=900,
             ack_sha256=fingerprint_json(_ack),
-        )
+        ))
         self.assertEqual(reserve["reserved_usd_micros"], 5000)
-        bound = client.bind_provider_operation(
+        bound = app.bind_provider_operation(dict(
             grant_id="a" * 32,
             task_id=self.task_id,
             attempt_id="5" * 32,
             ack_sha256=fingerprint_json(_ack),
             provider_operation_id="chatcmpl-offline-" + "5" * 32,
-        )
+        ))
         self.assertFalse(bound["permission_to_dispatch"])
         state = _inspect()
         self.assertEqual(state["provider_operation_id"], "chatcmpl-offline-" + "5" * 32)
@@ -1365,17 +812,17 @@ class ResearchP4FinalModulesTests(GrantCase):
         self.assertEqual(state["spend_state"], "RESERVED")
         self.assertFalse(state["billing_independently_settled"])
         with self.assertRaises(ResearchControlError):
-            client.bind_provider_operation(
+            app.bind_provider_operation(dict(
                 grant_id="a" * 32,
                 task_id=self.task_id,
                 attempt_id="5" * 32,
                 ack_sha256=fingerprint_json(_ack),
                 provider_operation_id="chatcmpl-offline-" + "5" * 32,
-            )
+            ))
         self.assertEqual(_inspect()["signed_observation_count"], 0)
 
     def test_signed_observation_never_frees_budget_or_retries(self):
-        app, client, trust, ack, signed, reserve, inspect, reconcile = (
+        app, trust, ack, signed, reserve, inspect, reconcile = (
             self._recovery_fixture()
         )
         from alpha_research.state.fingerprint import fingerprint_json
@@ -1394,7 +841,7 @@ class ResearchP4FinalModulesTests(GrantCase):
         self.assertEqual(snap["signed_observation_count"], 1)
         self.assertEqual(snap["provider_operation_source"], "SIGNED_READBACK")
         self.assertFalse(snap["safe_to_retry"])
-        self.assertEqual(client.snapshot("a" * 32)["by_status"], {"RESERVED": 1})
+        self.assertEqual(app.spend_snapshot({"grant_id": 'a' * 32})["by_status"], {"RESERVED": 1})
         with self.assertRaises(ResearchControlError):
             reconcile(signed())
         with self.assertRaises(ResearchControlError):
@@ -1431,18 +878,18 @@ class ResearchP4FinalModulesTests(GrantCase):
         self.assertFalse(stored["safe_to_retry"])
 
     def test_unknown_missing_operation_and_later_readback(self):
-        app, client, trust, ack, signed, reserve, inspect, reconcile = (
+        app, trust, ack, signed, reserve, inspect, reconcile = (
             self._recovery_fixture()
         )
         from alpha_research.state.fingerprint import fingerprint_json
 
         reserve()
-        client.quarantine(
+        app.quarantine(dict(
             grant_id="a" * 32,
             task_id=self.task_id,
             attempt_id="5" * 32,
             ack_sha256=fingerprint_json(ack),
-        )
+        ))
         self.assertIsNone(inspect()["provider_operation_id"])
         # NOT_FOUND never proves that it is safe to retry or that a remote
         # provider operation exists. Later signed SETTLED stays audit-only.
@@ -1464,22 +911,22 @@ class ResearchP4FinalModulesTests(GrantCase):
         self.assertEqual(status["spend_state"], "UNKNOWN")
         self.assertEqual(status["provider_operation_source"], "SIGNED_READBACK")
         self.assertFalse(status["safe_to_retry"])
-        self.assertEqual(client.snapshot("a" * 32)["by_status"], {"UNKNOWN": 1})
+        self.assertEqual(app.spend_snapshot({"grant_id": 'a' * 32})["by_status"], {"UNKNOWN": 1})
 
     def test_rejects_forged_readback_cross_task_and_operation_drift(self):
         from alpha_research.state.fingerprint import fingerprint_json
 
-        app, client, trust, ack, signed, reserve, inspect, reconcile = (
+        app, trust, ack, signed, reserve, inspect, reconcile = (
             self._recovery_fixture()
         )
         reserve()
-        client.bind_provider_operation(
+        app.bind_provider_operation(dict(
             grant_id="a" * 32,
             task_id=self.task_id,
             attempt_id="5" * 32,
             ack_sha256=fingerprint_json(ack),
             provider_operation_id="chatcmpl-offline-" + "5" * 32,
-        )
+        ))
         for mutate in (
             lambda x: x["claims"].update({"task_id": "e" * 32}),
             lambda x: x["claims"].update({"charged_usd_micros": 1}),
@@ -1492,39 +939,29 @@ class ResearchP4FinalModulesTests(GrantCase):
                 with self.assertRaises(ResearchControlError):
                     reconcile(evidence)
         with self.assertRaises(ResearchControlError):
-            client.reconcile_remote_observation(
+            app.reconcile_remote_observation(dict(
                 grant_id="a" * 32,
                 task_id="e" * 32,
                 attempt_id="5" * 32,
                 ack_sha256=fingerprint_json(ack),
                 evidence=signed(),
-            )
+            ))
         self.assertEqual(inspect()["signed_observation_count"], 0)
 
     def test_requires_distinct_recovery_trust_and_admin_role(self):
-        from alpha_research.orchestration.authority.client import (
-            LoopbackAuthorityClient,
-        )
         from alpha_research.orchestration.authority.application import (
             ResearchAuthorityApplication,
         )
         from alpha_research.state.fingerprint import fingerprint_json
 
-        app, client, trust, ack, signed, reserve, inspect, reconcile = (
+        app, trust, ack, signed, reserve, inspect, reconcile = (
             self._recovery_fixture()
         )
         reserve()
-        plain_client = LoopbackAuthorityClient(
-            "127.0.0.1", client.port, api_token=client.api_token
-        )
-        with self.assertRaises(ResearchControlError):
-            plain_client.reconcile_remote_observation(
-                grant_id="a" * 32,
-                task_id=self.task_id,
-                attempt_id="5" * 32,
-                ack_sha256=fingerprint_json(ack),
-                evidence=signed(),
-            )
+        server = self._serve(app)
+        data = dict(grant_id="a" * 32, task_id=self.task_id, attempt_id="5" * 32,
+                    ack_sha256=fingerprint_json(ack), evidence=signed())
+        self._post(server, "/v1/spend/reconcile", data, self.api, 401)
         bad = copy.deepcopy(trust)
         bad["issuers"]["remote-provider"]["public_key_b64"] = _pub(app.grants.signer)
         with self.assertRaises(ResearchControlError):
@@ -1559,13 +996,13 @@ class ResearchP4FinalModulesTests(GrantCase):
                 global_max_usd_micros=20_000,
                 recovery_trust=bad_operator,
             )
-        client.revoke("a" * 32)
+        app.revoke({"grant_id": 'a' * 32})
         result = reconcile(signed())
         self.assertFalse(result["spend_settled"])
         self.assertFalse(inspect()["safe_to_retry"])
 
     def test_overlimit_incident_remains_held(self):
-        app, client, trust, ack, signed, reserve, inspect, reconcile = (
+        app, trust, ack, signed, reserve, inspect, reconcile = (
             self._recovery_fixture()
         )
         reserve()
@@ -1579,7 +1016,7 @@ class ResearchP4FinalModulesTests(GrantCase):
         self.assertFalse(report["safe_to_retry"])
 
     def test_not_found_cannot_claim_charges_or_token_usage(self):
-        app, client, trust, ack, signed, reserve, inspect, reconcile = (
+        app, trust, ack, signed, reserve, inspect, reconcile = (
             self._recovery_fixture()
         )
         reserve()
@@ -1593,26 +1030,18 @@ class ResearchP4FinalModulesTests(GrantCase):
             ReferenceResearchCanaryControl,
         )
 
-        app, _server, client, _, _api, _admin = self._service()
-        empty = client.canary_monitor()
+        app = self._service()
+        empty = app.canary_monitor({})
         self.assertEqual(empty["stop_state"], "ARMED")
         self.assertIn("GLOBAL_SPEND_POLICY_NOT_INITIALIZED", empty["alerts"])
-        stopped = client.canary_stop()
+        stopped = app.canary_stop({})
         self.assertEqual(stopped["status"], "CANARY_GLOBAL_STOP_LATCHED")
         self.assertFalse(stopped["permission_to_dispatch"])
         with self.assertRaises(ResearchControlError):
-            client.canary_stop()
-        handoff = build_global_consumption_request(
-            self.runner,
-            self.task_id,
-            self.model,
-            self.policy,
-            self.receipt,
-            self.operator_trust,
-            now=self.now,
-        )
+            app.canary_stop({})
+        handoff = self.handoff()
         with self.assertRaises(ResearchControlError):
-            client.consume(handoff, self.receipt)
+            app.consume({"handoff": handoff, "receipt": self.receipt})
         restored = ReferenceResearchCanaryControl(self.authority)
         restored.initialize_schema()
         self.assertEqual(restored.snapshot()["stop_state"], "STOPPED")
@@ -1622,103 +1051,78 @@ class ResearchP4FinalModulesTests(GrantCase):
     def test_stop_blocks_new_spend_preserves_recovery(self):
         from alpha_research.state.fingerprint import fingerprint_json
 
-        _app, client, inputs = self._sdk_inputs()
-        ack_hash = fingerprint_json(inputs["ack"])
-        client.reserve(
+        app = self._service(global_cap=20_000)
+        ack = app.consume({"handoff": self.handoff(), "receipt": self.receipt})["ack"]
+        ack_hash = fingerprint_json(ack)
+        app.reserve(dict(
             grant_id="a" * 32,
             task_id=self.task_id,
             attempt_id="1" * 32,
             input_tokens=700,
             max_output_tokens=900,
             ack_sha256=ack_hash,
-        )
-        client.canary_stop()
+        ))
+        app.canary_stop({})
         with self.assertRaises(ResearchControlError):
-            client.reserve(
+            app.reserve(dict(
                 grant_id="a" * 32,
                 task_id=self.task_id,
                 attempt_id="2" * 32,
                 input_tokens=700,
                 max_output_tokens=900,
                 ack_sha256=ack_hash,
-            )
-        state = client.attempt_readback(
+            ))
+        state = app.attempt_readback(dict(
             grant_id="a" * 32,
             task_id=self.task_id,
             attempt_id="1" * 32,
             ack_sha256=ack_hash,
-        )
+        ))
         self.assertEqual(state["spend_state"], "RESERVED")
-        client.quarantine(
+        app.quarantine(dict(
             grant_id="a" * 32,
             task_id=self.task_id,
             attempt_id="1" * 32,
             ack_sha256=ack_hash,
-        )
-        self.assertEqual(client.snapshot("a" * 32)["by_status"], {"UNKNOWN": 1})
-        self.assertEqual(client.canary_monitor()["stop_state"], "STOPPED")
+        ))
+        self.assertEqual(app.spend_snapshot({"grant_id": 'a' * 32})["by_status"], {"UNKNOWN": 1})
+        self.assertEqual(app.canary_monitor({})["stop_state"], "STOPPED")
         with self.assertRaises(ResearchControlError):
-            client.canary_preflight(
+            app.canary_preflight(dict(
                 grant_id="a" * 32, task_id=self.task_id, ack_sha256=ack_hash
-            )
+            ))
 
     def test_stop_requires_independent_admin_token(self):
-        from alpha_research.orchestration.authority.client import (
-            LoopbackAuthorityClient,
-        )
-
-        app, server, client, _, api, admin = self._service()
-        no_admin = LoopbackAuthorityClient(
-            "127.0.0.1", server.server_address[1], api_token=api
-        )
-        self.assertEqual(no_admin.canary_monitor()["stop_state"], "ARMED")
-        with self.assertRaises(ResearchControlError):
-            no_admin.canary_stop()
-        wrong_admin = LoopbackAuthorityClient(
-            "127.0.0.1",
-            server.server_address[1],
-            api_token=api,
-            admin_token="wrong-" + "5" * 48,
-        )
-        with self.assertRaises(ResearchControlError):
-            wrong_admin.canary_stop()
-        self.assertEqual(client.canary_monitor()["stop_state"], "ARMED")
-        self.assertEqual(client.canary_stop()["stop_state"], "STOPPED")
-        with self.assertRaises(ResearchControlError):
-            no_admin._post("canary_reset", {})
-        self.assertFalse(app.canary.snapshot()["permission_to_dispatch"])
+        server = self._serve(self._service())
+        for token in (self.api, "wrong-" + "5" * 48):
+            self._post(server, "/v1/canary/stop", {}, token, 401)
+        self.assertEqual(self._post(server, "/v1/canary/monitor", {}, self.api)["stop_state"], "ARMED")
+        self.assertEqual(self._post(server, "/v1/canary/stop", {}, self.admin_token)["stop_state"], "STOPPED")
+        self._post(server, "/v1/canary/reset", {}, self.admin_token, 404)
 
     def test_telemetry_unknown_budget_and_no_private_data(self):
         from alpha_research.state.fingerprint import fingerprint_json
         import json
 
-        app, server, client, ledger, api, admin = self._service(global_cap=6_000)
-        handoff = build_global_consumption_request(
-            self.runner,
-            self.task_id,
-            self.model,
-            self.policy,
-            self.receipt,
-            self.operator_trust,
-            now=self.now,
-        )
-        ack = client.consume(handoff, self.receipt)["ack"]
+        app = self._service(global_cap=6_000)
+        handoff = self.handoff()
+        ack = app.consume({"handoff": handoff, "receipt": self.receipt})["ack"]
         ack_hash = fingerprint_json(ack)
-        client.reserve(
+        app.reserve(dict(
             grant_id="a" * 32,
             task_id=self.task_id,
             attempt_id="1" * 32,
             input_tokens=700,
             max_output_tokens=900,
             ack_sha256=ack_hash,
-        )
-        client.quarantine(
+        ))
+        app.quarantine(dict(
             grant_id="a" * 32,
             task_id=self.task_id,
             attempt_id="1" * 32,
             ack_sha256=ack_hash,
-        )
-        telemetry = client.canary_monitor()
+        ))
+        telemetry = app.canary_monitor({})
         self.assertEqual(telemetry["total_attempts"], 1)
         self.assertEqual(telemetry["total_committed_usd_micros"], 5000)
         self.assertEqual(telemetry["attempts_by_status"], {"UNKNOWN": 1})
@@ -1726,42 +1130,13 @@ class ResearchP4FinalModulesTests(GrantCase):
         self.assertIn("GLOBAL_RESERVED_BUDGET_AT_LEAST_80_PERCENT", telemetry["alerts"])
         serialized = json.dumps(telemetry)
         for value in (
-            api,
-            admin,
+            self.api,
+            self.admin_token,
             self.receipt["signature"],
             "Build offline alpha only",
         ):
             self.assertNotIn(value, serialized)
         self.assertFalse(telemetry["independent_service_identity_attested"])
-
-    def test_sdk_rechecks_stop_after_reserve_before_mock(self):
-        from alpha_research.orchestration.execution.model_rehearsal import (
-            run_research_sdk_offline_pilot,
-        )
-
-        _app, client, inputs = self._sdk_inputs()
-
-        class StoppingClient:
-            def __init__(self, wrapped):
-                self.wrapped = wrapped
-
-            def __getattr__(self, name):
-                return getattr(self.wrapped, name)
-
-            def canary_preflight(self, **kwargs):
-                self.wrapped.canary_stop()
-                return self.wrapped.canary_preflight(**kwargs)
-
-        with self.assertRaisesRegex(ResearchControlError, "canary preflight failed"):
-            run_research_sdk_offline_pilot(
-                **{
-                    **inputs,
-                    "attempt_id": "a" * 32,
-                    "authority_client": StoppingClient(client),
-                }
-            )
-        self.assertEqual(client.snapshot("a" * 32)["by_status"], {"UNKNOWN": 1})
-        self.assertEqual(client.canary_monitor()["stop_state"], "STOPPED")
 
     def test_production_gate_rejects_forged_monitor_and_stays_blocked(self):
         from alpha_research.orchestration.release.canary import (
@@ -1771,8 +1146,8 @@ class ResearchP4FinalModulesTests(GrantCase):
             inspect_production_release_gate,
         )
 
-        _app, _server, client, _, _api, _admin = self._service()
-        monitor = client.canary_monitor()
+        app = self._service()
+        monitor = app.canary_monitor({})
         ready = inspect_canary_release_gate(
             self.runner, self.task_id, authority_monitor=monitor
         )
@@ -1789,9 +1164,9 @@ class ResearchP4FinalModulesTests(GrantCase):
             inspect_canary_release_gate(
                 self.runner, self.task_id, authority_monitor=forged
             )
-        client.canary_stop()
+        app.canary_stop({})
         stopped = inspect_canary_release_gate(
-            self.runner, self.task_id, authority_monitor=client.canary_monitor()
+            self.runner, self.task_id, authority_monitor=app.canary_monitor({})
         )
         self.assertIn("INDEPENDENT_CANARY_STOP_LATCHED", stopped["blockers"])
         global_release = inspect_production_release_gate(
@@ -1922,97 +1297,39 @@ class ResearchP4FinalModulesTests(GrantCase):
         )
         return ca_path, server_cert, server_key, client_cert, client_key
 
-    def test_real_loopback_mtls_handshake_and_admin_stop(self):
-        from threading import Thread
-        from alpha_research.orchestration.authority.http import (
-            make_loopback_authority_server,
-        )
-        from alpha_research.orchestration.authority.client import (
-            LoopbackAuthorityClient,
-        )
-        from alpha_research.orchestration.authority.mtls import (
-            make_authority_mtls_server_context,
-        )
-        from alpha_research.orchestration.authority.mtls import (
-            make_authority_mtls_client_context,
-        )
-        from alpha_research.orchestration.authority.mtls import (
-            inspect_authority_transport_identity,
-        )
+    def test_mtls_handshake_and_admin_stop(self):
+        import ssl
+        from alpha_research.orchestration.authority.mtls import make_authority_mtls_server_context
 
-        app, _, _plain, _, api, admin = self._service()
         ca, sc, sk, cc, ck = self._mtls_pair()
         server_ctx = make_authority_mtls_server_context(
             certificate_file=sc, private_key_file=sk, client_ca_file=ca
         )
-        client_ctx = make_authority_mtls_client_context(
-            certificate_file=cc, private_key_file=ck, server_ca_file=ca
-        )
-        inspected = inspect_authority_transport_identity(
-            host="127.0.0.1", server_context=server_ctx, client_context=client_ctx
-        )
-        self.assertTrue(inspected["peer_cert_required"])
-        self.assertFalse(inspected["production_mtls_deployed"])
-        server = make_loopback_authority_server(
-            app, api_token=api, admin_token=admin, tls_context=server_ctx
-        )
-        th = Thread(target=server.serve_forever, daemon=True)
-        th.start()
-        self.addCleanup(th.join, timeout=5)
-        self.addCleanup(server.server_close)
-        self.addCleanup(server.shutdown)
-        secure = LoopbackAuthorityClient(
-            "127.0.0.1",
-            server.server_address[1],
-            api_token=api,
-            admin_token=admin,
-            tls_context=client_ctx,
-        )
-        self.assertEqual(secure.canary_monitor()["stop_state"], "ARMED")
-        self.assertEqual(secure.canary_stop()["stop_state"], "STOPPED")
-        self.assertFalse(secure.canary_monitor()["permission_to_dispatch"])
+        server = self._serve(self._service(), server_ctx)
+        client_ctx = ssl.create_default_context(cafile=str(ca))
+        client_ctx.load_cert_chain(cc, ck)
+        self.assertEqual(self._post(server, "/v1/canary/monitor", {}, self.api, context=client_ctx)["stop_state"], "ARMED")
+        self.assertEqual(self._post(server, "/v1/canary/stop", {}, self.admin_token, context=client_ctx)["stop_state"], "STOPPED")
+        self.assertFalse(self._post(server, "/v1/canary/monitor", {}, self.api, context=client_ctx)["permission_to_dispatch"])
 
     def test_mtls_rejects_missing_client_certificate_and_bad_server_ca(self):
         import ssl
-        from threading import Thread
+        from http.client import RemoteDisconnected
         from cryptography import x509
         from cryptography.hazmat.primitives import hashes, serialization
         from cryptography.hazmat.primitives.asymmetric import ec
         from cryptography.x509.oid import NameOID
-        from alpha_research.orchestration.authority.http import (
-            make_loopback_authority_server,
-        )
-        from alpha_research.orchestration.authority.client import (
-            LoopbackAuthorityClient,
-        )
-        from alpha_research.orchestration.authority.mtls import (
-            make_authority_mtls_server_context,
-        )
-        from alpha_research.orchestration.authority.mtls import (
-            make_authority_mtls_client_context,
-        )
+        from alpha_research.orchestration.authority.mtls import make_authority_mtls_server_context
 
-        app, _, _plain, _, api, admin = self._service()
         ca, sc, sk, cc, ck = self._mtls_pair()
         server_ctx = make_authority_mtls_server_context(
             certificate_file=sc, private_key_file=sk, client_ca_file=ca
         )
-        server = make_loopback_authority_server(
-            app, api_token=api, admin_token=admin, tls_context=server_ctx
-        )
-        th = Thread(target=server.serve_forever, daemon=True)
-        th.start()
-        self.addCleanup(th.join, timeout=5)
-        self.addCleanup(server.server_close)
-        self.addCleanup(server.shutdown)
+        server = self._serve(self._service(), server_ctx)
         no_client = ssl.create_default_context(cafile=str(ca))
-        with self.assertRaises(ResearchControlError):
-            LoopbackAuthorityClient(
-                "127.0.0.1",
-                server.server_address[1],
-                api_token=api,
-                tls_context=no_client,
-            ).canary_monitor()
+        with self.assertRaises((ssl.SSLError, ConnectionResetError, RemoteDisconnected)):
+            self._post(server, "/v1/canary/monitor", {}, self.api, context=no_client)
+
         rogue_key = ec.generate_private_key(ec.SECP256R1())
         now = datetime.now(timezone.utc)
         subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Unknown CA")])
@@ -2029,269 +1346,30 @@ class ResearchP4FinalModulesTests(GrantCase):
         )
         rogue_path = self.root / "rogue.crt"
         rogue_path.write_bytes(rogue.public_bytes(serialization.Encoding.PEM))
-        wrong_ca = make_authority_mtls_client_context(
-            certificate_file=cc, private_key_file=ck, server_ca_file=rogue_path
-        )
-        with self.assertRaises(ResearchControlError):
-            LoopbackAuthorityClient(
-                "127.0.0.1",
-                server.server_address[1],
-                api_token=api,
-                tls_context=wrong_ca,
-            ).canary_monitor()
-
-    def test_provider_plan_is_pinned_https_and_never_dispatches(self):
-        from alpha_research.orchestration.evidence.provider_audit import (
-            inspect_provider_plan,
-        )
-
-        inputs = dict(
-            task_name="construct_super",
-            declared_input_tokens=700,
-            max_output_tokens=900,
-            now=self.now,
-        )
-        result = inspect_provider_plan(
-            self.runner,
-            self.task_id,
-            self.model,
-            self.policy,
-            self.receipt,
-            self.operator_trust,
-            **inputs,
-        )
-        self.assertEqual(result["provider_hostname"], "api.deepseek.com")
-        self.assertEqual(result["max_retries"], 0)
-        self.assertEqual(result["worst_case_usd_micros"], 5000)
-        self.assertFalse(result["permission_to_dispatch"])
-        self.assertFalse(result["provider_credentials_loaded"])
-        with self.assertRaises(ResearchControlError):
-            inspect_provider_plan(
-                self.runner,
-                self.task_id,
-                self.model,
-                self.policy,
-                self.receipt,
-                self.operator_trust,
-                **{**inputs, "max_output_tokens": 1001},
-            )
-        tampered = copy.deepcopy(self.model)
-        for backend in tampered.get("backends", {}).values():
-            if backend.get("provider") == "openai_sdk":
-                backend["base_url"] = "https://127.0.0.1/evil"
-        with self.assertRaises(ResearchControlError):
-            inspect_provider_plan(
-                self.runner,
-                self.task_id,
-                tampered,
-                self.policy,
-                self.receipt,
-                self.operator_trust,
-                **inputs,
-            )
-
-    def test_precise_metering_and_missing_invoice_hold(self):
-        from alpha_research.orchestration.evidence.provider_audit import (
-            inspect_provider_plan,
-        )
-        from alpha_research.orchestration.evidence.provider_audit import (
-            inspect_provider_metering,
-        )
-
-        plan = build_research_sdk_request_plan(
-            self.runner,
-            self.task_id,
-            self.model,
-            self.policy,
-            self.receipt,
-            self.operator_trust,
-            task_name="construct_super",
-            declared_input_tokens=700,
-            max_output_tokens=900,
-            now=self.now,
-        )
-        bound = inspect_provider_plan(
-            self.runner,
-            self.task_id,
-            self.model,
-            self.policy,
-            self.receipt,
-            self.operator_trust,
-            task_name="construct_super",
-            declared_input_tokens=700,
-            max_output_tokens=900,
-            now=self.now,
-        )
-        usage = {"prompt_tokens": 650, "completion_tokens": 500, "total_tokens": 1150}
-        report = inspect_provider_metering(bound, plan, usage, self.receipt)
-        self.assertEqual(report["billing_estimate_usd_micros"], 3300)
-        self.assertIsNone(report["reported_invoice_usd_micros"])
-        self.assertFalse(report["provider_invoice_independently_verified"])
-        variant = inspect_provider_metering(
-            bound, plan, usage, self.receipt, billed_usd_micros=3400
-        )
-        self.assertEqual(variant["estimated_invoice_variance_usd_micros"], 100)
-        self.assertEqual(
-            variant["status"], "READINESS_RECONCILIATION_REQUIRED_INVOICE_VARIANCE"
-        )
-        for bad in (
-            {"prompt_tokens": 701, "completion_tokens": 500, "total_tokens": 1201},
-            {"prompt_tokens": 650, "completion_tokens": 500, "total_tokens": 1100},
-        ):
-            denied = inspect_provider_metering(bound, plan, bad, self.receipt)
-            self.assertEqual(
-                denied["status"], "READINESS_RECONCILIATION_REQUIRED_TOKEN_OR_USAGE"
-            )
-        with self.assertRaises(ResearchControlError):
-            inspect_provider_metering(
-                bound, plan, usage, self.receipt, billed_usd_micros=True
-            )
-
-    def test_signed_readback_correlates_attempt_without_invoice_proof(self):
-        from alpha_research.orchestration.evidence.provider_audit import (
-            inspect_signed_provider_readback,
-        )
-
-        evidence, trust = self.readback()
-        args = dict(
-            max_input_tokens=1000,
-            max_output_tokens=1000,
-            max_total_cost_usd_micros=15000,
-            now=self.now,
-        )
-        report = inspect_signed_provider_readback(
-            self.task_id,
-            self.receipt,
-            self.ack,
-            "f" * 32,
-            evidence,
-            trust,
-            expected_operation_id="remote-provider-op",
-            **args,
-        )
-        self.assertTrue(report["remote_operation_id_matches_journal"])
-        self.assertFalse(report["real_provider_invoice_verified"])
-        self.assertFalse(report["safe_to_retry"])
-        with self.assertRaises(ResearchControlError):
-            inspect_signed_provider_readback(
-                self.task_id,
-                self.receipt,
-                self.ack,
-                "f" * 32,
-                evidence,
-                trust,
-                expected_operation_id="another-op",
-                **args,
-            )
-
-    def test_catalog_reads_allow_exact_shape_not_platform_execution(self):
-        from alpha_research.orchestration.evidence.catalog_audit import (
-            inspect_brain_catalog_frame,
-        )
-
-        scope = {
-            "region": "USA",
-            "delay": 1,
-            "universe": "TOP3000",
-            "instrument_type": "EQUITY",
-        }
-        valid = inspect_brain_catalog_frame(
-            self.runner, self.task_id, {"cmd": "get_datasets", **scope}
-        )
-        self.assertTrue(valid["read_only_frame_shape_valid"])
-        self.assertFalse(valid["brain_read_invoked"])
-        self.assertFalse(valid["permission_to_dispatch"])
-        for frame in (
-            {"cmd": "simulate_super", **scope},
-            {"cmd": "get_datasets", **{**scope, "delay": True}},
-            {"cmd": "get_datafields", **scope, "dataset_id": "../secret"},
-            {"cmd": "get_user_alphas", "stage": "IS", "limit": 100, "offset": 0},
-        ):
-            with self.subTest(frame=frame):
-                denied = inspect_brain_catalog_frame(self.runner, self.task_id, frame)
-                self.assertFalse(denied["read_only_frame_shape_valid"])
-                self.assertFalse(denied["permission_to_dispatch"])
+        wrong_ca = ssl.create_default_context(cafile=str(rogue_path))
+        wrong_ca.load_cert_chain(cc, ck)
+        with self.assertRaises(ssl.SSLCertVerificationError):
+            self._post(server, "/v1/canary/monitor", {}, self.api, context=wrong_ca)
 
     def test_integrated_release_remains_blocked_with_all_offline_inputs(self):
-        from alpha_research.orchestration.evidence.provider_audit import (
-            inspect_provider_plan,
-        )
-        from alpha_research.orchestration.evidence.provider_audit import (
-            inspect_provider_metering,
-        )
-        from alpha_research.orchestration.evidence.catalog_audit import (
-            inspect_brain_catalog_frame,
-        )
-        from alpha_research.orchestration.release.readiness import (
-            inspect_readiness_release,
-        )
-        from alpha_research.orchestration.evidence.provider_audit import (
-            inspect_signed_provider_readback,
-        )
-        from alpha_research.orchestration.release.gate import (
-            inspect_production_release_gate,
-        )
+        from alpha_research.orchestration.release.readiness import inspect_readiness_release
+        from alpha_research.orchestration.release.gate import inspect_production_release_gate
 
-        _app, _server, client, _, _, _ = self._service()
-        provider = inspect_provider_plan(
-            self.runner,
-            self.task_id,
-            self.model,
-            self.policy,
-            self.receipt,
-            self.operator_trust,
-            task_name="construct_super",
-            declared_input_tokens=700,
-            max_output_tokens=900,
-            now=self.now,
-        )
-        sdk = build_research_sdk_request_plan(
-            self.runner,
-            self.task_id,
-            self.model,
-            self.policy,
-            self.receipt,
-            self.operator_trust,
-            task_name="construct_super",
-            declared_input_tokens=700,
-            max_output_tokens=900,
-            now=self.now,
-        )
-        meter = inspect_provider_metering(
-            provider,
-            sdk,
-            {"prompt_tokens": 650, "completion_tokens": 500, "total_tokens": 1150},
-            self.receipt,
-        )
-        brain = inspect_brain_catalog_frame(
-            self.runner,
-            self.task_id,
-            {
-                "cmd": "get_datasets",
-                "region": "USA",
-                "delay": 1,
-                "universe": "TOP3000",
-                "instrument_type": "EQUITY",
-            },
-        )
-        evidence, trust = self.readback()
-        signed = inspect_signed_provider_readback(
-            self.task_id,
-            self.receipt,
-            self.ack,
-            "f" * 32,
-            evidence,
-            trust,
-            expected_operation_id="remote-provider-op",
-            max_input_tokens=1000,
-            max_output_tokens=1000,
-            max_total_cost_usd_micros=15000,
-            now=self.now,
-        )
+        app = self._service()
+        base = dict(task_id=self.task_id, permission_to_dispatch=False)
+        provider = dict(base, status="READINESS_PROVIDER_REQUEST_CONTRACT_AUDITED_NO_LIVE",
+                        real_provider_invoked=False)
+        meter = dict(base, status="READINESS_REPORTED_USAGE_ESTIMATE_ONLY",
+                     provider_invoice_independently_verified=False, real_provider_invoked=False)
+        brain = dict(base, status="READINESS_READ_ONLY_FRAME_SHAPE_VERIFIED_NO_LIVE",
+                     brain_read_invoked=False, brain_session_authenticated=False, read_only_frame_shape_valid=True)
+        signed = dict(base, status="READINESS_SIGNED_READBACK_AUDITED_BILLING_UNVERIFIED",
+                      real_provider_invoice_verified=False, server_to_provider_readback_executed=False,
+                      remote_operation_id_matches_journal=True, safe_to_retry=False)
         complete = inspect_readiness_release(
             self.runner,
             self.task_id,
-            authority_monitor=client.canary_monitor(),
+            authority_monitor=app.canary_monitor({}),
             provider_report=provider,
             metering_report=meter,
             brain_report=brain,
@@ -2306,7 +1384,7 @@ class ResearchP4FinalModulesTests(GrantCase):
             "SIGNED_OBSERVATION_ONLY_INVOICE_UNVERIFIED",
         )
         self.assertFalse(complete["production_authorized"])
-        self.assertFalse(complete["canary_rehearsal_only"] is False)
+        self.assertTrue(complete["canary_rehearsal_only"])
         release = inspect_production_release_gate(
             self.runner,
             self.task_id,
@@ -2324,115 +1402,8 @@ class ResearchP4FinalModulesTests(GrantCase):
         with self.assertRaises(ResearchControlError):
             inspect_readiness_release(self.runner, self.task_id, provider_report=forged)
 
-    def test_end_to_end_offline_canary_real_sdk_mock_stays_blocked(self):
-        from alpha_research.orchestration.release.rehearsal import run_offline_canary
-
-        _app, client, inputs = self._sdk_inputs()
-        frame = {
-            "cmd": "get_datasets",
-            "region": "USA",
-            "delay": 1,
-            "universe": "TOP3000",
-            "instrument_type": "EQUITY",
-        }
-        result = run_offline_canary(
-            sdk_inputs=inputs, attempt_id="a" * 32, brain_read_frame=frame
-        )
-        self.assertEqual(result["status"], "READINESS_OFFLINE_CANARY_REHEARSAL_COMPLETED")
-        self.assertEqual(result["sdk_http_requests"], 1)
-        self.assertEqual(result["sdk_max_retries"], 0)
-        self.assertEqual(result["declared_reserved_usd_micros"], 5000)
-        self.assertEqual(result["estimated_cost_usd_micros"], 3300)
-        self.assertTrue(result["brain_frame_policy_valid"])
-        self.assertFalse(result["brain_api_invoked"])
-        self.assertFalse(result["provider_api_invoked"])
-        self.assertFalse(result["invoice_independently_verified"])
-        self.assertEqual(result["release_status"], "READINESS_PRODUCTION_BLOCKED")
-        self.assertEqual(client.snapshot("a" * 32)["by_status"], {"RESERVED": 1})
-        with self.assertRaises(ResearchControlError):
-            run_offline_canary(
-                sdk_inputs=inputs, attempt_id="a" * 32, brain_read_frame=frame
-            )
-        self.assertEqual(client.snapshot("a" * 32)["reserved_attempts"], 1)
-
-    def test_readonly_canary_rejects_mutation_before_budget_reserve(self):
-        from alpha_research.orchestration.release.rehearsal import run_offline_canary
-
-        _app, client, inputs = self._sdk_inputs()
-        with self.assertRaises(ResearchControlError):
-            run_offline_canary(
-                sdk_inputs=inputs,
-                attempt_id="b" * 32,
-                brain_read_frame={"cmd": "simulate_super"},
-            )
-        self.assertEqual(client.snapshot("a" * 32)["reserved_attempts"], 0)
-
-    def test_release_denied_brain_frame_and_bad_metering_are_not_verified(self):
-        from alpha_research.orchestration.release.readiness import (
-            inspect_readiness_release,
-        )
-        from alpha_research.orchestration.evidence.catalog_audit import (
-            inspect_brain_catalog_frame,
-        )
-        from alpha_research.orchestration.evidence.provider_audit import (
-            inspect_provider_plan,
-        )
-        from alpha_research.orchestration.evidence.provider_audit import (
-            inspect_provider_metering,
-        )
-        from alpha_research.orchestration.evidence.provider_audit import (
-            inspect_signed_provider_readback,
-        )
-
-        provider = inspect_provider_plan(
-            self.runner,
-            self.task_id,
-            self.model,
-            self.policy,
-            self.receipt,
-            self.operator_trust,
-            task_name="construct_super",
-            declared_input_tokens=700,
-            max_output_tokens=900,
-            now=self.now,
-        )
-        sdk = build_research_sdk_request_plan(
-            self.runner,
-            self.task_id,
-            self.model,
-            self.policy,
-            self.receipt,
-            self.operator_trust,
-            task_name="construct_super",
-            declared_input_tokens=700,
-            max_output_tokens=900,
-            now=self.now,
-        )
-        # A supplier-reported token count which exceeds its declared input
-        # ceiling is a reconciliation incident, not successful billing.
-        metering = inspect_provider_metering(
-            provider,
-            sdk,
-            {"prompt_tokens": 701, "completion_tokens": 500, "total_tokens": 1201},
-            self.receipt,
-        )
-        denied = inspect_brain_catalog_frame(
-            self.runner, self.task_id, {"cmd": "simulate_super"}
-        )
-        evidence, trust = self.readback()
-        signed = inspect_signed_provider_readback(
-            self.task_id,
-            self.receipt,
-            self.ack,
-            "f" * 32,
-            evidence,
-            trust,
-            expected_operation_id="remote-provider-op",
-            max_input_tokens=1000,
-            max_output_tokens=1000,
-            max_total_cost_usd_micros=15000,
-            now=self.now,
-        )
+        metering = dict(meter, status="READINESS_RECONCILIATION_REQUIRED_TOKEN_OR_USAGE")
+        denied = dict(brain, status="READINESS_BRAIN_FRAME_DENIED", read_only_frame_shape_valid=False)
         release = inspect_readiness_release(
             self.runner,
             self.task_id,

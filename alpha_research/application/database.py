@@ -121,9 +121,3 @@ def database_scope(environment=None, databases=None):
             raise ValueError("Ambiguous database binding")
         return nullcontext(databases)
     return closing(ResearchDatabases(environment))
-
-
-def open_database(role, environment):
-    """Open a single standalone role. The caller owns the returned transaction source."""
-    resources = ResearchDatabases(environment, roles=(role,))
-    return resources.binding, resources.role(role)

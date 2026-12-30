@@ -8,14 +8,13 @@ from unittest.mock import Mock
 
 from alpha_research.application.database_application import DatabaseApplication
 
-from alpha_research.application.research_arguments import parse_research_arguments
 from alpha_research.application.research_requests import ResearchRequestResolver, campaign_recovery
 from alpha_research.cli_commands.parser import build_parser
 
 
 class ResearchScopeTests(unittest.TestCase):
     def resolve(self, command, *args, **scope):
-        parsed = parse_research_arguments([command, "--objective", "inspect margins", *args])
+        parsed = build_parser().parse_args([command, "--objective", "inspect margins", *args])
         return ResearchRequestResolver({"scope": scope}).resolve(parsed)
 
     def test_campaign_pins_dataset_order_budget_and_ppa_to_identity(self):
@@ -85,7 +84,7 @@ class ResearchScopeTests(unittest.TestCase):
                 configuration, catalog = Mock(), Mock()
                 configuration.snapshot.return_value = {"config": {"scope": configured}}
                 app = DatabaseApplication(None, configuration, catalog, None)
-                args = parse_research_arguments(["plan-" + family, "--objective", "inspect", *flags])
+                args = build_parser().parse_args(["plan-" + family, "--objective", "inspect", *flags])
                 app.plan(args)
                 run = self.resolve("run-" + family, *flags, **configured).request
                 if family == "super":
@@ -106,7 +105,7 @@ class ResearchScopeTests(unittest.TestCase):
                 configuration, catalog = Mock(), Mock()
                 configuration.snapshot.return_value = {"config": {"scope": configured}}
                 app = DatabaseApplication(None, configuration, catalog, None)
-                args = parse_research_arguments(["plan-" + family, "--objective", "inspect", *flags])
+                args = build_parser().parse_args(["plan-" + family, "--objective", "inspect", *flags])
                 with self.assertRaises(ValueError):
                     app.plan(args)
                 with self.assertRaises(ValueError):
@@ -143,7 +142,7 @@ class ResearchScopeTests(unittest.TestCase):
 
     def test_recovery_cannot_rebind_scope_budget_or_authority(self):
         command = ["run-campaign", "--resume-campaign", "original"]
-        parse = parse_research_arguments
+        parse = build_parser().parse_args
         self.assertEqual(campaign_recovery(parse(command))["task_id"], "original")
         self.assertEqual(
             campaign_recovery(parse(command + ["--attribution-only"]))["command"], "attribution"

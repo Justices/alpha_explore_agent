@@ -6,61 +6,6 @@ from alpha_research.config import DEFAULT_CONFIG
 from alpha_research.qualification.ppa import evaluate_ppa
 from alpha_research.qualification.applicability import RA_CHECK_NAMES
 
-# Legal transitions of the alpha lifecycle (design §3.3).
-TRANSITIONS = {
-    "CREATED": {"SIMULATED"},
-    "SIMULATED": {"CLASSIFIED", "TECH_ERROR"},
-    "CLASSIFIED": {"BELOW_THRESHOLD", "RA_PASSED", "RA_FAILED"},
-    "RA_PASSED": {"CORR_PASSED", "CORR_REJECTED"},
-    "CORR_PASSED": {"CANDIDATE"},
-    "BELOW_THRESHOLD": set(),
-    "RA_FAILED": set(),
-    "CORR_REJECTED": set(),
-    "CANDIDATE": set(),
-    "TECH_ERROR": set(),
-}
-
-
-class GateOrderError(RuntimeError):
-    """Raised when a gate step is attempted out of order."""
-
-
-def can_transition(src: str, dst: str) -> bool:
-    return dst in TRANSITIONS.get(src, set())
-
-
-def assert_correlation_allowed(alpha: dict) -> None:
-    """Precondition for any correlation check: RA must have passed."""
-    if (alpha.get("state") != "RA_PASSED" or alpha.get("ra_fail_count") != 0
-            or alpha.get("ra_readable") is not True):
-        raise GateOrderError(
-            f"correlation check forbidden in state {alpha.get('state')}: "
-            "readable RA evidence with zero failures is required")
-
-
-def ra_gate(ra_fail_count: int) -> bool:
-    """RA Gate passes iff the fail count is exactly zero."""
-    return ra_fail_count == 0
-
-
-def correlation_verdict(prod_corr, self_corr, pairwise_corrs, cfg: dict):
-    """Current research rule: prod/self and pairwise are strictly below limits."""
-    g = cfg["gate"]
-    reasons = []
-    for name, value in (("prod", prod_corr), ("self", self_corr)):
-        number = _finite(value)
-        limit = g[name + "_corr_max"]
-        if number is None or not -1 <= number <= 1 or abs(number) >= limit:
-            reasons.append(f"{name}_corr {value} must be strictly below +/-{limit}")
-    for other_id, value in (pairwise_corrs or {}).items():
-        number = _finite(value)
-        if (number is None or not -1 <= number <= 1
-                or abs(number) >= g["pairwise_corr_max"]):
-            reasons.append(
-                f"pairwise vs {other_id}: abs({value}) not < {g['pairwise_corr_max']}")
-    return (not reasons, reasons)
-
-
 SUPPORTED_REGIONS = frozenset({"ASI", "CHN", "DEU", "EUR", "GBR", "GLB",
                                "HKG", "IND", "KOR", "USA"})
 
@@ -112,19 +57,6 @@ def _checks(detail, check_payload):
     rows = [row for row in source if isinstance(row, dict)
             and row.get("name") in RA_CHECK_NAMES]
     return rows or None
-
-
-def ra_correlation_check_state(detail):
-    """Classify whether readable RA checks permit correlation diagnostics."""
-    rows = _checks(detail, None)
-    if rows is None:
-        return "unavailable"
-    states = [str(row.get("result") or "").upper() for row in rows]
-    if any(state not in {"PASS", "PENDING", "FAIL", "WARNING"} for state in states):
-        return "unavailable"
-    if any(state in {"FAIL", "WARNING"} for state in states):
-        return "fail"
-    return "pending" if "PENDING" in states else "pass"
 
 
 def _two_year(is_data, rows):

@@ -81,13 +81,6 @@ class TaskQueries:
         with task_transaction(self._database, readonly=True) as session:
             return result(session, RECOVERY_TARGETS, canonical_json_text(current_revision(snapshot)))
 
-    def assessments(self, policy, *, offset=0, limit=100):
-        if not 0 <= offset <= 2**63 - 1 or not 1 <= limit <= 100:
-            raise ValueError("Invalid assessment page")
-        with task_transaction(self._database, readonly=True) as session:
-            return result(session, sql.VISIBLE_ASSESSMENTS,
-                          policy, offset, limit)
-
     def inspect(self, task_id):
         with task_transaction(self._database, readonly=True) as session:
             return result(session, sql.TASK_SNAPSHOT, required_id(task_id))
@@ -154,10 +147,6 @@ class TaskSupervisorStore:
         self._control = control
         self._check_registration = check_registration
         self._owner = None
-
-    @property
-    def can_control_queue(self):
-        return self._control is not None
 
     @contextmanager
     def runtime(self, runtime_id):

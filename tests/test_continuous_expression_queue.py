@@ -1,21 +1,10 @@
 """Regression contracts for continuous expression queue."""
 
 from alpha_research.domain.task_execution import TaskStorageError
-from alpha_research.integrations.brain.common import PlatformError
 from tests.campaign_case import CampaignCase
 
 
 class ContinuousExpressionQueueTests(CampaignCase):
-    def test_ten_anchor_packets_resume_and_keep_platform_groups_at_eight_or_less(self):
-        from alpha_research.workflows.regular.semantic_field_plan import (
-            FIXED_PACKING,
-            _entries,
-        )
-        entries=_entries({"fields":[{"id":str(i)} for i in range(21)]},{},{},None,packing=FIXED_PACKING)
-        self.assertEqual([len(row["field_ids"]) for row in entries],[10,10,1])
-        self.scenario()
-        with self.assertRaises((ValueError,PlatformError)): self.publish(*(f"rank(z)+{i}" for i in range(9)))
-
     def test_cursor_cannot_skip_fields_without_generation_or_failure_evidence(self):
         self.open_first()
         with self.assertRaises((TaskStorageError,ValueError)):self.schedule.complete(self.grant,self.batch,cursor=-1,report={"generation_complete":True})

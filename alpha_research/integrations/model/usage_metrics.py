@@ -30,17 +30,3 @@ def sdk_cache_metrics(usage):
     if hit is not None and detail is not None and hit != detail:
         return {}
     return cache_partition(total, hit=hit if hit is not None else detail, miss=miss)
-
-
-def receipt_cache_metrics(usage, *, provider):
-    if not isinstance(usage, dict):
-        return {}
-    if provider == "openai_sdk":
-        return cache_partition(usage.get("prompt_tokens"),
-                               hit=usage.get("cached_input_tokens"),
-                               miss=usage.get("uncached_input_tokens"))
-    if provider == "codex_cli" and "codex_usage" not in usage:
-        return cache_partition(usage.get("input_tokens"), hit=usage.get("cached_input_tokens"))
-    # Persistent Codex input/output are reconciled cumulative deltas. Do not
-    # assume cached counter semantics, or conflate Claude cache reads/writes.
-    return {}

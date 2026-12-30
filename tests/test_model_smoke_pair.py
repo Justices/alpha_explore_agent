@@ -1,40 +1,13 @@
 """Regression contracts for model smoke pair."""
 
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
 
-from alpha_research.agents.model_contracts import ProviderRequest, ProviderResponse
-from alpha_research.application.model_factory import build_model_provider
-from alpha_research.application.model_probe import ModelProbeError, offline_probe
+from alpha_research.agents.model_contracts import ProviderRequest
+from alpha_research.application.model_factory import ModelProviderRegistry
 from tests.model_case import ModelCase
-from tests.test_postgresql_catalog import _cli
 
 
 class ModelSmokePairTests(ModelCase):
-    def test_without_explicit_authorization_neither_role_invokes_provider(self):
-        with patch("subprocess.run", side_effect=AssertionError), self.assertRaises(SystemExit) as exc:
-            _cli(self.root,"models","smoke","--role","both")
-        self.assertEqual(exc.exception.code,2)
-        self.assertEqual(self.client.calls,[])
-
-    def test_authorized_smoke_calls_each_role_only_once_and_without_brain(self):
-        self.probe_route()
-        provider=Mock(return_value=self.response)
-        before=list(self.client.calls)
-        roles = ["research_lead", "research_executor"]
-        state = offline_probe(self.journal, "check", roles, provider)
-        self.assertEqual([a["role"] for a in state["attempts"]], roles)
-        self.assertEqual(provider.call_count, 2)
-        self.assertEqual(before, self.client.calls)
-
-    def test_contract_mismatch_short_circuits_second_role(self):
-        self.probe_route()
-        provider = Mock(return_value=ProviderResponse.create({"ready":False}))
-        with self.assertRaises(ModelProbeError):
-            offline_probe(self.journal,"check",["research_lead","research_executor"],provider)
-        self.assertEqual(provider.call_count,1)
-        self.assertEqual(self.journal.read("check")["status"], "CONTRACT_MISMATCH")
-
     def test_missing_executor_key_rejects_before_any_paid_call(self):
         from alpha_research.agents.doctor import check_registered_roles
         from alpha_research.agents.registry import (
@@ -90,9 +63,7 @@ class ModelSmokePairTests(ModelCase):
             "model": "fixture",
             "response_format": "none",
         }
-        client = build_model_provider(
-            config, sdk_factory=factory, environ={"FIXTURE_MODEL_KEY": "secret"}
-        )
+        client = ModelProviderRegistry(sdk_factory=factory, environ={"FIXTURE_MODEL_KEY": "secret"}).build(config)
         response = (
             _provider_response := client.complete(
                 ProviderRequest.create("model_probe", {"no_tools": True})
@@ -108,8 +79,3 @@ class ModelSmokePairTests(ModelCase):
             )
         ).decision
         self.assertNotIn("max_tokens", envelopes[1])
-
-    def test_single_role_requires_explicit_permission_for_real_provider(self):
-        with self.assertRaises(SystemExit):
-            _cli(self.root, "--lead","glm","--executor","kimi","models","smoke","--role","research_executor")
-        self.assertEqual(self.client.calls,[])

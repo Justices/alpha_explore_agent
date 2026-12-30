@@ -56,14 +56,6 @@ def resolve_ppa(objective, selected, *, text_allowed):
     return positive
 
 
-def ppa_requested(objective):
-    """Read legacy objectives without authorizing examples, negations or ambiguous targets."""
-    if not isinstance(objective, str):
-        return False
-    positive, negative, ambiguous = _objective_signals(objective)
-    return positive and not negative and not ambiguous
-
-
 def evaluate_ppa(operator_count, field_count, sharpe):
     """Classify the three supplied PPA rules from local, readable evidence."""
     failures, pending = [], []
@@ -85,19 +77,3 @@ def evaluate_ppa(operator_count, field_count, sharpe):
             "operator_count": operator_count, "field_count": field_count,
             "sharpe": number if number is not None and math.isfinite(number) else None,
             "failures": failures, "pending": pending}
-
-
-def ppa_gate_kwargs(prereg, expression):
-    """Use locked per-expression validation to supply structural PPA evidence."""
-    research_type = prereg.get("research_type")
-    if research_type not in {None, "PPA", "REGULAR"}:
-        raise ValueError("unrecognized research type")
-    enabled = (research_type == "PPA" if research_type is not None
-               else ppa_requested(prereg.get("objective")))
-    validation = (prereg.get("validation") or {}).get(expression)
-    fields = validation.get("fields") if isinstance(validation, dict) else None
-    if (not isinstance(fields, list) or any(not isinstance(field, str) or not field for field in fields)
-            or len(set(fields)) != len(fields)):
-        fields = None
-    return {"ppa": enabled, "ppa_expression": expression if enabled else None,
-            "field_count": len(fields) if fields is not None else None}

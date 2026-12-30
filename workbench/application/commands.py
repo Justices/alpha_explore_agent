@@ -76,49 +76,19 @@ class WorkbenchCommands:
         raise ValueError("操作无效或缺少数据库计划")
 
     def feedback(self, request):
-        from alpha_research.application.task_configuration import initialize_research_config
-
         action = request.get("action")
         if action not in ("inbox", "preview", "disposition", "accept"):
             raise ValueError("未知反馈操作")
-        if action != "inbox" and not all(isinstance(request.get(k), str) and request[k].strip() for k in ("task_id", "batch_ref", "sha256")):
-            raise ValueError("反馈需要原任务、批次和摘要")
-        source = request.get("source", "native")
-        if source == "native" and action != "inbox" and not request.get("result_id"):
-            raise ValueError("原生反馈需要结果号")
-        if source == "regular" and request.get("action") in ("accept", "disposition", "preview"):
-            from alpha_research.knowledge.intelligence_contracts import text_value
-
-            if request.get("result_id"):
-                raise ValueError("Regular 反馈仅接受批次与提案摘要")
-            digest = request["sha256"]
-            with self.workspace.database.feedback(request["batch_ref"]) as inbox:
-                original = inbox.original(request["task_id"], digest)
-                if request["action"] == "preview":
-                    return 200, dict(observation=original, proposal_sha256=digest)
-                note = text_value(request["review_note"], 1200)
-                status = "ACCEPTED" if request["action"] == "accept" else request["decision"]
-                if status not in ("ACCEPTED", "NEEDS_EVIDENCE", "REJECTED") or (status == "ACCEPTED" and request["action"] != "accept"):
-                    raise ValueError("未知反馈裁决")
-                return 200, inbox.save_review(digest, dict(proposal_sha256=digest, status=status, reviewer="workbench", reason=note))
-        if source != "native":
-            raise ValueError("未知反馈来源")
-        with self.workspace.database.reviews(initialize_research_config(self.workspace.arguments)) as reviews:
-            if request.get("action") == "inbox":
-                return 200, reviews.feedback(request.get("cursor"), request.get("limit", 10))
-            original = reviews.advisory_proposal(request["result_id"])
-            value = original["observation"]
-            if (original["proposal_sha256"] != request["sha256"] or
-                    (value["task_id"], value["batch_id"]) != (request["task_id"], request["batch_ref"])):
-                raise ValueError("反馈归属不匹配")
-            if request.get("action") == "disposition":
-                return 200, reviews.disposition(request["result_id"], request["sha256"],
-                                                request["decision"], request["review_note"])
-            if request.get("action") == "preview":
-                return 200, original
-            if request.get("action") == "accept":
-                return 200, reviews.accept_advisory(request["result_id"], expected_sha=request.get("proposal_sha256", request.get("sha256")),
-                                                    review_note=request["review_note"])
+        with self.workspace.database.feedback() as review:
+            if action == "inbox":
+                if request.get("source", "native") != "native":
+                    raise ValueError("未知反馈来源")
+                return 200, review.inbox(request.get("cursor"), request.get("limit", 10))
+            if action == "preview":
+                return 200, review.preview(request)
+            if action == "accept":
+                return 200, review.accept(request)
+            return 200, review.disposition(request)
 
     def fill_missing(self, app, request, credentials):
         from workbench.application.database_diagnostics import requested_probes

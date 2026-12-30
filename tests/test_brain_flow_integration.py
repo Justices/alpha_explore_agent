@@ -6,12 +6,10 @@ from types import SimpleNamespace
 
 from alpha_research.config import DEFAULT_CONFIG
 from alpha_research.domain.task_execution import TaskStorageError
-from alpha_research.qualification.audit_policy import reconcile_audit_rows
 from alpha_research.qualification.gates import evaluate_candidate
 from alpha_research.workflows.regular.errors import ResearchError
 from alpha_research.workflows.regular.scope_resolver import RegularScopeResolver
 from alpha_research.workflows.regular.settings_validation import validate_test_period
-from tests.postgresql_instance import checkpoint_evidence
 from tests.simulation_case import SimulationCase
 
 
@@ -81,22 +79,6 @@ class TestCanonicalAuditPolicy(unittest.TestCase):
         rule = dict(reference="test-only", required=["LOW_SHARPE"],
                     excluded=sorted(RA_CHECK_NAMES - {"LOW_SHARPE"}))
         self.enterContext(patch.dict(APPROVED_RULES, {("regular", "REGULAR", "GLB", 1): rule}))
-        self.settings = {
-            "instrument_type": "EQUITY",
-            "region": "GLB",
-            "universe": "TOP3000",
-            "delay": 1,
-            "decay": 4,
-            "neutralization": "MARKET",
-            "truncation": 0.08,
-            "pasteurization": "ON",
-            "unit_handling": "VERIFY",
-            "nan_handling": "OFF",
-            "language": "FASTEXPR",
-            "visualization": False,
-            "test_period": "P0Y0M",
-            "max_trade": "OFF",
-        }
         self.details = {
             "id": "A1",
             "type": "REGULAR",
@@ -136,150 +118,7 @@ class TestCanonicalAuditPolicy(unittest.TestCase):
             }
         )
         self.correlations = {"prod": 0.4, "self": 0.5, "pairwise": {}}
-        self.prereg = {
-            "dataset_id": "analyst69",
-            "scope": {"region": "GLB", "universe": "TOP3000", "delay": 1},
-            "simulation_settings": deepcopy(self.settings),
-            "variants": [{"expression": "rank(field)"}],
-            "operator_counts": {"rank(field)": 1},
-        }
-        self.readback = {
-            "A1": {
-                "details": deepcopy(self.details),
-                "review": {
-                    "verdict": "CLEAR",
-                    "reason": "reviewed",
-                    "evidence_refs": ["readback"],
-                },
-            }
-        }
-        self.audit = {
-            "alpha_id": "A1",
-            "candidate_eligible": True,
-            "local_self_correlation": dict(limit=.8, value=.3, comparison_count=2, window_years=4,
-                                            status="pass", complete=True),
-            "candidate_status": "candidate",
-            "candidate_metric_failures": [],
-            "gate_failures": [],
-            "gate_pending": [],
-            "raw_details": deepcopy(self.details),
-            "prod_corr": 0.4,
-            "self_corr": 0.5,
-            "expression": "rank(field)",
-            "field_admission": {
-                "passed": True,
-                "dataset": "analyst69",
-                "scope": {
-                    "region": "GLB",
-                    "universe": "TOP3000",
-                    "delay": 1,
-                    "instrument_type": "EQUITY",
-                },
-                "fields": [{"id": "field"}],
-                "failures": [],
-            },
-            "pairwise_state": "not_applicable",
-            "pairwise": [],
-        }
-        self.audit_rows = [self.audit]
         self.agent=SimpleNamespace(scope_resolver=RegularScopeResolver(gateway=None,config=self.config,decisions=None))
-
-    def _run(self):
-        verdict = evaluate_candidate(
-            self.details,
-            {"checks": self.details["is"]["checks"]},
-            "GLB",
-            self.config,
-            correlations=self.correlations,
-            pairwise=self.correlations["pairwise"],
-            expected_pairwise_ids=list(self.correlations["pairwise"]),
-            operator_count=1,
-        )
-        verdict["correlations"] = deepcopy(self.correlations)
-        saved=checkpoint_evidence(rows=self.audit_rows,readback=self.readback,prereg=self.prereg)
-        return reconcile_audit_rows("A1",saved["rows"],verdict,saved["readback"]["A1"],saved["prereg"],self.config,"rank(field)")
-
-    def test_incomplete_applicability_cannot_be_replaced_by_an_external_pass(self):
-        from unittest.mock import patch
-        from alpha_research.qualification.applicability import APPROVED_RULES
-
-        with patch.dict(APPROVED_RULES, {}, clear=True):
-            audit = self._run()
-            self.assertIn("ra_applicability_unverified", audit["pending"])
-            self.assertNotEqual(audit["status"], "CANDIDATE")
-
-    def test_external_metric_threshold_does_not_override_project_threshold(self):
-        self.audit.update(
-            {
-                "candidate_eligible": False,
-                "candidate_status": "failed",
-                "candidate_metric_failures": ["primary_sharpe"],
-                "gate_failures": ["primary_sharpe"],
-            }
-        )
-        verdict = self._run()
-        self.assertEqual(verdict["status"], "CANDIDATE")
-        self.assertEqual(
-            verdict["canonical_audit"]["gate_failures"], ["primary_sharpe"]
-        )
-        self.assertEqual(verdict["canonical_audit"]["gate_config"]["sharpe_min"], 1.4)
-
-    def test_regular_audit_does_not_enforce_ppa_operator_or_field_limits(self):
-        self.prereg["operator_counts"]["rank(field)"] = 9
-        self.audit["field_admission"]["fields"] = [
-            {"id": name} for name in ("field", "field_b", "field_c", "field_d")
-        ]
-        self.assertEqual(self._run()["status"], "CANDIDATE")
-
-    def test_ppa_audit_rechecks_structural_evidence(self):
-        self.prereg["research_type"] = "PPA"
-        self.prereg["operator_counts"]["rank(field)"] = 9
-        self.prereg["validation"] = {
-            "rank(field)": {"fields": ["field"], "operator_count": 9}
-        }
-        verdict = self._run()
-        self.assertNotEqual(verdict["status"], "CANDIDATE")
-        self.assertIn("ppa_operator_count", verdict["failures"])
-
-    def test_ppa_audit_requires_fields_to_match_pre_backtest_evidence(self):
-        self.prereg["research_type"] = "PPA"
-        self.prereg["validation"] = {
-            "rank(field)": {"fields": ["field", "other"], "operator_count": 1}
-        }
-        verdict = self._run()
-        self.assertEqual(verdict["status"], "PENDING_FULL_AUDIT")
-        self.assertIn("ppa_field_count_unavailable", verdict["pending"])
-
-    def test_ppa_audit_enforces_one_sharpe_even_with_a_lower_candidate_setting(self):
-        self.config["gate"]["sharpe_min"] = 0.5
-        for details in (
-            self.details,
-            self.readback["A1"]["details"],
-            self.audit["raw_details"],
-        ):
-            details["is"]["sharpe"] = 0.99
-        self.prereg["research_type"] = "PPA"
-        self.prereg["validation"] = {
-            "rank(field)": {"fields": ["field"], "operator_count": 1}
-        }
-        verdict = self._run()
-        self.assertNotEqual(verdict["status"], "CANDIDATE")
-        self.assertIn("ppa_sharpe", verdict["failures"])
-
-    def test_complete_local_evidence_does_not_override_project_metric_failure(self):
-        self.audit.pop("candidate_eligible")
-        self.audit.update(
-            {
-                "audit_kind": "local_evidence",
-                "evidence_complete": True,
-                "candidate_status": "evidence_complete",
-            }
-        )
-        self.config["gate"]["sharpe_min"] = 1.6
-        verdict = self._run()
-        self.assertNotEqual(verdict["status"], "CANDIDATE")
-        self.assertTrue(verdict["canonical_audit"]["evidence_complete"])
-        self.assertIn("sharpe", verdict["failures"])
 
     def test_custom_gate_configuration_is_validated_without_forcing_defaults(self):
         self.agent.scope_resolver.validate_policy()
@@ -302,7 +141,9 @@ class TestCanonicalAuditPolicy(unittest.TestCase):
 
     def test_stricter_project_metric_threshold_is_never_overridden(self):
         self.config["gate"]["sharpe_min"] = 1.6
-        self.assertNotEqual(self._run()["status"], "CANDIDATE")
+        result = evaluate_candidate(self.details, {"checks": self.details["is"]["checks"]},
+                                    "GLB", self.config, correlations=self.correlations)
+        self.assertIn("sharpe", result["failures"])
 
     def test_risk_neutralized_metrics_use_project_thresholds(self):
         self.config["gate"].update(
@@ -310,23 +151,9 @@ class TestCanonicalAuditPolicy(unittest.TestCase):
         )
         risk = {"sharpe": 0.9, "fitness": 0.65, "margin": 0.001}
         self.details["is"]["riskNeutralized"] = deepcopy(risk)
-        self.readback["A1"]["details"]["is"]["riskNeutralized"] = deepcopy(risk)
-        self.audit["raw_details"]["is"]["riskNeutralized"] = deepcopy(risk)
-        self.audit.update(
-            {
-                "candidate_eligible": False,
-                "candidate_status": "failed",
-                "candidate_metric_failures": [
-                    "risk_neutralized_sharpe",
-                    "risk_neutralized_fitness",
-                ],
-                "gate_failures": [
-                    "risk_neutralized_sharpe",
-                    "risk_neutralized_fitness",
-                ],
-            }
-        )
-        self.assertEqual(self._run()["status"], "CANDIDATE")
+        result = evaluate_candidate(self.details, {"checks": self.details["is"]["checks"]},
+                                    "GLB", self.config, correlations=self.correlations)
+        self.assertEqual(result["status"], "CANDIDATE")
 
     def test_legacy_config_uses_existing_risk_defaults(self):
         self.config["gate"].pop("risk_neutralized_sharpe_min")
@@ -365,199 +192,6 @@ class TestCanonicalAuditPolicy(unittest.TestCase):
         self.assertIn(
             "risk_neutralized_sharpe_threshold_unavailable", verdict["pending"]
         )
-
-    def test_unverified_research_evidence_remains_pending(self):
-        self.audit.update(
-            {
-                "candidate_eligible": False,
-                "candidate_status": "checks_pending",
-                "gate_pending": ["pre_backtest_evidence_unverified"],
-            }
-        )
-        verdict = self._run()
-        self.assertEqual(verdict["status"], "PENDING_FULL_AUDIT")
-        self.assertIn(
-            "canonical_audit:pre_backtest_evidence_unverified", verdict["pending"]
-        )
-
-    def test_unknown_audit_failure_is_pending(self):
-        self.audit.update(
-            {
-                "candidate_eligible": False,
-                "candidate_status": "failed",
-                "gate_failures": ["future_unknown_gate"],
-            }
-        )
-        verdict = self._run()
-        self.assertEqual(verdict["status"], "PENDING_FULL_AUDIT")
-        self.assertTrue(
-            any("future_unknown_gate" in item for item in verdict["pending"])
-        )
-
-    def test_external_pair_conflict_uses_project_limit(self):
-        self.correlations["pairwise"] = {"B1": 0.45}
-        self.audit.update(
-            {
-                "candidate_eligible": False,
-                "candidate_status": "pairwise_conflict",
-                "gate_pending": ["pairwise_conflict_requires_user_choice"],
-                "pairwise_state": "evaluated",
-                "pairwise": [
-                    {"pair": ["A1", "B1"], "corr": 0.45, "verdict": "conflict"}
-                ],
-            }
-        )
-        self.assertEqual(self._run()["status"], "CANDIDATE")
-
-    def test_additional_audit_pair_obeys_project_limit(self):
-        self.config["gate"]["pairwise_corr_max"] = 0.4
-        self.audit.update(
-            {
-                "candidate_eligible": False,
-                "candidate_status": "pairwise_conflict",
-                "gate_pending": ["pairwise_conflict_requires_user_choice"],
-                "pairwise_state": "evaluated",
-                "pairwise": [
-                    {"pair": ["A1", "B1"], "corr": 0.45, "verdict": "conflict"}
-                ],
-            }
-        )
-        verdict = self._run()
-        self.assertEqual(verdict["status"], "PAIRWISE_CONFLICT")
-        self.assertIn("pairwise:B1", verdict["failures"])
-
-    def test_self_correlation_is_rechecked_against_the_strict_project_limit(self):
-        for value, status in ((0.75, "CANDIDATE"), (0.8, "CORR_REJECTED")):
-            with self.subTest(value=value):
-                self.correlations["self"] = value
-                self.audit.update(
-                    candidate_eligible=False, candidate_status="failed",
-                    self_corr=value, gate_failures=["individual_correlation_exceeded"],
-                )
-                self.assertEqual(self._run()["status"], status)
-
-    def test_pairwise_correlation_at_project_limit_conflicts(self):
-        self.audit.update(
-            {
-                "candidate_eligible": False,
-                "candidate_status": "pairwise_conflict",
-                "gate_pending": ["pairwise_conflict_requires_user_choice"],
-                "pairwise_state": "evaluated",
-                "pairwise": [
-                    {"pair": ["A1", "B1"], "corr": 0.5, "verdict": "conflict"}
-                ],
-            }
-        )
-        verdict = self._run()
-        self.assertEqual(verdict["status"], "PAIRWISE_CONFLICT")
-        self.assertIn("pairwise:B1", verdict["failures"])
-
-    def test_audit_correlation_uses_stricter_project_limit(self):
-        self.config["gate"]["prod_corr_max"] = 0.6
-        self.audit["prod_corr"] = 0.65
-        verdict = self._run()
-        self.assertEqual(verdict["status"], "CORR_REJECTED")
-        self.assertIn("prod_correlation", verdict["failures"])
-
-    def test_unavailable_audit_correlation_requires_complete_local_evidence(self):
-        self.correlations["self"] = 0.75
-        self.audit.update(
-            {
-                "candidate_eligible": False,
-                "candidate_status": "checks_pending",
-                "prod_corr": None,
-                "self_corr": None,
-                "gate_pending": ["individual_correlation_unavailable"],
-            }
-        )
-        self.assertEqual(self._run()["status"], "PENDING_FULL_AUDIT")
-        self.readback["A1"]["correlation_raw"] = {
-            "checks": {
-                "production": {"correlation_data": {"max": 0.4}},
-                "self": {
-                    "correlation_data": {
-                        "count": 1,
-                        "next": None,
-                        "schema": {
-                            "properties": [{"name": "alphaId"}, {"name": "correlation"}]
-                        },
-                        "records": [["OTHER", 0.75]],
-                    }
-                },
-            }
-        }
-        self.assertEqual(self._run()["status"], "CANDIDATE")
-
-    def test_invalid_audit_pair_is_unresolved(self):
-        self.audit.update(
-            {
-                "candidate_eligible": False,
-                "candidate_status": "checks_pending",
-                "gate_pending": ["pairwise_correlation_unavailable"],
-                "pairwise_state": "evaluated",
-                "pairwise": [
-                    {"pair": ["A1", "B1"], "corr": None, "verdict": "pending"}
-                ],
-            }
-        )
-        verdict = self._run()
-        self.assertEqual(verdict["status"], "PENDING_FULL_AUDIT")
-        self.assertIn(
-            "canonical_audit:pairwise_evidence_unavailable", verdict["pending"]
-        )
-
-    def test_later_platform_failure_is_not_ignored(self):
-        self.audit["raw_details"]["is"]["checks"][0]["result"] = "FAIL"
-        self.audit.update(
-            {
-                "candidate_eligible": False,
-                "candidate_status": "failed",
-                "candidate_metric_failures": ["ra_failed_count"],
-                "gate_failures": ["ra_failed_count"],
-            }
-        )
-        verdict = self._run()
-        self.assertNotEqual(verdict["status"], "CANDIDATE")
-        self.assertIn("ra:LOW_SHARPE", verdict["failures"])
-
-    def test_unrecognized_platform_checks_preserve_failure_or_pending_status(self):
-        for result, key, reason in (
-            ("FAIL", "failures", "platform_check:NEW_PLATFORM_CHECK"),
-            ("PENDING", "pending", "platform_check_pending:NEW_PLATFORM_CHECK"),
-        ):
-            with self.subTest(result=result):
-                rows = [self.details, self.readback["A1"]["details"], self.audit["raw_details"]]
-                for details in rows:
-                    details["is"]["checks"].append({"name": "NEW_PLATFORM_CHECK", "result": result})
-                try:
-                    verdict = self._run()
-                    self.assertNotEqual(verdict["status"], "CANDIDATE")
-                    self.assertIn(reason, verdict[key])
-                    if result == "PENDING":
-                        self.assertEqual(verdict["status"], "PENDING_FULL_AUDIT")
-                finally:
-                    for details in rows:
-                        details["is"]["checks"].pop()
-
-    def test_duplicate_or_incomplete_audit_rows_are_pending(self):
-        self.audit_rows = [self.audit, deepcopy(self.audit)]
-        self.assertEqual(self._run()["status"], "PENDING_FULL_AUDIT")
-        self.audit_rows = [{"alpha_id": "A1", "candidate_eligible": True}]
-        self.assertEqual(self._run()["status"], "PENDING_FULL_AUDIT")
-
-    def test_mismatched_admission_or_settings_are_pending(self):
-        self.audit["field_admission"]["dataset"] = "other"
-        self.assertEqual(self._run()["status"], "PENDING_FULL_AUDIT")
-        self.audit["field_admission"]["dataset"] = "analyst69"
-        self.audit["raw_details"]["settings"]["testPeriod"] = "P1Y0M"
-        self.assertEqual(self._run()["status"], "PENDING_FULL_AUDIT")
-
-    def test_changed_readback_remains_pending_even_if_metrics_pass(self):
-        self.audit["raw_details"]["is"]["sharpe"] = 1.7
-        verdict = self._run()
-        self.assertEqual(verdict["status"], "PENDING_FULL_AUDIT")
-        self.assertIn("canonical_audit:readback_changed", verdict["pending"])
-
 
 if __name__ == "__main__":
     unittest.main()

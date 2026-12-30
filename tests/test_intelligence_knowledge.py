@@ -6,11 +6,10 @@ from alpha_research.knowledge.classification_graph import ClassificationGraph
 from alpha_research.knowledge.intelligence_contracts import KnowledgeKey
 from alpha_research.knowledge.taxonomy_publication import (
     CategoryTaxonomyPublication,
-    ScopeDatasetTaxonomyPublication,
     TaxonomyPublication,
 )
 from alpha_research.research_intelligence import ResearchIntelligence
-from tests.catalog_case import DATASETS, FIELDS
+from tests.catalog_case import FIELDS
 from tests.profile_case import ProfileCase
 
 
@@ -60,16 +59,6 @@ class KnowledgeContracts(ProfileCase):
         self.assertEqual(updated["status"], "PUBLISHED")
         self.assertEqual(updated["sha256"], conflict["sha256"])
         self.assertEqual(self.repo.version(self.key(), first["sha256"])["status"], "AVAILABLE")
-
-    def test_scope_dataset_taxonomy_covers_uncategorized_members_and_is_scope_bound(self):
-        self.client.data["/data-sets"].append({"id":"other","name":"Unclassified","region":"USA","delay":1,"universe":"TOP"})
-        self.refresh(DATASETS)
-        part=super().partition(datasets=True)
-        publisher=ScopeDatasetTaxonomyPublication(SimpleNamespace(scope_dataset_partition=lambda **kw:part),self.repo)
-        receipt=publisher.publish(**self.scope,rules=self.rules(),producer="fixture")
-        self.assertEqual(receipt["status"],"PUBLISHED")
-        key=KnowledgeKey.from_evidence(part["evidence"],"scope_dataset_taxonomy","default")
-        self.assertEqual(len(self.repo.latest(key)["record"]["body"]["member_inputs"]),2)
 
     def test_conflict_history_is_bound_to_versions_and_account(self):
         first = self.publish()

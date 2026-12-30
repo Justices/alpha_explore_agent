@@ -10,9 +10,6 @@ from alpha_research.application.research_requests import (
 )
 from alpha_research.domain.requests import RegularRequest
 from alpha_research.domain.task_execution import TaskStorageError
-from alpha_research.workflows.regular.campaign.contracts import (
-    campaign_can_resume,
-)
 from tests.campaign_case import CampaignCase
 from tests.database_case import resolved
 
@@ -63,10 +60,6 @@ class ContinuousRequestTests(TestCase):
     def test_resolver_keeps_campaign_identity_when_enabling_continuation(self):
         r = RegularRequest("cont", "USA")
         self.assertEqual(regular_campaign_id(r), regular_campaign_id(replace(r, continuous=True)))
-
-    def test_continuation_requires_unbounded_batch_budget(self):
-        self.assertTrue(campaign_can_resume({"continuous": True, "request": {"max_batches": None}}))
-        self.assertFalse(campaign_can_resume({"continuous": True, "request": {"max_batches": 1}}))
 
     def test_controlled_execution_cannot_enable_continuation(self):
         with self.assertRaises(ValueError):

@@ -1,4 +1,4 @@
-"""Relationship validation and comparison use the exact recorded expression and scope."""
+"""Relationship checks use the exact recorded expression and scope."""
 
 import unittest
 
@@ -58,64 +58,3 @@ class RelationshipAdmissionTests(unittest.TestCase):
                 self.assertEqual(
                     self.check(expr, {**self.evidence, "expression": expr})["verdict"], "REJECT"
                 )
-
-
-class StructureComparisonTests(unittest.TestCase):
-    def test_missing_control_and_holdout_are_not_reported_as_success(self):
-        from alpha_research.workflows.regular.structure_comparison import compare_structures
-
-        variants = [
-            {
-                "expression": "rank(a)",
-                "comparison": {
-                    "relationship_id": "relative",
-                    "stage": "baseline",
-                    "parent_expression": None,
-                },
-            },
-            {
-                "expression": "rank(a)-rank(b)",
-                "comparison": {
-                    "relationship_id": "relative",
-                    "stage": "mechanism",
-                    "parent_expression": "rank(a)",
-                },
-            },
-            {
-                "expression": "rank(ts_mean(a-b,5))",
-                "comparison": {
-                    "relationship_id": "relative",
-                    "stage": "control",
-                    "parent_expression": "rank(a)-rank(b)",
-                },
-            },
-        ]
-        observed = {
-            "rank(a)": {"metrics": {"sharpe": 1.0, "turnover": 0.2}},
-            "rank(a)-rank(b)": {"metrics": {"sharpe": 1.2, "turnover": 0.3}},
-        }
-        report = compare_structures(variants, observed)
-        self.assertEqual(report["comparisons"][0]["status"], "measured")
-        self.assertAlmostEqual(report["comparisons"][0]["metric_deltas"]["sharpe"], 0.2)
-        self.assertEqual(report["comparisons"][1]["status"], "pending")
-        self.assertEqual(report["out_of_sample"], "unverified")
-        self.assertFalse(report["effectiveness_proven"])
-
-    def test_nonfinite_metrics_remain_missing(self):
-        from alpha_research.workflows.regular.structure_comparison import compare_structures
-
-        variants = [
-            {
-                "expression": "new",
-                "comparison": {
-                    "relationship_id": "relative",
-                    "stage": "mechanism",
-                    "parent_expression": "old",
-                },
-            }
-        ]
-        report = compare_structures(
-            variants, {"new": {"metrics": {"sharpe": float("nan")}}, "old": {"metrics": {"sharpe": 1.0}}}
-        )
-        self.assertEqual(report["comparisons"][0]["metric_deltas"], {})
-        self.assertEqual(report["comparisons"][0]["status"], "pending")

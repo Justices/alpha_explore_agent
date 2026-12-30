@@ -3,7 +3,7 @@ import unittest
 
 from alpha_research.integrations.brain.common import PlatformError
 from alpha_research.integrations.brain.runtime.settings import SimulationSettings
-from alpha_research.simulation.platform_cache import history_payload, submission_key
+from alpha_research.simulation.platform_cache import submission_key
 from alpha_research.workflows.regular.contracts import platform_settings
 from alpha_research.workflows.regular.settings_validation import validate_test_period
 from alpha_research.workflows.regular.errors import ResearchError
@@ -39,8 +39,6 @@ class OptionalTestPeriodTests(unittest.TestCase):
         payload = {"type": "REGULAR", "regular": "rank(x)", "settings": explicit}
         other = {**payload, "settings": omitted}
         self.assertNotEqual(submission_key(payload), submission_key(other))
-        self.assertEqual(history_payload(payload), payload)
-        self.assertEqual(history_payload(other), other)
 
     def test_invalid_explicit_period_does_not_silently_disappear(self):
         settings = platform_settings({**self.scope, "test_period": ""})

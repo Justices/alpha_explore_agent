@@ -1,23 +1,16 @@
 """One process-local logging policy. Diagnostic logs are not research evidence."""
 
-import json
 import logging
 import os
 import re
 import sys
 import traceback
-from contextlib import contextmanager
-from contextvars import ContextVar
 from pathlib import Path
 
 LOG_LEVEL_ENV = "ALPHA_LOG_LEVEL"
-WIRE_ENV = "ALPHA_RUNTIME_LOG_WIRE"
-WIRE_PREFIX = "@ALPHA_RUNTIME_LOG@"
-MAX_WIRE_BYTES = 32768
 _ROOT = logging.getLogger("alpha_runtime")
 _ROOT.propagate = False
 _ROOT.addHandler(logging.NullHandler())
-_context = ContextVar("alpha_runtime_log_context", default={})
 _FIELDS = ("task_id", "launch_id", "workflow")
 _ENV_FIELDS = {
     "task_id": "ALPHA_RESEARCH_TASK_ID",
@@ -32,7 +25,6 @@ _SENSITIVE = re.compile(
 _HEADERS = re.compile(r"(?i)\b(?:authorization|proxy-authorization|cookie|set-cookie)\b['\"]?\s*[:=][^\r\n]*")
 _BEARER = re.compile(r"(?i)\b(?:Bearer|Basic)\s+[A-Za-z0-9+/_.=-]+")
 _KEY = re.compile(r"\bsk-[A-Za-z0-9_-]{8,}")
-_MODULE = re.compile(r"^(?:alpha_research|workbench)(?:\.[A-Za-z0-9_]+)*$")
 _SECRET_NAME = re.compile(r"(?:API_KEY|PASSWORD|PASSWD|SECRET|TOKEN|ACCESS_KEY|PRIVATE_KEY)$", re.I)
 
 
@@ -71,26 +63,6 @@ def get_logger(module):
     return logging.getLogger("alpha_runtime." + module)
 
 
-@contextmanager
-def log_context(**values):
-    token = _context.set({**_context.get(), **{k: v for k, v in values.items() if k in _FIELDS}})
-    try:
-        yield
-    finally:
-        _context.reset(token)
-
-
-def bind_log_context(callback):
-    """Carry only diagnostic context into a new worker, not business contextvars."""
-    captured = dict(_context.get())
-
-    def invoke(*args, **kwargs):
-        with log_context(**captured):
-            return callback(*args, **kwargs)
-
-    return invoke
-
-
 class _SafeContext(logging.Filter):
     def filter(self, record):
         try:
@@ -101,9 +73,8 @@ class _SafeContext(logging.Filter):
             message += " error=" + failure_detail(record.exc_info[1])
         record.msg, record.args = redact_text(message), ()
         record.exc_info = record.exc_text = record.stack_info = None
-        context = _context.get()
         for field in _FIELDS:
-            value = getattr(record, field, None) or context.get(field) or os.environ.get(_ENV_FIELDS[field])
+            value = getattr(record, field, None) or os.environ.get(_ENV_FIELDS[field])
             setattr(record, field, redact_text(value)[:128] if value else "-")
         record.source_pid = getattr(record, "source_pid", record.process)
         record.source_thread = redact_text(getattr(record, "source_thread", record.threadName))[:100]
@@ -115,21 +86,6 @@ class _ConsoleHandler(logging.StreamHandler):
     def handleError(self, record):
         # An unavailable console must not change the research outcome.
         pass
-
-
-class _WireFormatter(logging.Formatter):
-    def format(self, record):
-        return WIRE_PREFIX + json.dumps(
-            {
-                "level": record.levelname,
-                "module": record.source_module,
-                "message": record.getMessage(),
-                "pid": record.source_pid,
-                "thread": record.source_thread,
-            },
-            ensure_ascii=True,
-            separators=(",", ":"),
-        )
 
 
 def _human_formatter():
@@ -147,7 +103,7 @@ def _attach(handler, formatter):
     _ROOT.addHandler(handler)
 
 
-def configure_logging(*, wire=False, stream=None, level=None):
+def configure_logging(*, stream=None, level=None):
     """Configure only our logger namespace, once at each process entrypoint.
 
     CLI stdout remains machine-readable JSON.
@@ -160,32 +116,4 @@ def configure_logging(*, wire=False, stream=None, level=None):
         handler.close()
     _ROOT.setLevel(selected)
     _attach(_ConsoleHandler(sys.stderr if stream is None else stream),
-            _WireFormatter() if wire else _human_formatter())
-
-
-def forward_child_record(raw, *, task_id, launch_id, workflow):
-    """Accept only application diagnostic frames; never echo arbitrary stderr."""
-    prefix = WIRE_PREFIX.encode("ascii")
-    if len(raw) > MAX_WIRE_BYTES or not raw.startswith(prefix):
-        return False
-    try:
-        row = json.loads(raw[len(prefix):].decode("ascii"))
-        if (not isinstance(row, dict)
-                or set(row) != {"level", "module", "message", "pid", "thread"}
-                or row["level"] not in _LEVELS
-                or not isinstance(row["module"], str)
-                or len(row["module"]) > 160
-                or not _MODULE.fullmatch(row["module"])
-                or type(row["pid"]) is not int or row["pid"] <= 0
-                or not isinstance(row["thread"], str)
-                or not isinstance(row["message"], str)
-                or len(row["message"]) > 1800):
-            return False
-    except (ValueError, TypeError, UnicodeError, RecursionError):
-        return False
-    get_logger(row["module"]).log(
-        getattr(logging, row["level"]), "%s", redact_text(row["message"]),
-        extra={"task_id": task_id, "launch_id": launch_id, "workflow": workflow,
-               "source_pid": row["pid"], "source_thread": row["thread"]},
-    )
-    return True
+            _human_formatter())

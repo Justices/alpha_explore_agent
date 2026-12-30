@@ -1,4 +1,4 @@
-"""Account-bound Regular work positions and generation-specific dispatch evidence."""
+"""Account-bound research positions, branch relationships and dispatch evidence."""
 
 from dataclasses import replace
 
@@ -33,7 +33,7 @@ def _position(grant, position):
     return required_id(position["batch_id"]), position["revision"]
 
 
-class RegularBatchStore:
+class ResearchBatchStore:
     def __init__(self, database, discover, continuation):
         self._continuation = continuation
         self._database = database

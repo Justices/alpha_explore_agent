@@ -282,7 +282,7 @@ class TaskAuthorizationTests(unittest.TestCase):
         app.start.assert_not_called()
 
     def test_stale_identity_prevents_every_task_action(self):
-        from alpha_research.application.database_supervisor import DatabaseSupervisor
+        from alpha_research.application.task_supervisor import TaskSupervisor
         from alpha_research.domain.task_execution import TaskStorageError
 
         workspace = Mock()
@@ -290,7 +290,7 @@ class TaskAuthorizationTests(unittest.TestCase):
         reader.inspect.return_value = {"launch_id": "current", "revision": "new"}
         # A continuation checks the immutable action receipt before rejecting a stale generation.
         writer.requeue.side_effect = TaskStorageError("TASK_CHANGED")
-        supervisor = DatabaseSupervisor(reader, writer, "fixture", Mock())
+        supervisor = TaskSupervisor(reader, writer, "fixture", Mock())
         workspace.open.return_value.supervisor = supervisor
         workspace.controls.side_effect = lambda: nullcontext(supervisor.controls)
         workspace.observer.return_value = supervisor

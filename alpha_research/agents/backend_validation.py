@@ -31,10 +31,6 @@ PROVIDERS = {
     "mock": Provider("mock", "fixture"),
 }
 CLI_COMMANDS = {name: spec.executable for name, spec in PROVIDERS.items() if spec.executable}
-PROVIDERS_BY_KIND = {
-    kind: frozenset(name for name, spec in PROVIDERS.items() if spec.kind == kind)
-    for kind in {spec.kind for spec in PROVIDERS.values()}
-}
 SUPPORTED_PROVIDERS = frozenset(PROVIDERS)
 
 

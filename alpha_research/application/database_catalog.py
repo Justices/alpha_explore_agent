@@ -53,6 +53,10 @@ class DatabaseCatalog:
             return self.document(key, prepare=True)[1]["rows"]
         raise ValueError("Unsupported catalog operation")
 
+    def prepare_catalogs(self):
+        for kind in ("settings", "operators"):
+            self.document(CatalogKey(kind), prepare=True)
+
     def regular(self, request):
         scope = {key: request.get(key) for key in ("region", "delay", "universe", "category", "dataset_ids")}
         return discover_regular_scope(self, **scope, catalog_only=True)

@@ -1,7 +1,5 @@
 import {checkboxControl,checkOption,choose,chooseScope,dropdown} from './controls.js'
 import {pageByName} from '../src/app/navigation.js'
-import {resultRows} from '../src/features/compare/result-rows.js'
-import {candidateFilterOptions,filterCandidateRows} from '../tests/candidate-filter-fixture.js'
 import {mockPage,mockDatasetPage} from './mock-pages.js'
 import { test, expect } from '@playwright/test'
 import { readFile } from 'node:fs/promises'
@@ -53,14 +51,12 @@ async function mockWorkbenchApi(page,{feedbackEnabled=false,cognitionEnabled=fal
         const envelopes=source==='agent'?alphaEntries(candidateCount).map(entry=>({
           id:entry.alpha_id,alphaId:entry.alpha_id,candidateId:entry.candidate_id,entry})):
           records.alphas.map(alpha=>({id:alpha.id,alpha,case:records.cases.find(row=>row.id===alpha.caseId)}))
-        const rows=resultRows(source,envelopes)
         const ids=params.has('ids')?JSON.parse(params.get('ids')):null
-        const filters={...Object.fromEntries(params),query:params.get('q')||''}
-        const selected=filterCandidateRows(rows,filters).filter(row=>(!ids||ids.includes(row.id))&&
-          (filters.qualification!=='preferred'||row.preferred==='PREFERRED'))
+        const selected=ids?envelopes.filter(row=>ids.includes(row.id)):envelopes
         selected.sort((a,b)=>a.id.localeCompare(b.id)*(params.get('direction')==='desc'?-1:1))
-        body={...mockPage(selected.map(row=>envelopes.find(item=>item.id===row.id)),params),
-          options:candidateFilterOptions(rows),...(source==='agent'?{pool}:{revision:etag})}
+        body={...mockPage(selected,params),
+          options:{regions:['USA'],workflows:['regular'],statuses:['CANDIDATE'],metrics:['sharpe','fitness','turnover','drawdown']},
+          ...(source==='agent'?{pool}:{revision:etag})}
       }
       else if(path==='/api/record-page'){
         const params=url.searchParams,kind=params.get('kind')
@@ -306,6 +302,10 @@ test('candidate filters preserve an explicit zero and reset the all option',asyn
   await expect(dropdown(page,'Region')).toContainText('全部 Region')
   await choose(page,'Region','USA')
   await page.getByText('更多指标筛选').press('Enter')
+  await page.route(url=>url.pathname==='/api/alpha-results'&&url.searchParams.has('maxTurnover'),
+    route=>route.fulfill({json:{...mockPage([],new URL(route.request().url()).searchParams),
+      options:{regions:['USA'],workflows:['regular'],statuses:['CANDIDATE'],metrics:['turnover']},
+      pool:{status:'available',alpha_count:5,candidate_count:5,preferred_count:0}}}),{times:1})
   const query=page.waitForRequest(request=>{
     const url=new URL(request.url())
     return url.pathname==='/api/alpha-results'&&url.searchParams.get('region')==='USA'&&url.searchParams.get('maxTurnover')==='0'
@@ -492,6 +492,11 @@ test('Candidate filters, evidence matching and four-item comparison work in the 
   await expect(evidenceDetails.locator('pre.detail')).toContainText('preferred-v1')
   await expect(evidenceDetails.locator('pre.detail')).toContainText('preferred_evidence_pending')
   await expect(evidenceDetails.locator('pre.detail')).toContainText('audit-1')
+  await page.route(url=>url.pathname==='/api/alpha-results'&&url.searchParams.get('q')==='AGENT-1',
+    route=>route.fulfill({json:{...mockPage([{id:'AGENT-1',alphaId:'AGENT-1',candidateId:'candidate-1',entry:alphaEntries(1)[0]}],
+      new URL(route.request().url()).searchParams),
+      options:{regions:['USA'],workflows:['regular'],statuses:['CANDIDATE'],metrics:['sharpe']},
+      pool:{status:'available',alpha_count:5,candidate_count:5,preferred_count:0}}}),{times:1})
   await page.getByPlaceholder('搜索标识').fill('AGENT-1')
   await expect(checkboxControl(page,'选择 AGENT-1 对比')).toBeVisible()
   await expect(page.getByRole('checkbox',{name:'选择 AGENT-2 对比'})).toHaveCount(0)

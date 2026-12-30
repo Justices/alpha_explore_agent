@@ -81,14 +81,3 @@ def register_launch_arguments(sub):
     for parser in (campaign, optimization_run, super_run):
         parser.add_argument("--operation-id", help="原操作 ID 可用于核对重复请求")
         duplicate_confirmation(parser)
-
-
-class _RequestParser(argparse.ArgumentParser):
-    def error(self, message):
-        raise ValueError("研究参数无效")
-
-
-def parse_research_arguments(command):
-    parser = _RequestParser(add_help=False, allow_abbrev=False)
-    register_launch_arguments(parser.add_subparsers(dest="command", required=True))
-    return parser.parse_args(command)

@@ -13,7 +13,7 @@ from tests.audit_case import AuditCase
 class TestGlobalCandidatePool(AuditCase):
     def test_review_freshness_uses_evidence_timestamp_and_pending_has_no_expiry(self):
         from unittest.mock import Mock
-        from alpha_research.application.database_reviews import RecordedReviews
+        from alpha_research.application.qualification_review import RecordedReviews
         from alpha_research.config import default_config
 
         self.observed()

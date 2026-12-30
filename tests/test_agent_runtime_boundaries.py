@@ -8,16 +8,11 @@ from alpha_research.agents.model_contracts import (
 )
 from alpha_research.agents.registry import bundled_registry_path, load_registry
 from alpha_research.agents.router import RoleRouter
-from alpha_research.application.model_factory import build_model_provider
+from alpha_research.application.model_factory import ModelProviderRegistry
 from alpha_research.integrations.model.providers.antigravity import (
     AntigravityAdapterError,
     decode_json_object,
 )
-from alpha_research.orchestration.evidence.gateway import (
-    ModelGatewayPermissionError,
-    _digest,
-)
-from alpha_research.state.fingerprint import fingerprint_json
 from tests.model_case import ModelCase
 
 
@@ -63,7 +58,7 @@ class AgentRuntimeBoundaryTests(ModelCase):
 
 class AgentRuntimeContractTests(TestCase):
     def test_resolved_nested_backend_state_cannot_mutate_router(self):
-        router = RoleRouter(routes(), backend_factory=build_model_provider)
+        router = RoleRouter(routes(), backend_factory=ModelProviderRegistry().build)
         first = router.route_for("sample_task")
         first.backend["responses"]["sample_task"]["result"] = "injected"
         first.backend["responses"]["sample_task"]["extra"] = True
@@ -81,7 +76,7 @@ class AgentRuntimeContractTests(TestCase):
         )
 
     def test_invalid_followup_request_cannot_mutate_previous_response_receipt(self):
-        router = RoleRouter(routes(), backend_factory=build_model_provider)
+        router = RoleRouter(routes(), backend_factory=ModelProviderRegistry().build)
         (
             _provider_response := router.complete(
                 ProviderRequest.create("sample_task", {})
@@ -122,16 +117,3 @@ class AgentRuntimeContractTests(TestCase):
             with self.subTest(invalid=invalid):
                 with self.assertRaises(AntigravityAdapterError):
                     decode_json_object(invalid)
-
-    def test_readonly_evidence_uses_canonical_fingerprint(self):
-        document = {
-            "beta": [1, "中", {"unit": None, "pass": True}],
-            "alpha": {"z": 0, "a": "catalog"},
-        }
-        baseline = fingerprint_json(document)
-        self.assertEqual(_digest(document), baseline)
-        self.assertEqual(_digest(dict(reversed(list(document.items())))), baseline)
-        with self.assertRaisesRegex(
-            ModelGatewayPermissionError, "unserializable BRAIN evidence"
-        ):
-            _digest({"nonfinite": float("nan")})

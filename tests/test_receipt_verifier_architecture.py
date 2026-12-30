@@ -2,7 +2,7 @@
 from unittest import TestCase
 from unittest.mock import Mock
 
-from alpha_research.application.database_reviews import RecordedReviews
+from alpha_research.application.qualification_review import RecordedReviews
 from alpha_research.config import default_config
 
 

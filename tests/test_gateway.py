@@ -2,7 +2,6 @@
 
 import io
 from contextlib import redirect_stdout
-from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import patch
 
@@ -65,18 +64,10 @@ class TestGateway(AuditCase):
 
 class GatewayErrorTests(TestCase):
     def test_network_code_is_safe_and_actionable(self):
-        from alpha_research.domain.platform_failures import network_recovery_code
 
         error = PlatformNetworkError("NETWORK_READ_UNAVAILABLE")
-        self.assertEqual(network_recovery_code(error), "NETWORK_READ_UNAVAILABLE")
+        self.assertEqual(error.recovery_code, "NETWORK_READ_UNAVAILABLE")
         self.assertNotIn("password", str(error))
-
-    def test_unreadable_error_code_does_not_escape_as_type_error(self):
-        from alpha_research.domain.platform_failures import network_recovery_code
-
-        self.assertIsNone(
-            network_recovery_code(SimpleNamespace(code=["invalid"], __cause__=None, __context__=None))
-        )
 
     def test_gateway_auth_failure_never_exposes_driver_response(self):
         with (

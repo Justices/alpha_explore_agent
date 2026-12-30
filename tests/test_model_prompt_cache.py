@@ -3,7 +3,7 @@ import unittest
 from types import SimpleNamespace
 
 from alpha_research.integrations.model.prompt_layout import render_prompt, prompt_metadata
-from alpha_research.integrations.model.usage_metrics import sdk_cache_metrics, receipt_cache_metrics
+from alpha_research.integrations.model.usage_metrics import sdk_cache_metrics
 
 
 class ModelPromptCacheTests(unittest.TestCase):
@@ -26,5 +26,3 @@ class ModelPromptCacheTests(unittest.TestCase):
         usage.prompt_cache_miss_tokens = 30
         self.assertEqual(sdk_cache_metrics(usage), {})
         self.assertEqual(sdk_cache_metrics(SimpleNamespace(prompt_tokens=100)), {})
-        self.assertEqual(receipt_cache_metrics({"input_tokens": 100, "cached_input_tokens": 80,
-                                               "codex_usage": {}}, provider="codex_cli"), {})

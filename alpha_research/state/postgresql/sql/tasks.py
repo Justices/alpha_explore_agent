@@ -8,7 +8,6 @@ DIAGNOSTIC_FACTS = Statement("SELECT ar.diagnostic_facts(%s,%s,%s::jsonb,%s) AS 
 BROWSER_PAGE = Statement("SELECT ar.browser_page(%s,%s,%s,%s,%s,%s::jsonb) AS result")
 ALPHA_BROWSER = Statement("SELECT ar.alpha_browser(%s,%s,%s,%s,%s::jsonb) AS result")
 OPERATION_RECEIPT = Statement("SELECT ar.operation_receipt(%s,%s,%s) AS result")
-VISIBLE_ASSESSMENTS = Statement("SELECT ar.visible_assessments(%s,%s,%s,%s::bigint,%s::integer) AS result")
 TASK_SNAPSHOT = Statement("SELECT ar.task_snapshot(%s,%s,%s) AS result")
 OBSERVE_LAUNCH = Statement("SELECT ar.observe_launch(%s,%s,%s,%s) AS result")
 TASK_MODEL_TOTALS = Statement("SELECT ar.task_model_totals(%s,%s,%s) AS result")

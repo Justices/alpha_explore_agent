@@ -56,13 +56,6 @@ def prepare_pnl_series(payload):
     return PreparedPnl(days[-1], MappingProxyType(changes))
 
 
-def pairwise_pnl_correlation(left_payload, right_payload, *, window_years=None):
-    """Correlate daily changes over matching date intervals, with provenance."""
-    return correlate_prepared_pnl(prepare_pnl_series(left_payload),
-                                  prepare_pnl_series(right_payload),
-                                  window_years=window_years)
-
-
 def correlate_prepared_pnl(left, right, *, window_years=None):
     """Pure calculation; callers retain the exact raw evidence separately."""
     if not isinstance(left, PreparedPnl) or not isinstance(right, PreparedPnl):

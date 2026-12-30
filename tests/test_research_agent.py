@@ -132,12 +132,14 @@ class ResearchCatalogTests(unittest.TestCase):
         b = dict(self.field, id="b", type="VECTOR", description="second")
         self.rows = [dict(a, id="aa", type="GROUP"), dict(a, id="ab", description="  "),
                      b, self.field, a]
-        view = SimpleNamespace(
-            partition=dict(rows=self.rows, snapshot_sha256="x", observed_at="today"),
-            item=lambda row: row,
-            load=Mock(),
-            members=SimpleNamespace(page=lambda items: items, taxonomy={"taxonomy_status": "PENDING"}),
-        )
+        db = Mock()
+        db.knowledge.return_value.latest.return_value = {"status": "NOT_FOUND"}
+        db.catalog_documents.side_effect = CatalogStorageError("CATALOG_NOT_FOUND")
+        db.reader.diagnostics.return_value = []
+        source = dict(kind="field_catalog", account_namespace="a"*64, scope=self.scope, dataset_id="demo",
+                      sha256=fingerprint_json(self.rows), origin="https://example.invalid", observed_at="today")
+        view = DiagnosticViews(db, dict(scope=self.scope, dataset={"id": "demo"}, rows=self.rows, evidence=source,
+                                        snapshot_sha256=source["sha256"], observed_at=source["observed_at"]))
         profiles = Mock()
         profiles.replay_prestudy.return_value = None
         profiles.prestudy.side_effect = lambda payload, *args, **kwargs: dict(
@@ -155,8 +157,8 @@ class ResearchCatalogTests(unittest.TestCase):
             return result["groups"][0]["field_refs"]
 
         for _ in range(2):
-            page = DiagnosticViews.fields(view, {"field_type": "VECTOR"}, {})
-            self.assertEqual([row["id"] for row in view.load.call_args.args[0]], ["b"])
+            page = view.fields({"field_type": "VECTOR"}, {})
+            self.assertEqual(db.reader.diagnostics.call_args.args[0]["field_ids"], ["b"])
             self.assertEqual(page["prestudy_field_count"], 2)
             self.assertEqual([(r["id"], r["prestudy_index"]) for r in page["items"]], [("b", 1)])
             refs = [[row["id"], fingerprint_json(row)] for row in (a, b)]
@@ -177,8 +179,9 @@ class ResearchCatalogTests(unittest.TestCase):
 
         inputs = dict(workflow="optimization", business_research_id="optimization:test", request={})
         schedule = Mock()
-        run = NativeResearchRun(None, inputs, {"scope": {"dataset_id": "different"}}, self.catalog,
-                          schedule, None, None, None, None, None)
+        run = NativeResearchRun(None, inputs, {"scope": {"dataset_id": "different"}},
+                                catalog=self.catalog, schedule=schedule, results=None,
+                                assess=self.fail, check_stop=self.fail)
         run.source = lambda: dict(type="REGULAR", regular="rank(signal)", settings=self.scope)
         with self.assertRaisesRegex(CatalogStorageError, "SOURCE_DATASET_UNRESOLVED"):
             run.native_iteration()

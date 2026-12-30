@@ -7,12 +7,12 @@ from threading import Barrier
 from unittest.mock import patch
 from uuid import uuid4
 
+from alpha_research.application.database import database_scope
+from alpha_research.state.postgresql.catalog_evidence import CatalogEvidence, CatalogInputReader
 from alpha_research.application.catalog_composition import (
-    open_catalog_inputs,
     open_catalog_maintenance,
     open_catalog_queries,
 )
-from alpha_research.application.catalog_operations import freeze_catalog_inputs
 from alpha_research.application.database_catalog import DatabaseCatalog
 from alpha_research.domain.catalog_storage import CatalogStorageError, CatalogUse
 from alpha_research.domain.platform_failures import PlatformError
@@ -49,12 +49,13 @@ class CatalogCase(DatabaseCase):
     def pin(self, key=FIELDS, members=None, owner=OWNER):
         version, _ = self.prepare(key)
         use = CatalogUse(version, key.kind, members)
-        with open_catalog_inputs(environment=self.env) as txn:
-            (saved,) = freeze_catalog_inputs(txn, owner, (use,))
+        with database_scope(self.env) as db, db.role("EVIDENCE").transaction(readonly=False) as session:
+            saved = CatalogEvidence(session).freeze_catalog_input(owner, use)
         return use, saved
 
     def frozen(self, use, saved, owner=OWNER):
-        with open_catalog_inputs(environment=self.env, readonly=True) as reader:
+        with database_scope(self.env) as db, db.role("EVIDENCE").transaction(readonly=True) as session:
+            reader = CatalogInputReader(session)
             return reader.read_input(saved.evidence_id, owner, use)
 
     def invalidate(self, key):

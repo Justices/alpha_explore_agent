@@ -6,10 +6,6 @@ export function coverageLabel(value){
 export function alphaCountLabel(value){
   return Number.isSafeInteger(value)&&value>=0?value.toLocaleString('en-US'):'未知'
 }
-export function unitsLabel(value){
-  return typeof value==='string'&&value.trim()?value:'未知'
-}
-
 export function entityLabel(value){
   if(typeof value==='string'&&value.trim())return value
   return value?.name||value?.id||'未知'

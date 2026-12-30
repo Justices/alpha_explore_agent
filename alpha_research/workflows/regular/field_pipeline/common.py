@@ -1,14 +1,8 @@
 """Shared constants and deterministic helpers for the Regular field pipeline."""
 
 from alpha_research.domain.simulation_limits import GROUP_SIZE
-from alpha_research.domain.signal_variants import MAX_REVIEW_VARIANTS, STANDALONE_POLICY
-from alpha_research.workflows.regular.contracts import FIXED_FIELD_PACKET_SIZE
+from alpha_research.domain.signal_variants import MAX_REVIEW_VARIANTS
 from alpha_research.workflows.regular.errors import BatchRecoveryRequired
-
-
-# Construction packets count target fields. Independent reviews and BRAIN
-# simulation groups each have their own expression limits.
-MODEL_FIELD_PACKET_SIZE = 4
 
 
 def _family_stages(comparison):
@@ -67,41 +61,3 @@ def pack_signal_families(variants, *, capacity=GROUP_SIZE, single_family=False):
     if group:
         groups.append(group)
     return groups
-
-
-ANCHOR_PACKING = "selected_anchors_v1"
-FIXED_ANCHOR_PACKING = "selected_anchors_10_v1"
-
-
-def generation_ranges(fields, anchors, generation):
-    """Keep the raw cursor and skip evidence, but count only selected anchors."""
-    start = 0
-    count = 0
-    compact = generation.get("packing") in (ANCHOR_PACKING, FIXED_ANCHOR_PACKING)
-    for index, field in enumerate(fields):
-        if not compact or field in anchors:
-            count += 1
-        if count == generation["packet_size"] or index + 1 == len(fields):
-            yield start, index + 1
-            start, count = index + 1, 0
-
-
-def field_generation_progress(saved, field_count, *, fixed=False):
-    """Freeze the size at creation. A saved cursor owns its original packing."""
-    if saved is None:
-        if fixed:
-            return {"next_field_offset": 0, "packet_size": FIXED_FIELD_PACKET_SIZE,
-                    "packing": FIXED_ANCHOR_PACKING}
-        return {"next_field_offset": 0, "packet_size": MODEL_FIELD_PACKET_SIZE}
-    if not isinstance(saved, dict):
-        raise BatchRecoveryRequired("saved field generation cursor is invalid")
-    cursor, packet = saved.get("next_field_offset"), saved.get("packet_size")
-    packing = saved.get("packing")
-    expected = FIXED_FIELD_PACKET_SIZE if packing == FIXED_ANCHOR_PACKING else MODEL_FIELD_PACKET_SIZE
-    if (type(cursor) is not int or not 0 <= cursor <= field_count
-            or type(packet) is not int or packet != expected
-            or packing not in (None, ANCHOR_PACKING, FIXED_ANCHOR_PACKING)
-            or ("standalone_policy" in saved and saved["standalone_policy"] != STANDALONE_POLICY)
-            or (not packing and cursor != field_count and cursor % packet)):
-        raise BatchRecoveryRequired("saved field generation cursor is invalid")
-    return dict(saved)

@@ -1,6 +1,5 @@
 """Regression contracts for strict state records."""
 
-import json
 import unittest
 
 from alpha_research.domain.task_execution import TaskStorageError
@@ -12,22 +11,6 @@ from tests.postgresql_instance import (
 
 
 class StrictStateRecordTests(unittest.TestCase):
-    def test_duplicate_and_nonfinite_record_never_admitted(self):
-        from alpha_research.state.json_contract import (
-            _forbid_nonfinite,
-            _no_duplicate_fields,
-        )
-
-        for raw in ('{"n":1,"n":2}', '{"n":NaN}', '{"n":Infinity}'):
-            with self.assertRaises(ValueError):
-                json.loads(raw, object_pairs_hook=_no_duplicate_fields, parse_constant=_forbid_nonfinite)
-
-    def test_boolean_schema_version_cannot_equal_integer_schema(self):
-        from alpha_research.state.records import validate_record
-
-        with self.assertRaisesRegex(ValueError, "schema version"):
-            validate_record("candidate", {"schema_version": True})
-
     def test_offline_journal_rejects_live_checkpoints(self):
         with offline_checkpoints(*regression_cluster()) as journal:
             with self.assertRaises(TaskStorageError):

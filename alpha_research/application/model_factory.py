@@ -47,10 +47,6 @@ class ModelProviderRegistry:
         raise ModelError(f"unsupported model provider: {provider}")
 
 
-def build_model_provider(config, *, sdk_factory=None, environ=None):
-    return ModelProviderRegistry(environ=environ, sdk_factory=sdk_factory).build(config)
-
-
 def build_model_runtime(config):
     if not isinstance(config, dict):
         raise ModelError("model configuration must be an object")

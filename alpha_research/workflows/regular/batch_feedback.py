@@ -6,11 +6,10 @@ from alpha_research.domain.task_execution import TaskStorageError
 from alpha_research.simulation.members import verified_readback
 from alpha_research.simulation.platform_cache import submission_key
 from alpha_research.simulation.settings import to_platform_settings
-from alpha_research.workflows.regular.field_pipeline.feedback import METRICS
-
 
 MAX_HISTORY_ROWS = 8
 MAX_HISTORY_BYTES = 16384
+METRICS = frozenset({"sharpe", "fitness", "returns", "turnover", "drawdown", "margin"})
 
 
 def _size(value):

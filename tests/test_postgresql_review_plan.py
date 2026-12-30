@@ -10,7 +10,7 @@ from uuid import uuid4
 
 from alpha_research.agents.model_contracts import ProviderResponse
 from alpha_research.application.native_research_run import NativeResearchRun
-from alpha_research.application.task_composition import database_application, open_database_reviews, open_database_tasks
+from alpha_research.application.task_composition import database_application, open_feedback_review, open_database_tasks
 from alpha_research.domain.requests import RegularRequest, SuperRequest
 from alpha_research.domain.task_execution import TaskStorageError
 from tests.audit_case import AuditCase
@@ -113,10 +113,10 @@ class DatasetReviewTests(DatabaseCase):
         tid, review = self.run_campaign(authorized=True, budget=2, interrupt=True)
         self.assertEqual((review["child_status"], len(self.posts)), ("completed", 2))
         self.assertEqual(self.sql("SELECT count(*) FROM ar.optimization_branch WHERE account_id=%s"), 1)
-        inbox = self.enterContext(open_database_reviews(configuration={}, environment=self.env))
+        inbox = self.enterContext(open_feedback_review(environment=self.env))
         rows, cursor = [], None
         while True:
-            page = inbox.feedback(cursor, limit=1)
+            page = inbox.inbox(cursor, limit=1)
             rows.extend(page["items"])
             cursor = page["next_cursor"]
             if cursor is None:

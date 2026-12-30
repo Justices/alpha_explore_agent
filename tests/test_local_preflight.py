@@ -9,7 +9,7 @@ from unittest.mock import Mock, patch
 
 from alpha_research.agents.registry import load_registry
 from alpha_research.application.database_application import DatabaseApplication
-from alpha_research.application.research_arguments import parse_research_arguments
+from alpha_research.cli_commands.parser import build_parser
 from alpha_research.state.fingerprint import fingerprint_json
 
 from alpha_research.application.task_configuration import (
@@ -79,7 +79,7 @@ class PreflightTests(unittest.TestCase):
         path.write_bytes(registry_path([]).read_bytes())
         arguments = ["--registry", str(path)]
         app = DatabaseApplication(Mock(), TaskConfiguration(arguments=arguments), Mock(), None)
-        args = parse_research_arguments(["run-super", "--objective", "check", "--region", "USA"])
+        args = build_parser().parse_args(["run-super", "--objective", "check", "--region", "USA"])
         roles = {"lead": "glm", "executor": "kimi"}
 
         def read_then_replace(source):

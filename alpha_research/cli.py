@@ -5,7 +5,7 @@ import os
 import sys
 
 from alpha_research.application.cli import run_application
-from alpha_research.application.database_supervisor import failure_code
+from alpha_research.application.task_supervisor import failure_code
 from alpha_research.cli_commands.database_catalog import run_catalog_command
 from alpha_research.cli_commands.database_tasks import run_task_query
 from alpha_research.cli_commands.models import run_models_command

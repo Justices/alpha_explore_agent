@@ -4,7 +4,7 @@ No provider API, subprocess, or BRAIN gateway is allowed here.
 """
 
 from alpha_research.agents.model_contracts import ProviderRequest
-from alpha_research.application.model_factory import build_model_provider
+from alpha_research.application.model_factory import ModelProviderRegistry
 
 import unittest
 
@@ -29,7 +29,7 @@ class OfflineModelOrchestrationTests(unittest.TestCase):
                 "responses": {"attribute_results": {"source": "executor"}},
             },
         }
-        router = RoleRouter(profile, backend_factory=build_model_provider)
+        router = RoleRouter(profile, backend_factory=ModelProviderRegistry().build)
         self.assertEqual(router.route_for("construct_batch").role, "research_lead")
         self.assertEqual(router.route_for("attribute_results").role, "research_executor")
         self.assertEqual(

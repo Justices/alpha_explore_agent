@@ -27,6 +27,25 @@ def recovery_scope(grant, inputs):
     return scope
 
 
+def original_batches(task_id, batches, scope):
+    """A targeted recovery must still point to exactly the authorized original position."""
+    offset = 0
+    while True:
+        rows = batches(task_id, offset=offset, limit=100)["rows"]
+        for batch in rows:
+            if scope is None:
+                yield batch
+            elif scope["batch_id"] == batch["batch_id"]:
+                check_position(scope, batch)
+                yield batch
+                return
+        if len(rows) < 100:
+            if scope is not None:
+                raise TaskStorageError("RECOVERY_TARGET_CHANGED")
+            return
+        offset += len(rows)
+
+
 def recover_member(grant, scope, *, read, check_stop, tag=None, assess=None):
     """Single-member work requires neither redispatch nor a group completion service."""
     if len(scope["groups"]) != 1 or len(scope["groups"][0]["members"]) != 1:

@@ -20,9 +20,6 @@ class EvidenceRetriever:
     def lookup_operator(self, name):
         return self._lookup("operator", name)
 
-    def lookup_field_note(self, field_id):
-        return self._lookup("field", field_id)
-
     def index_documents(self):
         return self.journal.index_documents()
 

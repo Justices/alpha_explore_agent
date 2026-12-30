@@ -1,7 +1,6 @@
 """Regression contracts for campaign pending recovery."""
 
 from alpha_research.domain.task_execution import TaskStorageError
-from alpha_research.workflows.regular.campaign.contracts import completed_item_indexes
 from tests.campaign_case import CampaignCase
 
 
@@ -60,15 +59,3 @@ class CampaignPendingRecoveryTests(CampaignCase):
         self.assertEqual(row["kind"], "diagnostic")
         self.reopen()
         self.assertEqual(self.current()["unit_id"], row["unit_id"])
-
-    def test_completed_round_does_not_hide_pending_round_in_same_scope(self):
-        self.assertEqual(
-            completed_item_indexes(
-                {
-                    "items": [{"dataset_id": "demo"}],
-                    "completed": [{"item_index": 0}],
-                    "pending_batches": [{"item_index": 0}],
-                }
-            ),
-            set(),
-        )

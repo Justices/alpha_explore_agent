@@ -1,6 +1,7 @@
 """Regression contracts for operator consent."""
 
-from datetime import timedelta
+
+import json
 
 from alpha_research.errors import ResearchControlError
 from alpha_research.state.fingerprint import fingerprint_json
@@ -8,10 +9,6 @@ from tests.grant_case import GrantCase
 
 
 class ExternalConsentTests(GrantCase):
-    def test_expired_receipt_cannot_authorize_work(self):
-        with self.assertRaises(ResearchControlError):
-            self.verify(now=self.now + timedelta(minutes=11))
-
     def test_forged_handoff_cannot_create_a_consumption_receipt(self):
         self.service().initialize_schema()
         for field in ("task_id", "fixed_claims_sha256"):
@@ -23,25 +20,24 @@ class ExternalConsentTests(GrantCase):
             with self.subTest(field=field):
                 with self.assertRaises(ResearchControlError):
                     self.service().consume_once(handoff, self.receipt, now=self.now)
-                observed = self.observe()
-                self.assertEqual(observed["status"], "NOT_FOUND")
-                self.assertIsNone(observed["ack"])
+                self.assertEqual(self.observe(), (None, False))
 
     def test_concurrent_reservation_has_single_winner(self):
         self.contest()
 
-    def test_stop_and_mock_marker_are_rejected(self):
+    def test_stop_blocks_consumption(self):
         self.service().initialize_schema()
         self.stop()
         with self.assertRaises(ResearchControlError):
             self.service(arm=True).consume_once(self.handoff(), self.receipt, now=self.now)
 
-    def test_escrow_requires_consent_reservation(self):
+    def test_escrow_without_consumed_grant_never_charges(self):
         self.service().initialize_schema()
         ledger = self.spend()
         ledger.initialize_schema()
         with self.assertRaises(ResearchControlError):
             self.reserve(ledger, expected_grant_ack_sha256="1" * 64)
+        self.assertEqual(ledger.snapshot()["reserved_attempts"], 0)
 
     def test_escrow_binds_evidence_and_never_posts(self):
         ack = self.consumed()
@@ -71,7 +67,6 @@ class ExternalConsentTests(GrantCase):
         snapshot = self.spend().snapshot()
         self.assertEqual(snapshot["by_status"], {"UNKNOWN": 1})
         self.assertEqual(snapshot["committed_reservation_usd_micros"], 6000)
-        self.assertFalse(self.verify()["automatic_retry_allowed"])
         self.assertFalse(self.release()["automatic_retry_allowed"])
 
     def test_escrow_concurrent_reservations_single_winner(self):
@@ -96,7 +91,7 @@ class ExternalConsentTests(GrantCase):
         with self.assertRaises(ResearchControlError):
             self.reserve(ledger, expected_grant_ack_sha256="0" * 64)
         self.assertEqual(ledger.snapshot()["reserved_attempts"], 0)
-        self.assertEqual(self.observe()["ack"], ack)
+        self.assertEqual(json.loads(self.observe()[0].ack), ack)
         with self.assertRaises(ResearchControlError):
             self.consume()
 
@@ -126,9 +121,6 @@ class ExternalConsentTests(GrantCase):
 
     def test_consumption_grants_no_execution_authority(self):
         self.consumed()
-        self.assertFalse(self.verify()["permission_to_dispatch"])
-        ready = self.ready(receipt=self.receipt, trust_policy=self.operator_trust)
-        self.assertFalse(ready["permission_to_dispatch"])
         self.assertFalse(self.production()["production_authorized"])
         self.assertFalse(self.release()["canary_live_enabled"])
 
@@ -137,4 +129,4 @@ class ExternalConsentTests(GrantCase):
             guarded_request_allowed,
         )
 
-        self.assertFalse(guarded_request_allowed("simulate_batch", {"escrow": self.ack}))
+        self.assertFalse(guarded_request_allowed("simulate_batch", {"escrow": self.consumed()}))

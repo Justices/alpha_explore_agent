@@ -1,13 +1,8 @@
 """Regression contracts for cognition tasks."""
 
 from types import SimpleNamespace
-from unittest.mock import Mock
 from uuid import uuid4
 
-from alpha_research.application.cognition_execution import (
-    CognitionStopped,
-    StoppablePublisher,
-)
 from alpha_research.domain.task_execution import TaskStorageError
 from tests.catalog_case import FIELDS
 from tests.profile_case import ProfileCase
@@ -91,9 +86,3 @@ class FrozenCognitionTests(ProfileCase):
         self.assertEqual(self.accept(), dict(task, new_admission=False))
         self.activate()
         self.assertEqual(self.build()["processed"], 2)
-
-    def test_stop_prevents_publication(self):
-        publisher = Mock()
-        with self.assertRaises(CognitionStopped):
-            StoppablePublisher(publisher, lambda: True).publish(None, {}, expected=None)
-        publisher.publish.assert_not_called()

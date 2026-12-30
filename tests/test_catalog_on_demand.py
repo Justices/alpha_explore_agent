@@ -4,7 +4,8 @@ from dataclasses import replace
 from unittest.mock import patch
 from uuid import uuid4
 
-from alpha_research.application.catalog_composition import open_catalog_inputs
+from alpha_research.application.database import database_scope
+from alpha_research.state.postgresql.catalog_evidence import CatalogInputReader
 from alpha_research.domain.catalog_storage import CatalogStorageError
 from alpha_research.domain.platform_failures import PlatformError
 from alpha_research.integrations.brain.catalog_error_codes import (
@@ -76,7 +77,8 @@ class CatalogOnDemandTests(CatalogCase):
 
     def test_read_only_snapshot_sees_pinned_fields_across_concurrent_refresh(self):
         use,saved=self.pin(FIELDS,("z","a"))
-        with open_catalog_inputs(environment=self.env,readonly=True) as snapshot:
+        with database_scope(self.env) as db, db.role("EVIDENCE").transaction(readonly=True) as session:
+            snapshot = CatalogInputReader(session)
             first=snapshot.read_input(saved.evidence_id,OWNER,use)
             self.refresh(FIELDS)
             self.assertEqual(snapshot.read_input(saved.evidence_id,OWNER,use),first)

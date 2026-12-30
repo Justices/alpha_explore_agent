@@ -12,7 +12,7 @@ from alpha_research.agents.model_contracts import (
     ProviderRequest,
     ProviderResponse,
 )
-from alpha_research.application.model_factory import build_model_provider
+from alpha_research.application.model_factory import ModelProviderRegistry
 from alpha_research.domain.task_execution import TaskStorageError
 from alpha_research.integrations.model.errors import ModelError
 from tests.model_case import ModelCase
@@ -107,7 +107,7 @@ class ProviderClientTests(TestCase):
             "subtype": "success",
             "result": "The simulations did not support the hypothesis.",
         }
-        client = build_model_provider({"provider": "claude_cli"})
+        client = ModelProviderRegistry().build({"provider": "claude_cli"})
         with (
             patch("shutil.which", return_value=sys.executable),
             patch(
@@ -158,10 +158,7 @@ class ProviderClientTests(TestCase):
                 patch("shutil.which", return_value=sys.executable),
                 patch("subprocess.run", return_value=CompletedProcess([], 0, output, "")) as run,
             ):
-                client = build_model_provider(
-                    {"provider": provider},
-                    environ={"PATH": "fixture", "BRAIN_CREDENTIALS_FILE": "secret"},
-                )
+                client = ModelProviderRegistry(environ={"PATH": "fixture", "BRAIN_CREDENTIALS_FILE": "secret"}).build({"provider": provider})
                 self.assertEqual(
                     (
                         _provider_response := client.complete(ProviderRequest.create("construct_batch", {}))
@@ -174,16 +171,12 @@ class ProviderClientTests(TestCase):
 
     def test_openai_sdk_model_api_uses_base_url_and_no_retries(self):
         requests = []
-        client = build_model_provider(
-            {
+        client = ModelProviderRegistry(sdk_factory=offline_sdk('{"dataset_id":"risk60"}', requests), environ={"TEST_MODEL_KEY": "secret"}).build({
                 "provider": "openai_sdk",
                 "base_url": "https://model.example/v1",
                 "model": "research-model",
                 "api_key_env": "TEST_MODEL_KEY",
-            },
-            sdk_factory=offline_sdk('{"dataset_id":"risk60"}', requests),
-            environ={"TEST_MODEL_KEY": "secret"},
-        )
+            })
         self.assertEqual(
             (
                 _provider_response := client.complete(
@@ -208,20 +201,16 @@ class ProviderClientTests(TestCase):
 
     def test_openai_sdk_supports_fenced_json_and_none_response_format(self):
         requests = []
-        client = build_model_provider(
-            {
+        client = ModelProviderRegistry(sdk_factory=offline_sdk(
+                'Scope selection\n```json\n{"universe":"TOPDIV3000"}\n```\nValidated.',
+                requests,
+            ), environ={"TEST_MODEL_KEY": "secret"}).build({
                 "provider": "openai_sdk",
                 "base_url": "https://model.example/v1",
                 "model": "research-model",
                 "api_key_env": "TEST_MODEL_KEY",
                 "response_format": "none",
-            },
-            sdk_factory=offline_sdk(
-                'Scope selection\n```json\n{"universe":"TOPDIV3000"}\n```\nValidated.',
-                requests,
-            ),
-            environ={"TEST_MODEL_KEY": "secret"},
-        )
+            })
         self.assertEqual(
             (_provider_response := client.complete(ProviderRequest.create("select_scope", {}))).decision,
             {"universe": "TOPDIV3000"},
@@ -229,16 +218,12 @@ class ProviderClientTests(TestCase):
         self.assertNotIn("response_format", requests[0][1])
 
     def test_openai_sdk_missing_key_fails_without_sdk_creation(self):
-        client = build_model_provider(
-            {
+        client = ModelProviderRegistry(sdk_factory=lambda **opts: self.fail("SDK opened without a key"), environ={}).build({
                 "provider": "openai_sdk",
                 "base_url": "https://model.example/v1",
                 "model": "research-model",
                 "api_key_env": "TEST_MODEL_KEY",
-            },
-            sdk_factory=lambda **opts: self.fail("SDK opened without a key"),
-            environ={},
-        )
+            })
         with self.assertRaises(ModelError):
             (_provider_response := client.complete(ProviderRequest.create("select_dataset", {}))).decision
 
@@ -246,24 +231,16 @@ class ProviderClientTests(TestCase):
         for provider in ("openai_compatible", "anthropic_compatible", "json_http"):
             with self.subTest(provider=provider):
                 with self.assertRaisesRegex(ModelError, "unsupported model provider"):
-                    build_model_provider(
-                        {"provider": provider},
-                        sdk_factory=lambda **opts: self.fail("legacy route reached"),
-                        environ={"TEST_MODEL_KEY": "fixture"},
-                    )
+                    ModelProviderRegistry(sdk_factory=lambda **opts: self.fail("legacy route reached"), environ={"TEST_MODEL_KEY": "fixture"}).build({"provider": provider})
 
     def test_construction_prompt_requests_ex_ante_evidence(self):
         calls = []
-        client = build_model_provider(
-            {
+        client = ModelProviderRegistry(sdk_factory=offline_sdk("{}", calls), environ={"TEST_MODEL_KEY": "secret"}).build({
                 "provider": "openai_sdk",
                 "base_url": "https://model.example/v1",
                 "model": "research-model",
                 "api_key_env": "TEST_MODEL_KEY",
-            },
-            sdk_factory=offline_sdk("{}", calls),
-            environ={"TEST_MODEL_KEY": "secret"},
-        )
+            })
         (_provider_response := client.complete(ProviderRequest.create("construct_batch", {}))).decision
         prompt = json.dumps(calls[0][1]["messages"])
         self.assertIn("expected_sign", prompt)
@@ -274,16 +251,12 @@ class ProviderClientTests(TestCase):
         error = RuntimeError("private provider response")
         error.status_code = 401
         calls = []
-        client = build_model_provider(
-            {
+        client = ModelProviderRegistry(sdk_factory=offline_sdk("{}", calls, error=error), environ={"RESEARCH_KEY": "fixture"}).build({
                 "provider": "openai_sdk",
                 "base_url": "https://model.example/v1",
                 "model": "remote-model",
                 "api_key_env": "RESEARCH_KEY",
-            },
-            sdk_factory=offline_sdk("{}", calls, error=error),
-            environ={"RESEARCH_KEY": "fixture"},
-        )
+            })
         with self.assertRaisesRegex(ModelError, r"HTTP 401") as caught:
             (_provider_response := client.complete(ProviderRequest.create("select_scope", {}))).decision
         self.assertNotIn("private provider response", str(caught.exception))

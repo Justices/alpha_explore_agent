@@ -2,7 +2,8 @@
 
 from uuid import uuid4
 
-from alpha_research.application.database_proposals import regular_proposal, regular_settings
+from alpha_research.application.research_proposals import regular_proposal
+from alpha_research.workflows.regular.scope_resolver import regular_settings
 from alpha_research.domain.task_execution import TaskStorageError
 from alpha_research.state.fingerprint import fingerprint_json
 from alpha_research.workflows.regular.batch_feedback import case_scope, request_key

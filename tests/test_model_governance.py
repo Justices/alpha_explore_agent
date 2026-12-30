@@ -135,7 +135,6 @@ class ModelPolicyTests(TestCase):
         from tests.database_case import POLICY
 
         policy = ModelCallPolicy(POLICY)
-        self.assertEqual(policy.token_usage_mode, "observe")
         self.assertIsNone(policy.reported_token_limit)
 
     def test_automatic_failover_policy_is_disallowed(self):

@@ -2,7 +2,7 @@
 
 from types import SimpleNamespace
 
-from alpha_research.application.database_proposals import regular_settings
+from alpha_research.workflows.regular.scope_resolver import diagnostic_settings
 from alpha_research.domain.field_diagnostics import condition_key, target_key
 from alpha_research.knowledge.field_probe_cache import probe_condition
 from alpha_research.simulation.cache import BacktestCache
@@ -15,8 +15,7 @@ from alpha_research.workflows.regular.field_probe_plan import candidates, diagno
 def diagnostic_conditions(account, scope, dataset, fields, *, config, options, operators):
     if not fields or scope["delay"] != 1 or not operators or not options.get("simulation_settings_schema"):
         return []
-    settings = regular_settings(config, "Field diagnostic preparation", SimpleNamespace(identity=None),
-                                dict(scope, dataset_id=dataset), {"settings": options}, diagnostic=True)
+    settings = diagnostic_settings(config, dict(scope, dataset_id=dataset), options)
     ttl_days = diagnostic_policy(config.get("field_diagnostics"), diagnostic_only=True)["ttl_days"]
     context = SimpleNamespace(scope=settings, fields=fields, dataset_id=dataset, memory_account_namespace=account,
                               operators={row["name"] for row in operators}, operator_catalog=operators,

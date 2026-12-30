@@ -42,18 +42,6 @@ REQUEST_SETTINGS = {
     "visualization": False,
     "test_period": "P0Y0M",
 }
-RESEARCH = {
-    name: "evidence"
-    for name in (
-        "idea",
-        "data_rationale",
-        "operator_rationale",
-        "field_relationship",
-        "settings_rationale",
-        "expected_behavior",
-        "failure_criterion",
-    )
-}
 
 
 def settings_schema():

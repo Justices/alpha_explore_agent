@@ -614,35 +614,34 @@ class PostgreSQLTasks(DatabaseCase):
         verified = self.groups.reconcile(grant.research_id, "one")
         self.assertEqual(verified["status"], "READ_BACK")
         self.assertEqual(self.task_progress(task)["native_simulations"]["super"]["read_back"], 1)
-        from alpha_research.application.task_composition import open_database_reviews
-        from alpha_research.config import default_config
+        from alpha_research.application.task_composition import open_feedback_review
+        from tests.database_case import feedback_request
 
         self.env["ALPHA_RESEARCH_DB_REVIEW_DSN"] = self.dsn + " user=task_review"
-        review = self.enterContext(
-            open_database_reviews(configuration=default_config(), environment=self.env)
-        )
+        review = self.enterContext(open_feedback_review(environment=self.env))
         result_id = verified["results"][0]["result_id"]
         with self.assertRaises(TaskStorageError):
             review.advisory_proposal(result_id)
         self.schedule.complete(grant, batch, cursor=0, report={"super": True})
         self.assertEqual(self.finish(task, "completed")["status"], "completed")
         draft = review.advisory_proposal(result_id)
-        self.assertEqual(review.feedback()["items"][0]["result_id"], str(result_id))
-        reply = review.disposition(result_id, draft["proposal_sha256"], "NEEDS_EVIDENCE", "more coverage")
+        target = feedback_request(result_id, draft)
+        self.assertEqual(review.inbox()["items"][0]["result_id"], str(result_id))
+        reply = review.disposition(dict(target, decision="NEEDS_EVIDENCE", review_note="more coverage"))
         self.assertEqual(reply["status"], "NEEDS_EVIDENCE")
         self.assertEqual(
-            review.feedback()["items"][0]["items"][0]["publication"]["status"], "NEEDS_EVIDENCE"
+            review.inbox()["items"][0]["items"][0]["publication"]["status"], "NEEDS_EVIDENCE"
         )
         with self.assertRaises(ValueError):
-            review.accept_advisory(result_id, expected_sha="0" * 64, review_note="wrong observation")
-        decision = dict(expected_sha=draft["proposal_sha256"], review_note="tested on synthetic history")
-        receipt = review.accept_advisory(result_id, **decision)
+            review.accept(dict(target, sha256="0" * 64, review_note="wrong observation"))
+        decision = dict(target, review_note="tested on synthetic history")
+        with self.assertRaises(ValueError):
+            review.accept(dict(decision, proposal_sha256="0" * 64))
+        receipt = review.accept(decision)
         self.assertEqual(receipt["status"], "HISTORICAL")
-        self.assertEqual(receipt, review.accept_advisory(result_id, **decision))
+        self.assertEqual(receipt, review.accept(decision))
         with self.assertRaises(TaskStorageError):
-            review.accept_advisory(
-                result_id, expected_sha=draft["proposal_sha256"], review_note="changed disposition"
-            )
+            review.accept(dict(decision, review_note="changed disposition"))
         other, consuming = self.start(
             self.register(resolved(SuperRequest("new objective", "USA", max_iterations=1)))
         )
@@ -987,17 +986,22 @@ class PostgreSQLTasks(DatabaseCase):
         )
 
     def test_execution_service(self):
-        from alpha_research.application.task_composition import open_database_execution
+        from alpha_research.application.task_composition import open_database_simulations
+        from alpha_research.application.simulation_execution import SimulationResults, SimulationSubmission
 
         self.setup_groups()
         fields = self.seed()
         task, grant = self.start(self.register(configuration=CONFIG))
         identity = DecisionIdentity.for_research(task["business_research_id"], dataset_id="demo")
-        with open_database_execution(
-            runtime=self.runtime, configuration=CONFIG, environment=self.env,
-            approve_submission=self.writer.approve_submission,
-            revoked=self.writer.delivery_revoked
-        ) as worker:
+        with (
+            open_database_simulations(runtime=self.runtime, environment=self.env,
+                                      approve_submission=self.writer.approve_submission,
+                                      revoked=self.writer.delivery_revoked) as groups,
+            open_database_calls(configuration=CONFIG, environment=self.env) as calls,
+        ):
+            results = SimulationResults(read=groups.read, context=groups.context, reconcile=groups.reconcile,
+                                        verify_tags=groups.verify_tags, check_stop=lambda: False, wait_seconds=1)
+            worker = SimulationSubmission(groups, check_stop=lambda: False, collect=results.collect)
             selection = Mock(return_value=(fields, ["z"]))
             options = dict(
                 dispatch_id="d1",
@@ -1024,11 +1028,11 @@ class PostgreSQLTasks(DatabaseCase):
 
             self.alphas["/alphas/AA"]["settings"] = {**self.posts[0]["settings"], "testPeriod": "P1Y"}
             with self.assertRaises(PlatformError):
-                worker.reconcile(grant.research_id, "g1")
+                groups.reconcile(grant.research_id, "g1")
             self.assertEqual(self.sql("SELECT count(*) FROM ar.alpha_result WHERE account_id=%s"), 0)
             self.alphas["/alphas/AA"]["settings"] = self.posts[0]["settings"]
-            self.assertIsNone(worker.reconcile(grant.research_id, "g1")["results"][0]["tag_receipt_id"])
-            self.assertIsNotNone(worker.complete_group(grant, "g1")["results"][0]["tag_receipt_id"])
+            self.assertIsNone(groups.reconcile(grant.research_id, "g1")["results"][0]["tag_receipt_id"])
+            self.assertIsNotNone(results.complete_group(grant, "g1")["results"][0]["tag_receipt_id"])
             invoke = Mock(return_value=ProviderResponse.create({"summary": "recorded"}))
 
             def attribute(part):
@@ -1038,7 +1042,7 @@ class PostgreSQLTasks(DatabaseCase):
             closed = self.schedule.complete(grant, batch, **args)
             from alpha_research.application.database_model import ModelDelivery
             for part in self.schedule.attributions(grant, closed):
-                worker.decide(grant, closed, attribute(part["manifest"]), position=part["position_key"],
+                calls.evaluate(grant, closed, attribute(part["manifest"]), position=part["position_key"],
                               invoke=ModelDelivery(lambda: False, invoke))
             replay = self.schedule.complete(grant, batch, **args)
             self.assertEqual(replay["attribution_snapshot"], closed["attribution_snapshot"])
@@ -1274,7 +1278,7 @@ class PostgreSQLTasks(DatabaseCase):
         self.assertEqual(self.sql("SELECT count(*) FROM ar.research_batch WHERE account_id=%s"), 2)
 
     def test_supervisor_worker(self):
-        from alpha_research.application.database_supervisor import DatabaseSupervisor
+        from alpha_research.application.task_supervisor import TaskSupervisor
 
         def run(grant, inputs):
             self.assertEqual(inputs["request"]["objective"], "check thesis")
@@ -1283,7 +1287,7 @@ class PostgreSQLTasks(DatabaseCase):
             self.schedule.freeze_scope(grant)
 
         self.seed(datasets=())
-        with closing(DatabaseSupervisor(self.reader, self.writer, "test-worker", run)) as supervisor:
+        with closing(TaskSupervisor(self.reader, self.writer, "test-worker", run)) as supervisor:
             task = supervisor.dispatch(self.register(req=resolved(RegularRequest("check thesis", "USA"))))
             closed = supervisor.wait(task["task_id"])
             self.assertEqual(closed["status"], "completed", closed)
@@ -1306,14 +1310,16 @@ class PostgreSQLTasks(DatabaseCase):
             self.assertEqual(len(self.posts), 1)
             self.assertEqual(self.reader.model_totals(queued["task_id"])["calls"], 3)
             self.assertTrue(self.reader.report("reviews")["rows"])
-            from alpha_research.application.task_composition import open_database_feedback
+            from alpha_research.application.task_composition import open_knowledge_journal
+            from alpha_research.knowledge.research_feedback import FeedbackProposalStore
 
             (bid,) = self.admin.execute(
                 """SELECT batch_id FROM ar.research_item
                 WHERE account_id=%s AND kind='feedback' LIMIT 1""",
                 (self.account,),
             ).fetchone()
-            with open_database_feedback(bid, environment=self.env) as inbox:
+            with open_knowledge_journal(environment=self.env) as journal:
+                inbox = FeedbackProposalStore(journal, bid)
                 proposal = inbox.list()["items"][0]
                 digest = proposal["sha256"]
                 items = inbox.list()["items"]

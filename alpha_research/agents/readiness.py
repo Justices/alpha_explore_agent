@@ -5,16 +5,10 @@ Neither registry resolution nor local readiness checks invoke a model or BRAIN.
 
 from alpha_research.agents.doctor import check_registered_roles
 from alpha_research.agents.registry import (
-    assert_live_model_routes, load_registry, load_role_profile,
+    assert_live_model_routes, load_role_profile,
     select_registered_backends,
 )
 from alpha_research.state.fingerprint import fingerprint_json
-
-
-def inspect_live_model_roles(config, registry_path, *, lead, executor,
-                             environment=None):
-    effective = registered_model_profile(load_registry(registry_path), lead, executor)
-    return inspect_model_profile(effective, environment=environment)
 
 
 def registered_model_profile(registry, lead, executor):

@@ -15,10 +15,11 @@ import unittest
 from unittest.mock import patch
 from uuid import uuid4
 
+from alpha_research.application.database import database_scope
+from alpha_research.state.postgresql.catalog_evidence import CatalogEvidence, CatalogInputReader
 from alpha_research.application.catalog_composition import (
-    open_catalog_inputs, open_catalog_maintenance, open_catalog_queries,
+    open_catalog_maintenance, open_catalog_queries,
 )
-from alpha_research.application.catalog_operations import freeze_catalog_inputs
 from alpha_research.application.model_factory import ModelProviderRegistry
 from alpha_research.cli import main
 from alpha_research.domain.catalog_storage import (
@@ -28,7 +29,6 @@ from alpha_research.domain.platform_failures import PlatformError
 from tests.postgresql_instance import fixture_runtime, fixture_target
 from alpha_research.integrations.brain.runtime.catalog_document import complete_document
 from alpha_research.integrations.brain.runtime.catalog_fetch import operator_rows
-from alpha_research.integrations.process.transport import agent_env
 from alpha_research.state.fingerprint import fingerprint_json
 from alpha_research.state.postgresql.catalog import CatalogPublisher
 from alpha_research.state.postgresql.transactions import RoleTarget, Transactions
@@ -81,9 +81,9 @@ class CatalogContracts(unittest.TestCase):
         with patch.dict(os.environ, {"ALPHA_RESEARCH_DB_READ_DSN": "private",
                                     "PGPASSWORD": "private", "PGPASSFILE": "private",
                                     "NORMAL_SETTING": "kept"}):
-            for result in (agent_env(), ModelProviderRegistry().environ):
-                self.assertEqual(result["NORMAL_SETTING"], "kept")
-                self.assertNotIn("private", result.values())
+            result = ModelProviderRegistry().environ
+            self.assertEqual(result["NORMAL_SETTING"], "kept")
+            self.assertNotIn("private", result.values())
 
     def test_exact_scope_keys_and_explicit_member_selection(self):
         for args in (("datasets", "USA", True, "TOP"), ("fields", "USA", 1, "TOP"),
@@ -237,8 +237,9 @@ class PostgreSQLCatalogTests(unittest.TestCase):
             return reader.read_current(key, **options)
 
     def freeze(self, *uses):
-        with open_catalog_inputs(environment=self.env) as transaction:
-            return freeze_catalog_inputs(transaction, OWNER, uses)
+        with database_scope(self.env) as db, db.role("EVIDENCE").transaction(readonly=False) as session:
+            writer = CatalogEvidence(session)
+            return tuple(writer.freeze_catalog_input(OWNER, use) for use in uses)
 
     def test_string_duration_bounds_round_trip_without_numeric_coercion(self):
         schema = self.client._schema()
@@ -304,13 +305,15 @@ class PostgreSQLCatalogTests(unittest.TestCase):
         with self.assertRaisesRegex(CatalogStorageError, "CATALOG_PARENT_NOT_FOUND"):
             self.page(FIELDS)
         self.assertEqual(self.freeze(*uses), frozen)
-        with open_catalog_inputs(environment=self.env, readonly=True) as inputs:
+        with database_scope(self.env) as db, db.role("EVIDENCE").transaction(readonly=True) as session:
+            inputs = CatalogInputReader(session)
             self.assertFalse(hasattr(inputs, "freeze_catalog_input"))
             self.assertEqual(inputs.read_input(frozen[0].evidence_id, OWNER, uses[0]), frozen[0])
         with self.assertRaisesRegex(CatalogStorageError, "CATALOG_REJECTED"):
             self.freeze(replace(uses[0], members=("z",)))
         with self.assertRaisesRegex(CatalogStorageError, "CATALOG_REJECTED"):
-            with open_catalog_inputs(environment=self.env, readonly=True) as inputs:
+            with database_scope(self.env) as db, db.role("EVIDENCE").transaction(readonly=True) as session:
+                inputs = CatalogInputReader(session)
                 inputs.read_input(frozen[0].evidence_id, replace(OWNER, owner_id="other"), uses[0])
 
     def test_stale_parent_does_not_extend_or_replace_child_freshness(self):
@@ -330,7 +333,8 @@ class PostgreSQLCatalogTests(unittest.TestCase):
         self.assertEqual(len(self.client.calls), 3)
         with self.assertRaisesRegex(CatalogStorageError, "CATALOG_REJECTED"):
             self.freeze(replace(use, usage_key="new"))
-        with open_catalog_inputs(environment=self.env, readonly=True) as inputs:
+        with database_scope(self.env) as db, db.role("EVIDENCE").transaction(readonly=True) as session:
+            inputs = CatalogInputReader(session)
             self.assertEqual(inputs.read_input(original.evidence_id, OWNER, use), original)
         self.refresh(DATASETS)
         self.assertTrue(self.page(FIELDS)["catalog_snapshot_fresh"])

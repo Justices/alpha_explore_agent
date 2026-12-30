@@ -87,10 +87,6 @@ class GrantRecords:
     def acknowledge(self, sequence, ack):
         self._queries.run(sql.ACKNOWLEDGE, (ack, sequence))
 
-    def acknowledgement(self, grant_id):
-        row = self._queries.one(sql.ACK, (grant_id,))
-        return row is not None, row[0] if row else None
-
     def revoke(self, grant_id, recorded_at):
         self._queries.run(sql.REVOKE, (grant_id, recorded_at))
 

@@ -26,10 +26,6 @@ class KnowledgeJournal:
         with task_transaction(self._database, readonly=True) as session:
             return result(session, sql.KNOWLEDGE_INDEX)
 
-    def rule_sources(self):
-        with task_transaction(self._database, readonly=True) as session:
-            return result(session, sql.RULE_SOURCES)
-
     def remedies(self):
         with task_transaction(self._database, readonly=True) as session:
             return result(session, sql.REMEDY_ENTRIES)

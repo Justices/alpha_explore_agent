@@ -15,7 +15,7 @@ from alpha_research.agents.configuration import (
     RoleRoutingConfig,
     backend_kind,
 )
-from alpha_research.application.model_factory import build_model_provider
+from alpha_research.application.model_factory import ModelProviderRegistry
 from alpha_research.integrations.model.prompts import KNOWLEDGE_POLICY
 from alpha_research.integrations.model.prompts import TASK_INSTRUCTIONS
 from alpha_research.integrations.model.prompts import instruction_for
@@ -93,16 +93,12 @@ class PromptBoundaryTests(unittest.TestCase):
                     ],
                 )
 
-        client = build_model_provider(
-            {
+        client = ModelProviderRegistry(sdk_factory=lambda **kw: SDK(), environ={"OFFLINE_KEY": "fixture"}).build({
                 "provider": "openai_sdk",
                 "base_url": "https://api.example.invalid/v1",
                 "model": "offline-model",
                 "api_key_env": "OFFLINE_KEY",
-            },
-            sdk_factory=lambda **kw: SDK(),
-            environ={"OFFLINE_KEY": "fixture"},
-        )
+            })
         self.assertEqual(
             (
                 _provider_response := client.complete(

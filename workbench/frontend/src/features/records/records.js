@@ -1,5 +1,4 @@
 // Conservative offline merge. The Python persistence module remains the schema authority.
-export const emptyRecords=()=>({version:1,cases:[],alphas:[]})
 export function assertEnvelope(value) {
   if (value?.version!==1 || !Array.isArray(value.cases) || !Array.isArray(value.alphas)) {
     throw new Error('工作台 JSON 须为 v1，包含 cases 和 alphas')

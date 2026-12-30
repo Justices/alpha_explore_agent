@@ -8,7 +8,6 @@ from alpha_research.integrations.brain.runtime.database_account import DatabaseA
 from alpha_research.application.database import ResearchDatabases, database_scope, uses_brain_login
 from alpha_research.domain.catalog_storage import CatalogStorageError
 from alpha_research.state.postgresql.catalog import catalog_reader, catalog_writer
-from alpha_research.state.postgresql.catalog_evidence import catalog_inputs
 
 
 @contextmanager
@@ -23,12 +22,6 @@ def open_catalog_maintenance(*, environment=None, databases=None):
         database = db.role("CATALOG")
         yield CatalogMaintenance(db.binding, read=partial(catalog_reader, database),
                                  write=partial(catalog_writer, database))
-
-
-@contextmanager
-def open_catalog_inputs(*, environment=None, readonly=False):
-    with database_scope(environment) as db, catalog_inputs(db.role("EVIDENCE"), readonly=readonly) as inputs:
-        yield inputs
 
 
 @contextmanager

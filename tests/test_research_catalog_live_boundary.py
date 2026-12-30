@@ -1,6 +1,3 @@
-from alpha_research.integrations.brain.catalog_contract import (
-    research_catalog_frame_allowed,
-)
 
 """two-sided research Catalog enforcement with no live BRAIN startup."""
 
@@ -16,36 +13,6 @@ SCOPE = {"region": "USA", "delay": 1, "universe": "TOP3000",
 
 
 class ResearchCatalogWireTests(unittest.TestCase):
-    def test_driver_frame_exact_read_policy_before_dispatch(self):
-        self.assertTrue(research_catalog_frame_allowed(
-            {"cmd": "get_datasets", **SCOPE}, SCOPE))
-        self.assertTrue(research_catalog_frame_allowed(
-            {"cmd": "get_user_alphas", "stage": "OS", "limit": 100, "offset": 0},
-            SCOPE))
-        self.assertFalse(research_catalog_frame_allowed(
-            {"cmd": "get_alpha_details", "alpha_id": "alpha1"}, SCOPE))
-        self.assertTrue(research_catalog_frame_allowed(
-            {"cmd": "get_alpha_details", "alpha_id": "alpha1"}, SCOPE,
-            source_alpha_id="alpha1"))
-        malformed = [
-            {}, {"cmd": "simulate_super", "grant_id": "a" * 32},
-            {"cmd": "tag_alpha", "alpha_id": "x"},
-            {"cmd": "set_case", "case_key": "x", "run_id": "x"},
-            {"cmd": "get_alpha_details", "alpha_id": "../alpha"},
-            {"cmd": "get_datasets", **SCOPE, "grant_id": "b" * 32},
-            {"cmd": "get_datasets", **{**SCOPE, "region": "CHN"}},
-            {"cmd": "get_datasets", **{**SCOPE, "delay": True}},
-            {"cmd": "get_datasets", **{**SCOPE, "universe": "TOP1000"}},
-            {"cmd": "get_user_alphas", "stage": "IS", "limit": 100, "offset": 0},
-            {"cmd": "get_user_alphas", "stage": "OS", "limit": 101, "offset": 0},
-            {"cmd": "get_user_alphas", "stage": "OS", "limit": 100, "offset": -1},
-            {"cmd": "get_platform_setting_options", "permission_to_dispatch": False},
-            {"cmd": "get_datafields", **SCOPE, "dataset_id": "../secret"},
-        ]
-        for frame in malformed:
-            with self.subTest(frame=frame):
-                self.assertFalse(research_catalog_frame_allowed(frame, SCOPE))
-
     def test_driver_mode_refuses_before_credentials_and_runtime(self):
         from alpha_research.application import brain_driver as d
         for argv in (
@@ -84,13 +51,6 @@ class ResearchCatalogWireTests(unittest.TestCase):
         for cmd in ("simulate_batch","tag_alpha","audit_alphas","simulate_super"):
             with self.assertRaises(ValueError):query.dispatch(cmd,{})
         self.assertEqual(account.mock_calls,[])
-
-    def test_gateway_exact_source_binding_and_invalid_configuration(self):
-        frame={"cmd":"get_alpha_details","alpha_id":"source"}
-        self.assertTrue(research_catalog_frame_allowed(frame,SCOPE,source_alpha_id="source"))
-        self.assertFalse(research_catalog_frame_allowed(frame,SCOPE,source_alpha_id="other"))
-        self.assertFalse(research_catalog_frame_allowed({**frame,"grant_id":"extra"},SCOPE,source_alpha_id="source"))
-
 
 if __name__ == "__main__":
     unittest.main()

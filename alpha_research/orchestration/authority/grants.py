@@ -8,7 +8,6 @@ distribution. The application never imports or invokes this reference.
 """
 import base64
 import copy
-import json
 import secrets
 from datetime import datetime, timedelta, timezone
 
@@ -18,11 +17,32 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from alpha_research.errors import ResearchControlError
 from alpha_research.orchestration.authority.postgresql import authority_store
 from alpha_research.orchestration.authority.canary import assert_research_canary_not_stopped
-from alpha_research.orchestration.authorization.consumption import ACK_CONTEXT
 from alpha_research.orchestration.admission.research import (
-    GRANT_CONTEXT, GRANT_OPERATION, GRANT_CLAIMS, cost_envelope, trusted_public_key, parse_utc,
+    GRANT_CONTEXT, GRANT_OPERATION, GRANT_CLAIMS, validate_cost_envelope, trusted_public_key, parse_utc,
 )
 from alpha_research.state.fingerprint import canonical_json_bytes, fingerprint_json
+
+
+ACK_CONTEXT = b"alpha_research/research-grant-global-consumption/v1:"
+
+
+def consumption_claims(receipt):
+    """Project the signed grant onto the fields bound by the consumer receipt."""
+    claims = receipt["claims"]
+    return {
+        "schema_version": 1,
+        "operation": "consume_research_grant_once",
+        "task_id": claims["task_id"],
+        "workflow": claims["workflow"],
+        "grant_id": claims["grant_id"],
+        "operator_approval_id": claims["operator_approval_id"],
+        "research_receipt_sha256": fingerprint_json(receipt),
+        "research_scope_sha256": fingerprint_json(claims["scope"]),
+        "model_profile_sha256": claims["model_profile_sha256"],
+        "price_evidence_sha256": claims["price_evidence_sha256"],
+        "max_model_calls": claims["max_model_calls"],
+        "max_total_cost_usd_micros": claims["max_total_cost_usd_micros"],
+    }
 
 
 class ReferenceExternalGrantLedger:
@@ -76,7 +96,7 @@ class ReferenceExternalGrantLedger:
         if (issued > clock or expires <= clock
                 or expires - issued > timedelta(minutes=15)):
             raise ResearchControlError("external Grant expired or future")
-        cost_envelope(claims)
+        validate_cost_envelope(claims)
         try:
             signature = base64.b64decode(receipt["signature"], validate=True)
             if len(signature) != 64:
@@ -86,20 +106,7 @@ class ReferenceExternalGrantLedger:
         except (InvalidSignature, ValueError, TypeError, ResearchControlError) as exc:
             # Do not turn untrusted bytes into an accepted grant.
             raise ResearchControlError("external Grant issuer signature invalid") from exc
-        fixed = {
-            "schema_version": 1,
-            "operation": "consume_research_grant_once",
-            "task_id": claims["task_id"],
-            "workflow": claims["workflow"],
-            "grant_id": claims["grant_id"],
-            "operator_approval_id": claims["operator_approval_id"],
-            "research_receipt_sha256": fingerprint_json(receipt),
-            "research_scope_sha256": fingerprint_json(claims["scope"]),
-            "model_profile_sha256": claims["model_profile_sha256"],
-            "price_evidence_sha256": claims["price_evidence_sha256"],
-            "max_model_calls": claims["max_model_calls"],
-            "max_total_cost_usd_micros": claims["max_total_cost_usd_micros"],
-        }
+        fixed = consumption_claims(receipt)
         if (canonical_json_bytes(handoff["fixed_claims"]) != canonical_json_bytes(fixed)
                 or handoff.get("fixed_claims_sha256") != fingerprint_json(fixed)):
             raise ResearchControlError("external Grant handoff binding mismatch")
@@ -150,17 +157,6 @@ class ReferenceExternalGrantLedger:
                 raise ResearchControlError(
                     "external research Grant already consumed, revoked or ledger unavailable"
                 ) from exc
-
-    def read_consumption(self, grant_id):
-        """Read existing committed ACK without a second consumption."""
-        with self._transaction() as db:
-            found, ack = db.acknowledgement(grant_id)
-            revoked = db.revoked(grant_id)
-        return {
-            "status": "REVOKED" if revoked else ("CONSUMED_ONCE" if found else "NOT_FOUND"),
-            "ack": json.loads(ack) if ack else None,
-            "dispatch_authorized": False,
-        }
 
     def revoke(self, grant_id, *, now=None):
         """Operator-controlled revocation; a consumed ACK is not erased."""
