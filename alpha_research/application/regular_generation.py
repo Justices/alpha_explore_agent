@@ -4,12 +4,27 @@ from uuid import uuid4
 
 from alpha_research.application.database_proposals import regular_proposal, regular_settings
 from alpha_research.domain.task_execution import TaskStorageError
-from alpha_research.workflows.regular.batch_feedback import request_key
+from alpha_research.state.fingerprint import fingerprint_json
+from alpha_research.workflows.regular.batch_feedback import case_scope, request_key
 from alpha_research.workflows.regular.contracts import FIXED_FIELD_PACKET_SIZE as FIELD_PACKET_SIZE
 
 
+def _advisory(seed):
+    if "knowledge_contract" not in seed:
+        return None
+    if seed["knowledge_contract"] != "regular_advisory_v1":
+        raise TaskStorageError("GENERATION_INPUTS_CHANGED")
+    hints = seed["knowledge"]
+    profiles = seed["evidence"]
+    if hints["items"] and (not profiles or any(
+            fingerprint_json(record.get("evidence")) != hints.get("source_sha256")
+            for record in profiles.values())):
+        return {"status": "UNAVAILABLE", "reason": "PROFILE_SOURCE_MISMATCH", "items": [], "advisory_only": True}
+    return hints
+
+
 def sealed_groups(grant, batch, remaining, *, request, config, generation, checkpoint, context,
-                  decisions_at, check_stop, history):
+                  decisions_at, check_stop, history, knowledge):
     plan = generation(grant, batch)
     if plan:
         for group in plan["groups"]:
@@ -20,14 +35,20 @@ def sealed_groups(grant, batch, remaining, *, request, config, generation, check
     seed = progress["input"]
     if seed is None:
         check_stop()
+        hints = (knowledge(scope=batch, dataset_id=facts["dataset_id"], fields=facts["fields"]) if knowledge
+                 else {"status": "NOT_FOUND", "items": [], "advisory_only": True})
         seed = checkpoint(grant, batch, offset=-1, checkpoint={
             "policy": "field_packets_10_v1", "pool_id": facts["pool_id"], "budget": remaining,
+            "knowledge_contract": "regular_advisory_v1", "knowledge": hints,
             "prior_batch": history(batch),
             "settings_id": facts["settings_id"], "operators_id": facts["operators_id"]})
     if any(seed[k] != facts[k] for k in ("pool_id", "settings_id", "operators_id")):
         raise TaskStorageError("GENERATION_INPUTS_CHANGED")
     remaining = seed["budget"]
+    advisory = _advisory(seed)
     prior = seed.get("prior_batch")
+    if prior is not None and prior["scope"] != case_scope(batch):
+        raise TaskStorageError("GENERATION_INPUTS_CHANGED")
     planned = {row["request_key"] for row in prior["observations"]} if prior else set()
     segments = {s["offset"]: s for s in progress["segments"]}
     groups = []
@@ -42,7 +63,7 @@ def sealed_groups(grant, batch, remaining, *, request, config, generation, check
             decisions = decisions_at(f"fields:{offset}")
             families, rejected = regular_proposal(decisions, request, facts, settings, fields=fields,
                                                   evidence=seed["evidence"], remaining=remaining,
-                                                  prior=prior, planned=planned)
+                                                  prior=prior, planned=planned, knowledge=advisory)
             part = checkpoint(grant, batch, offset=offset, checkpoint={
                 "offset": offset, "next": offset + len(fields), "fields": [f["id"] for f in fields],
                 "settings": settings, "calls": decisions.calls, "unselected": rejected,

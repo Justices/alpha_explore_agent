@@ -662,6 +662,8 @@ class PostgreSQLTasks(DatabaseCase):
         self.assertEqual(self.sql("SELECT count(*) FROM ar.profile_relation WHERE account_id=%s"), 1)
 
     def test_database_profiles(self):
+        from alpha_research.application.database import database_scope
+        from alpha_research.state.postgresql.knowledge import KnowledgeStore
         from alpha_research.application.task_composition import open_database_profiles
         from alpha_research.agents.registry import bundled_registry_path, load_registry
         from alpha_research.config import default_config
@@ -725,10 +727,17 @@ class PostgreSQLTasks(DatabaseCase):
         batch = self.dispatch(grant, self.schedule.reserve(grant, batch_id="consume"), version)
         self.setup_groups()
         facts = self.groups.context(grant, batch)
+        with database_scope(self.env) as database:
+            knowledge = KnowledgeStore(database.role("TASK_READ"), database.binding)
+            preview = knowledge.field_sources(batch, "demo", facts["fields"])
+            self.assertEqual(knowledge.field_sources(batch, "another", facts["fields"]), {})
+            self.assertIn("z", preview)
+            self.assertIn("z", [field["id"] for field in knowledge.verified(preview["z"]["evidence"])])
         checkpoint = {k: facts[k] for k in ("pool_id", "settings_id", "operators_id")}
         seed = self.schedule.generation_progress(grant, batch, offset=-1,
             checkpoint=dict(checkpoint, budget=None, policy="field_packets_10_v1"))
         self.assertEqual(list(seed["evidence"]), ["z"])
+        self.assertEqual(seed["evidence"]["z"]["evidence"], preview["z"]["evidence"])
         self.assertEqual(seed, self.schedule.generation_progress(grant, batch)["input"])
         self.assertEqual(len(seed["knowledge_sources"]), 1)
         for fn in ("consume_fields", "consume_advisories"):

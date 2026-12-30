@@ -3,12 +3,7 @@
 from alpha_research.agents.decisions import DecisionIdentity, DecisionRequest
 from alpha_research.domain.task_execution import TaskStorageError
 from alpha_research.simulation.members import verified_readback
-from alpha_research.workflows.regular.batch_feedback import attribution_context, historical_rows
-
-
-def _case(batch):
-    return tuple(batch[key] for key in ("research_id", "case_id", "combination_id", "dataset_id",
-                                        "region", "delay", "universe", "pool_id"))
+from alpha_research.workflows.regular.batch_feedback import attribution_context, case_scope, historical_rows
 
 
 class RegularFeedback:
@@ -45,17 +40,30 @@ class RegularFeedback:
         if len(set(positions)) != len(positions) or any(
                 key not in checked or checked[key][1] != part for key, part in zip(positions, pending, strict=True)):
             raise TaskStorageError("GROUP_MEMBER_MISMATCH")
-        return [(key, self._request(batch, *checked[key])) for key in positions]
+        requests = []
+        for key in positions:
+            packet, part = checked[key]
+            request = self._request(batch, packet, part)
+            if packets is None and self._read_decision:
+                # An already settled, unadopted v5 part may have only its original manifest.
+                # Only a verified receipt can select that exact input for the ledger replay.
+                original = DecisionRequest.create(request.task, {"part": part["manifest"]}, identity=request.identity)
+                if self._read_decision(self._grant, batch, original, position=key):
+                    request = original
+            requests.append((key, request))
+        return requests
 
     def remember(self, batch):
-        if batch["status"] == "completed" and batch["groups"] and batch["attribution"] is not None:
-            self._previous[_case(batch)] = batch
+        if batch["status"] == "completed" and batch["groups"] and batch["attribution"] == "complete":
+            self._previous[batch["case_id"]] = batch
 
     def snapshot(self, batch):
-        prior = self._previous.get(_case(batch))
+        prior = self._previous.get(batch["case_id"])
+        scope = case_scope(batch)
         if prior is None:
-            return {"batch_id": None, "observations": [], "settings": None}
-        if (prior["research_id"] != self._grant.research_id or prior["batch_id"] == batch["batch_id"]
+            return {"scope": scope, "batch_id": None, "observations": [], "settings": None}
+        if (case_scope(prior) != scope or prior["research_id"] != self._grant.research_id
+                or prior["batch_id"] == batch["batch_id"]
                 or prior["attempt_no"] >= batch["attempt_no"]):
             raise TaskStorageError("GROUP_SCOPE_MISMATCH")
         current = {**prior, "launch_id": self._grant.launch_id, "execution_id": self._grant.execution_id}
@@ -67,6 +75,7 @@ class RegularFeedback:
                 if settings is not None and settings != context["settings"]:
                     raise TaskStorageError("GROUP_SCOPE_MISMATCH")
                 settings = context["settings"]
-                recorded = self._read_decision(self._grant, current, request, position=part["position_key"])
+                recorded = (self._read_decision(self._grant, current, request, position=part["position_key"])
+                            if self._read_decision else None)
                 rows.extend(historical_rows(context, recorded))
-        return {"batch_id": prior["batch_id"], "observations": rows, "settings": settings}
+        return {"scope": scope, "batch_id": prior["batch_id"], "observations": rows, "settings": settings}

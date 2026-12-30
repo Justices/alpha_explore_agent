@@ -334,10 +334,14 @@ class ActionContracts(DatabaseCase):
             row = self.register()
             try:
                 self.assertTrue(started.wait(12))
-                observer = DatabaseSupervisor(self.reader, None, None, None)
+                writer = Mock()
+                observer = DatabaseSupervisor(self.reader, writer, None, None)
                 observed = observer.wait(row["task_id"], external_timeout=0)
                 self.assertEqual(observed["wait_status"], "timed_out")
                 self.assertEqual(observed["reserved_slots"], row["slots"])
+                self.assertEqual(observed["launch_id"], row["launch_id"])
+                writer.stop.assert_not_called()
+                writer.close.assert_not_called()
                 with ThreadPoolExecutor(max_workers=1) as pool:
                     local = pool.submit(supervisor.wait, row["task_id"], external_timeout=0)
                     try:

@@ -6,14 +6,14 @@ from alpha_research.agents.decisions import DecisionIdentity, DecisionRequest, D
 from alpha_research.domain.simulation_limits import GROUP_SIZE
 from alpha_research.expressions.economic_review import component_inventory, validate_review
 from alpha_research.expressions.super_alpha import validate_super_expressions
+from alpha_research.expressions.validator import Parser, walk, expression_fields
+from alpha_research.knowledge.research_hint_projection import project_research_hints
 from alpha_research.simulation.matching import SETTING_KEYS
 from alpha_research.workflows.native_review import construct_reviewed_native, review_native
 from alpha_research.workflows.regular.batch_feedback import packet_feedback, request_key
 from alpha_research.workflows.regular.contracts import platform_settings, production_runner_variant
 from alpha_research.workflows.regular.field_pipeline.common import pack_signal_families
 from alpha_research.workflows.regular.scope_resolver import RegularScopeResolver
-from alpha_research.expressions.validator import Parser, walk, expression_fields
-from alpha_research.knowledge.research_hint_projection import project_research_hints
 
 
 # Independent of the simulation packet size and structural comparison limits.
@@ -52,15 +52,20 @@ def regular_settings(config, objective, decisions, batch, facts, *, diagnostic=F
 
 
 def regular_proposal(decisions, request, facts, settings, *, fields, evidence, remaining,
-                     prior=None, planned=()):
+                     prior=None, planned=(), knowledge=None):
     core = [row["id"] for row in fields]
     # Already frozen calls without a history section retain their exact input.
-    if prior is not None:
+    if prior is not None or knowledge is not None:
         evidence = {key: evidence[key] for key in core if key in evidence}
     context = {"objective": request["objective"], "scope": settings,
                "research_type": "PPA" if facts["ppa"] else "REGULAR", "dataset_id": facts["dataset_id"],
                "core_fields": core, "fields": fields, "operator_catalog": facts["operators"],
                "probe_results": evidence, "remaining_simulations": remaining}
+    if knowledge is not None:
+        context.update(probe_results={}, field_profiles=evidence,
+                       research_knowledge=project_research_hints(knowledge, set(core)),
+                       research_knowledge_policy="Field profiles and research knowledge are optional inferences. "
+                       "Do not treat them as measurements, platform rules or permission to use other fields.")
     history = packet_feedback(prior, core, settings) if prior else None
     proposal = decisions.decide("construct_batch", {**context, "prior_campaign_findings": history}
                                 if history else context).decision
@@ -72,7 +77,8 @@ def regular_proposal(decisions, request, facts, settings, *, fields, evidence, r
         if "comparison" in raw:
             candidate.update(comparison=raw["comparison"], field_id=raw.get("field_id"))
     rejected, approved = [], set()
-    families = list(_novel_families(variants, settings, planned, rejected))
+    families = (list(_novel_families(variants, settings, planned, rejected)) if prior is not None
+                else list(_selection_units(variants)))
     variants = [v for family in families for v in family]
     for index in range(0, len(variants), SIGNAL_REVIEW_PACKET_SIZE):
         candidates = variants[index:index + SIGNAL_REVIEW_PACKET_SIZE]

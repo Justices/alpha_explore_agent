@@ -63,10 +63,10 @@ class ResearchKnowledge:
             return {"status": "UNAVAILABLE", "items": []}
 
     def capture_profiles(self, *, scope, dataset_id, fields, profiles):
-        """Use only the retained catalog vouched for by consume_fields.
+        """Preview advisory items from a single retained catalog before the seed is sealed.
 
-        No live platform request, latest-catalog substitution or mandatory
-        semantic inference. A missing profile cannot create a research gate.
+        Generation verifies this source against the transaction's actual field selection.
+        A missing profile cannot create a research gate.
         """
         unavailable = {"status": "UNAVAILABLE", "items": [], "advisory_only": True}
         if not profiles:
@@ -100,7 +100,8 @@ class ResearchKnowledge:
                 "status": "PARTIAL" if any(v not in ("AVAILABLE", "NOT_FOUND") for v in statuses.values())
                     else "AVAILABLE",
                 "items": directions["items"] + assets["items"], "advisory_only": True,
-                "catalog_sha256": evidence["sha256"], "sources": statuses,
+                "catalog_sha256": evidence["sha256"], "source_sha256": fingerprint_json(evidence),
+                "sources": statuses,
             }, allowed)
             if not result["items"] and result["status"] == "AVAILABLE":
                 result["status"] = "NOT_FOUND"

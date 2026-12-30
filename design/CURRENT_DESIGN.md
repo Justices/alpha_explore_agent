@@ -47,7 +47,7 @@ flowchart TD
 | 资格与成果 | [审核服务](../alpha_research/application/database_reviews.py)、[资格规则](../alpha_research/qualification/) | 适用检查、失败与未决原因、Candidate 和 Preferred |
 | 数据与权限 | [研究库适配器](../alpha_research/state/postgresql/)、[独立授权服务](../alpha_research/orchestration/authority/) | 研究库负责事务和并发约束。授权服务单独保存签发、消费、预算和急停记录 |
 
-[工作线程](../alpha_research/application/database_research.py)按任务模式分派。画像及研究认知任务交给画像服务，其余交给 `ResearchRun`。非首次命令先核对原工作，只有 `start`、`resume`、`continue` 可以推进完整研究。定向命令只执行授权步骤。平台事实是研究前提，缺少可选画像或知识时记录缺项。
+[工作线程](../alpha_research/application/database_research.py)在已授权的启动代次内分派（AR-01 至 AR-04）。画像和研究认知交给画像服务。[Regular](../alpha_research/application/regular_research_run.py)负责排程、分段生成、归因与 Dataset 复盘。[原生工作流](../alpha_research/application/native_research_run.py)负责 Super 和指定优化，包括已授权的独立子研究。[字段预研](../alpha_research/application/prestudy_research_run.py)单独处理诊断。[执行契约](../alpha_research/application/research_execution.py)统一发组、读回、逐成员审核与定向恢复。各工作流只处理本模式允许的恢复位置。非首次命令先核对原工作，只有 `start`、`resume`、`continue` 可以推进完整研究。外部等待超时只影响观察者，本地持有者须完成交付收尾或明确报告未决。
 
 [离线研究循环](../alpha_research/research_cycle/__main__.py)只允许非 LIVE 身份、模拟模型和独立检查点。[独立授权服务](../alpha_research/orchestration/authority/server.py)由操作员单独启动，限本机演练，不能签发真实执行许可。[生产发布检查](../alpha_research/orchestration/release/gate.py)和 [Canary 检查](../alpha_research/orchestration/release/canary.py)只报告就绪情况与阻断条件。常规任务仍由账号监督器调度。
 
@@ -142,7 +142,8 @@ flowchart TD
 - [任务配置](../alpha_research/application/task_configuration.py)核对 Lead 和 Executor 的明确选择，要求本地检查达到 `READY_LOCAL`，固定模型配置摘要。本地就绪只证明配置通过检查。[模型装配](../alpha_research/application/model_factory.py)按角色和注册的传输方式选择本地 CLI、OpenAI 兼容接口、Antigravity 或模拟适配器。传给模型适配器的环境会移除数据库配置。
 - [调用账本](../alpha_research/application/database_model.py)按研究和调用位置核对任务、会话、批次或画像项、模型路由、输入与知识摘要。首次预约生成 `IN_FLIGHT` 记录，将一次性交付许可仅交给当前调用方。发送前检查停止状态。响应、审计和用量一并结算，独立授权预算另行检查。
 - 确认丢失时按原号查回。只有原始请求指纹、响应和审计相符时才能回放。未知费用保持未决，未报告的用量不能填零。查询和回放不产生新许可。
-- Regular 在首次分段输入中固定本批消费的字段证据和知识来源，包括空选择。原生流程按自身范围读取参考反馈，优化还需匹配来源和定义。Regular 审核产生反馈提案，原生结果可作为历史观察提交复核。发布核对原摘要、前驱和逐项决定。未采纳提案不供下游使用，知识不能改变资格。
+- Regular 在首次分段输入中原子固定实际消费的字段画像和版本引用，包括空选择。冻结前，[只读适配器](../alpha_research/state/postgresql/knowledge.py)按本项目和字段池预读已发布画像的目录来源。[研究知识](../alpha_research/application/research_knowledge.py)核对保留的目录和字段定义，把方向、方法和模式的有限摘要随输入一次冻结。使用时再比对实际消费的来源，缺失、不可读或不一致则舍弃建议。按字段包隔离推断与实测，恢复沿用原始输入和模型指纹。
+- 原生流程按自身范围读取参考反馈，优化还需匹配来源和定义。Regular 审核产生反馈提案，原生结果可作为历史观察提交复核。发布核对原摘要、前驱和逐项决定。未采纳提案不供下游使用，知识不能改变资格。
 
 **研究目标、归因和后续决策（AR-11、12）**
 
@@ -252,7 +253,7 @@ flowchart TD
 [目录读取](../alpha_research/application/database_catalog.py)按设置、Dataset、字段的顺序准备上游依赖。相同目录键在服务实例内串行检查时效，过期才刷新。不同键可并行，外部读取期间不持有查询事务。研究消费的子集按原顺序引用保存的完整版本。
 
 - 每次事务核对部署、实际身份、权限、项目和账号绑定。只读使用可重复读，写入使用读已提交。提交确认丢失时查原业务号。连接耗尽、绑定漂移或权限不符时拒绝相关操作。
-- 工作台的任务与目录连接沿用各角色池（DB-07、08、AR-07）。工作台验证账号和部署后，按已授予的读角色各预建并保留 1 条连接，仍计入各自原有上限。每 15 秒检查多余空闲连接。公网建连预算 10 秒，借用预算 12 秒。借出前探测和归还时清理的网络等待各限 1 秒。CLI 和调度写角色不启用此配置。清理失败的连接直接关闭，维护线程可以同时补充连接。业务 SQL、已借出的会话、控制锁和提交不使用维护超时。失败按连接阶段、受信角色、后端进程、SQLSTATE 和耗时留痕，查询参数、凭据与驱动原文不出边界。HTTP 只记录受控路由和错误码。
+- 工作台的任务与目录连接沿用各角色池（DB-07、08、AR-07）。工作台验证账号和部署后，按已授予的读角色各预建并保留 1 条连接，仍计入各自原有上限。每 15 秒检查多余空闲连接。工作台、CLI 和登录预检在驱动边界统一使用部署配置的正数 `connect_timeout`，未配置或无限等待时用 5 秒，最少 2 秒。借用预算至少 6 秒，并给建连留出额外时间（工作台读池 2 秒，其他池 1 秒）。只有工作台读池启用预建、快速回收及各 1 秒的借出前探测和归还清理期限。预检将连接不可用与角色或部署核验失败分开报告，两者均不放行。清理失败的连接直接关闭，维护线程可以同时补充连接。业务 SQL、已借出的会话、控制锁和提交不使用维护超时。失败按连接阶段、受信角色、后端进程、SQLSTATE 和耗时留痕，查询参数、凭据与驱动原文不出边界。HTTP 只记录受控路由和错误码。
 - [按动作装配](../alpha_research/application/task_actions.py)区分读、控制、派发、模型、标签、审核、处置与清理。仅 `start`、`resume`、`continue` 和指定意图的 `intent` 可接入回测发送审批。标签或审核单步恢复不具备发送能力。数据库仍逐次校验授权。
 - [独立授权库](../alpha_research/state/postgresql/authority.py)另设身份、连接池和受信目标。签发、消费、撤销、预算和急停按事务串行核对。仅可证首次初始化时建立 `ARMED`，历史急停记录缺失或矛盾时保持不可用。
 

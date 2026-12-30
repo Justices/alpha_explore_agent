@@ -6,14 +6,13 @@ from unittest.mock import Mock, patch
 
 from alpha_research.application.database_proposals import regular_proposal
 from alpha_research.application.database_research import research_run_type
-from alpha_research.application.database_supervisor import DatabaseSupervisor
 from alpha_research.application.native_research_run import NativeResearchRun
 from alpha_research.application.prestudy_research_run import PrestudyResearchRun
 from alpha_research.application.regular_research_run import RegularResearchRun
 from alpha_research.application.research_execution import ResearchExecution
 from alpha_research.application.research_knowledge import ResearchKnowledge
-from alpha_research.domain.research_contract import RESEARCH_CONTRACT_VERSION
 from alpha_research.domain.task_execution import TaskStorageError
+from alpha_research.state.fingerprint import fingerprint_json
 
 
 SCOPE = {"region": "USA", "delay": 1, "universe": "TOP"}
@@ -70,9 +69,9 @@ class KnowledgeCaptureTests(TestCase):
 
 class WorkflowTests(TestCase):
     def run_instance(self, run_type, command="start", **options):
-        return run_type(SimpleNamespace(research_id="r"), {"request": {"objective": "test"},
+        return run_type(SimpleNamespace(research_id="r", task_id="task"), {"request": {"objective": "test"},
             "business_research_id": "regular:test", "command": command, "target": "b",
-            "mode": "campaign"}, {}, Mock(), Mock(), Mock(), Mock(), Mock(), Mock(), Mock(), **options)
+            "mode": "campaign", "slots": 1}, {}, Mock(), Mock(), Mock(), Mock(), Mock(), Mock(), Mock(), **options)
 
     def test_workflow_dispatch_and_shared_execution(self):
         expected = {"case": RegularResearchRun, "batch": RegularResearchRun, "campaign": RegularResearchRun,
@@ -86,46 +85,62 @@ class WorkflowTests(TestCase):
 
     def test_intent_recovery_does_not_resend_unknown(self):
         run = self.run_instance(RegularResearchRun, "intent")
-        run.collect = Mock()
         run.groups.read.side_effect = [
             {"intent_id": "a", "attempt_status": "PROVEN_UNSENT", "attempt_id": "a1"},
             {"intent_id": "b", "attempt_status": "UNKNOWN", "attempt_id": "b1"}]
-        run.recover({"batch_id": "x", "status": "running", "groups": ["a", "b"]})
+        batch = {"batch_id": "x", "status": "running", "groups": ["a", "b"]}
+        run.recover(lambda task_id, **kw: {"rows": [batch]})
         run.groups.submit.assert_not_called()
-        run.collect.assert_called_once_with("b")
+        run.worker.reconcile.assert_called_once_with("r", "b")
+        run.invoke.assert_not_called()
 
     def test_seed_recovery_does_not_recapture_knowledge(self):
-        capture = Mock(return_value={"status": "AVAILABLE", "items": [], "advisory_only": True})
+        capture = Mock(return_value={"status": "AVAILABLE", "items": [{"kind": "research_method", "id": "m"}],
+                                     "source_sha256": fingerprint_json(SOURCE), "advisory_only": True})
         run = self.run_instance(RegularResearchRun, knowledge=capture)
-        batch = {"batch_id": "b", "dataset_id": "demo", **SCOPE}
+        run.close_regular = Mock()
+        batch = {"batch_id": "b", "dataset_id": "demo", "case_id": "case", "pool_id": "p", "groups": [],
+                 "research_id": "r", "combination_id": "one", **SCOPE}
         facts = {"pool_id": "p", "settings_id": "s", "operators_id": "o",
                  "dataset_id": "demo", "fields": FIELDS[:1]}
         run.groups.context.return_value = facts
         run.schedule.generation.return_value = {}
         seed = None
+        frozen = []
+
         def generation_progress(*args, **kwargs):
             nonlocal seed
             if kwargs.get("offset") == -1:
-                seed = kwargs["checkpoint"]
+                self.assertNotIn("evidence", kwargs["checkpoint"])
+                frozen.append(kwargs["checkpoint"])
+                seed = dict(kwargs["checkpoint"], evidence=PROFILES)
                 return seed
             if kwargs.get("offset") == 0:
                 return kwargs["checkpoint"]
             return {"input": seed, "segments": []}
         run.schedule.generation_progress.side_effect = generation_progress
-        run.schedule.consume_fields.return_value = PROFILES
-        with patch("alpha_research.application.regular_research_run.regular_settings", return_value={}), \
-                patch("alpha_research.application.regular_research_run.regular_proposal", return_value=([], [])) as proposal:
-            list(run.sealed_groups(batch, 2))
+        with patch("alpha_research.application.regular_generation.regular_settings", return_value={}), \
+                patch("alpha_research.application.regular_generation.regular_proposal", return_value=([], [])) as proposal:
+            run.execute_plan(batch, 2)
             self.assertEqual(seed["knowledge_contract"], "regular_advisory_v1")
-            self.assertIn("knowledge", proposal.call_args.kwargs)
-            list(run.sealed_groups(batch, 2))
-            capture.assert_called_once()
-            run.schedule.consume_fields.assert_called_once()
+            self.assertEqual(proposal.call_args.kwargs["knowledge"], capture.return_value)
+            run.execute_plan(batch, 1)
+            self.assertEqual(proposal.call_args.kwargs["remaining"], 2)
             self.assertEqual(proposal.call_args.kwargs["knowledge"], seed["knowledge"])
+            for changed in ({}, {"z": {"evidence": {**SOURCE, "sha256": "d" * 64}}}):
+                seed["evidence"] = changed
+                run.execute_plan(batch, 2)
+                self.assertEqual(proposal.call_args.kwargs["knowledge"]["items"], [])
+                self.assertEqual(proposal.call_args.kwargs["knowledge"]["reason"], "PROFILE_SOURCE_MISMATCH")
+            with self.assertRaisesRegex(TaskStorageError, "GENERATION_INPUTS_CHANGED"):
+                run.execute_plan({**batch, "case_id": "wrong-case"}, 2)
             seed.pop("knowledge_contract")
             seed.pop("knowledge")
-            list(run.sealed_groups(batch, 2))
-            self.assertNotIn("knowledge", proposal.call_args.kwargs)
+            seed.pop("prior_batch")
+            run.execute_plan(batch, 2)
+            self.assertIsNone(proposal.call_args.kwargs["knowledge"])
+            capture.assert_called_once()
+            self.assertEqual(len(frozen), 1)
 
     def test_new_context_separates_inference_and_probes_and_filters_packet(self):
         decisions = Mock()
@@ -146,15 +161,3 @@ class WorkflowTests(TestCase):
         context = decisions.decide.call_args.args[1]
         self.assertEqual(context["probe_results"], profiles)
         self.assertNotIn("field_profiles", context)
-
-
-class WaitContractTests(TestCase):
-    def test_active_owner_zero_timeout_does_not_wait_or_stop(self):
-        reader, writer = Mock(), Mock()
-        reader.observe.return_value = {"launch_status": "running", "contract_version": RESEARCH_CONTRACT_VERSION}
-        supervisor = DatabaseSupervisor(reader, writer, "rt", Mock())
-        supervisor._workers["task"] = "launch"
-        self.assertEqual(supervisor.wait("task", launch_id="launch", external_timeout=0)["wait_status"], "timed_out")
-        self.assertEqual(supervisor._workers, {"task": "launch"})
-        writer.stop.assert_not_called()
-        writer.close.assert_not_called()

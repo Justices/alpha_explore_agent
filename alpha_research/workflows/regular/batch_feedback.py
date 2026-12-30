@@ -6,6 +6,7 @@ from alpha_research.domain.task_execution import TaskStorageError
 from alpha_research.simulation.members import verified_readback
 from alpha_research.simulation.platform_cache import submission_key
 from alpha_research.simulation.settings import to_platform_settings
+from alpha_research.workflows.regular.field_pipeline.feedback import METRICS
 
 
 MAX_HISTORY_ROWS = 8
@@ -14,6 +15,11 @@ MAX_HISTORY_BYTES = 16384
 
 def _size(value):
     return len(json.dumps(value, ensure_ascii=False, allow_nan=False).encode("utf-8"))
+
+
+def case_scope(batch):
+    return {key: batch[key] for key in ("research_id", "case_id", "combination_id", "dataset_id",
+                                        "region", "delay", "universe", "pool_id")}
 
 
 def request_key(expression, settings):
@@ -96,19 +102,21 @@ def historical_rows(context, recorded):
     labels = _classifications(recorded[0], observations) if recorded else {}
     for row in observations:
         label = labels.get(row["alpha_id"])
-        if not row["metrics"] or "failure_criterion" in row["unavailable_or_oversize"]:
+        if _focus(row) == "identify_evidence_gaps":
             label = None
         yield {**row, "readback_id": context["part"]["readback_id"], "receipt_sha256": context["receipt_sha256"],
                "attribution_call_id": recorded[1] if recorded else None, "model_interpretation": label}
 
 
 def _focus(row):
-    if not row["metrics"] or row["unavailable_or_oversize"]:
+    if row["unavailable_or_oversize"] or not row["metrics"].keys() & METRICS:
         return "identify_evidence_gaps"
-    if any(check["result"] == "FAIL" for check in row["checks"]["exceptions"]):
+    checks = row["checks"]
+    if (not checks["reported"] or checks["omitted"]
+            or any(check["result"] != "FAIL" for check in checks["exceptions"])):
+        return "identify_evidence_gaps"
+    if checks["exceptions"]:
         return "investigate_failed_checks"
-    if not row["checks"]["reported"] or row["checks"]["exceptions"]:
-        return "identify_evidence_gaps"
     return "test_distinct_hypothesis"
 
 
@@ -118,13 +126,15 @@ def packet_feedback(history, core_fields, settings):
     relevant = [row for row in history["observations"] if row["fields"] and allowed.issuperset(row["fields"])]
     if not relevant:
         return None
-    selected = []
+    projection = {"batch_id": history["batch_id"], "sample": "IS", "qualification_authority": False,
+                  "settings": history["settings"], "settings_changed": history["settings"] != settings,
+                  "observations": [], "omitted": len(relevant)}
+    selected = projection["observations"]
     for row in relevant:
         candidate = {**row, "research_focus": _focus(row)}
-        if _size([*selected, candidate]) <= MAX_HISTORY_BYTES:
+        if _size({**projection, "observations": [*selected, candidate]}) <= MAX_HISTORY_BYTES:
             selected.append(candidate)
+            projection["omitted"] -= 1
         if len(selected) == MAX_HISTORY_ROWS:
             break
-    return {"batch_id": history["batch_id"], "sample": "IS", "qualification_authority": False,
-            "settings": history["settings"], "settings_changed": history["settings"] != settings,
-            "observations": selected, "omitted": len(relevant) - len(selected)}
+    return projection

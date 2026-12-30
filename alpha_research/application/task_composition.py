@@ -144,7 +144,12 @@ def database_application(arguments=(), *, runtime=None, environment=None, model_
     from alpha_research.application.catalog_composition import open_catalog_maintenance, open_catalog_queries
     from alpha_research.application.database_application import DatabaseApplication
     from alpha_research.application.database_catalog import DatabaseCatalog
-    from alpha_research.application.database_research import ResearchRun, ResearchWorker
+    from alpha_research.application.database_research import ResearchWorker, research_run_type
+    from alpha_research.application.regular_research_run import RegularResearchRun
+    from alpha_research.application.research_knowledge import ResearchKnowledge
+    from alpha_research.domain.catalog_storage import CatalogStorageError
+    from alpha_research.domain.task_execution import TaskStorageError
+    from alpha_research.state.postgresql.knowledge import KnowledgeStore
     from alpha_research.application.task_actions import required_roles
     from alpha_research.application.database_supervisor import DatabaseSupervisor
     from alpha_research.application.model_factory import build_model_runtime
@@ -164,6 +169,15 @@ def database_application(arguments=(), *, runtime=None, environment=None, model_
         writer = stack.enter_context(open_database_supervisor(databases=db))
         profiles = partial(open_database_profiles, databases=db)
 
+        def capture_knowledge(*, scope, dataset_id, fields):
+            try:
+                store = KnowledgeStore(db.role("TASK_READ"), db.binding)
+                sources = store.field_sources(scope, dataset_id, fields)
+                return ResearchKnowledge(store).capture_profiles(scope=scope, dataset_id=dataset_id,
+                                                                  fields=fields, profiles=sources)
+            except (CatalogStorageError, TaskStorageError, ValueError, KeyError, TypeError):
+                return {"status": "UNAVAILABLE", "items": [], "advisory_only": True}
+
         @contextmanager
         def execution(config, inputs, delivery):
             command = inputs["command"]
@@ -180,9 +194,12 @@ def database_application(arguments=(), *, runtime=None, environment=None, model_
                          if "MODEL" in roles and config.get("model") else None)
                 reviews = (resources.enter_context(open_database_reviews(configuration=config, databases=db))
                            if "REVIEW" in roles else None)
-                yield partial(ResearchRun, schedule=batches, groups=groups, worker=DatabaseExecution(calls, groups),
-                              reviews=reviews, read_decision=calls.recorded if calls and command in
-                              ("start", "resume", "continue") else None)
+                run_type = research_run_type(inputs["mode"])
+                options = {}
+                if run_type is RegularResearchRun:
+                    options.update(read_decision=calls.recorded if calls else None, knowledge=capture_knowledge)
+                yield partial(run_type, schedule=batches, groups=groups, worker=DatabaseExecution(calls, groups),
+                              reviews=reviews, **options)
 
         def dispose(request):
             return SimulationStore(db.role("DISPOSITION")).dispose(request)

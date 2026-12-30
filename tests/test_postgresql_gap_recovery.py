@@ -26,6 +26,7 @@ from alpha_research.integrations.brain.runtime.database_groups import DatabaseGr
 from alpha_research.state.fingerprint import fingerprint_json
 from alpha_research.state.postgresql.batches import RegularBatchStore
 from alpha_research.state.postgresql.simulations import SimulationStore
+from alpha_research.workflows.regular.batch_feedback import request_key
 from tests.database_case import DatabaseCase, resolved
 
 
@@ -50,7 +51,7 @@ class FieldPoolTests(TestCase):
 
 
 class ComparisonBudgetTests(TestCase):
-    def proposal(self, stages, budget, failed=None):
+    def proposal(self, stages, budget, failed=None, planned=()):
         fields = [{"id": "z"}]
         rows = []
         for index, stage in enumerate(stages):
@@ -71,7 +72,19 @@ class ComparisonBudgetTests(TestCase):
 
         return regular_proposal(SimpleNamespace(decide=decide), {"objective": "synthetic"},
                                 {"dataset_id": "demo", "ppa": False, "operators": []}, {},
-                                fields=fields, evidence={}, remaining=budget)
+                                fields=fields, evidence={}, remaining=budget, planned=planned,
+                                prior={"observations": []})
+
+    def test_duplicate_control_rejects_the_whole_comparison_but_not_independent_signals(self):
+        planned = [request_key("  z ", {})]
+        families, rejected = self.proposal(["baseline", "mechanism", "control"], 3, planned=planned)
+        self.assertEqual(families, [])
+        self.assertEqual(rejected[0]["reason"], "duplicate_request")
+        self.assertEqual(rejected[0]["expressions"], ["rank(z)", "z", "-z"])
+        self.assertIn(planned[0], rejected[0]["request_keys"])
+        groups, rejected = self.proposal(["signal", "signal"], 1, planned=planned)
+        self.assertEqual([row["expression"] for row in groups[0]], ["rank(z)"])
+        self.assertEqual(rejected[0]["reason"], "duplicate_request")
 
     def test_linked_comparison_needs_all_reviews_and_all_three_places(self):
         stages = ["baseline", "mechanism", "control"]

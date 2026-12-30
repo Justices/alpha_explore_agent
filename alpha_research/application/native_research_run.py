@@ -5,6 +5,7 @@ from uuid import UUID, uuid5
 from alpha_research.application.database_proposals import BatchDecisions, native_proposal
 from alpha_research.application.research_execution import ResearchExecution, new_id
 from alpha_research.application.research_requests import scope_constraint
+from alpha_research.domain.optimization import source_properties_digest
 from alpha_research.domain.task_execution import TaskStorageError
 from alpha_research.simulation.settings import to_platform_settings
 
@@ -14,6 +15,13 @@ class NativeResearchRun(ResearchExecution):
         self.check_stop()
         self.prepare_catalogs()
         return self.native()
+
+    def recover_position(self, batch, scope):
+        if (not scope or scope["parent_research_id"] or batch["status"] not in {"running", "pending"}
+                or len(batch["groups"]) != 1):
+            raise TaskStorageError("NATIVE_READBACK_REQUIRED")
+        current = self.schedule.native_action(self.grant, batch, action="resume", dispatch_id=new_id())
+        return self.finish_native(current, self.collect(batch["groups"][0]))
 
     def source(self):
         return self.catalog.source(self.request["source_alpha_id"], self.inputs["region"])
@@ -25,8 +33,7 @@ class NativeResearchRun(ResearchExecution):
             assessment = self.native_iteration()
             if self.request.get("selection_reason"):
                 return
-            if (assessment["preferred_status"] == "PREFERRED" or "PENDING" in assessment["candidate_status"]
-                    or "PENDING" in assessment["preferred_status"]):
+            if self.reviews.requires_attention(assessment):
                 return
 
     def native_iteration(self, batch=None):
@@ -50,7 +57,12 @@ class NativeResearchRun(ResearchExecution):
             batch = self.schedule.start_native(grant, batch_id=new_id(), run_id=new_id(), dispatch_id=new_id(),
                                                platform_batch_id=new_id(), source=source, field_version=version,
                                                fields=fields, inputs=inputs)
-        evidence = dict(evidence, advisory_feedback=self.schedule.consume_advisories(grant, batch))
+        evidence = dict(self.schedule.native_evidence(grant, batch))
+        frozen = evidence.pop("frozen_source", None)
+        if ((source is None) != (frozen is None)
+                or source is not None and source_properties_digest(source) != source_properties_digest(frozen)):
+            raise TaskStorageError("OPTIMIZATION_SOURCE_CHANGED")
+        source = frozen
         facts = self.groups.context(grant, batch)
         decisions = BatchDecisions(self.worker, grant, batch, self.business, self.invoke)
         proposal, settings, variant = native_proposal(decisions, self.request, facts, source, evidence)
@@ -66,24 +78,10 @@ class NativeResearchRun(ResearchExecution):
 
     def finish_native(self, batch, packet):
         if packet["kind"] == "optimization" and not packet["source_checked"]:
-            self.schedule.native_action(self.grant, batch, action="after", branch_id=packet["group"]["branch_id"],
+            self.schedule.native_action(self.grant, batch, action="after", branch_id=packet["branch_id"],
                                         source=self.source())
         assessment = self.assess(packet)[0]
         closed = self.schedule.complete(self.grant, batch, cursor=0, report={"review": assessment["review_id"]})
         if self.request.get("selection_reason"):
             self.schedule.complete_scope(self.grant, closed)
         return assessment
-
-    def recover(self, batch):
-        command, target = self.inputs["command"], self.inputs["target"]
-        if command == "batch" and batch["batch_id"] != target:
-            return
-        if batch["status"] == "completed" or command == "attribution":
-            return
-        if command == "batch":
-            if len(batch["groups"]) != 1:
-                raise TaskStorageError("NATIVE_READBACK_REQUIRED")
-            current = self.schedule.native_action(self.grant, batch, action="resume", dispatch_id=new_id())
-            return self.finish_native(current, self.collect(batch["groups"][0]))
-        if command not in ("resume", "continue"):
-            return self.recover_original_groups(batch)

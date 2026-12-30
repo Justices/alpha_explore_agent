@@ -527,6 +527,7 @@ def task_instruction(task, context=None):
             "question. Do not infer eligibility, causal effects, or out-of-sample performance."
         )
     if task == "construct_batch" and context and "prior_campaign_findings" in context:
+        instruction = instruction.replace("and one to eight variants.", "and at most eight variants.")
         instruction += (
             " Compare the objective with prior_campaign_findings for this field packet. Model interpretations "
             "are advisory. Address research_focus in each variant reason, cite the observed alpha_id and "

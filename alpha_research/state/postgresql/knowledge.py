@@ -4,7 +4,7 @@ from uuid import uuid4
 
 from alpha_research.domain.catalog import CatalogVersionChanged
 from alpha_research.domain.task_execution import TaskStorageError
-from alpha_research.knowledge.intelligence_contracts import digest_value, predecessor_digest, proposal
+from alpha_research.knowledge.intelligence_contracts import KnowledgeKey, digest_value, predecessor_digest, proposal
 from alpha_research.state.fingerprint import canonical_json_bytes, canonical_json_text, fingerprint_json
 from alpha_research.state.postgresql.profiles import PlanningInputs, catalog_rows, profile_record
 from .sql import knowledge as sql
@@ -36,6 +36,18 @@ class KnowledgeStore:
 
     def version(self, key, digest):
         return self._load(key, digest_value(digest))
+
+    def field_sources(self, scope, dataset_id, fields):
+        """Preview source identities in one read. Only generation_progress can consume a profile."""
+        keys = {}
+        for field in fields:
+            key = KnowledgeKey(self._binding.account_namespace, self._binding.origin,
+                               scope["region"], scope["delay"], scope["universe"],
+                               dataset_id, "field_semantics", field["id"])
+            keys[fingerprint_json(key.payload())] = field["id"]
+        with task_transaction(self._reader, readonly=True) as session:
+            sources = result(session, sql.FIELD_PROFILE_SOURCES, list(keys))
+        return {keys[key]: {"evidence": source} for key, source in sources.items()}
 
     def verified(self, evidence):
         self._check_scope(evidence)
