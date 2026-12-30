@@ -29,6 +29,26 @@ SESSION = Statement("""
 
 
 class DeploymentScopeTests(unittest.TestCase):
+    def test_connection_budget_uses_deployment_value_for_probes_and_pools(self):
+        from alpha_research.state.postgresql.pool import _connect_seconds
+
+        self.assertEqual(_connect_seconds({"connect_timeout": "12"}), 12)
+        self.assertEqual(_connect_seconds({"connect_timeout": "1"}), 2)
+        for options in ({}, {"connect_timeout": "0"}):
+            self.assertEqual(_connect_seconds(options), 5)
+        with self.assertRaisesRegex(DatabaseError, "INVALID_DATABASE_CONFIGURATION"):
+            _connect_seconds({"connect_timeout": "invalid"})
+
+    def test_probe_connect_failure_is_not_reported_as_target_mismatch(self):
+        from alpha_research.state.postgresql.transactions import verify_roles
+
+        for exc, expected in ((DatabaseError("DATABASE_UNAVAILABLE"), "DATABASE_UNAVAILABLE"),
+                              (DatabaseError("DATABASE_UNAVAILABLE", "08006"), "DATABASE_UNAVAILABLE"),
+                              (CatalogStorageError("DATABASE_ACCESS_DENIED"), "DATABASE_TARGET_MISMATCH_READ")):
+            with patch("alpha_research.state.postgresql.transactions.role_probe", side_effect=exc):
+                with self.assertRaisesRegex(CatalogStorageError, expected):
+                    verify_roles({"READ": "dsn"}, str(uuid4()))
+
     def test_only_workbench_read_roles_are_prepared_after_login(self):
         namespace = "1" * 64
         account = Mock(origin="https://api.worldquantbrain.com")
@@ -135,7 +155,7 @@ class DeploymentScopeTests(unittest.TestCase):
             with ThreadPoolExecutor(max_workers=8) as threads:
                 roles = list(threads.map(db.role, ["READ"] * 30))
             self.assertTrue(all(r is roles[0] for r in roles))
-            factory.assert_called_once_with("original", db.binding,
+            factory.assert_called_once_with("original", db.binding, keep_ready=False,
                                             target=RoleTarget.configured(env["ALPHA_RESEARCH_DB_TARGET"], "READ"))
             for role in ("AUTHORITY", "DEPLOY", "MANUAL"):
                 self.assertFalse(db.available(role))

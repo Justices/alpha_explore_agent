@@ -84,7 +84,11 @@ def verify_roles(dsns, deployment):
         try:
             with role_probe(dsn, readonly=True) as queries:
                 target.verify(queries)
-        except (CatalogStorageError, DatabaseError):
+        except DatabaseError as exc:
+            if exc.code == "DATABASE_UNAVAILABLE" and (not exc.sqlstate or exc.sqlstate.startswith("08")):
+                raise _failure(exc) from None
+            raise CatalogStorageError("DATABASE_TARGET_MISMATCH_" + role) from None
+        except CatalogStorageError:
             raise CatalogStorageError("DATABASE_TARGET_MISMATCH_" + role) from None
 
 

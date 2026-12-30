@@ -15,8 +15,6 @@ logger = get_logger(__name__)
 # Retire surplus Workbench readers, retaining one checked connection per role.
 _IDLE_SWEEP_SECONDS = 15
 _MAINTENANCE_SECONDS = 1.0
-_READER_CONNECT_SECONDS = 10
-_READER_CHECKOUT_SECONDS = _READER_CONNECT_SECONDS + 2
 
 
 class DatabaseError(RuntimeError):
@@ -26,6 +24,20 @@ class DatabaseError(RuntimeError):
         super().__init__(code)
         self.code = code
         self.sqlstate = sqlstate
+
+
+def _connect_seconds(options):
+    """Honor a positive deployment timeout, with a bounded default and libpq's minimum."""
+    try:
+        seconds = int(options.get("connect_timeout") or 0)
+    except (TypeError, ValueError):
+        raise DatabaseError("INVALID_DATABASE_CONFIGURATION") from None
+    return max(2, seconds) if seconds > 0 else 5
+
+
+def _service_role(options):
+    user = options.get("user")
+    return user if user in LOGINS.values() else "service"
 
 
 def _driver_error(exc):
@@ -144,11 +156,12 @@ def _driver_pool(dsn, max_size, mappings, *, keep_ready):
 
     try:
         options = conninfo_to_dict(dsn)
-        role = options.get("user") if options.get("user") in LOGINS.values() else "service"
+        role = _service_role(options)
         # A verified Workbench workspace starts one connection per read role
         # before the first page needs it. Leave room for TLS and the checkout
         # check even when replacing a lost connection during a page request.
-        connect_seconds = _READER_CONNECT_SECONDS if keep_ready else 5
+        connect_seconds = _connect_seconds(options)
+        checkout_seconds = max(6, connect_seconds + (2 if keep_ready else 1))
         pool = ConnectionPool(
             connection_class=ServiceConnection,
             kwargs={**options, "row_factory": dict_row if mappings else tuple_row,
@@ -156,7 +169,7 @@ def _driver_pool(dsn, max_size, mappings, *, keep_ready):
             min_size=1 if keep_ready else 0, max_size=max_size, max_waiting=max_size * 2,
             num_workers=2 if keep_ready else 1,
             max_idle=_IDLE_SWEEP_SECONDS if keep_ready else 600,
-            timeout=_READER_CHECKOUT_SECONDS if keep_ready else 6,
+            timeout=checkout_seconds,
             reconnect_timeout=connect_seconds, open=False, reset=_reset,
             check=check_connection,
         )
@@ -290,16 +303,22 @@ def role_probe(dsn, *, readonly):
     """Check one credential against its actual server without starting a temporary pool."""
     try:
         from psycopg import Error, connect
+        from psycopg.conninfo import conninfo_to_dict
         from psycopg.rows import dict_row
     except ImportError:
         raise DatabaseError("POSTGRESQL_DRIVER_REQUIRED") from None
     if not isinstance(dsn, str) or not dsn.strip():
         raise DatabaseError("DATABASE_NOT_CONFIGURED")
+    started, role, backend = monotonic(), "service", None
     try:
-        with connect(dsn, autocommit=True, connect_timeout=5, row_factory=dict_row) as connection:
+        options = conninfo_to_dict(dsn)
+        role = _service_role(options)
+        with connect(dsn, autocommit=True, connect_timeout=_connect_seconds(options), row_factory=dict_row) as connection:
+            backend = connection.info.backend_pid
             with transaction(connection, readonly=readonly) as queries:
                 yield queries
     except (Error, OSError, TypeError, ValueError) as exc:
+        _failure_log("probe" if backend else "probe_connect", exc, started, role, backend)
         raise _driver_error(exc) from None
 
 
