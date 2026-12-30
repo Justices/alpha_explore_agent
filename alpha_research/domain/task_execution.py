@@ -12,6 +12,35 @@ DATABASE_REPORTS = (
 )
 
 
+@dataclass(frozen=True)
+class ResearchExit:
+    """The worker reports why it returned. Only a drained session can settle the task."""
+
+    reason: str = "research finished"
+    unresolved_refs: tuple[str, ...] = ()
+    failed: bool = False
+    stop_id: str | None = None
+
+    @classmethod
+    def from_stop(cls, stop):
+        return cls(stop["reason_code"], stop_id=stop["stop_id"])
+
+    def settlement(self, snapshot):
+        refs = list(dict.fromkeys((*self.unresolved_refs, *snapshot.get("obligation_refs", ()))))
+        if snapshot.get("stop_requested_at"):
+            return "stopped", "user requested stop", refs
+        if self.failed:
+            return "unresolved", self.reason, refs
+        stop = snapshot.get("research_stop")
+        if self.stop_id and (not stop or self.stop_id != stop["stop_id"]):
+            return "unresolved", "STOP_EVIDENCE_MISMATCH", [self.stop_id, *refs]
+        if refs or (snapshot["unsettled"] and not stop):
+            return "unresolved", "outstanding evidence", refs
+        if stop:
+            return "partial" if snapshot["unsettled"] else "completed", stop["reason_code"], []
+        return "completed", self.reason, []
+
+
 class TaskStorageError(RuntimeError):
     def __init__(self, code, sqlstate=None, *, conflict_id=None, pending=()):
         super().__init__(code)

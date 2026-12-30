@@ -30,7 +30,8 @@ class PrestudyResearchRun:
         if batch is None:
             batch = self.schedule.prestudy(self.grant, batch_id=uuid4().hex, dispatch_id=uuid4().hex, platform_run_id=uuid4().hex)
         return execute_probes(self.grant, batch, facts=self.context(self.grant, batch), config=self.config,
-                              plan=self.inputs["plan"], limit=self.inputs["expression_limit"], namespace=self.account_namespace(),
+                              plan=self.inputs["plan"], slots=self.inputs["slots"],
+                              limit=self.inputs["expression_limit"], namespace=self.account_namespace(),
                               claim_probe=self.claim_probe, close_probe=self.close_probe,
                               complete=self.schedule.complete, change=self.schedule.change, check_stop=self.check_stop,
                               simulate=self.simulate, collect=self.collect)

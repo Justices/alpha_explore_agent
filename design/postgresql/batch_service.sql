@@ -223,6 +223,78 @@ RETURNS jsonb LANGUAGE sql STABLE SET search_path=pg_catalog,ar,pg_temp AS $$
            THEN ARRAY(SELECT attempt_no FROM blocked ORDER BY attempt_no) ELSE '{}'::bigint[] END)
 $$;
 
+CREATE FUNCTION ar.charged_expressions(a uuid,tid text) RETURNS bigint
+LANGUAGE sql STABLE SET search_path=pg_catalog,ar,pg_temp AS $$
+    SELECT coalesce(sum(i.member_count),0) FROM simulation_intent i JOIN research_run rr USING(account_id,research_id)
+        WHERE i.account_id=a AND rr.task_id=tid AND i.charged_at IS NOT NULL
+$$;
+
+-- Only called after authorized_run has locked the account, task, generation and research.
+-- Re-evaluate under that lock, never accept a client count or grant branch rights from a goal.
+CREATE FUNCTION ar.research_boundary(r research_run,launch text,decision_point text) RETURNS jsonb
+LANGUAGE plpgsql SET search_path=pg_catalog,ar,pg_temp AS $$
+DECLARE a uuid:=r.account_id; p uuid:=r.project_id; tid text:=r.task_id; root research_run%ROWTYPE;
+        prior jsonb:=research_stop(a,tid); goal jsonb; facts jsonb; refs jsonb:='[]'; stop_reason_code text;
+        cap bigint; used bigint; proof uuid; doc jsonb; remaining jsonb; branches jsonb; revision_key text;
+BEGIN
+    IF prior IS NOT NULL THEN RETURN prior; END IF;
+    SELECT * INTO STRICT root FROM research_run WHERE account_id=a AND project_id=p AND task_id=tid
+        AND parent_research_id IS NULL FOR UPDATE;
+    SELECT t.expression_limit,t.revision,evidence_json(a,t.request_id)->'goal_criteria'
+        INTO STRICT cap,revision_key,goal FROM research_task t WHERE t.account_id=a AND t.project_id=p
+        AND t.task_id=tid AND t.stop_requested_at IS NULL AND t.request_id=root.request_id;
+    IF goal IS NULL AND cap IS NULL THEN RETURN NULL; END IF;
+    -- A cursor can also be requested while recovering an already opened position.
+    IF EXISTS (SELECT FROM research_batch b WHERE b.account_id=a AND b.research_id=root.research_id
+         AND (b.settled_at IS NULL OR (root.workflow='regular' AND batch_attribution_outstanding(a,b.batch_id)))) THEN
+        RETURN NULL;
+    END IF;
+    IF goal IS NOT NULL THEN
+        facts:=task_goal_facts(a,p,tid);
+        IF facts->'rows' IS NULL THEN RAISE EXCEPTION 'Goal snapshot unavailable' USING ERRCODE='23514'; END IF;
+        SELECT coalesce(jsonb_agg(f->'ref' ORDER BY f->>'alpha_id'),'[]') INTO refs
+        FROM jsonb_array_elements(facts->'rows') f WHERE f->>'candidate_status'='CANDIDATE'
+            AND (goal->>'qualification'='CANDIDATE' OR f->>'preferred_status'='PREFERRED')
+            AND (NOT goal ? 'margin_gt_bp' OR (f->>'margin')::numeric*10000>(goal->>'margin_gt_bp')::numeric)
+            AND (f#>>'{ref,valid_until}')::timestamptz>(facts->>'as_of')::timestamptz;
+        IF jsonb_array_length(refs)>=(goal->>'count')::numeric THEN stop_reason_code:='GOAL_REACHED'; END IF;
+    END IF;
+    used:=charged_expressions(a,tid);
+    IF stop_reason_code IS NULL AND used>=cap THEN stop_reason_code:='EXPRESSION_LIMIT_REACHED'; END IF;
+    IF stop_reason_code IS NULL THEN RETURN NULL; END IF;
+    SELECT coalesce(jsonb_agg(jsonb_build_object('dataset_id',c.dataset_id,'combination_id',c.combination_id,
+        'category',c.category_id,'region',c.region,'delay',c.delay,'universe',c.universe) ORDER BY c.item_index),'[]')
+    INTO remaining FROM research_combination c WHERE c.account_id=a AND c.research_id=root.research_id
+        AND NOT EXISTS (SELECT FROM research_batch b WHERE b.account_id=a AND b.research_id=c.research_id
+            AND b.combination_id=c.combination_id AND b.status='completed');
+    SELECT coalesce(jsonb_agg(jsonb_build_object('dataset_id',d.dataset_id,'authorization_id',e.evidence_id,
+        'reason_code',stop_reason_code) ORDER BY d.position),'[]') INTO branches FROM dataset_subtask d
+        JOIN research_evidence e ON e.account_id=a AND e.project_id=p AND e.owner_kind='subtask'
+            AND e.owner_id=d.subtask_id AND e.kind='dataset_selection' AND e.usage_key='selection'
+        WHERE d.account_id=a AND d.research_id=root.research_id AND evidence_json(a,e.evidence_id)->>'branch'='authorized'
+            AND NOT EXISTS (SELECT FROM research_run child WHERE child.account_id=a
+                AND child.parent_research_id=root.research_id AND child.parent_subtask_id=d.subtask_id);
+    doc:=jsonb_build_object('task_id',tid,'research_id',root.research_id,'launch_id',launch,
+        'request_id',root.request_id,'revision',revision_key,'position',decision_point,'reason_code',stop_reason_code,
+        'as_of',coalesce((facts->>'as_of')::timestamptz,clock_timestamp()),'goal_criteria',goal,
+        'evidence_refs',refs,'matched_count',jsonb_array_length(refs),'charged',used,'expression_limit',cap,
+        'remaining_expressions',cap-used,'unexamined',remaining,'unstarted_branches',branches,
+        'remaining_iterations',coalesce(root.max_iterations,root.campaign_batch_limit)-
+            (SELECT count(*) FROM research_batch WHERE account_id=a AND research_id=root.research_id),
+        'remaining_visits',coalesce((SELECT jsonb_agg(jsonb_build_object('dataset_id',d.dataset_id,
+            'remaining',dataset_expected_visits(a,root.research_id,d.subtask_id)-visits.n) ORDER BY d.position)
+            FROM dataset_subtask d CROSS JOIN LATERAL (SELECT count(*) n FROM research_batch b
+                WHERE b.account_id=a AND b.research_id=root.research_id AND b.subtask_id=d.subtask_id) visits
+            WHERE d.account_id=a AND d.research_id=root.research_id
+                AND dataset_expected_visits(a,root.research_id,d.subtask_id)>visits.n),'[]'),
+        'continuous',campaign_is_continuous(a,root.research_id));
+    IF EXISTS (SELECT FROM jsonb_array_elements(refs) v WHERE (v->>'valid_until')::timestamptz<=clock_timestamp()) THEN
+        RAISE EXCEPTION 'Goal facts expired' USING ERRCODE='P0409';
+    END IF;
+    proof:=task_proof(a,p,'research',root.research_id,'research-stop','research_stop',convert_to(doc::text,'UTF8'),root.request_id);
+    RETURN doc||jsonb_build_object('stop_id',proof);
+END $$;
+
 CREATE FUNCTION ar.reserve_regular(a uuid,p uuid,worker jsonb,bid text,hold boolean,checkpoint jsonb)
 RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,ar,pg_temp AS $$
@@ -235,6 +307,8 @@ BEGIN
     END IF;
     SELECT * INTO b FROM research_batch WHERE account_id=a AND research_id=r.research_id AND batch_id=bid;
     IF FOUND THEN RETURN batch_view(b); END IF;
+    facts:=research_boundary(r,worker->>'launch_id','reserve:'||bid);
+    IF facts IS NOT NULL THEN RETURN jsonb_build_object('research_stop',facts); END IF;
     SELECT evidence_id INTO STRICT scope_id FROM research_evidence WHERE account_id=a AND project_id=p
         AND owner_kind='research' AND owner_id=r.research_id AND usage_key='scope' AND kind='regular_scope'
         AND parent_id=r.request_id
@@ -464,6 +538,9 @@ BEGIN
     UPDATE research_batch SET status='completed',generation_cursor=cursor_no,generation_outcome=generation,
         generation_id=proof,attribution_status=attribution,revision=revision+1,updated_at=clock_timestamp(),
         settled_at=clock_timestamp(),outcome=report,reason_code=NULL WHERE account_id=a AND batch_id=bid RETURNING * INTO b;
+    IF r.workflow IN ('optimization','super') AND r.parent_research_id IS NULL THEN
+        RETURN batch_view(b)||jsonb_build_object('research_stop',research_boundary(r,w->>'launch_id','review:'||bid));
+    END IF;
     RETURN batch_view(b);
 END $$;
 
@@ -496,6 +573,9 @@ BEGIN
         UPDATE research_run SET status='completed',revision=revision+1,updated_at=clock_timestamp()
             WHERE account_id=a AND research_id=r.research_id AND status<>'completed';
     END IF;
+    IF r.parent_research_id IS NOT NULL THEN
+        PERFORM research_boundary(r,w->>'launch_id','child:'||r.research_id);
+    END IF;
     RETURN jsonb_build_object('batch_id',bid,'subtask_id',b.subtask_id,'manifest',manifest,'proof_id',proof)
         ||CASE WHEN b.subtask_id IS NOT NULL THEN dataset_selection(a,p,w,bid) ELSE '{}'::jsonb END;
 END $$;
@@ -514,6 +594,9 @@ BEGIN
         IF b.status<>'running' OR evidence_json(a,b.inputs_id) IS DISTINCT FROM spec
            OR fields IS DISTINCT FROM b.context_id THEN RAISE EXCEPTION 'Native replay conflict' USING ERRCODE='23514'; END IF;
         RETURN batch_view(b);
+    END IF;
+    IF r.parent_research_id IS NULL AND research_boundary(r,w->>'launch_id','native:'||bid) IS NOT NULL THEN
+        RETURN jsonb_build_object('research_stop',research_stop(a,r.task_id));
     END IF;
     IF EXISTS (SELECT FROM research_batch prior WHERE prior.account_id=a AND prior.research_id=r.research_id
                AND prior.outcome#>>'{iteration_decision,action}'='stop') THEN
@@ -659,6 +742,7 @@ BEGIN
     SELECT evidence_json(a,evidence_id) INTO saved FROM research_evidence WHERE account_id=a AND project_id=p
         AND owner_kind='subtask' AND owner_id=sub AND usage_key='selection' AND parent_id=proof;
     IF saved IS NULL THEN
+        PERFORM research_boundary(r,w->>'launch_id','dataset:'||sub);
         ctx:=dataset_review_context(a,r.research_id,sub,evidence_json(a,proof));
         IF ctx->'eligible_sources'='[]'::jsonb THEN
             reason:='NO_MEASURED_SOURCE';
@@ -683,9 +767,8 @@ BEGIN
         END IF;
         branch:=CASE WHEN chosen IS NULL THEN 'not_selected'
             WHEN evidence_json(a,r.request_id)->'optimize_selected' IS DISTINCT FROM 'true'::jsonb THEN 'not_authorized'
-            WHEN EXISTS (SELECT FROM research_task t WHERE t.account_id=a AND t.task_id=r.task_id AND t.expression_limit<=
-                (SELECT coalesce(sum(i.member_count),0) FROM simulation_intent i JOIN research_run x USING(account_id,research_id)
-                WHERE i.account_id=a AND x.task_id=t.task_id AND i.charged_at IS NOT NULL)) THEN 'budget_exhausted' ELSE 'authorized' END;
+            WHEN research_stop(a,r.task_id)->>'reason_code'='GOAL_REACHED' THEN 'goal_reached'
+            WHEN research_stop(a,r.task_id) IS NOT NULL THEN 'budget_exhausted' ELSE 'authorized' END;
         saved:=jsonb_build_object('dataset_id',ctx->'dataset_id','subtask_id',sub,'manifest_id',proof,'call_id',c.call_id,
             'summary',coalesce(d->>'summary',reason),'selection',chosen,'selection_reason',reason,'branch',branch,
             'unselected',coalesce((SELECT jsonb_agg(s||jsonb_build_object('reason',CASE WHEN s->'eligible'='false'
@@ -743,10 +826,8 @@ BEGIN
         END IF;
         RETURN previous.research_id;
     END IF;
-    IF EXISTS (SELECT FROM research_task t WHERE t.account_id=a AND t.task_id=r.task_id AND t.expression_limit<=
-        (SELECT coalesce(sum(i.member_count),0) FROM simulation_intent i JOIN research_run rr USING(account_id,research_id)
-            WHERE i.account_id=a AND rr.task_id=t.task_id AND i.charged_at IS NOT NULL)) THEN
-        RAISE EXCEPTION 'Optimization budget exhausted' USING ERRCODE='23514';
+    IF research_boundary(r,w->>'launch_id','branch:'||sub) IS NOT NULL THEN
+        RETURN '';
     END IF;
     manifest:=dataset_review_manifest(a,r.research_id,sub);
     IF NOT EXISTS (SELECT FROM research_evidence e WHERE e.account_id=a AND e.project_id=p
@@ -782,7 +863,7 @@ END $$;
 
 CREATE FUNCTION ar.schedule_cursor(a uuid,p uuid,w jsonb) RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,ar,pg_temp AS $$
-DECLARE r research_run:=authorized_run(a,p,w,'batch'); n bigint; total bigint; more boolean;
+DECLARE r research_run:=authorized_run(a,p,w,'batch'); n bigint; total bigint; more boolean; stop_doc jsonb;
 BEGIN
     SELECT count(*) INTO n FROM research_batch WHERE account_id=a AND research_id=r.research_id;
     IF r.mode='campaign' THEN
@@ -792,9 +873,9 @@ BEGIN
     ELSE
         more:=n<coalesce(r.campaign_batch_limit,r.max_iterations,1);
     END IF;
-    RETURN jsonb_build_object('more',more,'number',n+1,'charged',(
-        SELECT coalesce(sum(i.member_count),0) FROM simulation_intent i JOIN research_run rr USING(account_id,research_id)
-            WHERE i.account_id=a AND rr.task_id=r.task_id AND i.charged_at IS NOT NULL));
+    IF r.parent_research_id IS NULL THEN stop_doc:=research_boundary(r,w->>'launch_id','next:'||(n+1)); END IF;
+    RETURN jsonb_build_object('more',more AND stop_doc IS NULL,'number',n+1,'charged',charged_expressions(a,r.task_id),
+                              'research_stop',stop_doc);
 END $$;
 
 -- A sealed segment authorizes its own groups. Only the full ordered plan can close a batch.

@@ -16,7 +16,7 @@ async function installCatalogApi(page,{extraDatasets=0}={}) {
       else if(path==='/api/runtime-history')body=mockPage([],url.searchParams)
       else if(path==='/api/launch')body={status:'idle'}
       else if(path==='/api/launches')body={items:[],total:0,page:1,page_size:Number(new URL(request.url()).searchParams.get('page_size')||20),total_pages:1}
-      else if(path==='/api/credentials')body={pending_scope:'fixture-workspace',workspace_revision:'fixture-login',configured:true,authenticated:true,research_duplicate_guard:true}
+      else if(path==='/api/credentials')body={pending_scope:'fixture-workspace',workspace_revision:'fixture-login',configured:true,authenticated:true,research_duplicate_guard:true,research_goal_criteria:true}
       else if(path==='/api/tasks')body={items:[],scheduler:{reserved:0,limit:8,effective_available:8},platform:{pending:0}}
       else if(path==='/api/catalog/settings')body={source:'BRAIN',native_field_filter:true,scopes:[
         {region:'USA',delay:1,universes:['TOP1000','TOP3000']}, {region:'CHN',delay:1,universes:['TOP3000']}
@@ -231,8 +231,36 @@ test('an older server cannot receive launches from the updated panel',async({pag
   await choose(page,'Region','USA')
   await expect(await finishResearchForm(page)).toBeDisabled()
   await expect(page.getByText(/当前服务尚不支持跨页重复检查/)).toBeVisible()
+  await expect(page.getByRole('switch',{name:'达标后自动停止'})).toBeDisabled()
   await expect(page.getByRole('button',{name:/范围预检/})).toBeEnabled()
   expect(writes).toEqual([])
+})
+
+test('a formal goal survives launch and stays out of the scope preview',async({page})=>{
+  await installCatalogApi(page)
+  const calls = []
+  await page.route('**/api/plan',route=>{
+    calls.push(route.request().postDataJSON())
+    return route.fulfill({json:{region:'USA',delay:1}})
+  })
+  await page.route('**/api/launch',route=>{
+    const data = route.request().postDataJSON()
+    calls.push(data)
+    return route.fulfill({status:202,json:{accepted:true,operation_id:data.operation_id,task_id:'d'.repeat(32)}})
+  })
+  await page.goto('/#/research')
+  await choose(page,'Region','USA')
+  const submit = await finishResearchForm(page)
+  await page.getByText('达标后自动停止',{exact:true}).click()
+  await page.getByLabel('目标数量',{exact:true}).fill('2')
+  await page.getByLabel('Margin 严格大于（bp）',{exact:true}).fill('10')
+  page.on('dialog',dialog=>dialog.accept())
+  await page.getByRole('button',{name:/范围预检/}).click()
+  await expect.poll(()=>calls.length).toBe(1)
+  expect(calls[0]).not.toHaveProperty('goal_criteria')
+  await submit.click()
+  await expect.poll(()=>calls.length).toBe(2)
+  expect(calls[1].goal_criteria).toEqual({qualification:'CANDIDATE',count:2,margin_gt_bp:10})
 })
 
 test('a second tab links to the existing task and requires fresh consent for the newest match',async({page,context})=>{

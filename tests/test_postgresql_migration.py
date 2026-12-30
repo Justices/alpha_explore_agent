@@ -844,8 +844,9 @@ class DeploymentTests(unittest.TestCase):
         legacy = canonical_json_bytes(seal_state(dict(request={"research_id": "legacy"}, mode="offline_mock")))
         live.execute("SELECT ar.offline_checkpoint(%s,%s,'legacy',NULL,%s)", (a, p, legacy))
         retired = queued_history(live, a, p, 5, "reconcile")
-        old_version = queued_history(live, a, p, 4, "start")
-        compatible = queued_history(live, a, p, 5, "start")
+        old_version = queued_history(live, a, p, 5, "start")
+        from alpha_research.domain.research_contract import RESEARCH_CONTRACT_VERSION
+        compatible = queued_history(live, a, p, RESEARCH_CONTRACT_VERSION, "start")
         proof = rehearse(live, backup, binaries=TOOLS)
         self.assertTrue(proof["verified"], proof["integrity_failures"])
         self.assertEqual(proof["source"]["data"]["checks"]["legacy_regular_inputs"], 1)

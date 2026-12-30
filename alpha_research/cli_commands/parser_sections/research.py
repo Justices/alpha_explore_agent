@@ -1,7 +1,7 @@
 """Regular, Super, Optimization and recovery command argument definitions."""
 import argparse
 
-from alpha_research.application.research_arguments import duplicate_confirmation, register_launch_arguments
+from alpha_research.application.research_arguments import duplicate_confirmation, goal_argument, register_launch_arguments
 from alpha_research.domain.simulation_limits import MAX_SLOTS
 
 
@@ -42,6 +42,7 @@ def register_research_commands(sub):
     series.add_argument("--max-simulations", type=int, help="total expression attempts across the entire research task")
     register_launch_arguments(sub)
     for parser in (run, series):
+        goal_argument(parser)
         duplicate_confirmation(parser)
         parser.add_argument("--ppa", action=argparse.BooleanOptionalAction, default=None)
         parser.add_argument("--simulation-slots", type=int, choices=range(1, MAX_SLOTS + 1))

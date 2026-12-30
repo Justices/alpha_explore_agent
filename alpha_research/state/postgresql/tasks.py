@@ -85,6 +85,20 @@ class TaskQueries:
         with task_transaction(self._database, readonly=True) as session:
             return result(session, sql.TASK_SNAPSHOT, required_id(task_id))
 
+    def detail(self, task_id):
+        from .reviews import goal_snapshot
+        from alpha_research.domain.research_goal import evaluate_goal
+
+        try:
+            with task_transaction(self._database, readonly=True) as session:
+                return goal_snapshot(session, required_id(task_id))
+        except TaskStorageError:
+            # An authorized task may still be readable when qualification facts are unavailable.
+            snapshot = self.inspect(task_id)
+            if not snapshot.get("goal_criteria"):
+                raise
+            return dict(snapshot, goal_progress=evaluate_goal(snapshot["goal_criteria"], None))
+
     def observe(self, task_id, launch_id):
         with task_transaction(self._database, readonly=True) as session:
             return result(session, sql.OBSERVE_LAUNCH,

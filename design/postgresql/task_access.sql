@@ -8,7 +8,7 @@ GRANT SELECT(project_key,project_id) ON ar.project TO :"task_reader", :"task_sup
 GRANT SELECT(account_id,account_namespace,source_type,origin) ON ar.platform_account
     TO :"task_reader", :"task_supervisor", :"task_dispatcher", :"task_model";
 
-GRANT EXECUTE ON FUNCTION ar.task_snapshot(uuid,uuid,text), ar.waiting_tasks(uuid,uuid),
+GRANT EXECUTE ON FUNCTION ar.task_snapshot(uuid,uuid,text), ar.task_goal_facts(uuid,uuid,text), ar.waiting_tasks(uuid,uuid),
     ar.task_batches(uuid,uuid,text,bigint,integer), ar.task_model_totals(uuid,uuid,text) TO :"task_reader";
 GRANT EXECUTE ON FUNCTION ar.reserve_model_decision(uuid,uuid,jsonb,bytea,bytea,text,bytea),
     ar.settle_model_decision(uuid,uuid,jsonb,bytea,bytea),

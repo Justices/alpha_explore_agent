@@ -133,7 +133,7 @@ class ResearchBatchStore:
         with task_transaction(self._database) as session:
             research_id = result(session, sql.OPEN_CHILD,
                                  worker_identity(grant), bid, result_id, required_id(business_id), iterations)
-        return replace(grant, research_id=research_id)
+        return replace(grant, research_id=research_id) if research_id else None
 
     def start_native(self, grant, *, batch_id, run_id, dispatch_id, inputs, platform_batch_id=None,
                      source=None, field_version=None, fields=()):

@@ -9,7 +9,7 @@ from alpha_research.application.prestudy_research_run import PrestudyResearchRun
 from alpha_research.application.recover_batch import original_batches, recover_intent, recover_member, recovery_scope
 from alpha_research.application.regular_research_run import RegularResearchRun
 from alpha_research.application.simulation_execution import SimulationResults, SimulationSubmission
-from alpha_research.domain.task_execution import TaskStorageError
+from alpha_research.domain.task_execution import ResearchExit, TaskStorageError
 
 
 def research_run_type(mode):
@@ -32,6 +32,12 @@ class ResearchWorker:
         self.profiles, self.execution, self.model_factory = profiles, execution, model_factory
 
     def run(self, grant, inputs):
+        result = self._dispatch(grant, inputs)
+        if isinstance(result, ResearchExit):
+            return result
+        return ResearchExit("research finished" if inputs["command"] == "start" else "recovery finished")
+
+    def _dispatch(self, grant, inputs):
         command = inputs["command"]
         mode = inputs["mode"]
         if command == "reconcile" or (mode == "profile" and command not in ("start", "resume")):

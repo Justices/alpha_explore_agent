@@ -3,6 +3,9 @@
 from typing import Protocol
 from uuid import UUID
 
+from alpha_research.domain.policy import ResearchPolicySnapshot
+from alpha_research.qualification.pool import policy_selection
+
 from alpha_research.agents.governance import validate_policy
 from alpha_research.application.research_requests import ResolvedResearch, regular_campaign_id
 from alpha_research.domain.requests import OptimizationRequest, RegularRequest, SuperRequest, request_record
@@ -63,6 +66,8 @@ def register_research(store: RegistrationPort, resolved: ResolvedResearch, *, op
         refuse_inline_secrets(admission)
         spec["admission"] = admission
     config = dict(configuration)
+    if request.goal_criteria is not None:
+        spec["goal_policies"] = policy_selection(ResearchPolicySnapshot.capture(config).configuration)
     if source_details is not None:
         config = {"configuration": config, "optimization_source": source_details,
                   "configuration_sha": fingerprint_json(config), "properties_sha": source_properties_digest(source_details)}

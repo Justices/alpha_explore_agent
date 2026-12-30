@@ -23,6 +23,11 @@ const execution=computed(()=>{
       <div v-if="scope?.category"><dt>分类</dt><dd>{{scope.category}}</dd></div>
       <div v-if="scope?.dataset_ids?.length"><dt>已指定数据集</dt><dd>{{scope.dataset_ids.join('、')}}</dd></div>
       <div v-if="scope?.max_batches!=null"><dt>{{row.mode==='campaign'?'每个数据集最多批次':'批次上限'}}</dt><dd>{{scope.max_batches}}</dd></div>
+      <div v-if="scope?.goal_criteria"><dt>自动停止条件</dt><dd>
+        {{scope.goal_criteria.qualification}} 达到 {{scope.goal_criteria.count}} 个
+        <span v-if="scope.goal_criteria.margin_gt_bp!=null"> · Margin &gt; {{scope.goal_criteria.margin_gt_bp}} bp</span>
+        · {{scope.goal_criteria.include_optimizations?'含直属优化成果':'仅根研究'}}
+      </dd></div>
       <div v-if="scope?.max_iterations!=null"><dt>迭代上限</dt><dd>{{scope.max_iterations}}</dd></div>
       <div v-if="row.budget?.limits?.simulations!=null"><dt>回测预算（条）</dt><dd>{{row.budget.limits.simulations}}</dd></div>
       <div v-if="scope?.lead"><dt>Lead 模型</dt><dd>{{scope.lead}}</dd></div>

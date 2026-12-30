@@ -3,7 +3,7 @@ import {test,expect} from '@playwright/test'
 
 const taskId='a'.repeat(32),launch='b'.repeat(32),revision='c'.repeat(64),token='d'.repeat(64),intent='e'.repeat(64)
 const task={task_id:taskId,workflow:'regular',task_kind:'alpha',status:'unresolved',mode:'campaign',run_status:'unresolved',launch_status:'exited',contract_compatible:true,
-  contract_version:5,action_launch_id:launch,action_revision:revision,available_actions:['reconcile','resume','delete'],
+  contract_version:6,action_launch_id:launch,action_revision:revision,available_actions:['reconcile','resume','delete'],
   launch_id:launch,revision,reserved_slots:null,slots:1,pending_groups:0}
 
 async function installTaskApi(page,tasks=[task],{reject=false}={}){
@@ -45,6 +45,20 @@ async function openTask(page,id=taskId){
   await link.click()
   await expect(page.getByRole('heading',{name:'任务详情',exact:true})).toBeVisible()
 }
+
+test('detail separates current pending reviews from the original stopping proof',async({page})=>{
+  const goal={qualification:'CANDIDATE',count:2,margin_gt_bp:10}
+  await installTaskApi(page,[{...task,status:'partial',available_actions:['delete'],
+    goal_criteria:goal,task_scope:{goal_criteria:goal},goal_progress:{status:'pending',matched_count:1},
+    research_stop:{reason_code:'GOAL_REACHED',matched_count:2,as_of:'2026-01-10T10:00:00Z',
+      charged:3,unexamined:[{}],unstarted_branches:[]}}])
+  await page.goto('/#/tasks/'+taskId)
+  const panel = page.getByRole('region',{name:'目标与停止'})
+  await expect(panel).toContainText('当前 1 / 2')
+  await expect(panel).toContainText('证据待核')
+  await expect(panel).toContainText('停止时符合 2 个')
+  await expect(panel).toContainText('未覆盖组合 1 个')
+})
 
 test('the current task submenu shares one detail read and loads only the selected evidence',async({page})=>{
   const {reads,writes}=await installTaskApi(page,[{...task,pending_groups:2,
@@ -215,7 +229,7 @@ test('detail deletion needs only a confirmation and submits the displayed versio
   await expect(page).toHaveURL(/#\/tasks$/)
   await expect(page.getByText('没有匹配的任务。',{exact:false})).toBeVisible()
   await expect.poll(()=>writes.length).toBe(1)
-  expect(writes[0]).toEqual({path:'/api/tasks',payload:{action:'delete',task_id:taskId,launch_id:launch,revision,confirm:true,contract_version:5}})
+  expect(writes[0]).toEqual({path:'/api/tasks',payload:{action:'delete',task_id:taskId,launch_id:launch,revision,confirm:true,contract_version:6}})
 })
 test('obsolete recovery tokens cannot grant a task action',async({page})=>{
   const {writes}=await installTaskApi(page,[{...task,available_actions:[],recovery_choices:[{token:intent},{token:'f'.repeat(64)}]}])
@@ -315,7 +329,7 @@ test('confirmed interruption can be deleted from the narrow task list after an o
   await expect(page.getByText('paused_dataset')).toHaveCount(0)
   await expect(page.getByText('other_dataset')).toBeVisible()
   expect(reads.filter(path=>path.endsWith('/detail'))).toEqual(Array(2).fill('/api/tasks/'+taskId+'/detail'))
-  expect(writes).toEqual([{path:'/api/tasks',payload:{action:'delete',task_id:taskId,launch_id:launch,revision,confirm:true,contract_version:5}}])
+  expect(writes).toEqual([{path:'/api/tasks',payload:{action:'delete',task_id:taskId,launch_id:launch,revision,confirm:true,contract_version:6}}])
 })
 
 test('task list rejects a changed revision without sending a deletion',async({page})=>{
@@ -363,7 +377,7 @@ test('a queued task needs no Campaign token and cannot be submitted twice',async
     await expect(dialog).toBeVisible()
   }finally{release()}
   await expect(page.getByText('任务已删除。')).toBeVisible()
-  expect(writes).toEqual([{path:'/api/tasks',payload:{action:'delete',task_id:taskId,launch_id:launch,revision,confirm:true,contract_version:5}}])
+  expect(writes).toEqual([{path:'/api/tasks',payload:{action:'delete',task_id:taskId,launch_id:launch,revision,confirm:true,contract_version:6}}])
 })
 
 test('member-only recovery confirms one approved step and preserves server scope',async({page})=>{

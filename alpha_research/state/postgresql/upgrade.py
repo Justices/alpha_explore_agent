@@ -97,6 +97,15 @@ NATIVE_V5_MEDIA = {
 }
 
 
+GOAL_PREDECESSOR = {
+    **NATIVE_V5_MEDIA,
+    "research_schema": "8dad273ac0d08e04817e8d2f05f24ac485988368b62ab48ed2903903d398348f",
+    "batch_service": "456319f3924a13b89d8308320b717d4e541bdcc76f3ead5ad2d0ad961a35b4e5",
+    "profile_service": "173100acc1cda5ed78474e2c6f823e34b34de9ab5b402decb012a8f40a99b8bb",
+    "workbench_service": "8ed100231de9863716319512415aef92d04008a0a95e5950f4b3f3edee217849",
+}
+
+
 def baseline_scripts(scripts):
     if script_manifest(scripts) != [{"name": k, "sha256": v} for k, v in BASELINE.items()]:
         raise ValueError("Unrecognized legacy script set")
@@ -137,7 +146,7 @@ def upgrade_schema(source, restored, reference, *, roles, scripts, legacy_script
     if revision in (2, 3):
         media = script_manifest(legacy_scripts)
         approved = (REVISION_TWO,) if revision == 2 else (
-            PRIOR_THREE, PACKAGED_THREE, REGULAR_V5_MEDIA, SERIAL_MODEL_MEDIA, NATIVE_V5_MEDIA,
+            PRIOR_THREE, PACKAGED_THREE, REGULAR_V5_MEDIA, SERIAL_MODEL_MEDIA, NATIVE_V5_MEDIA, GOAL_PREDECESSOR,
         )
         if all(media != [{"name": k, "sha256": v} for k, v in release.items()] for release in approved):
             raise ValueError("Unrecognized revision two release" if revision == 2 else "Unrecognized revision three release")

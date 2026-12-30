@@ -25,7 +25,8 @@ const form = reactive({
   workflow:'regular', region:'', universe:'', category:'', delay:'',
   task_name:'', alpha_id:'', objective:'', lead:'', executor:'',
   ppa:false, continuous:true, optimize_selected:false, max_batches:'', max_simulations:'',
-  simulation_slots:'1', max_iterations:'1'
+  simulation_slots:'1', max_iterations:'1',
+  goal_enabled:false, goal_qualification:'CANDIDATE', goal_count:'1', goal_margin:'', goal_include_children:false
 })
 const settings = ref(null), models = ref([]), catalog = ref(null), categoryOptions=ref([])
 const selected = ref([]), search = ref(''), optionsLoading = ref(false), catalogLoading = ref(false)
@@ -64,8 +65,10 @@ const ready = computed(() => !busy.value && !bulkBusy.value && !blocked.value &&
   scopeReady.value && (form.workflow !== 'regular' || (catalog.value?.complete === true &&
     !selectionInvalidated.value && catalog.value.catalog_count > 0 && (catalog.value.total > 0 || selected.value.length > 0) && !catalogLoading.value)))
 const planReady = computed(() => ready.value && isResearchRequestReady(form, selected.value, 'plan'))
+const goalsAvailable = computed(() => store.credentials?.research_goal_criteria === true)
+watch(() => [form.workflow, form.continuous, form.optimize_selected], () => { form.goal_include_children = false })
 const guardReady = computed(() => store.credentials?.research_duplicate_guard === true)
-const researchReady = computed(() => ready.value && guardReady.value && models.value.length > 0 && canLaunch.value)
+const researchReady = computed(() => ready.value && guardReady.value && (!form.goal_enabled || goalsAvailable.value) && models.value.length > 0 && canLaunch.value)
 const catalogStatus = computed(() => !catalog.value ? '目录尚未读取' : catalog.value.complete
   ? '有效目录 · ' + catalog.value.catalog_count + ' 个 Dataset · ' + (catalog.value.cache_status || '来源未标记')
   : '目录不完整：' + (catalog.value.missing_universes || []).join('、'))
@@ -428,6 +431,23 @@ onUnmounted(() => {disposed=true;clearTimeout(datasetSearchTimer);cancelDatasetB
         <ElInput v-model="form.objective" type="textarea" :rows="3" resize="vertical"
           :aria-label="form.workflow==='optimization'?'优化目标':'研究目标'"/>
       </div>
+      <div class="full form-field">
+        <ElSwitch v-model="form.goal_enabled" :disabled="!goalsAvailable" aria-label="达标后自动停止" active-text="达标后自动停止"/>
+        <span v-if="!goalsAvailable" class="muted">当前服务未提供可核验的停止条件。</span>
+        <span v-else-if="form.goal_enabled" class="muted">按不同 Alpha 计数。达标后停止新增实验，已发出的回测和到期复盘仍会收尾。</span>
+      </div>
+      <template v-if="form.goal_enabled && goalsAvailable">
+        <label>目标资格
+          <ElSelect v-model="form.goal_qualification" aria-label="目标资格">
+            <ElOption label="候选 Candidate" value="CANDIDATE"/>
+            <ElOption label="优选 Preferred" value="PREFERRED"/>
+          </ElSelect>
+        </label>
+        <label>目标数量<ElInput v-model="form.goal_count" type="number" min="1" step="1" aria-label="目标数量"/></label>
+        <label>Margin 严格大于（bp）<ElInput v-model="form.goal_margin" type="number" step="any" placeholder="选填" aria-label="Margin 严格大于（bp）"/></label>
+        <ElCheckbox v-if="form.workflow==='regular' && !form.continuous && form.optimize_selected"
+          v-model="form.goal_include_children">计入直属优化成果</ElCheckbox>
+      </template>
       <div v-for="[key,label] in [['lead','研究规划 Lead'],['executor','研究执行 Executor']]" :key="key" class="form-field">
         <span>{{label}}</span>
         <ElSelect v-model="form[key]" :aria-label="label" filterable clearable value-on-clear=""

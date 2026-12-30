@@ -69,7 +69,7 @@ def handler_for(
             except OSError:
                 self.respond_json(503, {"code": "VAULT_UNAVAILABLE", "error": "本机系统凭据库不可用，请检查访问权限。"})
             else:
-                self.respond_json(200, dict(result, research_duplicate_guard=True), cookie)
+                self.respond_json(200, dict(result, research_duplicate_guard=True, research_goal_criteria=True), cookie)
 
         def do_POST(self):
             if (

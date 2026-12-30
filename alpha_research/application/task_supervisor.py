@@ -11,7 +11,7 @@ from alpha_research.application.task_actions import required_roles
 from alpha_research.application.task_recovery import TaskControls, TaskObservation, TaskDispositions, current_task
 from alpha_research.domain.catalog_storage import CatalogStorageError
 from alpha_research.domain.research_contract import RESEARCH_CONTRACT_VERSION
-from alpha_research.domain.task_execution import ExecutionGrant, TaskStorageError
+from alpha_research.domain.task_execution import ResearchExit, ExecutionGrant, TaskStorageError
 
 
 def failure_code(exc):
@@ -356,18 +356,16 @@ class TaskSupervisor:
             active = prepared if profile else self._transition(tid, self._writer.activate, lease)
             grant = ExecutionGrant.from_session(active, lease)
             try:
-                self._execute(grant, self._writer.inputs(grant))
-                status, reason = "completed", "research finished"
+                result = self._execute(grant, self._writer.inputs(grant))
+                outcome = result if isinstance(result, ResearchExit) else ResearchExit()
             except Exception as exc:
-                status, reason = "unresolved", failure_code(exc)
+                refs = exc.pending if isinstance(exc, TaskStorageError) else ()
+                outcome = ResearchExit(failure_code(exc), tuple(ref for ref in refs if isinstance(ref, str) and ref), True)
             if not profile:
                 current = self._transition(tid, self._writer.drain, lease)
-                if current["stop_requested_at"]:
-                    status, reason = "stopped", "user requested stop"
-                elif status == "completed" and current["unsettled"]:
-                    status, reason = "unresolved", "outstanding evidence"
-                self._transition(tid, self._writer.finish, lease, status=status, reason=reason, unresolved_refs=[])
-            launch.outcome = not profile or status == "completed"
+                status, reason, refs = outcome.settlement(current)
+                self._transition(tid, self._writer.finish, lease, status=status, reason=reason, unresolved_refs=refs)
+            launch.outcome = not profile or not outcome.failed
         except Exception as exc:
             self._failures[tid] = failure_code(exc)
             launch.outcome = False

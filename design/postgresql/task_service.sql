@@ -4,7 +4,7 @@ BEGIN;
 SET LOCAL search_path = pg_catalog, ar, pg_temp;
 
 -- The application and deployment must agree before either may start executable work.
-CREATE FUNCTION ar.executable_contract() RETURNS integer LANGUAGE sql IMMUTABLE AS $$ SELECT 5 $$;
+CREATE FUNCTION ar.executable_contract() RETURNS integer LANGUAGE sql IMMUTABLE AS $$ SELECT 6 $$;
 
 -- Only the owner can issue structured records. Callers cannot choose an issuer or retention key.
 CREATE FUNCTION ar.task_proof(a uuid,p uuid,owner_type text,ref text,purpose text,
@@ -83,6 +83,9 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,ar,pg_temp AS $$
         'target_ref',coalesce(l.target_ref,evidence_json(a,l.manifest_id)->>'target'),
         'contract_version',t.contract_version,'closed_at',l.closed_at,
         'unsettled',task_has_unsettled(a,tid),'pending_groups',coalesce(o.pending_groups,0))
+        || jsonb_build_object('research_stop',research_stop(a,tid),'goal_criteria',evidence_json(a,t.request_id)->'goal_criteria')
+        || CASE WHEN l.session_status='draining' OR t.status='unresolved'
+            THEN jsonb_build_object('obligation_refs',research_obligation_refs(a,tid)) ELSE '{}'::jsonb END
         || CASE WHEN t.stop_reason='REGULAR_SCOPE_UNRESOLVED' THEN coalesce((
             SELECT jsonb_build_object(
                 'scope_issues',CASE WHEN doc->'unresolved'<>'[]'::jsonb THEN doc->'unresolved'
@@ -270,7 +273,19 @@ BEGIN
         OR coalesce(req->'allow_remedy_round_overrun','false'::jsonb)<>'false'::jsonb) THEN
         RAISE EXCEPTION 'Original diagnosis and remedy binding not supported for new research' USING ERRCODE='23514';
     END IF;
-    req_id:=task_proof(a,p,'task',tid,'request','task_request',request_bytes);
+    IF req ? 'goal_criteria' AND (jsonb_typeof(req->'goal_criteria')='object'
+        AND (req->'goal_criteria')-ARRAY['qualification','count','margin_gt_bp','include_optimizations']='{}'
+        AND req#>>'{goal_criteria,qualification}' IN ('CANDIDATE','PREFERRED')
+        AND jsonb_typeof(req#>'{goal_criteria,count}')='number' AND req#>>'{goal_criteria,count}' ~ '^[1-9][0-9]*$'
+        AND jsonb_typeof(coalesce(req#>'{goal_criteria,margin_gt_bp}','0'))='number'
+        AND jsonb_typeof(coalesce(req#>'{goal_criteria,include_optimizations}','false'))='boolean'
+        AND (req#>'{goal_criteria,include_optimizations}' IS DISTINCT FROM 'true'::jsonb
+             OR (mode_name='campaign' AND req->'optimize_selected'='true'))
+        AND (spec->>'goal_policies')::jsonb ?& ARRAY['regular','super','optimization']) IS NOT TRUE THEN
+        RAISE EXCEPTION 'Invalid formal research goal' USING ERRCODE='23514';
+    END IF;
+    req_id:=task_proof(a,p,'task',tid,'request','task_request',request_bytes,metadata:=CASE WHEN req ? 'goal_criteria'
+        THEN jsonb_build_object('goal_policies',spec->'goal_policies') ELSE '{}'::jsonb END);
     cfg_id:=task_proof(a,p,'task',tid,'configuration','task_configuration',config_bytes,req_id,req_sha);
     policy:=task_proof(a,p,'research',rid,'policy','research_policy',policy_bytes,cfg_id,cfg_sha);
     ts:=clock_timestamp();
@@ -342,7 +357,9 @@ BEGIN
         RAISE EXCEPTION 'Required task service unavailable' USING ERRCODE='42501';
     END IF;
     t:=checked_task(a,p,expected);
-    IF t.contract_version<>executable_contract() OR t.status='completed' OR EXISTS (SELECT FROM task_execution WHERE account_id=a
+    IF t.contract_version<>executable_contract() OR t.status='completed'
+       OR (research_stop(a,t.task_id) IS NOT NULL AND (t.status='partial' OR cmd='continue'
+           OR research_obligation_refs(a,t.task_id)='[]')) OR EXISTS (SELECT FROM task_execution WHERE account_id=a
             AND task_id=t.task_id AND closed_at IS NULL) THEN
         RAISE EXCEPTION 'Task not closed or already complete' USING ERRCODE='23514';
     END IF;
@@ -442,6 +459,7 @@ BEGIN
     END IF;
     IF outcome IS NOT NULL THEN
         IF doc->>'execution_id' IS DISTINCT FROM l.execution_id OR doc->>'status' IS DISTINCT FROM destination
+           OR (destination='partial' AND NOT research_partial_allowed(a,t.task_id,doc->>'reason'))
            OR (destination='completed' AND (t.stop_requested_at IS NOT NULL OR task_has_unsettled(a,t.task_id)
                OR EXISTS (SELECT FROM research_batch WHERE account_id=a AND research_id=l.research_id
                           AND status IN ('failed','stopped'))))
@@ -515,6 +533,8 @@ BEGIN
             ELSE coalesce(profile_outcome(a,t.task_id)->>'task_status','completed') END
         WHEN fenced OR l.session_outcome_id IS NULL THEN 'unresolved'
         WHEN (doc->>'exit_code')::int<>0 THEN 'failed'
+        WHEN l.session_status='partial' AND NOT research_partial_allowed(a,t.task_id,
+                evidence_json(a,l.session_outcome_id)->>'reason') THEN 'unresolved'
         WHEN l.session_status='completed' AND (task_has_unsettled(a,t.task_id) OR t.stop_requested_at IS NOT NULL)
             THEN 'unresolved'
         ELSE l.session_status END;

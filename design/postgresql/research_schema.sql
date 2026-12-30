@@ -3347,6 +3347,11 @@ BEGIN
     SELECT count(*) INTO total FROM research_batch b WHERE b.account_id=p_account AND b.research_id=p_research
         AND (p_case IS NULL OR b.case_id=p_case);
     -- 原生工作流可提前达到目标。Campaign 的独立 Case 只覆盖已分配给该 Case 的位置。
+    IF p_case IS NULL AND r.contract_version>=6 AND r.workflow IN ('super','optimization')
+       AND total>0 AND total<r.max_iterations THEN
+        RETURN NOT EXISTS (SELECT FROM research_batch b WHERE b.account_id=p_account AND b.research_id=p_research
+                           AND b.outcome#>>'{iteration_decision,action}'='stop');
+    END IF;
     RETURN total=0 OR (p_case IS NULL AND r.mode IN ('batch','case','field_prestudy') AND total<r.campaign_batch_limit);
 END $$;
 
@@ -3358,11 +3363,53 @@ LANGUAGE sql STABLE SET search_path=pg_catalog,ar,pg_temp AS $$
                    AND research_work_outstanding(p_account,r.research_id))
 $$;
 
+-- Incurred work is distinct from positions never claimed. Keep the original completion predicate.
+CREATE FUNCTION research_stop(a uuid,tid text) RETURNS jsonb
+LANGUAGE sql STABLE SET search_path=pg_catalog,ar,pg_temp AS $$
+    SELECT evidence_json(a,e.evidence_id)||jsonb_build_object('stop_id',e.evidence_id)
+    FROM research_run r JOIN research_evidence e ON e.account_id=r.account_id AND e.project_id=r.project_id
+        AND e.owner_kind='research' AND e.owner_id=r.research_id AND e.parent_id=r.request_id
+        AND e.usage_key='research-stop' AND e.kind='research_stop'
+    WHERE r.account_id=a AND r.task_id=tid AND r.parent_research_id IS NULL
+$$;
+
+CREATE FUNCTION research_obligation_refs(a uuid,tid text) RETURNS jsonb
+LANGUAGE sql STABLE SET search_path=pg_catalog,ar,pg_temp AS $$
+    WITH runs AS (SELECT * FROM research_run WHERE account_id=a AND task_id=tid),
+    pending(ref) AS (
+        SELECT 'batch:'||b.batch_id FROM runs r JOIN research_batch b USING(account_id,research_id)
+        WHERE b.settled_at IS NULL OR b.status IN ('failed','stopped') OR probe_claim_open(a,b.batch_id)
+            OR (r.workflow='regular' AND b.status='completed' AND batch_attribution_outstanding(a,b.batch_id))
+        UNION ALL SELECT 'model:'||c.call_id FROM runs r JOIN model_call c USING(account_id,research_id)
+        WHERE c.status IN ('IN_FLIGHT','UNKNOWN')
+        UNION ALL SELECT 'child:'||research_id FROM runs WHERE parent_research_id IS NOT NULL AND status<>'completed'
+        UNION ALL SELECT 'dataset:'||d.subtask_id FROM runs r JOIN dataset_subtask d USING(account_id,research_id)
+        WHERE r.mode='campaign' AND dataset_positions_complete(a,r.research_id,d.subtask_id)
+            AND (d.status<>'completed' OR NOT EXISTS (SELECT FROM research_evidence e WHERE e.account_id=a
+                AND e.project_id=r.project_id AND e.owner_kind='subtask' AND e.owner_id=d.subtask_id
+                AND e.usage_key='selection' AND e.kind='dataset_selection'))
+        UNION ALL SELECT 'attempt:'||attempt_id FROM submission_attempt WHERE account_id=a AND task_id=tid AND settled_at IS NULL
+        UNION ALL SELECT 'external:'||tid WHERE task_has_unsettled_external(a,tid)
+    )
+    SELECT coalesce(jsonb_agg(ref ORDER BY ref),'[]') FROM pending
+$$;
+
+CREATE FUNCTION research_partial_allowed(a uuid,tid text,reason text) RETURNS boolean
+LANGUAGE sql STABLE SET search_path=pg_catalog,ar,pg_temp AS $$
+    SELECT coalesce(research_stop(a,tid)->>'reason_code'=reason AND task_has_unsettled(a,tid)
+        AND research_obligation_refs(a,tid)='[]' AND EXISTS (SELECT FROM research_task WHERE account_id=a
+            AND task_id=tid AND stop_requested_at IS NULL),false)
+$$;
+
 CREATE FUNCTION guard_task() RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog,ar,pg_temp AS $$
 DECLARE last_launch text;
         mutable_cols text[]:=ARRAY['task_name','status','revision','updated_at','stop_requested_at','stop_reason',
                                     'deleted_at','deleted_launch_id','deleted_revision','cleanup_status'];
 BEGIN
+    IF NEW.status='partial' AND NEW.mode<>'profile' AND NEW.deleted_at IS NULL
+       AND (TG_OP='INSERT' OR NOT research_partial_allowed(NEW.account_id,NEW.task_id,NEW.stop_reason)) THEN
+        RAISE EXCEPTION 'Unproven partial task' USING ERRCODE='23514';
+    END IF;
     IF TG_OP='INSERT' THEN
         IF NEW.status='completed' THEN RAISE EXCEPTION 'A task cannot start complete' USING ERRCODE='23514'; END IF;
         IF NEW.deleted_at IS NOT NULL THEN RAISE EXCEPTION 'A task cannot start deleted' USING ERRCODE='23514'; END IF;
@@ -3444,6 +3491,11 @@ CREATE FUNCTION guard_run() RETURNS trigger LANGUAGE plpgsql SET search_path=pg_
 DECLARE mutable_cols text[]:=ARRAY['status','revision','updated_at','stop_code','deleted_at','deleted_revision','deletion_reason'];
         t research_task%ROWTYPE;
 BEGIN
+    IF NEW.status='partial' AND NEW.mode<>'profile' AND NEW.deleted_at IS NULL
+       AND (TG_OP='INSERT' OR NEW.parent_research_id IS NOT NULL
+            OR NOT research_partial_allowed(NEW.account_id,NEW.task_id,NEW.stop_code)) THEN
+        RAISE EXCEPTION 'Unproven partial research' USING ERRCODE='23514';
+    END IF;
     IF NEW.status='completed' AND NEW.deleted_at IS NULL THEN
         IF TG_OP='INSERT' THEN RAISE EXCEPTION 'A research cannot start complete' USING ERRCODE='23514'; END IF;
         PERFORM lock_task_write(NEW.account_id,NEW.task_id);
@@ -3493,7 +3545,8 @@ CREATE FUNCTION effective_continuation(p_account uuid,p_research text) RETURNS b
 LANGUAGE sql STABLE SET search_path=pg_catalog,ar,pg_temp AS $$
     SELECT EXISTS (SELECT FROM visible_run r JOIN task_execution l USING(account_id,task_id,research_id)
         WHERE r.account_id=p_account AND r.research_id=p_research AND r.mode='campaign'
-          AND campaign_is_continuous(p_account,p_research) AND r.stop_code IS NULL AND r.status IN ('running','recovering')
+          AND campaign_is_continuous(p_account,p_research) AND research_stop(p_account,r.task_id) IS NULL
+          AND r.stop_code IS NULL AND r.status IN ('running','recovering')
           AND EXISTS (SELECT FROM research_task t JOIN platform_account a USING(account_id)
             WHERE t.account_id=l.account_id AND t.task_id=l.task_id AND t.status IN ('running','recovering')
               AND t.stop_requested_at IS NULL AND a.reconciled AND NOT a.stop_requested
@@ -3555,6 +3608,9 @@ CREATE FUNCTION execution_scope_permitted(l task_execution,r research_run,p_oper
 LANGUAGE plpgsql STABLE SET search_path=pg_catalog,ar,pg_temp AS $$
 DECLARE target jsonb;
 BEGIN
+    IF p_operation='bind' AND research_stop(l.account_id,l.task_id) IS NOT NULL
+       AND (l.command_kind IN ('start','continue') OR r.status='partial'
+           OR research_obligation_refs(l.account_id,l.task_id)='[]') THEN RETURN false; END IF;
     IF l.command_kind IN ('start','resume','continue') THEN
         IF p_operation='bind' THEN
             IF l.command_kind='start' THEN
@@ -3685,6 +3741,8 @@ BEGIN
             WHERE e.account_id=l.account_id AND e.evidence_id=l.session_outcome_id AND e.kind='session_outcome'
               AND e.owner_kind='execution' AND e.owner_id=l.execution_id AND e.parent_id=l.authorization_id;
         IF doc->>'status' IS DISTINCT FROM l.session_status OR jsonb_typeof(doc->'unresolved_refs') IS DISTINCT FROM 'array'
+           OR (l.session_status='partial' AND (doc->'unresolved_refs'<>'[]'::jsonb
+                OR NOT research_partial_allowed(l.account_id,l.task_id,doc->>'reason')))
            OR (l.session_status='completed' AND (doc->'unresolved_refs'<>'[]'::jsonb OR task_has_unsettled(l.account_id,l.task_id))) THEN
             RAISE EXCEPTION 'Session outcome is missing or unresolved' USING ERRCODE='23514';
         END IF;

@@ -184,9 +184,12 @@ class DatabaseViews:
             return dict(data, task_id=task_id, events=data["items"])
         task = self.task(task_id)
         if task["contract_compatible"]:
-            snapshot = self.reader.inspect(task_id)
+            snapshot = self.reader.detail(task_id)
             if (snapshot["launch_id"], snapshot["revision"]) != (task["action_launch_id"], task["action_revision"]):
                 raise TaskStorageError("TASK_CHANGED")
+            for key in ("goal_criteria", "goal_progress", "research_stop", "obligation_refs"):
+                if snapshot.get(key) is not None:
+                    task[key] = snapshot[key]
             if snapshot.get("scope_issues"):
                 task["scope_issues"] = snapshot["scope_issues"]
                 task["unexamined"] = snapshot["unexamined"]
@@ -205,7 +208,7 @@ class DatabaseViews:
                 "task": task, "configuration": task["request"]}
 
     def recovery(self, task, facts):
-        if task.get("status") == "completed":
+        if task.get("status") == "completed" or task.get("research_stop") and task.get("status") == "partial":
             # A late receipt can contradict an earlier attempt even after completion.
             # These observations never authorize the closed task to run again.
             facts = dict(facts, recovery_actions=[], targets=[

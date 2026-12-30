@@ -3784,13 +3784,21 @@ BEGIN
         PERFORM require_active_execution(a,'r','launch','model');
         RAISE EXCEPTION 'Draining session accepted model work';
     EXCEPTION WHEN check_violation THEN NULL; END;
+    BEGIN
+        SELECT pg_temp.fixture_evidence(a,proj,'session_outcome','execution','session-r',authorization_id,
+            '{"status":"partial","unresolved_refs":[]}'::jsonb) INTO STRICT outcome_id
+            FROM task_execution WHERE launch_id='launch';
+        UPDATE task_execution SET session_status='partial',session_previous_revision=session_revision,
+            session_revision=z,session_outcome_id=outcome_id WHERE launch_id='launch' AND session_revision=y;
+        RAISE EXCEPTION 'A partial exit must have a recorded research stop';
+    EXCEPTION WHEN check_violation THEN NULL; END;
     SELECT pg_temp.fixture_evidence(a,proj,'session_outcome','execution','session-r',authorization_id,
-        '{"status":"partial","unresolved_refs":[]}'::jsonb) INTO STRICT outcome_id
+        '{"status":"unresolved","unresolved_refs":[]}'::jsonb) INTO STRICT outcome_id
         FROM task_execution WHERE launch_id='launch';
-    UPDATE task_execution SET session_status='partial',session_previous_revision=session_revision,
+    UPDATE task_execution SET session_status='unresolved',session_previous_revision=session_revision,
         session_revision=z,session_outcome_id=outcome_id WHERE launch_id='launch' AND session_revision=y;
     ASSERT FOUND;
-    ASSERT EXISTS (SELECT FROM task_summary WHERE task_id='t' AND session_status='partial' AND launch_status='running');
+    ASSERT EXISTS (SELECT FROM task_summary WHERE task_id='t' AND session_status='unresolved' AND launch_status='running');
     BEGIN
         UPDATE task_execution SET session_status='running',session_outcome_id=NULL,session_previous_revision=z,
             session_revision=x WHERE launch_id='launch';

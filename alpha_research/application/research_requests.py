@@ -61,7 +61,8 @@ def native_region(args, config):
 
 def super_request(args, config):
     delay = scope_constraint(args.delay, (config.get("scope") or {}).get("delay"), "Delay")
-    return SuperRequest(args.objective, native_region(args, config), delay, getattr(args, "max_iterations", 1))
+    return SuperRequest(args.objective, native_region(args, config), delay, getattr(args, "max_iterations", 1),
+                        goal_criteria=getattr(args, "goal_criteria", None))
 
 
 @dataclass(frozen=True)
@@ -80,7 +81,7 @@ def campaign_recovery(args):
         raise ValueError("单独归因需要指定原 Campaign 且不能同时启用持续研究")
     if any(getattr(args, k, None) is not None for k in (
             "region", "delay", "dataset", "category", "universe", "max_batches", "max_simulations",
-            "simulation_slots", "lead", "executor", "operation_id", "confirm_duplicate_of")) or args.ppa:
+            "simulation_slots", "lead", "executor", "operation_id", "confirm_duplicate_of", "goal_criteria", "optimize_selected")) or args.ppa:
         raise ValueError("恢复必须沿用原任务的范围、预算、槽位和模型")
     action = "attribution" if args.attribution_only else "continue" if args.continuous else "resume"
     return dict(task_id=args.resume_campaign, workflow="regular", mode="campaign", command=action)
@@ -118,7 +119,7 @@ class ResearchRequestResolver:
             if resume_id:
                 raise ValueError("Use the original database task for recovery")
             request = RegularRequest(
-                objective=args.objective,
+                objective=args.objective, goal_criteria=getattr(args, "goal_criteria", None),
                 max_batches=args.max_batches,
                 max_simulations=getattr(args, "max_simulations", None),
                 continuous=False if getattr(args, "continuous", None) is None else args.continuous,
@@ -131,7 +132,7 @@ class ResearchRequestResolver:
         if command in {"run", "run-once"}:
 
             request = RegularRequest(
-                objective=args.objective,
+                objective=args.objective, goal_criteria=getattr(args, "goal_criteria", None),
                 mode="case" if command == "run" else "batch",
                 max_batches=getattr(args, "max_batches", 1),
                 max_simulations=getattr(args, "max_simulations", None),
@@ -145,6 +146,7 @@ class ResearchRequestResolver:
         request = (
             super_request(args, self.config)
             if command == "run-super"
-            else OptimizationRequest(args.objective, args.alpha_id, native_region(args, self.config), getattr(args, "max_iterations", 1))
+            else OptimizationRequest(args.objective, args.alpha_id, native_region(args, self.config),
+                                     getattr(args, "max_iterations", 1), goal_criteria=getattr(args, "goal_criteria", None))
         )
         return ResolvedResearch(request, request.workflow + ":" + uuid4().hex)

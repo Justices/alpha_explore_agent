@@ -783,6 +783,48 @@ LANGUAGE sql STABLE SET search_path=pg_catalog,ar,pg_temp AS $$
     JOIN alpha_latest h ON h.account_id=a AND h.project_id=p AND h.review_id=e.review_id AND h.workflow=wf.name
 $$;
 
+-- A single account/project/task snapshot. Only the latest review of the latest formal result can qualify.
+CREATE FUNCTION ar.task_goal_facts(a uuid,p uuid,tid text) RETURNS jsonb
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path=pg_catalog,ar,pg_temp AS $$
+DECLARE root text; goal jsonb; policies text; judged timestamptz:=clock_timestamp(); checks review_check[]; facts jsonb;
+BEGIN
+    SELECT r.research_id,evidence_json(a,r.request_id)->'goal_criteria',e.provenance->>'goal_policies'
+    INTO root,goal,policies FROM research_run r JOIN research_task t USING(account_id,project_id,task_id)
+    JOIN research_evidence e ON e.account_id=a AND e.project_id=p AND e.evidence_id=t.request_id
+    WHERE r.account_id=a AND r.project_id=p AND r.task_id=tid AND r.parent_research_id IS NULL
+        AND t.deleted_at IS NULL AND r.request_id=t.request_id AND t.contract_version=executable_contract();
+    IF goal IS NULL THEN RETURN NULL; END IF;
+    IF policies IS NULL THEN RAISE EXCEPTION 'Goal policies unavailable' USING ERRCODE='23514'; END IF;
+    checks:=review_checks_at(a,p,judged);
+    WITH latest AS (
+        SELECT DISTINCT ON (x.alpha_id) x.alpha_id,x.result_id,x.readback_id,x.research_id,x.member_no,
+            x.tag_receipt_id,r.parent_research_id IS NOT NULL AS child,
+            (i.kind<>'regular' OR x.tag_receipt_id IS NOT NULL) AND
+            (i.kind<>'optimization' OR ob.aftercheck_id IS NOT NULL) AS ready
+        FROM research_run r JOIN alpha_result x USING(account_id,project_id,research_id)
+        JOIN simulation_intent i USING(account_id,research_id,unit_id,readback_id)
+        LEFT JOIN optimization_branch ob ON ob.account_id=a AND ob.research_id=r.research_id AND ob.branch_id=i.branch_id
+        WHERE r.account_id=a AND r.project_id=p AND r.task_id=tid AND x.alpha_id IS DISTINCT FROM r.source_alpha_id
+            AND (r.research_id=root OR (r.parent_research_id=root AND r.workflow='optimization'
+                AND goal->'include_optimizations'='true'))
+            AND i.status='READ_BACK' AND i.kind=r.workflow AND i.kind IN ('regular','super','optimization')
+        ORDER BY x.alpha_id,x.verified_at DESC,x.result_id
+    )
+    SELECT coalesce(jsonb_agg(jsonb_build_object('alpha_id',x.alpha_id,'child',x.child,
+        'candidate_status',c.candidate_status,'preferred_status',c.preferred_status,
+        'margin',CASE WHEN jsonb_typeof(proof.doc#>'{request,evidence,details,is,margin}')='number'
+                      THEN proof.doc#>>'{request,evidence,details,is,margin}' END,
+        'ref',jsonb_build_object('research_id',x.research_id,'alpha_id',x.alpha_id,'result_id',x.result_id,
+            'readback_id',x.readback_id,'member_no',x.member_no,'review_id',h.review_id,
+            'evidence_sha',h.evidence_sha,'valid_until',v.valid_until)) ORDER BY x.alpha_id),'[]')
+    INTO facts FROM latest x
+    LEFT JOIN alpha_latest h ON h.account_id=a AND h.project_id=p AND h.result_id=x.result_id AND x.ready
+    LEFT JOIN effective_assessments(a,p,policies,checks) c ON c.review_id=h.review_id AND c.result_id=x.result_id
+    LEFT JOIN unnest(checks) v ON v.review_id=h.review_id AND v.evidence_sha=h.evidence_sha
+    LEFT JOIN LATERAL (SELECT CASE WHEN h.audit_id IS NOT NULL THEN evidence_json(a,h.audit_id) END doc) proof ON true;
+    RETURN jsonb_build_object('as_of',judged,'rows',facts);
+END $$;
+
 CREATE FUNCTION ar.review_basis(a uuid,p uuid,target uuid,identity uuid,policy text)
 RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path=pg_catalog,ar,pg_temp AS $$
 DECLARE expected jsonb:=review_expectation(a,p,target); original jsonb; effective jsonb;

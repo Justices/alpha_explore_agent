@@ -1,8 +1,24 @@
 """Shared grammar for launch and planning requests from either user interface."""
 
 import argparse
+import json
+
+from alpha_research.domain.research_goal import validate_goal
 
 from alpha_research.domain.simulation_limits import MAX_SLOTS
+
+
+def _goal_json(raw):
+    try:
+        # The resolved request checks whether child optimization was actually authorized.
+        return validate_goal(json.loads(raw), optimize_selected=True)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from exc
+
+
+def goal_argument(parser):
+    parser.add_argument("--goal-criteria", type=_goal_json, default=argparse.SUPPRESS,
+                        help='正式研究达标后停止新增实验，例如 {"qualification":"CANDIDATE","count":2,"margin_gt_bp":10}')
 
 
 def duplicate_confirmation(parser):
@@ -80,4 +96,5 @@ def register_launch_arguments(sub):
                            help=argparse.SUPPRESS)
     for parser in (campaign, optimization_run, super_run):
         parser.add_argument("--operation-id", help="原操作 ID 可用于核对重复请求")
+        goal_argument(parser)
         duplicate_confirmation(parser)

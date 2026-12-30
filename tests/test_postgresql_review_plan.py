@@ -13,17 +13,20 @@ from alpha_research.application.native_research_run import NativeResearchRun
 from alpha_research.application.task_composition import database_application, open_feedback_review, open_database_tasks
 from alpha_research.domain.requests import RegularRequest, SuperRequest
 from alpha_research.domain.task_execution import TaskStorageError
-from tests.audit_case import AuditCase
+from tests.audit_case import AuditCase, goal_audit
 from tests.database_case import DatabaseCase, resolved
 from workbench.application.commands import WorkbenchCommands
 from workbench.application.database_views import DatabaseViews
 
 
 class DatasetReviewTests(DatabaseCase):
-    def run_campaign(self, *, authorized, budget, interrupt=False, targeted=False):
+    def run_campaign(self, *, authorized, budget, interrupt=False, targeted=False, goal=None):
         runtime, config = self.production_fixture()
         self.alphas["/alphas/AA"]["is"].update(sharpe=2.1, fitness=1.4, sharpe_2y=2.0, turnover=.25,
             margin=.001, checks=[{"name": "LOW_SHARPE", "result": "PENDING"}])
+        if goal:
+            goal_audit(self, runtime, "REGULAR")
+            self.alphas["/alphas/AA"]["is"]["checks"][0]["result"] = "PASS"
         calls = []
 
         def complete(invocation):
@@ -43,16 +46,28 @@ class DatasetReviewTests(DatabaseCase):
         def transport(method, path, **kwargs):
             if method == "POST" and self.posts:
                 self.reads["/simulations/group2"] = {"status": "COMPLETE", "alpha": "BB"}
-                self.alphas["/alphas/BB"] = dict(kwargs["json"], id="BB", tags=[], **{"is": {"checks": []}})
+                metrics = dict(self.alphas["/alphas/AA"]["is"], margin=.0011) if goal else {"checks": []}
+                self.alphas["/alphas/BB"] = dict(kwargs["json"], id="BB", tags=[], **{"is": metrics})
             return self.network(method, path, **kwargs)
 
         self.client.request = transport
         app = self.enterContext(database_application(environment=self.env, runtime=runtime,
             model_factory=lambda model: SimpleNamespace(complete=complete)))
         queued = self.register(resolved(RegularRequest("Check turnover", "USA", universe="TOP", max_batches=1,
-            max_simulations=budget, optimize_selected=authorized)), configuration=config)
+            max_simulations=budget, optimize_selected=authorized, goal_criteria=goal)), configuration=config)
         tid = queued["task_id"]
-        if interrupt == "before_send":
+        if interrupt == "before_review":
+            from alpha_research.application.regular_research_run import RegularResearchRun
+
+            with patch.object(RegularResearchRun, "review_dataset", side_effect=TaskStorageError("DATABASE_UNAVAILABLE")):
+                app.supervisor.dispatch()
+                interrupted = app.supervisor.wait(tid)
+            self.assertEqual(interrupted["status"], "unresolved", interrupted)
+            self.assertTrue(any(ref.startswith("dataset:") for ref in interrupted["obligation_refs"]))
+            self.assertEqual(interrupted["research_stop"]["reason_code"], "GOAL_REACHED")
+            self.assertNotIn("review_dataset_results", calls)
+            app.supervisor.resume(tid, command="resume", **self.action(tid))
+        elif interrupt == "before_send":
             from alpha_research.integrations.brain.runtime.database_groups import DatabaseGroups
 
             prepare = DatabaseGroups.prepare
@@ -97,6 +112,9 @@ class DatasetReviewTests(DatabaseCase):
             app.supervisor.dispatch()
         receipt = app.supervisor.wait(tid)
         self.assertEqual(receipt["status"], "completed", receipt)
+        if interrupt == "before_review":
+            self.assertEqual(receipt["research_stop"], interrupted["research_stop"])
+            self.assertNotEqual(receipt["launch_id"], interrupted["launch_id"])
         self.assertEqual(calls.count("review_dataset_results"), 1)
         views = DatabaseViews(SimpleNamespace(reader=self.reader))
         campaign, = views.history("/api/campaigns", {"task_id": tid})["items"]
@@ -106,13 +124,20 @@ class DatasetReviewTests(DatabaseCase):
         self.assertFalse(views.query("/api/campaign-detail", dict(query, view="unselected_datasets"))["items"])
         coverage, = views.query("/api/campaign-detail", dict(query, view="combinations"))["items"]
         self.assertEqual((coverage["dataset_id"], coverage["universe"], coverage["status"]), ("demo", "TOP", "settled"))
-        evaluations = views.results("/api/evaluations", {"task_id": tid, "kind": "candidate"})["rows"]
-        self.assertIn(("AA", "EVALUATION_PENDING"), [(e["alpha_id"], e["candidate_status"]) for e in evaluations])
-        unresolved = views.query("/api/campaign-detail", dict(query, view="unresolved"))["items"]
-        self.assertEqual(len(unresolved), 1, unresolved)
-        pending = unresolved[0]
-        self.assertEqual((pending["kind"], pending["alpha_id"], pending["reason"]),
-                         ("qualification", "AA", "CANDIDATE_EVIDENCE_PENDING"))
+        if goal:
+            detail = views.detail(tid, "detail")
+            progress = detail["goal_progress"]
+            self.assertEqual(progress["status"], "met", progress)
+            self.assertEqual(detail["research_stop"]["evidence_refs"], progress["evidence_refs"])
+            self.assertEqual(detail["research_stop"]["reason_code"], "GOAL_REACHED")
+        else:
+            evaluations = views.results("/api/evaluations", {"task_id": tid, "kind": "candidate"})["rows"]
+            self.assertIn(("AA", "EVALUATION_PENDING"), [(e["alpha_id"], e["candidate_status"]) for e in evaluations])
+            unresolved = views.query("/api/campaign-detail", dict(query, view="unresolved"))["items"]
+            self.assertEqual(len(unresolved), 1, unresolved)
+            pending = unresolved[0]
+            self.assertEqual((pending["kind"], pending["alpha_id"], pending["reason"]),
+                             ("qualification", "AA", "CANDIDATE_EVIDENCE_PENDING"))
         self.assertEqual(selected["alpha_id"], "AA")
         summary = views.query("/api/research-summary", query)
         review, = summary["dataset_reviews"]
@@ -120,6 +145,20 @@ class DatasetReviewTests(DatabaseCase):
         self.assertEqual(review["review_id"], selected["review_id"])
         self.assertEqual(calls.count("optimize_alpha"), len(self.posts)-1)
         return tid, review
+
+    def test_goal_still_reviews_due_dataset_without_opening_selected_branch(self):
+        tid, review = self.run_campaign(authorized=True, budget=3, interrupt="before_review",
+                                        goal=dict(qualification="CANDIDATE", count=1))
+        self.assertEqual((len(self.posts), review["branch"]), (1, "goal_reached"))
+        self.assertEqual(self.reader.detail(tid)["research_stop"]["charged"], 1)
+
+    def test_opted_in_campaign_counts_child_only_after_verified_source_check(self):
+        goal = dict(qualification="CANDIDATE", count=1, margin_gt_bp=10, include_optimizations=True)
+        tid, review = self.run_campaign(authorized=True, budget=3, goal=goal)
+        self.assertEqual((len(self.posts), review["branch"]), (2, "authorized"))
+        stop = self.reader.detail(tid)["research_stop"]
+        self.assertEqual([v["alpha_id"] for v in stop["evidence_refs"]], ["BB"])
+        self.assertTrue(stop["position"].startswith("child:"))
 
     def test_selection_without_permission_does_not_launch_optimization(self):
         _, review = self.run_campaign(authorized=False, budget=2)

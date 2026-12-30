@@ -46,7 +46,7 @@ class CampaignCase(SimulationCase):
             opened, "held" if held else "pending", "NO_SUBMISSION" if held else "worker lost"
         )
         previous = self.grant
-        closed = self.finish(self.task, "partial" if held else "unresolved")
+        closed = self.finish(self.task, "unresolved")
         self.lease = uuid4()
         self.task, self.grant = self.start(self.writer.requeue(closed, action_id=uuid4().hex, command="resume"))
         self.assertEqual(self.schedule.freeze_scope(self.grant), self.scope)

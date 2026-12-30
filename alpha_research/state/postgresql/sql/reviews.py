@@ -3,6 +3,11 @@
 from . import Statement
 
 
+TASK_GOAL = Statement("""
+    WITH bound AS (SELECT %s::uuid account,%s::uuid project,%s::text task)
+    SELECT ar.task_snapshot(account,project,task) || jsonb_build_object(
+        'goal_facts',ar.task_goal_facts(account,project,task)) AS result FROM bound
+""")
 FEEDBACK_PAGE = Statement("SELECT ar.feedback_page(%s,%s,%s,%s::uuid,%s::integer) AS result")
 FEEDBACK_DECISION = Statement("SELECT ar.feedback_decision(%s,%s,%s::uuid,%s::jsonb) AS result")
 ADVISORY_OBSERVATION = Statement("SELECT ar.advisory_observation(%s,%s,%s::uuid) AS result")

@@ -6,7 +6,7 @@ from alpha_research.application.database_model import BatchDecisions
 from alpha_research.application.recover_batch import check_position
 from alpha_research.application.research_proposals import native_proposal
 from alpha_research.application.research_requests import scope_constraint
-from alpha_research.domain.task_execution import TaskStorageError
+from alpha_research.domain.task_execution import ResearchExit, TaskStorageError
 from alpha_research.simulation.matching import SETTING_KEYS
 from alpha_research.simulation.members import readback_metrics
 from alpha_research.simulation.settings import simulation_payload
@@ -53,13 +53,18 @@ class NativeResearchRun:
         while True:
             self.check_stop()
             cursor = self.schedule.cursor(self.grant)
+            if cursor.get("research_stop"):
+                return ResearchExit.from_stop(cursor["research_stop"])
             if not cursor["more"]:
-                return
+                return ResearchExit()
             limit = self.inputs.get("expression_limit")
             if limit is not None and cursor["charged"] >= limit:
                 raise TaskStorageError("EXPRESSION_LIMIT_REACHED")
-            if self.native_iteration()["action"] != "continue":
-                return
+            decision = self.native_iteration()
+            if decision.get("research_stop"):
+                return ResearchExit.from_stop(decision["research_stop"])
+            if decision["action"] != "continue":
+                return ResearchExit(decision["reason"])
 
     def run_child(self, batches):
         """Full Campaign authority can resume the selected branch, including unsent work."""
@@ -142,6 +147,8 @@ class NativeResearchRun:
         source = self.source(batch) if self.inputs["workflow"] == "optimization" else None
         if batch is None:
             batch = self._open_iteration(source)
+            if batch.get("research_stop"):
+                return {"action": "stop", "research_stop": batch["research_stop"]}
         evidence = dict(self.schedule.native_evidence(grant, batch))
         frozen = evidence.pop("frozen_source", None)
         if source:
@@ -182,4 +189,6 @@ class NativeResearchRun:
         closed = self.schedule.complete(self.grant, batch, cursor=0, report=report)
         if self.child:
             self.schedule.complete_scope(self.grant, closed)
+        if closed.get("research_stop"):
+            return dict(decision, action="stop", research_stop=closed["research_stop"])
         return decision

@@ -509,6 +509,36 @@ class GapRecoveryTests(DatabaseCase):
                     groups=[{"dataset_id": "demo", "field_refs": [["z", fingerprint_json(self.client.data["/data-fields"][0])]]}],
                     simulation_budget_cap=1)
 
+    def test_prestudy_uses_both_granted_slots_and_settles_original_observations(self):
+        from threading import Lock
+        app, _, provider = self.start_app()
+        barrier, lock = Barrier(2), Lock()
+        publish = DatabaseGroups.publish
+
+        def overlap(groups, *args, **kwargs):
+            barrier.wait(timeout=15)
+            return publish(groups, *args, **kwargs)
+
+        def network(method, path, **kwargs):
+            with lock:
+                response = self.network(method, path, **kwargs)
+                if method == "POST":
+                    alpha = "P" + str(len(self.posts))
+                    self.alphas["/alphas/" + alpha] = dict(kwargs["json"], id=alpha, tags=[],
+                                                            **{"is": {"longCount": 6, "shortCount": 0}})
+                    self.reads[response.headers["Location"]] = dict(status="COMPLETE", alpha=alpha)
+                return response
+
+        self.client.request = network
+        with patch.object(DatabaseGroups, "publish", overlap):
+            tid = app.prestudy(dict(self.prestudy_request(), simulation_slots=2, simulation_budget_cap=2))["tasks"][0]["task_id"]
+            final = app.supervisor.wait(tid)
+        self.assertEqual(final["status"], "completed", final)
+        self.assertEqual(len(self.posts), 2)
+        self.assertEqual(self.sql("SELECT count(*) FROM ar.probe_observation WHERE account_id=%s AND status='PARTIAL'"), 2)
+        self.assertEqual(self.occupied(), 0)
+        provider.assert_not_called()
+
     def test_targeted_prestudy_consumes_only_the_original_observation(self):
         app, _, provider = self.start_app()
         def network(method, path, **kwargs):

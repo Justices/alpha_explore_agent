@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass, asdict
 from typing import ClassVar
+from alpha_research.domain.research_goal import validate_goal
 from alpha_research.domain.field_selection import validate_missing_probes, validate_selection
 
 
@@ -36,10 +37,16 @@ class RegularRequest:
     prestudy_fields: tuple | None = None
     missing_probes: tuple | None = None
     optimize_selected: bool = False
+    goal_criteria: dict | None = None
     workflow: ClassVar[str] = "regular"
 
     def __post_init__(self):
         _text(self.objective, "objective")
+        if self.goal_criteria is not None:
+            if self.mode == "field_prestudy":
+                raise ValueError("Field prestudy cannot accept a research goal")
+            goal = validate_goal(self.goal_criteria, optimize_selected=self.optimize_selected)
+            object.__setattr__(self, "goal_criteria", goal)
         _text(self.region, "Region")
         if self.delay is not None and (type(self.delay) is not int or self.delay != 1):
             raise ValueError("Regular research requires Delay 1")
@@ -95,7 +102,7 @@ class RegularRequest:
             for key, value in request_record(self).items()
             if key
             in {
-                "objective",
+                "objective", "goal_criteria",
                 "region",
                 "dataset_ids",
                 "category",
@@ -117,10 +124,13 @@ class SuperRequest:
     region: str
     delay: int | None = None
     max_iterations: int = 1
+    goal_criteria: dict | None = None
     workflow: ClassVar[str] = "super"
 
     def __post_init__(self):
         _text(self.objective, "objective")
+        if self.goal_criteria is not None:
+            object.__setattr__(self, "goal_criteria", validate_goal(self.goal_criteria))
         _text(self.region, "Region")
         _budget(self.max_iterations, "iteration limit", 20)
         if self.delay is not None and (type(self.delay) is not int or self.delay < 0):
@@ -133,10 +143,13 @@ class OptimizationRequest:
     source_alpha_id: str
     region: str | None = None
     max_iterations: int = 1
+    goal_criteria: dict | None = None
     workflow: ClassVar[str] = "optimization"
 
     def __post_init__(self):
         _text(self.objective, "objective")
+        if self.goal_criteria is not None:
+            object.__setattr__(self, "goal_criteria", validate_goal(self.goal_criteria))
         _text(self.source_alpha_id, "source Alpha")
         _budget(self.max_iterations, "iteration limit", 20)
         if self.region is not None:
@@ -159,6 +172,8 @@ def comparable_research_request(record):
 
 def request_record(request: ResearchRequest):
     values = asdict(request)
+    if request.goal_criteria is None:
+        values.pop("goal_criteria")
     if isinstance(request, RegularRequest) and request.dataset_ids is not None:
         values["dataset_ids"] = list(request.dataset_ids)
     if isinstance(request, RegularRequest) and request.prestudy_fields is None:

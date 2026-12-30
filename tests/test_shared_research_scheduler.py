@@ -17,7 +17,7 @@ class SharedSchedulerTests(CampaignCase):
         unchanged = self.reader.inspect(waiting["task_id"])
         self.assertEqual(unchanged["status"], "queued")
         self.assertIsNone(unchanged["reserved_slots"])
-        self.finish(first, "partial")
+        self.finish(first, "unresolved")
         admitted = self.claim(waiting)
         self.assertEqual(admitted["reserved_slots"], 2)
         self.assertEqual(self.occupied(), 6)

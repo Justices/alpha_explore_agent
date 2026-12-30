@@ -4,7 +4,32 @@ from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from time import monotonic, sleep
 from uuid import uuid4
 
+from alpha_research.domain.simulation_limits import simulation_slots
 from alpha_research.domain.task_execution import TaskStorageError
+
+
+def deliver_in_slots(jobs, deliver, slots):
+    """Pull a job only when a slot is available. Drain started calls on any failure."""
+    slots = simulation_slots(slots)
+    if slots == 1:
+        return {key: deliver(*args) for key, args in jobs}
+    results, pending = {}, {}
+    with ThreadPoolExecutor(max_workers=slots) as pool:
+        source = iter(jobs)
+        exhausted = False
+        while pending or not exhausted:
+            while not exhausted and len(pending) < slots:
+                job = next(source, None)
+                if job is None:
+                    exhausted = True
+                    break
+                key, args = job
+                pending[pool.submit(deliver, *args)] = key
+            if pending:
+                done, _ = wait(pending, return_when=FIRST_COMPLETED)
+                for future in done:
+                    results[pending.pop(future)] = future.result()
+    return results
 
 
 class SimulationSubmission:
@@ -39,26 +64,18 @@ class SimulationSubmission:
                 return self._collect(grant, key)
             return self.simulate(grant, batch, settings, group["variants"], group_key=key)
 
-        packets, pending = {}, {}
+        packets = {}
 
-        def take_completed():
-            done, _ = wait(pending, return_when=FIRST_COMPLETED)
-            for job in done:
-                packets[pending.pop(job)] = job.result()
-
-        with ThreadPoolExecutor(max_workers=slots) as pool:
+        def jobs():
             for settings, group in planned:
                 key = group["key"]
                 if key in packets:
                     raise TaskStorageError("UNEXPECTED_GROUP")
                 packets[key] = recovered.pop(key, None)
-                if packets[key] is not None:
-                    continue
-                if len(pending) >= slots:
-                    take_completed()
-                pending[pool.submit(deliver, settings, group, original.pop(key, None))] = key
-            while pending:
-                take_completed()
+                if packets[key] is None:
+                    yield key, (settings, group, original.pop(key, None))
+
+        packets.update(deliver_in_slots(jobs(), deliver, slots))
         if original or recovered:
             raise TaskStorageError("UNEXPECTED_GROUP")
         if any((packet["research_id"], packet["batch_id"], packet["group_key"]) !=

@@ -185,7 +185,7 @@ class PostgreSQLTasks(DatabaseCase):
         self.assertNotEqual(running["execution_id"], prepared["execution_id"])
         with self.assertRaises(TaskStorageError):
             self.writer.drain(prepared, self.lease)
-        closed = self.finish(running, "partial")
+        closed = self.finish(running, "unresolved")
         for cmd in ("start", "batch", "intent", "prestudy"):
             with self.assertRaises(TaskStorageError):
                 self.writer.requeue(closed, action_id=uuid4().hex, command=cmd, target=None if cmd == "start" else "absent")
@@ -376,7 +376,11 @@ class PostgreSQLTasks(DatabaseCase):
         batch = self.schedule.reserve(grant, batch_id="held")
         first = self.dispatch(grant, batch, fields)
         held = self.schedule.change(grant, first, status="held", reason="NO_SUBMISSION")
-        closed = self.finish(task, "partial")
+        draining = self.writer.drain(task, self.lease)
+        with self.assertRaises(TaskStorageError):
+            self.writer.finish(draining, self.lease, status="partial", reason="GOAL_REACHED", unresolved_refs=[])
+        outcome = self.writer.finish(draining, self.lease, status="unresolved", reason="HELD", unresolved_refs=["held"])
+        closed = self.writer.close(outcome, self.lease, receipt=self.receipt(outcome))
         self.lease = uuid4()
         _, new = self.start(self.writer.requeue(closed, action_id=uuid4().hex, command="resume"))
         reserved = self.schedule.change(new, held, status="reserved")
@@ -1402,6 +1406,52 @@ class PostgreSQLTasks(DatabaseCase):
             self.assertEqual(self.occupied(), 0)
             self.assertEqual(app.supervisor.rename(queued["task_id"], "已完成")["task_name"], "已完成")
 
+    def test_continuous_campaign_ends_partial_after_attribution_with_unvisited_dataset(self):
+        from alpha_research.application.task_composition import database_application
+        from tests.audit_case import goal_audit
+
+        runtime, config = self.production_fixture(datasets=("demo", "other"))
+        goal_audit(self, runtime, "REGULAR")
+        self.alphas["/alphas/AA"]["is"].update(sharpe=2.1, fitness=1.4, sharpe_2y=2.0, turnover=.25,
+            margin=.00101, checks=[{"name": "LOW_SHARPE", "result": "PASS"}])
+        request = RegularRequest("check thesis", "USA", universe="TOP", continuous=True, max_simulations=2,
+                                 goal_criteria=dict(qualification="CANDIDATE", count=1, margin_gt_bp=10))
+        with database_application(environment=self.env, runtime=runtime,
+                model_factory=lambda model: SimpleNamespace(complete=self.provider)) as app:
+            tid = self.register(resolved(request), configuration=config)["task_id"]
+            app.supervisor.dispatch()
+            final = app.supervisor.wait(tid)
+            self.assertEqual((final["status"], final["stop_reason"]), ("partial", "GOAL_REACHED"), final)
+            self.assertEqual(len(self.posts), 1)
+            self.assertEqual(self.reader.model_totals(tid)["calls"], 3)
+            snapshot = self.reader.detail(tid)
+            self.assertEqual(snapshot["goal_progress"]["matched_count"], 1)
+            stop = snapshot["research_stop"]
+            self.assertTrue(stop["continuous"])
+            self.assertEqual(len(stop["unexamined"]), 1)
+            self.assertEqual(stop["remaining_expressions"], 1)
+            for command in ("resume", "continue"):
+                with self.assertRaises(TaskStorageError):
+                    app.supervisor.resume(tid, command=command, **self.action(tid))
+            self.assertEqual(self.reader.detail(tid)["research_stop"], stop)
+            self.assertEqual(self.occupied(), 0)
+
+    def test_budget_ends_case_without_claiming_a_second_batch(self):
+        from alpha_research.application.task_composition import database_application
+
+        runtime, config = self.production_fixture()
+        request = RegularRequest("check thesis", "USA", dataset_ids=("demo",), universe="TOP",
+                                 mode="case", max_batches=2, max_simulations=1)
+        with database_application(environment=self.env, runtime=runtime,
+                model_factory=lambda model: SimpleNamespace(complete=self.provider)) as app:
+            tid = self.register(resolved(request), configuration=config)["task_id"]
+            app.supervisor.dispatch()
+            final = app.supervisor.wait(tid)
+            self.assertEqual((final["status"], final["stop_reason"]), ("partial", "EXPRESSION_LIMIT_REACHED"), final)
+            self.assertEqual(final["research_stop"]["remaining_iterations"], 1)
+            self.assertEqual(len(self.posts), 1)
+            self.assertEqual(self.reader.detail(tid)["goal_progress"]["status"], "not_configured")
+
     def test_drive_super(self):
         self.drive_native(True)
         self.assertEqual(self.posts[0]["type"], "SUPER")
@@ -1425,14 +1475,24 @@ class PostgreSQLTasks(DatabaseCase):
     def test_super_source_optimization_retains_definition_and_compares_with_source(self):
         self.run_super_iterations(optimize=True)
 
-    def run_super_iterations(self, *, optimize):
+    def test_super_goal_prevents_new_iteration(self):
+        self.run_super_iterations(optimize=False, goal=True)
+
+    def test_optimization_goal_prevents_new_iteration(self):
+        self.run_super_iterations(optimize=True, goal=True)
+
+    def run_super_iterations(self, *, optimize, goal=False):
         from copy import deepcopy
         from alpha_research.application.task_composition import database_application
         from alpha_research.simulation.settings import to_platform_settings
         from tests.audit_case import synthetic_ra_rules
 
-        self.enterContext(synthetic_ra_rules("SUPER"))
         runtime, config = self.production_fixture()
+        if goal:
+            from tests.audit_case import goal_audit
+            goal_audit(self, runtime, "SUPER")
+        else:
+            self.enterContext(synthetic_ra_rules("SUPER"))
         settings = dict(self.settings, selectionHandling="POSITIVE", componentActivation="IS", selectionLimit=3)
         wire = to_platform_settings(settings)
         source = dict(id="SRC", type="SUPER", selection={"code": "fitness"}, combo={"code": "1"},
@@ -1446,6 +1506,9 @@ class PostgreSQLTasks(DatabaseCase):
             path = "/simulations/one" if i == 0 else f"/simulations/group{i+1}"
             self.reads[path] = dict(status="COMPLETE", alpha=identity)
             metrics = dict(sharpe=.5 + .25*i, checks=[dict(name="LOW_SHARPE", result="FAIL")])
+            if goal:
+                metrics = dict(sharpe=2.1, fitness=1.4, sharpe_2y=2.0, turnover=.25, margin=.00101,
+                               checks=[dict(name="LOW_SHARPE", result="PASS")])
             self.alphas["/alphas/" + identity] = dict(id=identity, type="SUPER", selection=parts[i], combo="1",
                                                    settings=wire, tags=[], **{"is": metrics})
 
@@ -1464,9 +1527,19 @@ class PostgreSQLTasks(DatabaseCase):
                                 model_factory=lambda model: SimpleNamespace(complete=complete)))
         request = OptimizationRequest("opt", "SRC", max_iterations=count) if optimize else (
             SuperRequest("super", "USA", max_iterations=count))
+        if goal:
+            request = replace(request, goal_criteria=dict(qualification="CANDIDATE", count=1, margin_gt_bp=10))
         task = self.register(resolved(request), configuration=config, source_details=source if optimize else None)
         app.supervisor.dispatch()
         receipt = app.supervisor.wait(task["task_id"], external_timeout=60)
+        if goal:
+            detail = self.reader.detail(task["task_id"])
+            self.assertEqual(detail["goal_progress"]["status"], "met", detail)
+            self.assertEqual(detail["research_stop"]["reason_code"], "GOAL_REACHED")
+            self.assertEqual(len(self.posts), 1)
+            self.assertEqual(len(observations), 1)
+            self.assertEqual(receipt["status"], "partial" if receipt["unsettled"] else "completed", receipt)
+            return
         self.assertEqual(receipt["status"], "completed", receipt)
         self.assertEqual([p["selection"] for p in self.posts], parts[:count])
         self.assertEqual(self.alphas["/alphas/SRC"], source)
@@ -2171,7 +2244,9 @@ class PostgreSQLTasks(DatabaseCase):
             self.assertEqual(code, 0)
             self.assertEqual(json.loads(output)[0]["task_id"], queued["task_id"])
             code, output, _ = _cli(self.root, "db-task", "--task-id", queued["task_id"])
-            self.assertEqual(json.loads(output), queued)
+            self.assertEqual(json.loads(output), dict(queued, goal_progress={
+                "status": "not_configured", "reason_code": "NO_GOAL", "matched_count": None,
+                "target_count": None, "as_of": None, "evidence_refs": []}))
             self.assertNotIn("lease", output)
             code, output, _ = _cli(self.root, "db-task", "--task-id", queued["task_id"], "--batches")
             self.assertEqual(json.loads(output)["rows"], [])

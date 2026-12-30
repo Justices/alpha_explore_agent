@@ -37,8 +37,8 @@ def worker_identity(grant, *, runtime_id=None):
 def result(session, statement, *values):
     row = session.queries.one(statement, (session.account_id, session.project_id, *values))
     if row is None or row["result"] is None:
-        from .sql import tasks
-        if statement in (tasks.TASK_SNAPSHOT, tasks.OBSERVE_LAUNCH, tasks.TASK_MODEL_TOTALS):
+        from .sql import reviews, tasks
+        if statement in (reviews.TASK_GOAL, tasks.TASK_SNAPSHOT, tasks.OBSERVE_LAUNCH, tasks.TASK_MODEL_TOTALS):
             raise TaskStorageError("TASK_NOT_FOUND")
         if statement in (tasks.DISPOSITION_RECEIPT, tasks.OPERATION_RECEIPT,
                          tasks.ACTION_RECEIPT, tasks.QUEUE_RECEIPT):

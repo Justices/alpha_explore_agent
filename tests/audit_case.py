@@ -31,6 +31,23 @@ def synthetic_ra_rules(family="REGULAR"):
     })
 
 
+def goal_audit(case, runtime, family):
+    """Only the offline collector is replaced. Exercise the real review, policy and evidence stores."""
+    case.enterContext(synthetic_ra_rules(family))
+
+    def collect(packet, index, limit, peers, *, active):
+        active()
+        row = packet["results"][index]
+        detail = case.alphas["/alphas/" + row["alpha_id"]]
+        checked = datetime.now(timezone.utc).isoformat()
+        refs = review_references(packet, index+1, None, case.namespace, detail,
+            dict(started_at=checked, checked_at=checked, local_self_correlation=AuditCase.local(limit=limit)))
+        return dict(details=detail, correlations={"prod": .2, "self": .3}, pairwise=dict.fromkeys(peers, .1),
+                    expected_pairwise_ids=list(peers), evidence_refs=refs)
+
+    runtime.qualification = collect
+
+
 class AuditCase(SimulationCase):
     def setUp(self):
         super().setUp()

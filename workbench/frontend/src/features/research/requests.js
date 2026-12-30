@@ -46,6 +46,17 @@ export function makeResearchRequest(f, datasets = [], kind = 'plan') {
     } else if (optional(f.objective)) p.objective = optional(f.objective)
   }
   if (kind === 'research') {
+    if (f.goal_enabled) {
+      if (!['CANDIDATE', 'PREFERRED'].includes(f.goal_qualification)) throw new Error('请选择目标资格')
+      const goal = { qualification: f.goal_qualification, count: integer(f.goal_count, '目标数量') }
+      if (String(f.goal_margin ?? '').trim()) {
+        const value = Number(f.goal_margin)
+        if (!Number.isFinite(value)) throw new Error('Margin 门槛必须为有限数值')
+        goal.margin_gt_bp = value
+      }
+      if (p.optimize_selected && f.goal_include_children) goal.include_optimizations = true
+      p.goal_criteria = goal
+    }
     if (workflow === 'regular') p.objective = text(f.objective, '研究目标')
     p.lead = text(f.lead, 'Lead 模型'); p.executor = text(f.executor, 'Executor 模型')
   }

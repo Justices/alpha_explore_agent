@@ -3,7 +3,7 @@
 from threading import Event
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from alpha_research.application.simulation_execution import SimulationResults, SimulationSubmission
 from alpha_research.domain.task_execution import TaskStorageError
@@ -65,6 +65,45 @@ class FieldPipelineArchitectureTests(unittest.TestCase):
                                         [({}, {"key": key, "variants": [{}]}) for key in order], slots=2)
         self.assertEqual([row["group_key"] for row in packets], order)
         self.assertEqual(groups.submit.call_count, 3)
+
+    def test_prestudy_refills_one_slot_without_spending_reused_claims_or_reordering(self):
+        from alpha_research.application import probe_execution as probes
+
+        order = ["slow", "cached", "waiting", "fast", "last", "over-budget"]
+        entries = [(dict(probe_key=name, field_id="z"), True) for name in order]
+        claimed, sent = [], []
+        released = Event()
+
+        def claim(*args, probe, **kwargs):
+            key = probe["probe_key"]
+            claimed.append(key)
+            if key == "waiting" and claimed.count(key) == 1:
+                return {"status": "CLAIM_PENDING"}
+            status = "REUSED" if key in ("waiting", "cached") else "IN_FLIGHT"
+            return dict(status=status, observation_id=key)
+
+        def simulate(batch, settings, variants, *, diagnostic):
+            variant, = variants
+            self.assertTrue(diagnostic)
+            key = variant["probe_key"]
+            sent.append(key)
+            if key == "slow":
+                self.assertTrue(released.wait(10))
+            if key == "last":
+                released.set()
+
+        complete = Mock()
+        with patch.object(probes, "candidates", return_value=entries), patch.object(
+                probes, "fill_selection", return_value=None), patch.object(probes, "diagnostic_settings", return_value={}):
+            probes.execute_probes(None, {}, facts=dict(settings={}, dataset_id="demo", fields=[], operators=[]),
+                config={}, plan={"request": {"groups": [{"dataset_id": "demo"}]}}, limit=3, slots=2, namespace="test",
+                claim_probe=claim, close_probe=lambda key: dict(status="PARTIAL", observation_id=key, unit_id=key),
+                simulate=simulate, complete=complete, change=self.fail, check_stop=lambda: False)
+        self.assertEqual(claimed, order[:5] + ["waiting"])
+        self.assertCountEqual(sent, ["slow", "fast", "last"])
+        report = complete.call_args.kwargs["report"]
+        self.assertEqual(report["observations"], 3)
+        self.assertEqual([v["probe_key"] for v in report["probe_results"]], order[:5])
 
     def test_pipeline_responsibilities_are_separate(self):
         groups = Mock(spec=DatabaseGroups)

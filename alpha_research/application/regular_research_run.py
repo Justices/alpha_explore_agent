@@ -9,7 +9,7 @@ from alpha_research.application.recover_batch import recover_batch, recover_rema
 from alpha_research.application.regular_feedback import RegularFeedback
 from alpha_research.application.regular_generation import sealed_groups
 from alpha_research.application.task_actions import FULL_RESEARCH_COMMANDS
-from alpha_research.domain.task_execution import TaskStorageError
+from alpha_research.domain.task_execution import ResearchExit, TaskStorageError
 from alpha_research.state.fingerprint import fingerprint_json
 
 
@@ -37,13 +37,17 @@ class RegularResearchRun:
         while True:
             self.check_stop()
             cursor = self.schedule.cursor(self.grant)
+            if cursor.get("research_stop"):
+                return ResearchExit.from_stop(cursor["research_stop"])
             if not cursor["more"]:
-                return
+                return ResearchExit()
             limit = self.inputs["expression_limit"]
             remaining = None if limit is None else limit - cursor["charged"]
             if remaining is not None and remaining <= 0:
                 raise TaskStorageError("EXPRESSION_LIMIT_REACHED")
             batch = self.schedule.reserve(self.grant, batch_id=uuid4().hex)
+            if batch.get("research_stop"):
+                return ResearchExit.from_stop(batch["research_stop"])
             self.dispatch_position(batch, scope, remaining)
 
     def dispatch_position(self, position, scope, remaining):
@@ -119,6 +123,9 @@ class RegularResearchRun:
         business = "optimization:" + decision["subtask_id"]
         grant = self.schedule.open_child(self.grant, dict(closed, batch_id=source["batch_id"]),
                                          result_id=source["result_id"], business_id=business, iterations=1)
+        if grant is None:
+            # A decision recorded after selection preserved the unused authorization.
+            return
         request = dict(objective=self.request["objective"], source_alpha_id=source["alpha_id"],
                        dataset_id=decision["dataset_id"], selection_reason=decision["selection_reason"])
         self._child_run(grant, request, business).run_child(state["child_batches"])

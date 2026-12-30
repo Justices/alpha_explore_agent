@@ -313,7 +313,30 @@ onUnmounted(() => {
       <OnDemandDetails label="查看处置依据"><pre class="detail">{{JSON.stringify(latestDisposition,null,2)}}</pre></OnDemandDetails>
     </section>
     <template v-if="row">
-      <p v-if="row.stop_reason" class="warn-text">停止原因 · {{row.stop_reason==='user requested stop'?'用户请求停止':row.stop_reason}}</p>
+      <section v-if="row.goal_criteria || row.research_stop" class="panel" aria-label="目标与停止">
+        <h2>目标与停止</h2>
+        <template v-if="row.goal_criteria">
+          <p>{{row.goal_criteria.qualification}} · 当前 {{row.goal_progress?.matched_count ?? '待核'}} / {{row.goal_criteria.count}} 个不同 Alpha
+            <span v-if="row.goal_criteria.margin_gt_bp!=null"> · Margin &gt; {{row.goal_criteria.margin_gt_bp}} bp</span>
+            · {{row.goal_criteria.include_optimizations?'含直属优化成果':'仅根研究'}}
+          </p>
+          <p role="status">{{({met:'已达标',not_met:'未达标',pending:'证据待核'})[row.goal_progress?.status] || '进度待核'}}
+            <span v-if="row.goal_progress?.as_of"> · {{localTime(row.goal_progress.as_of)}}</span>
+            <span v-if="row.goal_progress?.reason_code==='GOAL_SNAPSHOT_UNAVAILABLE'"> · 审核快照不可用，暂缓新增实验。</span>
+          </p>
+        </template>
+        <template v-if="row.research_stop">
+          <p>{{localTime(row.research_stop.as_of)}} · {{row.research_stop.reason_code==='GOAL_REACHED'?'目标已达':'表达式预算已用尽'}}，已停止新增实验。
+            <span v-if="row.goal_criteria">停止时符合 {{row.research_stop.matched_count}} 个。</span>
+            已用 {{row.research_stop.charged}} 条，未覆盖组合 {{row.research_stop.unexamined.length}} 个，未启动的授权分支 {{row.research_stop.unstarted_branches.length}} 个。
+          </p>
+          <p v-if="row.obligation_refs?.length" class="warn-text">仍有未结工作，请核对下方恢复信息。</p>
+        </template>
+        <OnDemandDetails label="审核依据与未覆盖清单">
+          <pre class="detail">{{JSON.stringify({当前进度:row.goal_progress,停止决定:row.research_stop,未结工作:row.obligation_refs},null,2)}}</pre>
+        </OnDemandDetails>
+      </section>
+      <p v-if="row.stop_reason && row.stop_reason!==row.research_stop?.reason_code" class="warn-text">停止原因 · {{row.stop_reason==='user requested stop'?'用户请求停止':row.stop_reason}}</p>
       <TaskPreflight :row="row"/>
       <ElButton v-if="pendingAction" :disabled="busy" @click="lookupAction">核对续作回执</ElButton>
       <OnDemandDetails v-if="row.dispositions?.length" label="原组处置记录">

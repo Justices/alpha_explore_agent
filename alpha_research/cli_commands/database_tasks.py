@@ -36,7 +36,7 @@ def run_task_query(args):
             elif args.model_usage:
                 data = queries.model_totals(args.task_id)
             else:
-                data = queries.inspect(args.task_id)
+                data = queries.detail(args.task_id)
         print(json.dumps(data, ensure_ascii=False, default=str, allow_nan=False))
         return 0
     except (TaskStorageError, CatalogStorageError) as exc:

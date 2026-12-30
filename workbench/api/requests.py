@@ -1,8 +1,18 @@
 """Decode HTTP values to the same business arguments accepted by the CLI."""
 
+import json
 from types import SimpleNamespace
 
+from alpha_research.domain.research_goal import validate_goal
+
 from alpha_research.domain.simulation_limits import simulation_slots
+
+
+def _goal_arguments(data):
+    if "goal_criteria" not in data:
+        return []
+    goal = validate_goal(data["goal_criteria"], optimize_selected=data.get("optimize_selected", False))
+    return ["--goal-criteria=" + json.dumps(goal, separators=(",", ":"))]
 
 
 def campaign_arguments(data, *, typed=False):
@@ -22,7 +32,7 @@ def campaign_arguments(data, *, typed=False):
             "simulation_slots",
             "max_simulations",
             "continuous",
-            "optimize_selected",
+            "optimize_selected", "goal_criteria",
         }
     ):
         raise ValueError("需要 Region 和研究目标")
@@ -61,6 +71,7 @@ def campaign_arguments(data, *, typed=False):
         raise ValueError("PPA Profile 必须显式启用")
     if type(data.get("optimize_selected", False)) is not bool or (data.get("optimize_selected") and data.get("continuous")):
         raise ValueError("复盘优化需要有限轮次及明确授权")
+    goal = _goal_arguments(data)
     if typed:
         return _arguments("run-campaign", data, datasets)
     args = ["run-campaign"]
@@ -85,7 +96,7 @@ def campaign_arguments(data, *, typed=False):
         args.append("--optimize-selected")
     if data.get("continuous"):
         args.append("--continuous")
-    return args
+    return args + goal
 
 
 def research_arguments(data, *, typed=False):
@@ -103,7 +114,7 @@ def research_arguments(data, *, typed=False):
         )
 
     if workflow == "super":
-        allowed = {"workflow", "region", "objective", "delay", "max_iterations"}
+        allowed = {"workflow", "region", "objective", "delay", "max_iterations", "goal_criteria"}
         if set(data) - allowed:
             raise ValueError("Super 启动参数包含不支持的字段")
         for key in ("region", "objective"):
@@ -116,6 +127,7 @@ def research_arguments(data, *, typed=False):
         iterations = data.get("max_iterations", 1)
         if type(iterations) is not int or not 1 <= iterations <= 20:
             raise ValueError("Super 迭代预算必须是 1 到 20 的整数")
+        goal = _goal_arguments(data)
         if typed:
             return workflow, _arguments("run-super", data), None
         args = [
@@ -126,10 +138,10 @@ def research_arguments(data, *, typed=False):
         ]
         if delay is not None:
             args.append(f"--delay={delay}")
-        return workflow, args, None
+        return workflow, args + goal, None
 
     if workflow == "optimization":
-        allowed = {"workflow", "alpha_id", "objective", "region", "max_iterations"}
+        allowed = {"workflow", "alpha_id", "objective", "region", "max_iterations", "goal_criteria"}
         if set(data) - allowed:
             raise ValueError("Alpha 优化启动参数包含不支持的字段")
         for key in ("alpha_id", "objective"):
@@ -144,6 +156,7 @@ def research_arguments(data, *, typed=False):
         iterations = data.get("max_iterations", 1)
         if type(iterations) is not int or not 1 <= iterations <= 20:
             raise ValueError("Alpha 优化迭代预算必须是 1 到 20 的整数")
+        goal = _goal_arguments(data)
         if typed:
             return workflow, _arguments("run-optimization", data), None
         args = [
@@ -154,7 +167,7 @@ def research_arguments(data, *, typed=False):
         ]
         if region:
             args.append(f"--region={region.strip()}")
-        return workflow, args, data["alpha_id"].strip()
+        return workflow, args + goal, data["alpha_id"].strip()
 
     raise ValueError("不支持的研究工作流")
 

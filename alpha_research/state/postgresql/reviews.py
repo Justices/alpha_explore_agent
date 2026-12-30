@@ -1,8 +1,16 @@
 """Append an assessment and its ordered peer observations under an explicit review id."""
 
+from alpha_research.domain.research_goal import evaluate_goal
 from alpha_research.state.fingerprint import canonical_json_bytes, canonical_json_text, fingerprint_json
 from .sql import knowledge_journal as journal, reviews as sql
 from .task_session import result, task_transaction
+
+
+def goal_snapshot(session, task_id):
+    """Read the visible task, latest reviews and proof deadlines in one statement."""
+    snapshot = result(session, sql.TASK_GOAL, task_id)
+    snapshot["goal_progress"] = evaluate_goal(snapshot.get("goal_criteria"), snapshot.pop("goal_facts"))
+    return snapshot
 
 
 class ReviewStore:

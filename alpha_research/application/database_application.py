@@ -136,6 +136,8 @@ class DatabaseApplication:
         if args.command == "prestudy-fields":
             return self._prestudy(args, operation, supplied, task_name)
         explicit = {key: getattr(args, key, None) for key in _INPUTS}
+        if getattr(args, "goal_criteria", None) is not None:
+            explicit["goal_criteria"] = args.goal_criteria
         explicit.update(simulation_slots=supplied, task_name=task_name,
                         roles={k: (selection or {}).get(k) for k in ("lead", "executor")})
         admission = dict(input=explicit, category=args.command, version=2, entry=entry)

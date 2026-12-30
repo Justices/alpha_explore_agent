@@ -21,7 +21,7 @@ class CurrentResearchContractTests(CampaignCase):
         self.assertTrue(current_research_contract(current))
         require_current_research_contract(current)
         for record in ({}, {"research_contract_version": 2}, {"research_contract_version": 3}, {"research_contract_version": 4},
-                       {"research_contract_version": str(RESEARCH_CONTRACT_VERSION)},
+                       {"research_contract_version": 5}, {"research_contract_version": str(RESEARCH_CONTRACT_VERSION)},
                        {"research_contract_version": True}):
             before = copy.deepcopy(record)
             with self.assertRaisesRegex(IncompatibleResearchTaskError, "RESEARCH_CONTRACT_INCOMPATIBLE"):
