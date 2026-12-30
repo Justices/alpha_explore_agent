@@ -5,7 +5,7 @@ import { RouterLink } from 'vue-router'
 import 'element-plus/es/components/checkbox/style/css'
 import {computed,ref,watch} from 'vue'
 import {useWorkbenchStore} from '../../shared/state/workbench.js'
-import {localTime,scopeLabel,statusLabel,workflowLabel} from '../../shared/ui/research-labels.js'
+import {localTime,scopeLabel,simulationStatusLabel,workflowLabel} from '../../shared/ui/research-labels.js'
 import {useRoute} from 'vue-router'
 import {usePagedQuery} from '../../shared/state/usePagedQuery.js'
 import {readSimulationPage} from '../../shared/api/research.js'
@@ -36,7 +36,7 @@ const columns=[
   {key:'owner',label:'来源'}, {key:'updated_at',label:'本地时间'}
 ]
 const evidenceLabels = {
-  VERIFIED_LOCAL_READBACK:'本地已核验', READBACK_UNVERIFIED:'读回未核验', INTENT_ONLY:'尚未读回'
+  VERIFIED_LOCAL_READBACK:'读回已核验', READBACK_UNVERIFIED:'读回未核验', INTENT_ONLY:'尚未读回'
 }
 </script>
 <template>
@@ -46,13 +46,11 @@ const evidenceLabels = {
       <ElButton v-if="selection.length" :tag="RouterLink" type="primary" :to="{name:'compare',query:{simulation:selection}}">对比所选 {{selection.length}}/4</ElButton>
       <RouterLink v-else to="/compare">指标对比</RouterLink>
     </template>
-    <p>仅包含本地记录的回测，不含字段诊断。可选最多 4 条已核验结果对比，候选与优选资格另行审核。</p>
+    <p>仅包含当前项目研究库记录的回测，不含字段诊断。可选最多 4 条已核验结果对比，候选与优选资格另行审核。</p>
     <FilterBar v-model:query="query" :direction="direction" :busy="loading" placeholder="Alpha、任务编号、批次或状态" sort-label="更新时间" @search="search" @order="order" @refresh="refresh"/>
     <ElAlert v-if="error" type="error" :closable="false" show-icon :title="'回测记录读取失败。' + (result?'已有结果可能过期。':'') + error" />
     <p v-if="loading&&!result" role="status">正在读取回测记录…</p>
-    <p v-if="result?.excluded_mock_roots">已排除 {{result.excluded_mock_roots}} 个离线模拟工作区。</p>
-    <p v-if="result&&!result.scan_complete" class="warn-text">有 {{result.unreadable_count??'未知'}} 项记录无法读取。当前总数只包括已读取的部分。</p>
-    <p v-if="result&&result.total===0">{{query?'没有匹配的回测，请调整搜索条件。':'暂未找到本地回测记录。'}}</p>
+    <p v-if="result&&result.total===0">{{query?'没有匹配的回测，请调整搜索条件。':'暂未找到本项目的回测记录。'}}</p>
     <BulkSelection :keys="eligibleKeys" :selected="selection" :limit="4" :busy="loading" @select-page="selection=mergeSelection(selection,eligibleKeys,4)||selection" @deselect-page="selection=removeSelectionKeys(selection,eligibleKeys)" @clear="selection=[]"/>
     <DataTable v-if="items.length" stack-on-mobile :columns="columns" :rows="items" row-key="id" layout-key="simulation-results" label="回测成果">
       <template #cell-compare="{row}">
@@ -60,20 +58,25 @@ const evidenceLabels = {
           :disabled="selection.length>=4&&!selection.includes(row.id)" :aria-label="'选择 '+row.alpha_id+' 对比'" @change="toggle(row)"/>
       </template>
       <template #cell-identity="{row}">
-        <OnDemandDetails class="batch" :label="row.alpha_id||'查看批次'">
-          <p>批次 {{row.batch_id||'未知'}}</p><p>{{row.status}} · {{row.evidence_status}}</p>
+        <OnDemandDetails class="batch" :label="row.alpha_id || (row.group_key ? '回测组 '+row.group_key.slice(0,8) : '查看批次')">
+          <p v-if="row.group_key">回测组 {{row.group_key}}</p>
+          <p>批次 {{row.batch_id||'未知'}}</p>
+          <p v-if="row.members!=null">组内成员数 {{row.members}}</p>
+          <p v-if="row.attempt_no!=null">提交尝试 {{row.attempt_no}}</p>
+          <p v-if="row.evidence_id">读回证据 {{row.evidence_id}}</p>
           <p>记录编号 {{row.id}}</p>
         </OnDemandDetails>
       </template>
       <template #cell-status="{row}">
-        <ElTag round :type="row.evidence_status==='VERIFIED_LOCAL_READBACK'?'success':'warning'">{{statusLabel(row.status)}}</ElTag>
+        <ElTag round :type="row.evidence_status==='VERIFIED_LOCAL_READBACK'?'success':'warning'">{{simulationStatusLabel(row)}}</ElTag>
         <div class="muted">{{evidenceLabels[row.evidence_status]||'核验状态未知'}}</div>
+        <div v-if="row.reason" class="muted">{{row.reason}}</div>
       </template>
       <template #cell-scope="{row}"><div>{{scopeLabel(row)}}<div class="muted">{{workflowLabel(row)}}</div></div></template>
       <template v-for="metric in ['sharpe','fitness','turnover']" :key="metric" #[`cell-${metric}`]="{row}">
         {{row.evidence_status==='VERIFIED_LOCAL_READBACK' ? row.metrics?.[metric]??'—' : '—'}}
       </template>
-      <template #cell-owner="{row}"><RouterLink v-if="row.task_id" :to="{name:'task-detail',params:{taskId:row.task_id}}">查看任务</RouterLink><span v-else :title="row.owner_status">归属待核对</span></template>
+      <template #cell-owner="{row}"><RouterLink v-if="row.task_id" :to="{name:'task-detail',params:{taskId:row.task_id}}">查看任务</RouterLink><span v-else>归属待核对</span></template>
       <template #cell-updated_at="{row}"><span :title="row.updated_at">{{localTime(row.updated_at)}}</span></template>
     </DataTable>
     <PaginationControls :result="result" :page-size="pageSize" :busy="loading" @page="go" @size="resize"/>

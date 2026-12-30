@@ -9,6 +9,7 @@ for(const complete of [true,false]){
     const items=[{id:'analyst10',categories:['analyst'],universes:['TOP1000','TOP3000']}]
     const body={region:'USA',delay:1,universe:null,items,datasets:items,categories:[{id:'analyst'}],
       complete,count_is_partial:!complete,missing_universes:complete?[]:['TOP5000','TOP2000'],
+      catalog_version:'c'.repeat(64),catalog_count:items.length,
       page:1,page_size:20,total_pages:1,total:1}
     const requests=[]
     globalThis.fetch=async url=>{
@@ -29,7 +30,8 @@ for(const complete of [true,false]){
 test('research summary reads bounded attempt pages and validates the response contract',async()=>{
   const original=globalThis.fetch
   let requested=''
-  const body={research_attempts:[{attempt:5},{attempt:4}],
+  const body={campaign_id:'campaign-1',task_id:'task-1',dataset_reviews:[],
+    dataset_reviews_page:{page:1,page_size:2,total:0,total_pages:1},research_attempts:[{attempt:5},{attempt:4}],
     research_attempts_page:{page:1,page_size:2,total:5,total_pages:3}}
   globalThis.fetch=async url=>{
     requested=String(url)
@@ -50,7 +52,7 @@ test('research summary rejects a mismatched server page size',async()=>{
   const original=globalThis.fetch
   globalThis.fetch=async()=>({
     ok:true,status:200,headers:{get:()=> 'application/json'},
-    json:async()=>({research_attempts:[],research_attempts_page:{page:1,page_size:99,total:0,total_pages:1}})
+    json:async()=>({campaign_id:'campaign-1',task_id:'task-1',research_attempts:[],research_attempts_page:{page:1,page_size:99,total:0,total_pages:1}})
   })
   try{await assert.rejects(()=>readSummary('campaign-1','task-1',{page:1,pageSize:20}),/分页契约/)}
   finally{globalThis.fetch=original}

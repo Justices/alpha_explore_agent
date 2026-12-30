@@ -1,20 +1,18 @@
-from alpha_research.application.model_probe import offline_probe
-
 """Regression contracts for model bridge."""
-
 
 from unittest.mock import Mock, patch
 
 from alpha_research.agents.model_contracts import ProviderResponse
 from alpha_research.application.catalog_composition import open_catalog_queries
 from alpha_research.application.database_catalog import DatabaseCatalog
-from alpha_research.application.model_probe import ModelProbeError, prepare_probe
+from alpha_research.application.model_probe import ModelProbeError, offline_probe, prepare_probe
 from alpha_research.domain.catalog_storage import CatalogKey, CatalogStorageError
 from alpha_research.orchestration.evidence.gateway import (
     READ_ACTIONS,
     ModelGatewayPermissionError,
     _digest,
 )
+from alpha_research.state.sealed import is_sealed_state
 from tests.database_case import CONFIG
 from tests.model_case import ModelCase
 from tests.test_postgresql_catalog import _cli
@@ -36,6 +34,7 @@ class ModelProbeTests(ModelCase):
         provider.assert_called_once()
         self.assertEqual(state["attempts"][0]["response"], self.response.decision)
         self.assertEqual(state["status"], "COMPLETE")
+        self.assertTrue(is_sealed_state(self.journal.read("check")))
 
     def test_model_response_is_strictly_checked_not_executed(self):
         self.probe_route()
@@ -46,18 +45,15 @@ class ModelProbeTests(ModelCase):
         self.assertEqual(self.client.calls, before)
         self.assertEqual(self.journal.read("check")["status"], "CONTRACT_MISMATCH")
 
-    def test_wrong_role_fail_closed(self):
-        with self.assertRaises(ModelProbeError):
-            prepare_probe(CONFIG["model"],role="unknown")
+    def test_probe_requires_a_known_role(self):
+        for role in (None, "unknown"):
+            with self.subTest(role=role), self.assertRaises(ModelProbeError):
+                prepare_probe(CONFIG["model"], role=role)
 
     def test_cli_smoke_is_always_offline_without_authorization(self):
         with patch("subprocess.run",side_effect=AssertionError), self.assertRaises(SystemExit) as exc:
             _cli(self.root, "models","smoke","--role","research_lead")
         self.assertEqual(exc.exception.code,2)
-
-    def test_cli_smoke_requires_explicit_role(self):
-        with self.assertRaises(ModelProbeError):
-            prepare_probe(CONFIG["model"],role=None)
 
 
 class ModelEvidenceGatewayTests(ModelCase):

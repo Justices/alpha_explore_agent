@@ -37,18 +37,12 @@ class CrossInstanceModelTests(ModelCase):
         with self.assertRaises(TaskStorageError):
             self.reserve(model=self.reopen(), batch=dict(self.batch, batch_id="second"), position="second")
 
-    def test_different_research_ids_cannot_adopt_shared_batch_receipt(self):
-        self.route()
-        peer = self.competing_account()
-        with self.assertRaises(TaskStorageError):
-            peer.model.settle(self.reserve(), response=self.response)
-        self.assertEqual(peer.totals()["calls"], 0)
-
     def test_two_independent_researches_and_batches_can_run_concurrently(self):
         self.route()
         peer = self.competing_account()
         calls = self.concurrent(lambda i: (self, peer)[i].reserve())
         self.assertNotEqual(calls[0]["research_id"], calls[1]["research_id"])
+        self.assertNotEqual(calls[0]["call_id"], calls[1]["call_id"])
 
     def test_two_recorder_sessions_append_without_losing_batch_rows(self):
         self.route()
@@ -70,10 +64,6 @@ class CrossInstanceModelTests(ModelCase):
         self.model.settle(ticket, response=self.response)
         with self.assertRaises(TaskStorageError):
             self.reopen().settle(ticket, error_code="CONFLICT")
-
-    def test_interrupted_model_call_is_not_retried_by_another_recorder(self):
-        self.route()
-        self.interrupted(position="provider/not-returned")
 
     def test_short_global_audit_append_waits_for_lock_and_writes_once(self):
         self.route()

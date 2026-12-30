@@ -1,5 +1,5 @@
-from tests.campaign_case import CampaignCase
 from types import SimpleNamespace
+from unittest import TestCase
 
 from alpha_research.knowledge.field_probe_cache import probe_identity
 from alpha_research.workflows.regular.field_probe_plan import (
@@ -10,9 +10,26 @@ from alpha_research.workflows.regular.field_probe_plan import (
     _candidate_json,
 )
 from alpha_research.workflows.regular.contracts import platform_settings
+from tests.campaign_case import CampaignCase
 
 
 class FieldProbeCacheTests(CampaignCase):
+
+
+    def test_exact_cache_claim_and_expiration(self):
+        self.first_diagnostic()
+        claim = self.groups.claim_probe(
+            self.grant, self.batch, field_id="z", probe=self.probe, settings=self.settings
+        )
+        self.assertEqual(claim["observation_id"], self.observation["observation_id"])
+        with self.assertRaises(ValueError):
+            self.groups.claim_probe(
+                self.grant, self.batch, field_id="z", probe=self.probe, settings=self.settings, ttl_days=0
+            )
+        self.assertEqual(self.sql("SELECT count(*) FROM ar.probe_observation WHERE account_id=%s"), 1)
+
+
+class FieldProbeIdentityTests(TestCase):
     def test_six_dimensions_and_vector_adapter(self):
         field = {"id": "x", "type": "MATRIX"}
         probes = templates(field, set())
@@ -147,15 +164,3 @@ class FieldProbeCacheTests(CampaignCase):
                     "distribution_shape",
                 },
             )
-
-    def test_exact_cache_claim_and_expiration(self):
-        self.first_diagnostic()
-        claim = self.groups.claim_probe(
-            self.grant, self.batch, field_id="z", probe=self.probe, settings=self.settings
-        )
-        self.assertEqual(claim["observation_id"], self.observation["observation_id"])
-        with self.assertRaises(ValueError):
-            self.groups.claim_probe(
-                self.grant, self.batch, field_id="z", probe=self.probe, settings=self.settings, ttl_days=0
-            )
-        self.assertEqual(self.sql("SELECT count(*) FROM ar.probe_observation WHERE account_id=%s"), 1)

@@ -3,8 +3,8 @@
 import os
 import unittest
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
-from tests.portable_temp import TemporaryDirectory
 from alpha_research.integrations.model.providers.executable import resolve_cli_executable
 from workbench.runtime_environment import latest_nvm_bin, workbench_environment
 

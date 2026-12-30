@@ -146,6 +146,17 @@ class OptimizationRequest:
 ResearchRequest = RegularRequest | SuperRequest | OptimizationRequest
 
 
+def comparable_research_request(record):
+    """Compare resolved research inputs without changing execution order or replay evidence."""
+    values = {key: value.strip() if isinstance(value, str) else value for key, value in record.items()}
+    if values["workflow"] == "regular":
+        if values.get("delay") is None:
+            values["delay"] = 1
+        if values.get("dataset_ids"):
+            values["dataset_ids"] = sorted(item.strip() for item in values["dataset_ids"])
+    return values
+
+
 def request_record(request: ResearchRequest):
     values = asdict(request)
     if isinstance(request, RegularRequest) and request.dataset_ids is not None:

@@ -1,13 +1,78 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import {ref, watch} from 'vue'
 import {diagnosticPending,confirmedDiagnostic} from '../src/shared/catalog/diagnostic-pending.js'
-import {issueTaskAction,readDisposition,readTaskEvents,readTaskDetail,readCampaignDetail,readSummary} from '../src/shared/api/research.js'
+import {issueLaunch,readLaunchOperation,issueTaskAction,readDisposition,readTaskEvents,readTaskDetail,readCampaignDetail,readSummary} from '../src/shared/api/research.js'
+import {useLaunchOperation} from '../src/features/research/launch-operation.js'
 import {readAlphaPage} from '../src/shared/api/alpha-results.js'
-import {bindWorkspace,rejectedSubmission} from '../src/shared/api/http.js'
+import {bindWorkspace,getJson,rejectedSubmission} from '../src/shared/api/http.js'
 import {exportDatabaseRecord} from '../src/shared/api/database.js'
 import {taxonomyPredecessor,refreshTaxonomy,reviseTaxonomy} from '../src/shared/api/data-intelligence.js'
 
 const taskId='a'.repeat(32), operationId='b'.repeat(32)
+test('research POST and lookup verify the same operation, task and reduced deletion receipt',async t=>{
+  const payload={operation_id:operationId}, valid={...payload,task_id:taskId,accepted:true}
+  let body
+  const send=t.mock.method(globalThis,'fetch',async(path,opts)=>{
+    assert.equal(path,opts.method==='POST'?'/api/launch':'/api/launch?operation_id='+operationId)
+    return Response.json(body)
+  })
+  await assert.rejects(issueLaunch({}),/原操作号/)
+  assert.equal(send.mock.callCount(),0)
+  for(const change of [{operation_id:taskId},{accepted:'true'},{task_id:null},{task_id:'invalid'},
+    {current:{task_id:operationId}},{current:{operation_id:taskId}},{deleted:true}]){
+    body={...valid,...change}
+    await assert.rejects(issueLaunch(payload),e=>!rejectedSubmission(e)&&e.message.includes('回执'))
+    await assert.rejects(readLaunchOperation(operationId),/回执/)
+  }
+  body={...payload,accepted:false}
+  await assert.rejects(issueLaunch(payload),e=>!rejectedSubmission(e))
+  assert.deepEqual(await readLaunchOperation(operationId),body)
+  body={...valid,replayed:true,current:{task_id:taskId,operation_id:operationId,status:'queued'}}
+  assert.deepEqual(await issueLaunch(payload),body)
+  body={...payload,accepted:true,deleted:true,task_id:null}
+  assert.deepEqual(await readLaunchOperation(operationId),body)
+})
+
+test('only a correlated, definitive duplicate rejection identifies the existing task',async t=>{
+  const rejection={code:'DUPLICATE_RESEARCH',error:'已有相同任务',operation_id:operationId,
+    accepted:false,existing_task_id:taskId}
+  let body=rejection
+  t.mock.method(globalThis,'fetch',async()=>Response.json(body,{status:409}))
+  const send=()=>issueLaunch({operation_id:operationId})
+  await assert.rejects(send(),e=>rejectedSubmission(e)&&e.existingTaskId===taskId)
+  for(const invalid of [{accepted:true},{operation_id:taskId},{existing_task_id:'bad'}]){
+    body={...rejection,...invalid}
+    await assert.rejects(send(),e=>!rejectedSubmission(e)&&!e.existingTaskId)
+  }
+})
+
+test('an older research tab reconciles only its own ID and retains a digest after acceptance',async()=>{
+  const request=ref({workflow:'regular',region:'EUR',objective:'private objective'})
+  const pending='workbench.research.pending', confirmed='workbench.research.confirmed'
+  const saved=new Map([[pending,JSON.stringify({id:operationId,fingerprint:'research'+JSON.stringify(request.value)})]])
+  const store={credentials:{pending_scope:'test'},pendingSlot:key=>({
+    get:()=>saved.get(key),save:value=>saved.set(key,value),clear:()=>saved.delete(key)
+  })}
+  const state=useLaunchOperation(store,request)
+  await state.restore()
+  for(const result of [{operation_id:taskId,accepted:true},{operation_id:operationId,accepted:false}]){
+    state.settle(operationId,result)
+    assert.equal(state.pendingId.value,operationId)
+    assert.throws(()=>state.begin())
+  }
+  state.settle(operationId,{operation_id:operationId,accepted:true,task_id:taskId})
+  assert.equal(saved.has(pending),false)
+  assert.equal(saved.get(confirmed).includes(request.value.objective),false)
+  if(!state.duplicate.value)await new Promise(resolve=>watch(state.duplicate,resolve,{once:true}))
+  assert.equal(state.canLaunch.value,false)
+  saved.set(pending,taskId)
+  const returning=useLaunchOperation(store,request)
+  await returning.restore()
+  assert.equal(returning.pendingId.value,taskId)
+  assert.equal(returning.blocked.value,true)
+})
+
 test('the original diagnostic confirmation survives a changed field or a vanished gap',()=>{
   let saved
   const store={pendingSlot:()=>({get:()=>saved,save:value=>{saved=value},clear:()=>{saved=null}})}
@@ -126,6 +191,22 @@ test('revision and refresh bind the predecessor ordinal to the visible taxonomy 
   for(const payload of bodies)assert.deepEqual(payload.expected,{sha256:sha,publication_no:3})
   assert.equal(taxonomyPredecessor(sha),sha)
   assert.throws(()=>taxonomyPredecessor(sha,-1))
+})
+
+test('one retry only for temporary storage errors on workspace reads', async t=>{
+  bindWorkspace('original')
+  const calls=[]
+  t.mock.method(globalThis,'fetch',async (path,options)=>{
+    calls.push([path,options.method,options.headers['X-Expected-Workspace']])
+    return Response.json({code:'DATABASE_UNAVAILABLE',error:'暂不可用'},{status:503})
+  })
+  const path='/api/tasks?page=2&page_version=original'
+  await assert.rejects(getJson(path),{code:'DATABASE_UNAVAILABLE'})
+  assert.deepEqual(calls,[[path,'GET','original'],[path,'GET','original']])
+  await assert.rejects(getJson('/api/catalog/settings?refresh=1'))
+  await assert.rejects(getJson('/api/catalog/fields?filter_source=platform'))
+  await assert.rejects(issueTaskAction({action:'stop',task_id:taskId}))
+  assert.equal(calls.length,5)
 })
 
 test('even valid export bytes cannot be saved after a login switch during transfer',async t=>{

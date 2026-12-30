@@ -38,16 +38,25 @@ export async function knowledgeHistory(scope,dataset,{directionId='',view='versi
 }
 export async function feedbackInbox(cursor=null) {
   const {body}=await postJson('/api/intelligence/feedback',{action:'inbox',cursor,limit:10})
-  if(!Array.isArray(body?.items) || !(body.next_cursor===null || (body.next_cursor && typeof body.next_cursor==='object' && !Array.isArray(body.next_cursor) && typeof body.next_cursor.task_id==='string' && typeof body.next_cursor.batch_ref==='string' && (body.next_cursor.proposal_cursor===null || typeof body.next_cursor.proposal_cursor==='string'))))
+  const next=body?.next_cursor
+  if(!Array.isArray(body?.items)||body.items.some(source=>!validFeedbackSource(source)||
+      !Array.isArray(source.items)||!source.items.length||source.items.some(item=>
+        !item?.sha256||!item.proposal||!item.publication?.status))||
+     (next!==null&&(!['regular','native'].includes(next?.source)||!next.task_id||!next.batch_ref||
+      typeof next.proposal_cursor!=='string'||!next.proposal_cursor)))
     throw new Error('反馈待办读取结果格式无效')
   return body
 }
+function validFeedbackSource(source){
+  return source?.task_id&&source.batch_ref&&
+    (source.source==='regular'&&!source.result_id||source.source==='native'&&Boolean(source.result_id))
+}
 export async function feedbackDecision({source,item,decision,reviewNote}) {
-  if(!source?.task_id||!source.batch_ref||!item?.sha256||!reviewNote?.trim())throw new Error('反馈来源、提议或复核依据缺失')
+  if(!validFeedbackSource(source)||!item?.sha256||!reviewNote?.trim())throw new Error('反馈来源、提议或复核依据缺失')
   if(!['accept','REJECTED','NEEDS_EVIDENCE'].includes(decision))throw new Error('未知反馈复核操作')
   const action=decision==='accept'?'accept':'disposition'
   return (await postJson('/api/intelligence/feedback',{
-    action,source:source.source || (source.result_id ? 'native' : 'regular'),task_id:source.task_id,batch_ref:source.batch_ref,sha256:item.sha256,
+    action,source:source.source,task_id:source.task_id,batch_ref:source.batch_ref,sha256:item.sha256,
     ...(source.result_id ? {result_id:source.result_id} : {}),
     ...(action==='disposition'?{decision}:{}),review_note:reviewNote.trim()
   })).body

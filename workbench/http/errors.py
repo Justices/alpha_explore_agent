@@ -18,6 +18,8 @@ def database_failure(exc):
         "CATALOG_NOT_FOUND": (404, "没有当前范围的目录，请先刷新上级目录"),
         "ACCOUNT_RUNTIME_BUSY": (409, "另一调度器持有账号，任务仍在数据库队列中"),
         "OPERATION_CONFLICT": (409, "该操作号已有不同请求，请核对原回执"),
+        "DUPLICATE_RESEARCH": (409, "已有相同参数的研究，本次未新建任务。"),
+        "DUPLICATE_TARGET_CHANGED": (409, "原确认的任务已删除或参数不匹配，本次未新建任务。请重新核对。"),
         "PRECONDITION_REQUIRED": (428, "缺少操作号或原版本，请刷新后重新确认"),
         "CAPACITY_WAIT": (409, "账号容量尚不可用，请核对队列"),
         "RUNTIME_UNCONFIRMED": (409, "原执行者尚未确认退出，请核对原代次"),
@@ -26,6 +28,8 @@ def database_failure(exc):
         "EVIDENCE_NOT_FOUND": (404, "找不到可导出的原件"),
     }.get(exc.code, (503, "研究库暂不可用，请检查服务配置和连接"))
     payload = {"error": message, "code": exc.code}
+    if exc.code == "DUPLICATE_RESEARCH":
+        payload.update(exc.recovery_details(), accepted=False)
     if exc.code == "TRANSPORT_CONFLICT" and isinstance(getattr(exc, "conflict_id", None), str):
         payload["conflict_id"] = exc.conflict_id
     return code, payload

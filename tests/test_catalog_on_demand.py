@@ -1,6 +1,5 @@
 """Regression contracts for catalog on demand."""
 
-
 from dataclasses import replace
 from unittest.mock import patch
 from uuid import uuid4
@@ -51,16 +50,13 @@ class CatalogOnDemandTests(CatalogCase):
         doc["operators"].clear()
         self.assertEqual(len(self.prepare(OPERATORS)[1]["operators"]),2)
 
-    def test_reading_pinned_operators_requires_no_extra_fetch(self):
-        use, saved=self.pin(OPERATORS)
-        self.assertEqual(self.frozen(use,saved),saved)
-        self.assertEqual(self.paths(),["/operators"])
-
-    def test_operator_expired_task_pin_does_not_refresh_for_new_case(self):
-        use,saved=self.pin(OPERATORS)
+    def test_pinned_operators_do_not_refetch_before_or_after_expiry(self):
+        use, saved = self.pin(OPERATORS)
+        self.assertEqual(self.frozen(use, saved), saved)
+        self.assertEqual(self.paths(), ["/operators"])
         self.invalidate(OPERATORS)
-        self.assertEqual(self.frozen(use,saved),saved)
-        self.assertEqual(self.paths(),["/operators"])
+        self.assertEqual(self.frozen(use, saved), saved)
+        self.assertEqual(self.paths(), ["/operators"])
 
     def test_operator_observations_distinguish_lookup_sources_and_failure(self):
         self.warm(OPERATORS,["/operators"])
@@ -101,21 +97,21 @@ class CatalogOnDemandTests(CatalogCase):
         with self.assertRaises(CatalogStorageError):
             self.frozen(use,replace(saved,evidence_id=uuid4()))
 
-    def test_version_reference_requires_its_persistent_pin_record(self):
-        use, saved = self.pin(FIELDS)
-        with self.assertRaises(CatalogStorageError):
-            self.frozen(replace(use,usage_key="not-pinned"),saved)
-
     def test_replacing_ref_with_another_valid_version_is_rejected(self):
         use,saved,fresh=self.preserve(FIELDS)
         with self.assertRaises(CatalogStorageError):
             self.frozen(replace(use,version=fresh),saved)
 
-    def test_unknown_owner_cannot_read_or_refetch_pinned_fields(self):
-        use,saved=self.pin(FIELDS)
-        with self.assertRaises(CatalogStorageError):
-            self.frozen(use,saved,replace(OWNER,owner_id="missing-case"))
-        self.assertEqual(self.paths().count("/data-fields"),1)
+    def test_pinned_fields_require_matching_owner_usage_and_evidence(self):
+        use, saved = self.pin(FIELDS)
+        for label, usage, evidence, owner in (
+            ("owner", use, saved, replace(OWNER, owner_id="missing-case")),
+            ("usage", replace(use, usage_key="not-pinned"), saved, OWNER),
+            ("evidence", use, replace(saved, evidence_id=uuid4()), OWNER),
+        ):
+            with self.subTest(changed=label), self.assertRaises(CatalogStorageError):
+                self.frozen(usage, evidence, owner)
+        self.assertEqual(self.paths().count("/data-fields"), 1)
 
     def test_failed_fetch_leaves_no_case_reference_or_successful_snapshot(self):
         self.prepare(DATASETS)

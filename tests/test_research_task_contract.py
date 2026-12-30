@@ -1,6 +1,5 @@
 """Regression contracts for research task contract."""
 
-
 from uuid import uuid4
 
 from alpha_research.errors import ResearchControlError
@@ -16,12 +15,7 @@ class FreshResearchTaskContractTests(GrantCase):
         other=self.runner.register(TaskRegistration(spec,request,self.prepared,self.policy))
         self.assertEqual(self.preview(task_id=other["task_id"])["fixed_claims"]["workflow"],"optimization")
 
-    def test_any_progress_or_recovery_state_revokes_freshness(self):
-        epoch = self.enterContext(self.runner.runtime("test-runtime"))
-        self.runner.claim(self.task,runtime_id="test-runtime",runtime_epoch=epoch,lease=uuid4())
-        self.assertFalse(self.runner.consent_snapshot(self.task_id))
-
-    def test_all_three_research_ports_reject_partially_consumed_task(self):
+    def test_stopped_task_refuses_preview_handoff_and_verification(self):
         self.runner.stop(self.task,reason="cancelled")
         for action in (self.preview,self.handoff,self.verify):
             with self.assertRaises(ResearchControlError):

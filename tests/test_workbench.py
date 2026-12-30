@@ -255,8 +255,15 @@ class WorkbenchPlanTests(unittest.TestCase):
         # The explicit value is part of the original request. The fallback applies only on omission.
         self.assertEqual(
             app.start.call_args.kwargs,
-            {"operation_id": "a" * 32, "task_name": "今日研究", "slots": 8, "entry": "http"},
+            {"operation_id": "a" * 32, "task_name": "今日研究", "slots": 8, "entry": "http",
+             "confirm_duplicate_of": None},
         )
+        commands = WorkbenchCommands(workspace)
+        commands.execute("/api/launch", {**request, "confirm_duplicate_of": "b" * 32}, None)
+        self.assertEqual(app.start.call_args.kwargs["confirm_duplicate_of"], "b" * 32)
+        self.assertFalse(hasattr(app.start.call_args.args[0], "confirm_duplicate_of"))
+        with self.assertRaises(ValueError):
+            commands.execute("/api/plan", dict(region="USA", confirm_duplicate_of="b" * 32), None)
 
 
 class TaskAuthorizationTests(unittest.TestCase):

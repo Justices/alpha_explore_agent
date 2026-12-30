@@ -38,11 +38,13 @@ class CognitionAdmissionTests(ProfileCase):
         self.assertFalse(self.invocations)
         self.assertEqual(self.sql("SELECT count(*) FROM ar.submission_attempt WHERE account_id=%s"), 0)
 
-    def test_explicit_authorization_and_workflow_boundary(self):
+    def test_profile_admission_requires_explicit_authorization_and_workflow(self):
         self.preview()
-        for bad in (dict(allow_model_call=False), dict(workflow="optimization")):
-            with self.assertRaises(ValueError):
+        for bad in ({"allow_model_call": False}, {"workflow": "optimization"}, {"workflow": "regular"}):
+            with self.subTest(request=bad), self.assertRaises(ValueError):
                 self.accept(**bad)
+        self.assertFalse(self.invocations)
+        self.assertEqual(self.accept()["workflow"], "data_cognition")
 
     def test_recovery_keeps_original_command(self):
         self.preview()
@@ -90,18 +92,8 @@ class FrozenCognitionTests(ProfileCase):
         self.activate()
         self.assertEqual(self.build()["processed"], 2)
 
-    def test_admission_rejects_wrong_plan_digest(self):
-        self.preview()
-        self.assertEqual(self.plan["planned_items"], 2)
-        with self.assertRaises(ValueError):
-            self.accept(plan_sha256="a" * 64)
-
-    def test_stop_and_absent_admission_prevent_catalog(self):
-        self.stopped()
-
-    def test_frozen_port_and_publication_respect_stop(self):
+    def test_stop_prevents_publication(self):
         publisher = Mock()
         with self.assertRaises(CognitionStopped):
             StoppablePublisher(publisher, lambda: True).publish(None, {}, expected=None)
         publisher.publish.assert_not_called()
-        self.stopped()

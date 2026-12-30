@@ -19,9 +19,9 @@ export const navigation = [
     ['overview','/overview','研究总览','Alpha 研究工作台','查看研究活动与成果。']
   ]},
   {id:'execution',label:'Alpha 研究',entry:'tasks',sidebar:true,pages:[
-    ['tasks','/tasks','研究任务','研究任务','统一追踪 Alpha、认知、预研及计划任务。'],
+    ['tasks','/tasks','研究任务','研究任务','统一追踪 Alpha、认知和预研任务。'],
     ['research','/research','新建研究','创建 Alpha 研究','Regular（含 PPA）、Super 与指定 Alpha 优化。'],
-    ['history','/tasks/history','历史证据','历史研究证据','核对未归属研究和原始回执。',true],
+    ['history','/tasks/history','历史证据','历史研究证据','按项目查阅研究历史和关联任务。',true],
     ...taskSections.map(({name,path,label})=>[
       name, path ? taskPath+'/'+path : taskPath, label, '任务详情', label, true
     ])
@@ -39,7 +39,7 @@ export const navigation = [
     ['feedback','/feedback','研究反馈','研究反馈复核','核对来源、人工决定与固定证据发布。']
   ]},
   {id:'results',label:'研究成果',entry:'simulation-results',pages:[
-    ['simulation-results','/results/simulations','回测成果','本地回测成果','独立展示回测执行与已核验读回，不计算资格。'],
+    ['simulation-results','/results/simulations','回测成果','项目回测成果','独立展示回测执行与已核验读回，不计算资格。'],
     ['candidates','/candidates','候选 Alpha','候选 Alpha','查看服务端 Candidate 资格及证据。'],
     ['preferred','/results/preferred','优选 Alpha','优选 Alpha','查看服务端 Preferred 复核结果。'],
     ['audit','/audit','审核历史','资格审核历史','完整服务端审核历史与证据。'],

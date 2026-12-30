@@ -45,6 +45,7 @@ class WorkbenchCommands:
             operation = scope.pop("operation_id", None)
             name = scope.pop("task_name", None)
             planning = path == "/api/plan"
+            confirmation = None if planning else scope.pop("confirm_duplicate_of", None)
             roles = {k: scope.pop(k, None) for k in ("lead", "executor")}
             workflow, args = launch_request(scope, planning=planning)
             if planning:
@@ -53,7 +54,8 @@ class WorkbenchCommands:
                 operation_id(operation)
             app = self.workspace.open(credentials)
             result = app.start(args, roles, slots=MAX_SLOTS if workflow == "regular" else 1,
-                               operation_id=operation, task_name=name, entry="http")
+                               operation_id=operation, task_name=name, entry="http",
+                               confirm_duplicate_of=confirmation)
             return accepted(result)
         app = self.workspace.open(credentials)
         if path in ("/api/tasks", "/api/research"):

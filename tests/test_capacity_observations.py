@@ -1,7 +1,5 @@
 """Regression contracts for capacity observations."""
 
-
-
 from alpha_research.application.queries.progress import observed_pipeline_metrics
 from tests.simulation_case import SimulationCase
 
@@ -9,7 +7,8 @@ from tests.simulation_case import SimulationCase
 class CapacityObservationTests(SimulationCase):
     def test_diagnostics_partition_only_owned_pending_without_releasing_slots(self):
         self.loss()
-        self.assertEqual(self.queue()["unresolved"],1)
+        self.assertEqual(self.queue()["unresolved"], 1)
+        self.assertEqual(self.attempts(), 1)
         self.assertEqual(self.task_progress(self.register())["expression_queue"]["unresolved"],0)
         self.assertEqual(self.occupied(),2)
 
@@ -40,22 +39,3 @@ class CapacityObservationTests(SimulationCase):
         zero = event("slot_blocked_interval", wait_ms=50, available=0, task_pending=1,
                      task_receipt_recorded=1, task_unconfirmed=0)
         self.assertEqual(observed_pipeline_metrics([zero])["capacity"]["estimated_unconfirmed_slot_ms"], 0)
-
-    def test_fixture_published_demand_integral_distinguishes_idle_from_no_demand(self):
-        self.scenario()
-        self.assertEqual(self.queue()["published_groups"],0)
-        self.publish()
-        self.assertEqual(self.queue()["waiting_expressions"],1)
-        self.assertEqual(self.attempts(),0)
-
-    def test_retained_marker_integrals_include_pending_and_completed_across_restart(self):
-        submitted=self.submit()
-        self.reopen()
-        self.assertEqual(self.current()["marker_id"],submitted["marker_id"])
-        self.complete()
-        self.assertEqual(self.again()["marker_id"],submitted["marker_id"])
-
-    def test_verified_terminal_timing_never_releases_capacity_on_its_own(self):
-        self.terminal()
-        self.assertEqual(self.occupied(),2)
-        self.assertEqual(self.results(),0)

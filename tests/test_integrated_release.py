@@ -330,7 +330,7 @@ class IntegratedOfflineTests(GrantCase):
                 self.orch, self.task_id, billing_report=mismatched,
                 brain_report=brain, canary_report=forged,)
 
-    def test_readback_rejects_report_with_forged_admission(self):
+    def test_readback_rejects_forged_admission_or_boolean_delay(self):
         clean = self.session()
         response = {
             "task_id": self.task_id, "frame_sha256": clean["frame_digests"][0],
@@ -349,6 +349,9 @@ class IntegratedOfflineTests(GrantCase):
                     inspect_brain_readback_observation(
                         {**clean, **mutation}, frame_index=0,
                         observed_response=response)
+        with self.assertRaises(ResearchControlError):
+            inspect_brain_readback_observation(
+                clean, frame_index=0, observed_response={**response, "scope": {**_SCOPE, "delay": True}})
 
     def test_rejects_non_string_enum_and_unhashable_inputs(self):
         cases = (
@@ -369,23 +372,6 @@ class IntegratedOfflineTests(GrantCase):
                 kwargs = {kind + "_report": data}
                 with self.assertRaises(ResearchControlError):
                     inspect_research_release(self.orch, self.task_id, **kwargs)
-
-    def test_readback_scope_rejects_bool_int_equality(self):
-        clean = self.session()
-        response = {
-            "task_id": self.task_id, "frame_sha256": clean["frame_digests"][0],
-            "scope": {**_SCOPE, "delay": True},
-            "http_status": 200, "record_count": 1,
-            "payload_sha256": "c" * 64,
-        }
-        with self.assertRaises(ResearchControlError):
-            inspect_brain_readback_observation(
-                clean, frame_index=0, observed_response=response)
-
-    def test_canary_precise_heartbeat_expiry(self):
-        report = self.canary(observed_at=_NOW - timedelta(seconds=90, milliseconds=500))
-        self.assertIn("RELEASE_MONITOR_STALE", report["reasons"])
-        self.assertTrue(report["stop_required"])
 
     def test_integrated_release_rejects_extra_positive_authority_fields(self):
         reports = {
@@ -408,11 +394,9 @@ class IntegratedOfflineTests(GrantCase):
         with self.assertRaises(ResearchControlError):
             self.session(monitor=invalid)
 
-    def test_canonical_release_entrypoint_matches_legacy(self):
-        canonical = inspect_research_release(self.orch, self.task_id)
-        legacy = inspect_research_release(self.orch, self.task_id)
-        self.assertEqual(canonical, legacy)
-        self.assertFalse(canonical["permission_to_dispatch"])
+    def test_release_without_reports_denies_dispatch(self):
+        report = inspect_research_release(self.orch, self.task_id)
+        self.assertFalse(report["permission_to_dispatch"])
 
     def test_canary_heartbeat_policy_is_auditable(self):
         report = self.canary(observed_at=_NOW - timedelta(seconds=91))
@@ -438,6 +422,8 @@ class IntegratedOfflineTests(GrantCase):
             observed_at=_NOW - timedelta(seconds=90, microseconds=1))
         self.assertEqual(report["monitor_age_microseconds"], 90_000_001)
         self.assertEqual(report["monitor_age_seconds"], 90)
+        self.assertIn("RELEASE_MONITOR_STALE", report["reasons"])
+        self.assertTrue(report["stop_required"])
         forged = {
             **report, "reasons": [],
             "status": "RELEASE_CANARY_OFFLINE_OBSERVATION_ONLY",

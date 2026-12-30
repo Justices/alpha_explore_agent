@@ -29,6 +29,42 @@ SESSION = Statement("""
 
 
 class DeploymentScopeTests(unittest.TestCase):
+    def test_silent_socket_times_out_during_maintenance_and_is_discarded(self):
+        from alpha_research.state.postgresql import pool
+
+        def silent_socket():
+            while True:
+                yield 1
+
+        for phase in ("check", "reset"):
+            connection = Mock(service_role="task_reader", service_backend=42)
+            with self.subTest(phase=phase), patch.object(pool, "monotonic", side_effect=[1, 10, 10]):
+                with self.assertLogs(pool.logger, "WARNING") as messages:
+                    with self.assertRaises(TimeoutError), pool._maintenance(connection, phase):
+                        wait = pool._bounded_wait(silent_socket(), connection.maintenance_deadline)
+                        self.assertEqual(next(wait), 1)
+                        wait.send(0)
+                connection.close.assert_called_once_with()
+                self.assertIsNone(connection.maintenance_deadline)
+                self.assertIn("phase=" + phase, messages.output[0])
+
+    def test_successful_maintenance_restores_normal_waits_and_preserves_results(self):
+        from alpha_research.state.postgresql import pool
+
+        def ready_socket():
+            event = yield 1
+            return event
+
+        connection = Mock()
+        with pool._maintenance(connection, "check"):
+            wait = pool._bounded_wait(ready_socket(), connection.maintenance_deadline)
+            self.assertEqual(next(wait), 1)
+            with self.assertRaises(StopIteration) as done:
+                wait.send(2)
+            self.assertEqual(done.exception.value, 2)
+        connection.close.assert_not_called()
+        self.assertIsNone(connection.maintenance_deadline)
+
     def test_commit_disconnect_never_repeats_body_or_mislabels_an_earlier_failure(self):
         from contextlib import contextmanager, nullcontext
         from alpha_research.state.postgresql.pool import transaction

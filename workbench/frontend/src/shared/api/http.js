@@ -56,6 +56,12 @@ async function request(method, path, { body, signal, headers = {}, binary = fals
     error.rejected=method==='POST' && typeof result?.error==='string' &&
       [400,401,403,409,412,415,422,428,429].includes(response.status) &&
       !['COMMIT_UNKNOWN','OPERATION_CONFLICT','TRANSPORT_CONFLICT','ACCOUNT_RUNTIME_BUSY'].includes(error.code)
+    if(error.code==='DUPLICATE_RESEARCH'){
+      error.rejected=error.rejected && response.status===409 && result.accepted===false &&
+        !!body?.operation_id && result.operation_id===body.operation_id &&
+        typeof result.existing_task_id==='string' && /^[0-9a-f]{32}$/.test(result.existing_task_id)
+      if(error.rejected)error.existingTaskId=result.existing_task_id
+    }
     if(error.code==='TRANSPORT_CONFLICT' && typeof result.conflict_id==='string'){
       error.conflictId=result.conflict_id
       error.message+='。核对号 '+result.conflict_id
@@ -69,7 +75,22 @@ async function request(method, path, { body, signal, headers = {}, binary = fals
   return { body: result, etag: response.headers.get('ETag'),
     ...(response.headers.get('X-Records-Scope') === 'project' ? {database:true} : {}) }
 }
-export function getJson(path, options) { return request('GET', path, options) }
+// Only repeat a failed workspace read. Explicit platform reads and all commands
+// have their own authorization and recovery contracts.
+export async function getJson(path, options) {
+  const expected=binding
+  try {
+    return await request('GET',path,options)
+  } catch (error) {
+    if (!expected || retired || binding!==expected || options?.signal?.aborted ||
+        error.status!==503 || error.code!=='DATABASE_UNAVAILABLE' ||
+        error.retryAfterSeconds!=null || path.startsWith('/api/credentials') ||
+        path.startsWith('/api/models')) throw error
+    const params=new URLSearchParams(path.split('?')[1])
+    if (params.has('refresh') || params.has('filter_source')) throw error
+    return request('GET',path,options)
+  }
+}
 export function postJson(path, body, options) { return request('POST', path, { ...options, body }) }
 export function getBinary(path, signal) { return request('GET', path, { binary:true, signal }) }
 export async function verifyDownload(revision, signal) {

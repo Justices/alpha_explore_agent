@@ -1,4 +1,5 @@
 """Saved receipts and canonical BRAIN audit policy against PostgreSQL evidence."""
+
 import unittest
 from copy import deepcopy
 from types import SimpleNamespace
@@ -15,11 +16,12 @@ from tests.simulation_case import SimulationCase
 
 
 class TestBrainFlowRecovery(SimulationCase):
-    def test_legacy_probe_draft_without_runner_ids_stops_before_model_call(self):
+    def test_missing_target_does_not_start_model_or_simulation(self):
         self.scenario()
-        with self.assertRaises(TaskStorageError):self.groups.read(self.grant.research_id,"missing")
+        with self.assertRaises(TaskStorageError):
+            self.groups.read(self.grant.research_id, "missing")
         self.assertFalse(self.posts)
-        self.assertEqual(self.reader.model_totals(self.task["task_id"])["calls"],0)
+        self.assertEqual(self.reader.model_totals(self.task["task_id"])["calls"], 0)
 
     def test_resumed_runner_results_are_saved_in_agent_result_format(self):
         self.submit()
@@ -29,27 +31,14 @@ class TestBrainFlowRecovery(SimulationCase):
         self.assertEqual(self.again(),self.current())
         self.assertEqual(len(self.posts),1)
 
-class TestIndependentSettings(SimulationCase):
-    def setUp(self):
-        super().setUp()
+    def test_every_variant_uses_the_requested_test_period_and_pasteurization(self):
         self.scenario()
-
-    def _run(self):
-        self.groups.submit(self.grant,self.stage("rank(z)","z"))
-        return self.posts[0]
-
-    def test_test_period_is_forwarded_in_every_runner_variant(self):
-        self.settings["test_period"] = "P0Y0M"
-        rows = self._run()
+        self.settings.update(test_period="P0Y0M", pasteurization="OFF")
+        self.groups.submit(self.grant, self.stage("rank(z)", "z"))
         self.assertEqual(
-            [row["settings"]["testPeriod"] for row in rows], ["P0Y0M", "P0Y0M"]
-        )
-
-    def test_pasteurization_override_is_forwarded_to_runner(self):
-        self.settings["pasteurization"] = "OFF"
-        rows = self._run()
-        self.assertEqual(
-            [row["settings"]["pasteurization"] for row in rows], ["OFF", "OFF"]
+            [(row["settings"]["testPeriod"], row["settings"]["pasteurization"])
+             for row in self.posts[0]],
+            [("P0Y0M", "OFF"), ("P0Y0M", "OFF")],
         )
 
 
@@ -437,29 +426,15 @@ class TestCanonicalAuditPolicy(unittest.TestCase):
         self.assertEqual(verdict["status"], "PAIRWISE_CONFLICT")
         self.assertIn("pairwise:B1", verdict["failures"])
 
-    def test_external_correlation_failure_uses_project_limit(self):
-        self.correlations["self"] = 0.75
-        self.audit.update(
-            {
-                "candidate_eligible": False,
-                "candidate_status": "failed",
-                "self_corr": 0.75,
-                "gate_failures": ["individual_correlation_exceeded"],
-            }
-        )
-        self.assertEqual(self._run()["status"], "CANDIDATE")
-
-    def test_self_correlation_at_project_limit_is_rejected(self):
-        self.correlations["self"] = 0.8
-        self.audit.update(
-            {
-                "candidate_eligible": False,
-                "candidate_status": "failed",
-                "self_corr": 0.8,
-                "gate_failures": ["individual_correlation_exceeded"],
-            }
-        )
-        self.assertEqual(self._run()["status"], "CORR_REJECTED")
+    def test_self_correlation_is_rechecked_against_the_strict_project_limit(self):
+        for value, status in ((0.75, "CANDIDATE"), (0.8, "CORR_REJECTED")):
+            with self.subTest(value=value):
+                self.correlations["self"] = value
+                self.audit.update(
+                    candidate_eligible=False, candidate_status="failed",
+                    self_corr=value, gate_failures=["individual_correlation_exceeded"],
+                )
+                self.assertEqual(self._run()["status"], status)
 
     def test_pairwise_correlation_at_project_limit_conflicts(self):
         self.audit.update(
@@ -545,29 +520,24 @@ class TestCanonicalAuditPolicy(unittest.TestCase):
         self.assertNotEqual(verdict["status"], "CANDIDATE")
         self.assertIn("ra:LOW_SHARPE", verdict["failures"])
 
-    def test_other_platform_check_failure_is_not_ignored(self):
-        check = {"name": "NEW_PLATFORM_CHECK", "result": "FAIL"}
-        for details in (
-            self.details,
-            self.readback["A1"]["details"],
-            self.audit["raw_details"],
+    def test_unrecognized_platform_checks_preserve_failure_or_pending_status(self):
+        for result, key, reason in (
+            ("FAIL", "failures", "platform_check:NEW_PLATFORM_CHECK"),
+            ("PENDING", "pending", "platform_check_pending:NEW_PLATFORM_CHECK"),
         ):
-            details["is"]["checks"].append(deepcopy(check))
-        verdict = self._run()
-        self.assertNotEqual(verdict["status"], "CANDIDATE")
-        self.assertIn("platform_check:NEW_PLATFORM_CHECK", verdict["failures"])
-
-    def test_other_pending_platform_check_is_unresolved(self):
-        check = {"name": "NEW_PLATFORM_CHECK", "result": "PENDING"}
-        for details in (
-            self.details,
-            self.readback["A1"]["details"],
-            self.audit["raw_details"],
-        ):
-            details["is"]["checks"].append(deepcopy(check))
-        verdict = self._run()
-        self.assertEqual(verdict["status"], "PENDING_FULL_AUDIT")
-        self.assertIn("platform_check_pending:NEW_PLATFORM_CHECK", verdict["pending"])
+            with self.subTest(result=result):
+                rows = [self.details, self.readback["A1"]["details"], self.audit["raw_details"]]
+                for details in rows:
+                    details["is"]["checks"].append({"name": "NEW_PLATFORM_CHECK", "result": result})
+                try:
+                    verdict = self._run()
+                    self.assertNotEqual(verdict["status"], "CANDIDATE")
+                    self.assertIn(reason, verdict[key])
+                    if result == "PENDING":
+                        self.assertEqual(verdict["status"], "PENDING_FULL_AUDIT")
+                finally:
+                    for details in rows:
+                        details["is"]["checks"].pop()
 
     def test_duplicate_or_incomplete_audit_rows_are_pending(self):
         self.audit_rows = [self.audit, deepcopy(self.audit)]

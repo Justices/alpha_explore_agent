@@ -22,9 +22,10 @@ const source=ref(route.query.simulation?'simulation':'agent'),search=ref('')
 const readResults=(kind,args)=>kind==='simulation'?readSimulationPage({...args,verifiedOnly:true}):readAlphaPage(kind,args)
 const picking=ref(!selection.value.length)
 const browser=usePagedQuery(args=>readResults(source.value,args),{initialDirection:'asc',initialLoad:picking.value})
-const coreFields=new Set(['source','region','status','preferred','metrics.sharpe','metrics.fitness','metrics.turnover','metrics.drawdown','metrics.prod','metrics.self'])
+const coreFields=new Set(['source','region','simulationStatus','status','preferred','metrics.sharpe','metrics.fitness','metrics.turnover','metrics.drawdown','metrics.prod','metrics.self'])
 const expanded=ref(false)
-const visibleFields=computed(()=>expanded.value ? comparisonFields : comparisonFields.filter(([field])=>coreFields.has(field)))
+const visibleFields=computed(()=>expanded.value ? comparisonFields : comparisonFields.filter(([field])=>
+  coreFields.has(field) && (field!=='simulationStatus'||selected.value.some(row=>row.readbackAvailable))))
 const {result,items,error,loading,query,pageSize,go,search:applySearch,resize}=browser
 const filtered=computed(()=>resultRows(source.value,items.value))
 const selected=ref([]),selectionError=ref(''),selectionLoading=ref(false),missing=ref([])

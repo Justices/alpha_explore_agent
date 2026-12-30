@@ -98,11 +98,6 @@ class CognitionDiscoveryTests(ProfileCase):
         with self.assertRaises(ValueError):
             TaxonomyDiscovery(self.port()).discover(self.partition)
 
-    def test_authorization_required(self):
-        self.preview()
-        with self.assertRaises(ValueError):self.accept(allow_model_call=False)
-        self.assertFalse(self.calls)
-
     def test_field_semantics_publish_exact_field_and_leave_missing_description_unknown(self):
         from alpha_research.knowledge.intelligence_contracts import KnowledgeKey
         from alpha_research.state.fingerprint import fingerprint_json

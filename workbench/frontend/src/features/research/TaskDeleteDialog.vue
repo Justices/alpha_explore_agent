@@ -24,7 +24,7 @@ async function removeTask() {
     const result = await issueTaskAction({
       action:'delete', task_id, launch_id:action_launch_id, revision:action_revision, confirm:true, contract_version
     })
-    if (result.task_id !== task_id || !result.deleted) throw new Error('无法核对删除回执')
+    if (result.task_id !== task_id || result.deleted !== true) throw new Error('无法核对删除回执')
     store.forgetTaskDetail(task_id)
     emit('deleted', task_id)
   } catch (e) {
@@ -45,9 +45,9 @@ async function removeTask() {
     </div>
     <p>确定从工作台删除此任务吗？删除后无法恢复，数据库会保留必要的审计证据。</p>
     <p v-if="row.status==='queued'">任务将移出队列，不再启动。</p>
-    <p>已发送的平台操作不会撤销，未结算的回测记录会保留。</p>
-    <p v-if="row.model_preflight?.pending?.length" class="warning">仍有未结算的模型调用，请先核对调用结果。</p>
-    <p v-if="row.pending_simulations" class="warning">仍有 {{row.pending_simulations}} 项平台回测待核对。</p>
+    <p>已发送的平台操作不会撤销。删除前服务端会再次核对任务状态和外部请求。</p>
+    <p v-if="row.model_usage?.unknown>0 || row.model_usage?.in_flight>0" class="warning">仍有未结算的模型调用，请先核对调用结果。</p>
+    <p v-if="row.pending_groups>0" class="warning">仍有 {{row.pending_groups}} 组平台回测待核对。</p>
     <template #footer>
       <div class="actions">
         <ElButton ref="cancelButton" :disabled="submitting" @click="emit('cancel')">取消</ElButton>

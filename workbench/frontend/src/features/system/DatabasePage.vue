@@ -4,6 +4,7 @@ import {ElAlert, ElButton, ElDialog, ElTag} from 'element-plus'
 import 'element-plus/es/components/dialog/style/css'
 import {useWorkbenchStore} from '../../shared/state/workbench.js'
 import {databasePage, deleteDatabaseTask, exportDatabaseRecord} from '../../shared/api/database.js'
+import {localTime, simulationStatusLabel, statusLabel} from '../../shared/ui/research-labels.js'
 import StatePanel from '../../shared/ui/StatePanel.vue'
 import DataTable from '../../shared/ui/DataTable.vue'
 
@@ -13,10 +14,11 @@ const areas = {
   profiles:'画像版本', scopes:'可选范围', datasets:'数据集', fields:'字段', themes:'主题', operators:'操作符'
 }
 const fields = {
-  workflow:'流程', mode:'模式', generation:'启动代次', slots:'预约槽位', pending_groups:'待核对组',
+  workflow:'流程', mode:'模式', generation:'启动代次', slots:'申请槽位', reserved_slots:'当前预约槽位', pending_groups:'待核对组',
+  launch_status:'启动状态', stop_requested_at:'请求停止时间', source_alpha_id:'来源 Alpha',
   dataset_id:'数据集', region:'区域', universe:'股票池', delay:'延迟', batch_id:'批次', round_no:'轮次',
   attempt_no:'尝试', kind:'类型', generation_cursor:'生成进度', attribution:'归因', reason:'原因',
-  stage:'阶段', seq:'序号', members:'成员', group_key:'表达式组', status:'处理状态', location:'确认地址',
+  stage:'阶段', seq:'序号', members:'成员', group_key:'表达式组', status:'处理状态', attempt_status:'最近提交状态', location:'确认地址',
   session_status:'会话', tagged:'标签已核验', preferred:'优选记录', review_no:'审核轮次', publication_no:'发布序号',
   input:'输入 token',output:'输出 token',duration_ms:'耗时（毫秒）',corrected_at:'用量核正时间',
   sharpe:'Sharpe',fitness:'Fitness',turnover:'换手率',prod_corr:'生产相关',self_corr:'自相关',
@@ -25,7 +27,8 @@ const fields = {
   instrument_type:'资产类型',neutralizations:'中性化选项',scopes:'适用流程',definition:'定义',
   multiplier:'倍率',power_pool:'Power Pool',start_date:'开始日期',end_date:'结束日期',
   requirements:'主题要求',recommendations:'推荐数据集',
-  field_count:'字段数',type:'字段类型',coverage:'覆盖率',description:'说明',diagnostic_at:'诊断时间'
+  field_count:'平台字段数',cached_field_count:'缓存字段数',fields_status:'字段目录状态',
+  fields_observed_at:'字段采集时间',observed_at:'目录采集时间',alpha_count:'Alpha 数量',type:'字段类型',coverage:'覆盖率',description:'说明',diagnostic_at:'诊断时间'
 }
 const states = {
   running:'运行中',recovering:'恢复中',completed:'已完成',queued:'排队中',pending:'待处理',stopped:'已停止',
@@ -51,8 +54,16 @@ function show(value) {
   if(typeof value==='object' && value)return value.dataset_id || value.id || JSON.stringify(value)
   return value === true ? '是' : value === false ? '否' : states[value] || String(value)
 }
+function recordState(row) {
+  if (area.value==='tasks') return statusLabel(row.state)
+  if (['simulations','pending'].includes(area.value) && row.attrs.status) return simulationStatusLabel(row.attrs)
+  return show(row.state)
+}
 function details(row) {
-  return Object.entries(row.attrs).filter(([key,value])=>fields[key] && value != null)
+  const values=Object.entries(row.attrs).filter(([key,value])=>fields[key] && value != null)
+  if (['simulations','pending'].includes(area.value) && row.attrs.status && row.state!==row.attrs.status)
+    values.unshift(['attempt_status',show(row.state)])
+  return values
 }
 async function load(){
   controller?.abort()
@@ -105,7 +116,7 @@ async function remove(){
       <div v-if="task"><ElButton link @click="jump('tasks')">返回全部任务</ElButton> / {{taskName}}</div>
       <h2 v-else>数据库记录</h2>
       <div class="actions" v-if="data">
-        <ElTag type="info">{{data.source}} · 本地存档</ElTag>
+        <ElTag type="info">{{data.source}} · PostgreSQL 研究库</ElTag>
         <RouterLink v-if="data.manual" to="/records">维护人工记录</RouterLink>
         <ElButton link @click="download('manual')">导出人工记录</ElButton>
       </div>
@@ -131,15 +142,16 @@ async function remove(){
     </template>
     <DataTable v-if="data" stack-on-mobile :label="areas[area]" :columns="columns" :rows="data.rows" row-key="identity">
       <template #cell-label="{row}"><b>{{row.label}}</b></template>
-      <template #cell-state="{row}"><ElTag :type="['UNKNOWN','CONFLICT','unresolved','expired'].includes(row.state)?'warning':'info'">{{show(row.state)}}</ElTag></template>
+      <template #cell-state="{row}"><ElTag :type="['UNKNOWN','CONFLICT','unresolved','expired'].includes(row.state)?'warning':'info'">{{recordState(row)}}</ElTag></template>
       <template #cell-summary="{row}">
         <div class="summary">
           <span v-for="[key,value] in details(row).slice(0,3)" :key="key">{{fields[key]}} {{show(value)}}</span>
         </div>
       </template>
-      <template #cell-stamp="{row}">{{row.stamp?new Date(row.stamp).toLocaleString('zh-CN'):'—'}}</template>
+      <template #cell-stamp="{row}">{{row.stamp?localTime(row.stamp):'—'}}</template>
       <template #cell-actions="{row}">
         <div class="actions">
+          <RouterLink v-if="area==='tasks'" :to="{name:'task-detail',params:{taskId:row.task}}">查看任务</RouterLink>
           <ElButton v-if="area==='tasks'" link type="primary" @click="jump('batches',row)">查看批次</ElButton>
           <ElButton v-if="data.export && row.proof" link @click="download(row.proof)">导出原件</ElButton>
           <ElButton v-if="data.cleanup && row.attrs.can_delete" type="danger" link @click="selected=row">删除</ElButton>

@@ -8,6 +8,8 @@ import 'element-plus/es/components/switch/style/css'
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useWorkbenchStore } from '../../shared/state/workbench.js'
 import { rejectedSubmission } from '../../shared/api/http.js'
+import { statusLabel } from '../../shared/ui/research-labels.js'
+import CapacitySummary from '../../shared/ui/CapacitySummary.vue'
 import StatePanel from '../../shared/ui/StatePanel.vue'
 import PaginationControls from '../../shared/ui/PaginationControls.vue'
 import BulkSelection from '../../shared/ui/BulkSelection.vue'
@@ -16,6 +18,7 @@ import { listModels, platformSettings, issuePlan, issueLaunch, readLaunchOperati
 import { catalogDatasetPage } from '../../shared/api/catalog.js'
 import { prepareFieldCatalog, prepareOperatorCatalog } from '../../shared/api/catalog.js'
 import { makeResearchRequest, isResearchRequestReady } from './requests.js'
+import { useLaunchOperation } from './launch-operation.js'
 
 const store = useWorkbenchStore()
 const form = reactive({
@@ -25,35 +28,27 @@ const form = reactive({
   simulation_slots:'1', max_iterations:'1'
 })
 const settings = ref(null), models = ref([]), catalog = ref(null), categoryOptions=ref([])
-const selected = ref([]), search = ref(''), busy = ref(false), optionsLoading = ref(false), catalogLoading = ref(false)
+const selected = ref([]), search = ref(''), optionsLoading = ref(false), catalogLoading = ref(false)
+const activity = ref(''), busy = computed(() => !!activity.value)
 const datasetPage = ref(1), datasetPageSize = ref(20), selectedDatasetMetadata = new Map()
 const selectionInvalidated = ref(false)
 let catalogVersion = null
 let datasetSearchTimer = null, bulkGeneration = 0, bulkAbort = null
 const bulkBusy = ref(false)
-const error = ref(''), catalogError = ref(''), result = ref(null), requiresReview = ref(false)
+const error = ref(''), catalogError = ref(''), planResult = ref(null)
 const fieldPreparationBusy = ref(false), operatorPreparationBusy = ref(false)
 const directoryNotice = ref(''), directoryError = ref('')
 let catalogGeneration = 0, catalogAbort=null
-const operation = {fingerprint:'', id:''}
-const pendingSlot=store.pendingSlot('workbench.research.pending')
-const lookup=ref(''), lookupReceipt=ref(null), pendingId=ref('')
-let lastKind=''
-onMounted(()=>{
-  try {
-    const saved=pendingSlot.get()
-    if(!saved)return
-    const original=saved.startsWith('{') ? JSON.parse(saved) : {id:saved}
-    if(!/^[0-9a-f]{32}$/.test(original.id))throw new Error()
-    Object.assign(operation,{id:original.id,fingerprint:original.fingerprint || ''})
-    pendingId.value=lookup.value=original.id
-    lastKind='research'
-    requiresReview.value=true
-  } catch {
-    requiresReview.value=true
-    error.value='无法识别保存的研究操作号，请核对原任务记录。'
-  }
+let disposed = false
+const lookup = ref(''), lookupReceipt = ref(null)
+const researchRequest = computed(() => {
+  try { return makeResearchRequest(form, selected.value, 'research') }
+  catch { return null }
 })
+const { pendingId, lastId, receipt, storageError, blocked, duplicate, existingTaskId, repeatTarget,
+  allowRepeat, canLaunch, restore, begin, settle } =
+  useLaunchOperation(store, researchRequest)
+const receiptStatus = computed(() => receipt.value?.current?.status ?? receipt.value?.status)
 watch(lookup,()=>{lookupReceipt.value=null})
 const scopes = computed(() => settings.value?.scopes || [])
 const regions = computed(() => [...new Set(scopes.value.filter(s => form.workflow !== 'regular' || s.delay === 1).map(s => s.region))].sort())
@@ -64,17 +59,18 @@ const shownDatasets = computed(() => datasets.value)
 const scopeReady = computed(() => form.workflow === 'optimization'
   ? (!form.region || regions.value.includes(form.region))
   : !!form.region && regions.value.includes(form.region))
-const ready = computed(() => !busy.value && !bulkBusy.value && !requiresReview.value &&
+const ready = computed(() => !busy.value && !bulkBusy.value && !blocked.value &&
   store.credentials?.configured === true && !optionsLoading.value &&
   scopeReady.value && (form.workflow !== 'regular' || (catalog.value?.complete === true &&
-    !selectionInvalidated.value && (datasets.value.length > 0 || selected.value.length > 0) && !catalogLoading.value)))
+    !selectionInvalidated.value && catalog.value.catalog_count > 0 && (catalog.value.total > 0 || selected.value.length > 0) && !catalogLoading.value)))
 const planReady = computed(() => ready.value && isResearchRequestReady(form, selected.value, 'plan'))
-const researchReady = computed(() => ready.value && models.value.length > 0 && isResearchRequestReady(form, selected.value, 'research'))
+const guardReady = computed(() => store.credentials?.research_duplicate_guard === true)
+const researchReady = computed(() => ready.value && guardReady.value && models.value.length > 0 && canLaunch.value)
 const catalogStatus = computed(() => !catalog.value ? '目录尚未读取' : catalog.value.complete
-  ? '有效目录 · ' + (catalog.value.cache_status || '来源未标记')
+  ? '有效目录 · ' + catalog.value.catalog_count + ' 个 Dataset · ' + (catalog.value.cache_status || '来源未标记')
   : '目录不完整：' + (catalog.value.missing_universes || []).join('、'))
 const launchHint = computed(() => {
-  if (!store.credentials?.configured || busy.value || requiresReview.value) return ''
+  if (!store.credentials?.configured || busy.value || blocked.value) return ''
   if (optionsLoading.value) return '正在读取可选范围和模型…'
   if (!scopeReady.value) return '请选择研究地区。'
   if (form.workflow === 'regular' && !ready.value) return '请先确认数据集目录完整且有匹配项。'
@@ -150,7 +146,7 @@ watch(search, () => {
 watch(() => store.credentials?.configured, v => { if (v) { refreshOptions(); loadDatasets() } else {catalogGeneration++;catalogAbort?.abort();cancelDatasetBulk();catalog.value=null;categoryOptions.value=[];invalidateSelection();catalogLoading.value=false} })
 function changeWorkflow() {
   form.region = ''; form.universe = ''; form.category = ''; form.delay = ''; form.alpha_id = ''
-  error.value = ''; result.value = null
+  error.value = ''; planResult.value = null
 }
 function changeRegion() { form.universe=''; form.category=''; form.delay='' }
 function changeUniverse() { form.category='' }
@@ -230,83 +226,91 @@ async function prepareOperatorDirectory() {
   operatorPreparationBusy.value = true; directoryError.value = ''; directoryNotice.value = ''
   try {
     const result = await prepareOperatorCatalog()
-    directoryNotice.value = '算子目录准备请求已完成：'+(result.status || '服务端已返回')+'。'
+    directoryNotice.value = '已准备 '+result.count+' 个算子。'
   } catch (e) { directoryError.value = e.message }
   finally { operatorPreparationBusy.value = false }
-}
-function newOperation(kind,payload) {
-  const fingerprint = kind + JSON.stringify(payload)
-  if (operation.fingerprint !== fingerprint) {
-    operation.fingerprint = fingerprint
-    operation.id = crypto.randomUUID().replaceAll('-','')
-  }
-  return {...payload, operation_id:operation.id}
 }
 async function submit(kind) {
   if (kind === 'plan' ? !planReady.value : !researchReady.value) return
   error.value = ''
-  let payload
-  try { payload = makeResearchRequest(form, selected.value, kind) }
-  catch (e) { error.value = e.message; return }
+  const payload = kind === 'plan' ? makeResearchRequest(form, selected.value, kind) : researchRequest.value
   const scope=payload.workflow==='regular' ? '\n'+[payload.region,payload.universe,payload.category].filter(Boolean).join(' / ')+
     '\n'+(payload.dataset_ids ? '仅研究以下 '+payload.dataset_ids.length+' 个 Dataset：'+payload.dataset_ids.join('、')
       : '未限定 Dataset，将按有效范围和配置探索全部符合条件的数据集。') : ''
   const notice=kind==='plan' ? '范围预检会读取平台目录并保存研究证据，但不会发起 Simulation。确认执行？'
     : '即将启动真实 BRAIN 研究，可能调用模型并发起 Simulation，但绝不会自动提交 Alpha。请确认所选硬约束、模型和预算。'
-  if(!window.confirm(notice+scope))return
-  busy.value = true
-  let sent=false
+  const confirmTarget = kind === 'research' && allowRepeat.value ? repeatTarget.value : null
+  const repeat = confirmTarget ? '已有相同参数的任务 '+confirmTarget+'。确认另建独立任务并再次使用预算？\n' : ''
+  if (!window.confirm(repeat + notice + scope)) {
+    if (confirmTarget) allowRepeat.value = false
+    return
+  }
+  activity.value = kind
+  planResult.value = null
+  let operationId
   try {
-    const request = newOperation(kind, payload)
-    lastKind=kind
-    if(kind==='research'){
-      pendingSlot.save(JSON.stringify(operation))
-      pendingId.value=lookup.value=request.operation_id
+    if (kind === 'plan') {
+      const original = preview.value
+      const result = await issuePlan(payload)
+      if (!disposed && preview.value === original) planResult.value = result
+    } else {
+      operationId = begin()
+      lookup.value = operationId
+      const result = await issueLaunch({...payload, operation_id:operationId,
+        ...(confirmTarget ? {confirm_duplicate_of:confirmTarget} : {})})
+      if (disposed) return
+      settle(operationId, result)
     }
-    sent=true
-    result.value = kind === 'plan' ? await issuePlan(request) : await issueLaunch(request)
-    requiresReview.value = true
-    await store.refresh()
-  } catch(e) {
-    error.value = e.message
-    if (sent && !rejectedSubmission(e)) requiresReview.value = true
-    else if(kind==='research' && sent){pendingId.value='';pendingSlot.clear();operation.fingerprint=''}
-  } finally { busy.value = false }
+  } catch (e) {
+    if (disposed) return
+    if (operationId && !rejectedSubmission(e) && e.code !== 'OPERATION_CONFLICT') {
+      await lookupOperation(operationId, e.message)
+      return
+    }
+    if (operationId && rejectedSubmission(e)) {
+      settle(operationId, null, e)
+      if (e.existingTaskId && existingTaskId.value) return
+    }
+    error.value = kind === 'research' && !operationId ? '未发送研究请求。' + e.message : e.message
+    return
+  } finally { activity.value = '' }
+  if (!disposed) await store.refreshLaunchState()
 }
-async function reconcile(usePending=false) {
-  if(busy.value)return
-  busy.value=true
+function reconcile(id) {
+  if (!busy.value && id) return lookupOperation(id)
+}
+async function lookupOperation(id, originalError = '') {
+  activity.value = 'lookup'
+  lookup.value = id
+  error.value = ''
+  lookupReceipt.value = null
   try {
-    if(lastKind==='research' || lookup.value){
-      if(usePending && pendingId.value)lookup.value=pendingId.value
-      const id=lookup.value
-      const receipt=await readLaunchOperation(id)
-      if(id!==lookup.value)return
-      lookupReceipt.value=receipt
-      if(pendingId.value && id!==pendingId.value)return
-      if(pendingId.value && !receipt.accepted){
-        error.value='尚未查到原操作的受理结果。请稍后继续核对原号，暂不能新建研究。'
-        return
-      }
-      if(lookupReceipt.value.accepted){
-        if(lookupReceipt.value.task_id)result.value=lookupReceipt.value
-        pendingId.value=''
-        operation.fingerprint=''
-        pendingSlot.clear()
-      }
-    }
-    await store.refresh()
-    requiresReview.value=!!pendingSlot.get()
-    error.value=''
-  }catch(e){error.value=e.message}
-  finally{busy.value=false}
+    const result = await readLaunchOperation(id)
+    if (disposed || id !== lookup.value) return
+    lookupReceipt.value = result
+    if (result.accepted) settle(id, result)
+    else if (id === pendingId.value)
+      error.value = originalError || '尚未查到原操作的受理结果。请稍后继续核对原号，暂不能新建研究。'
+  } catch (e) {
+    if (!disposed && id === lookup.value) error.value = e.message
+  } finally { activity.value = '' }
 }
 const preview = computed(() => {
   try { return JSON.stringify(makeResearchRequest(form, selected.value, 'plan'),null,2) }
   catch(e) { return e.message }
 })
-onMounted(() => { refreshOptions(); loadDatasets() })
-onUnmounted(() => {clearTimeout(datasetSearchTimer);cancelDatasetBulk();catalogGeneration++;catalogAbort?.abort()})
+watch(preview, () => { planResult.value = null })
+onMounted(async () => {
+  refreshOptions()
+  loadDatasets()
+  activity.value = 'restore'
+  await restore()
+  activity.value = ''
+  if (disposed) return
+  if (pendingId.value) await reconcile(pendingId.value)
+  else lookup.value = lastId.value || ''
+})
+onUnmounted(() => {disposed=true;clearTimeout(datasetSearchTimer);cancelDatasetBulk();catalogGeneration++;catalogAbort?.abort()})
 </script>
 
 <template>
@@ -434,27 +438,57 @@ onUnmounted(() => {clearTimeout(datasetSearchTimer);cancelDatasetBulk();catalogG
         </ElSelect>
       </div>
     </div>
+    <p v-if="store.errors.slots" class="warn-text" role="alert">{{store.errors.slots}}</p>
+    <CapacitySummary v-else :capacity="store.slots" :loading="store.loading" />
+    <ElAlert v-if="store.credentials?.configured && !guardReady" type="warning" :closable="false" show-icon
+      title="当前服务尚不支持跨页重复检查，已暂停新建研究。请使用更新后的工作台，已有任务仍可查看。"/>
     <div class="actions launch-actions">
-      <span class="muted">可用槽位 {{ store.errors.slots?'未知':store.slots?.available??'未知' }}</span>
-      <ElButton :disabled="!planReady" @click="submit('plan')">范围预检（无 Simulation）</ElButton>
-      <ElButton type="primary" :disabled="!researchReady" @click="submit('research')">{{ busy ? '创建中…' : '启动研究（可能真实回测）' }}</ElButton>
+      <ElButton :loading="activity==='plan'" :disabled="!planReady" @click="submit('plan')">范围预检（无 Simulation）</ElButton>
+      <ElButton type="primary" :loading="activity==='research'" :disabled="!researchReady" @click="submit('research')">启动研究（可能真实回测）</ElButton>
     </div>
     <p v-if="launchHint && (form.region || form.workflow==='optimization')" role="status">{{launchHint}}</p>
-    <p v-if="store.errors.slots" class="warn-text">{{store.errors.slots}}</p>
-    <p v-else-if="store.slots?.reconciled===false" class="warn-text">账号占用尚未核清。新研究将排队，暂不发送回测。</p>
-    <p v-if="result?.task_id"><RouterLink :to="{name:'task-detail',params:{taskId:result.task_id}}">查看本次任务</RouterLink></p>
+    <p v-if="receipt && !existingTaskId" class="notice launch-receipt" role="status">
+      <template v-if="receipt.deleted">原研究请求已受理，任务已删除。</template>
+      <template v-else>
+        <strong>{{duplicate ? '研究请求已受理' : '上次研究请求已受理'}}</strong>
+        <span v-if="receiptStatus">回执状态 · {{ statusLabel(receiptStatus) }}</span>
+        <RouterLink :to="{name:'task-detail',params:{taskId:receipt.task_id}}">查看本次任务</RouterLink>
+      </template>
+    </p>
+    <div v-if="duplicate && !blocked" class="notice launch-receipt">
+      <template v-if="existingTaskId">
+        <strong role="status">已有相同参数的研究，本次未新建任务。</strong>
+        <RouterLink :to="{name:'task-detail',params:{taskId:existingTaskId}}">查看已有任务</RouterLink>
+      </template>
+      <span v-if="allowRepeat" role="status">已选择另建任务。点击“启动研究”后仍需确认。</span>
+      <template v-else>
+        <span v-if="!existingTaskId">{{receipt ? '相同参数不会重复提交。' : '当前参数与上次已受理的研究相同。'}}</span>
+        <ElButton v-if="!receipt && !existingTaskId" :disabled="busy" @click="reconcile(lastId)">核对上次回执</ElButton>
+        <ElButton :disabled="busy || !repeatTarget" @click="allowRepeat=true">准备另建相同任务</ElButton>
+      </template>
+    </div>
+    <p v-if="planResult" class="notice" role="status">范围预检已返回，本次预检未创建研究任务。</p>
     <ElAlert v-if="error" type="error" :closable="false" show-icon :title="error" />
-    <p v-if="requiresReview" class="notice warn-text">上次操作已发起或状态未知。先核对受管任务、启动历史和平台回执，切勿盲目重复提交。
-      <span v-if="pendingId">原操作号 {{pendingId}}</span>
-      <ElButton :disabled="busy||store.loading" @click="reconcile(true)">刷新本地状态并核对</ElButton>
+    <ElAlert v-if="storageError" type="error" :closable="false" show-icon :title="storageError" />
+    <p v-if="pendingId && activity!=='research'" class="notice launch-receipt" role="status">
+      <span v-if="activity==='restore' || (activity==='lookup' && lookup===pendingId)">正在核对原研究请求…</span>
+      <span v-else class="warn-text">尚未确认研究请求是否受理。请按原号核对，勿重复提交。</span>
+      <span class="mono wrap">原操作号 {{pendingId}}</span>
+      <ElButton :disabled="busy" @click="reconcile(pendingId)">刷新本地状态并核对</ElButton>
     </p>
     <OnDemandDetails label="按原操作号查询启动回执">
-      <label>原操作号<ElInput v-model="lookup" maxlength="32"/></label>
-      <ElButton :disabled="busy || !lookup" @click="reconcile()">查询启动回执</ElButton>
+      <label>原操作号<ElInput v-model="lookup" :disabled="busy" maxlength="32"/></label>
+      <ElButton :disabled="busy || !lookup" @click="reconcile(lookup)">查询启动回执</ElButton>
       <p v-if="lookupReceipt" role="status">{{lookupReceipt.accepted ? (lookupReceipt.deleted ? '原任务已删除' : '原请求已受理') : '尚未查到受理记录'}}</p>
-      <RouterLink v-if="lookupReceipt?.task_id" :to="{name:'task-detail',params:{taskId:lookupReceipt.task_id}}">查看原任务</RouterLink>
+      <RouterLink v-if="lookupReceipt?.accepted && lookupReceipt.task_id" :to="{name:'task-detail',params:{taskId:lookupReceipt.task_id}}">查看原任务</RouterLink>
     </OnDemandDetails>
     <OnDemandDetails label="请求范围预览"><pre class="detail">{{ preview }}</pre></OnDemandDetails>
-    <OnDemandDetails v-if="result" label="服务端操作回执"><pre class="detail">{{ JSON.stringify(result,null,2) }}</pre></OnDemandDetails>
+    <OnDemandDetails v-if="planResult" label="范围预检结果"><pre class="detail">{{ JSON.stringify(planResult,null,2) }}</pre></OnDemandDetails>
+    <OnDemandDetails v-if="receipt" label="服务端操作回执"><pre class="detail">{{ JSON.stringify(receipt,null,2) }}</pre></OnDemandDetails>
   </StatePanel>
 </template>
+
+<style scoped>
+.launch-receipt{display:flex;align-items:center;flex-wrap:wrap;gap:8px 14px;overflow-wrap:anywhere}
+.launch-receipt strong{color:var(--teal)}
+</style>

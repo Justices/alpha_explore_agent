@@ -3,27 +3,17 @@ import {computed} from 'vue'
 import OnDemandDetails from '../../shared/ui/OnDemandDetails.vue'
 import {telemetrySummary} from './task-telemetry.js'
 const props=defineProps({row:{type:Object,required:true}})
-const stats=computed(()=>{
-  const m=telemetrySummary(props.row)
-  const values=[]
-  if (m.http>0 || m.rateLimited>0 || m.httpErrors>0) {
-    values.push(['连接请求',m.http],['限流',m.rateLimited],['请求异常',m.httpErrors])
-  }
-  if (m.samples>0 && (m.modelReturned>0 || m.modelFailed>0 || m.tokenIn>0 || m.tokenOut>0)) {
-    values.push(['模型返回',m.modelReturned],['模型失败',m.modelFailed],['输入 Token',m.tokenIn],['输出 Token',m.tokenOut])
-  }
-  if (m.blockedSamples>0 && m.blockedMs>0) values.push(['槽位等待',Math.round(m.blockedMs)+' ms'])
-  return values.filter(([,value])=>value!=null && value!==0)
-})
+const stats=computed(()=>telemetrySummary(props.row))
 </script>
 <template>
-  <OnDemandDetails v-if="stats.length" label="运行效率" class="telemetry">
+  <OnDemandDetails v-if="stats.length" :label="'模型用量'+(row.model_usage.calls!=null?' · 调用 '+row.model_usage.calls+' 次':'')" class="telemetry">
     <dl>
       <div v-for="[label,value] in stats" :key="label">
         <dt>{{label}}</dt><dd>{{value.toLocaleString('zh-CN')}}</dd>
       </div>
     </dl>
-    <small class="muted">请求按连接统计，模型与等待时间取自近期日志。</small>
+    <small class="muted">按整个任务累计，Token 只统计已报告的用量。</small>
+    <p v-if="row.model_usage.incomplete_usage>0" class="warn-text">部分调用缺少用量记录，已报告值不代表全部消耗。</p>
   </OnDemandDetails>
 </template>
 <style scoped>

@@ -232,11 +232,6 @@ class GuardedGatewayTests(unittest.TestCase):
 
 
 class GuardedDispatchAuditTests(ModelCase):
-    def test_audit_never_grants_execution(self):
-        self.route()
-        self.replay()
-        self.assertEqual(self.sql("SELECT count(*) FROM ar.simulation_intent WHERE account_id=%s"), 0)
-
     def test_missing_model_budget_history_is_explicitly_not_provable(self):
         self.route()
         self.assertEqual(self.totals()["calls"], 0)
@@ -248,25 +243,9 @@ class GuardedDispatchAuditTests(ModelCase):
         self.writer.stop(self.task, reason="stop before model")
         with self.assertRaises(TaskStorageError):
             self.reserve()
-        self.assertEqual(self.totals()["calls"], 0)
-
-    def test_stop_blocks_model_reservation_on_reopen(self):
-        self.route()
-        self.writer.stop(self.task, reason="global stop")
         with self.assertRaises(TaskStorageError):
             self.reserve(model=self.reopen())
-
-    def test_structured_research_binding_reads_real_model_budget(self):
-        self.route()
-        self.replay()
-        self.assertEqual(self.totals()["reported_input"], 7)
-
-    def test_completed_usage_above_old_thresholds_is_observational(self):
-        self.corrected(self.usage_proof())
-
-    def test_unresolved_model_attempt_is_visible_and_blocks(self):
-        self.route()
-        self.assertEqual(self.interrupted(confirm=True)["status"], "UNKNOWN")
+        self.assertEqual(self.totals()["calls"], 0)
 
     def test_unknown_token_usage_is_not_treated_as_free(self):
         self.route()

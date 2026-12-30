@@ -45,8 +45,8 @@ class DiagnosticViews:
         if fields is not None:
             query["field_ids"] = [f["id"] for f in fields]
             try:
-                settings_version, settings = self.db.catalog(CatalogKey("settings"))
-                operators_version, operators = self.db.catalog(CatalogKey("operators"))
+                (settings_version, settings), (operators_version, operators) = self.db.catalog_documents(
+                    CatalogKey("settings"), CatalogKey("operators"))
                 plans = diagnostic_conditions(self.account, self.scope, self.dataset, fields,
                     config=initialize_research_config(self.arguments),
                     options=settings, operators=operators["operators"])
@@ -103,6 +103,12 @@ class DiagnosticViews:
                     profile_observed_at=stored["observed_at"] if stored else None, profile_scope=self.scope if stored else None,
                     profile_sha256=stored["sha256"] if stored else None, **field_catalog_metadata(field))
 
+    def profile_items(self, items):
+        """Join only this page to the same canonical definitions used for local profiles."""
+        fields = [self.members.index[row["id"]] for row in items]
+        self.load(fields)
+        return self.members.page([{**self.item(field), **row} for field, row in zip(fields, items)])
+
     def fields(self, params, filters):
         fields = sorted(self.partition["rows"], key=lambda field: field["id"])
         indexes = {row["id"]: i for i, row in enumerate(prestudy_fields(fields))}
@@ -113,10 +119,9 @@ class DiagnosticViews:
         if params.get("page_version") and params["page_version"] != version:
             raise TaskStorageError("PAGE_CHANGED")
         data = page([r for r in fields if criterion.matches(r)], dict(params, q="", direction="desc"))
-        self.load(data["items"])
-        items = [dict(self.item(r), prestudy_eligible=r["id"] in indexes, prestudy_index=indexes.get(r["id"]))
+        items = [dict(id=r["id"], prestudy_eligible=r["id"] in indexes, prestudy_index=indexes.get(r["id"]))
                  for r in data["items"]]
-        return dict(data, items=self.members.page(items), page_version=version, prestudy_field_count=len(indexes),
+        return dict(data, items=self.profile_items(items), page_version=version, prestudy_field_count=len(indexes),
                     filter_metadata_missing=criterion.missing_metadata(fields),
                     catalog_sha256=self.partition["snapshot_sha256"], observed_at=self.partition["observed_at"],
                     taxonomy_status=self.members.taxonomy["taxonomy_status"], status="CACHED")

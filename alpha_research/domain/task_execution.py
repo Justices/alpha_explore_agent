@@ -29,6 +29,18 @@ class TaskStorageError(RuntimeError):
         return {}
 
 
+class DuplicateResearch(TaskStorageError):
+    """A rejected new operation, never an acceptance receipt for the existing task."""
+
+    def __init__(self, operation_id, existing_task_id):
+        super().__init__("DUPLICATE_RESEARCH")
+        self.operation_id = operation_id
+        self.existing_task_id = existing_task_id
+
+    def recovery_details(self):
+        return {"operation_id": self.operation_id, "existing_task_id": self.existing_task_id}
+
+
 def required_id(value):
     if not isinstance(value, str) or not value.strip() or "\x00" in value:
         raise ValueError("Missing execution identity")

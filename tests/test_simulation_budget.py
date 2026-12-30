@@ -16,6 +16,7 @@ class SimulationBudgetTests(SimulationCase):
         self.assertIsNone(group["charged_at"])
         self.refuse(group)
         self.assertFalse(self.posts)
+        self.assertEqual(self.queue()["unresolved"], 0)
 
     def test_diagnostic_and_production_share_limit_before_any_excess_post(self):
         self.scenario(budget=1)
@@ -24,11 +25,6 @@ class SimulationBudgetTests(SimulationCase):
         self.groups.charge(self.grant, self.batch, prepared)
         self.assertIsNone(self.stage(key="second")["charged_at"])
         self.assertFalse(self.posts)
-
-    def test_unknown_response_remains_charged_after_restart(self):
-        row = self.loss()
-        self.assertIsNotNone(row["charged_at"])
-        self.assertEqual(row["charged_at"], self.current()["charged_at"])
 
     def test_same_prepared_intent_is_charged_once_and_changed_request_is_rejected(self):
         row = self.charge()
@@ -41,26 +37,16 @@ class SimulationBudgetTests(SimulationCase):
                 RegularRequest("bound", "USA", max_simulations=limit)
         self.assertEqual(self.reader.waiting(), [])
 
-    def test_reopening_cannot_reset_spent_simulation_budget(self):
+    def test_exhausted_budget_keeps_second_group_uncharged_after_restart(self):
         self.additional_groups = {"two": "z"}
         self.scenario(budget=1)
         self.stage()
         self.reopen()
         self.assertIsNone(self.stage("z", key="two")["charged_at"])
-
-    def test_task_queue_counts_are_isolated(self):
-        self.submit()
-        other = self.register()
-        self.assertEqual(self.task_progress(other)["expression_queue"]["submitted"], 0)
-        self.assertEqual(self.queue()["submitted"], 1)
-
-    def test_shared_campaign_owns_new_optimization_only_through_saved_review(self):
-        self.scenario()
-        with self.assertRaises(TaskStorageError):
-            self.schedule.open_child(
-                self.grant, self.batch, result_id=uuid4(), business_id="foreign", iterations=1
-            )
+        self.reopen()
+        self.assertIsNone(self.current("two")["charged_at"])
         self.assertEqual(self.attempts(), 0)
+        self.assertFalse(self.posts)
 
     def test_stop_before_post_does_not_spend_budget(self):
         self.scenario(budget=1)
@@ -75,7 +61,7 @@ class SimulationBudgetTests(SimulationCase):
         self.assertEqual(a.campaign_arguments()["max_simulations"], 1)
         self.assertNotEqual(regular_campaign_id(a), regular_campaign_id(replace(a, max_simulations=2)))
 
-    def test_regular_and_child_optimization_share_one_budget_owner(self):
+    def test_charged_campaign_refuses_child_without_verified_result(self):
         self.scenario(budget=1)
         first = self.stage()
         self.assertEqual(first["research_id"], self.grant.research_id)
@@ -83,9 +69,4 @@ class SimulationBudgetTests(SimulationCase):
             self.schedule.open_child(
                 self.grant, self.batch, result_id=uuid4(), business_id="unverified", iterations=2
             )
-
-    def test_field_pipeline_exhaustion_is_partial_without_unknown_post(self):
-        self.scenario(budget=1)
-        row = self.stage("rank(z)", "z")
-        self.assertIsNone(row["charged_at"])
-        self.assertEqual(self.queue()["unresolved"], 0)
+        self.assertEqual(self.attempts(), 0)

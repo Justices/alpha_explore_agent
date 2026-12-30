@@ -5,14 +5,10 @@ from tests.model_case import ModelCase
 
 
 class BudgetConcurrencyTests(ModelCase):
-    def test_reservation_waits_for_short_ledger_transaction(self):
-        self.route()
-        ticket = self.locked(self.reserve)
-        self.assertEqual(ticket["reservation_no"], 1)
-
     def test_two_contenders_cannot_overlap_an_unresolved_attempt(self):
         self.route()
-        ticket = self.contend(2)
+        ticket = self.contend(4)
+        self.assertEqual(self.totals()["in_flight"], 1)
         with self.assertRaises(TaskStorageError):
             self.reserve("next")
         self.assertEqual(self.model.read(ticket)["ticket"]["status"], "IN_FLIGHT")
@@ -64,12 +60,8 @@ class BudgetConcurrencyTests(ModelCase):
         self.assertEqual(results[0], results[1])
         self.assertEqual(self.totals()["reported_input"], 7)
 
-    def test_concurrent_reservations_leave_one_in_flight(self):
-        self.route()
-        self.contend(4)
-        self.assertEqual(self.totals()["in_flight"], 1)
-
     def test_child_process_reads_in_flight_ticket_after_lock_release(self):
         self.route()
         ticket = self.locked(self.reserve)
+        self.assertEqual(ticket["reservation_no"], 1)
         self.assertEqual(self.child_receipt(ticket)["ticket"]["status"], "IN_FLIGHT")

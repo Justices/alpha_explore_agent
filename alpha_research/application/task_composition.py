@@ -50,7 +50,8 @@ def open_offline_checkpoints(*, environment=None):
 def open_database_supervisor(*, environment=None, databases=None):
     with database_scope(environment, databases) as db:
         control = partial(db.role, "CONTROL") if db.available("CONTROL") else None
-        yield TaskSupervisorStore(db.role("SUPERVISOR"), control=control)
+        check = TaskQueries(db.role("TASK_READ")).check_registration if db.available("TASK_READ") else None
+        yield TaskSupervisorStore(db.role("SUPERVISOR"), control=control, check_registration=check)
 
 
 @contextmanager

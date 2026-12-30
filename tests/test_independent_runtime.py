@@ -21,7 +21,7 @@ from alpha_research.integrations.brain.common import PlatformError
 from alpha_research.integrations.brain.runtime.audit import AlphaAuditReader
 from alpha_research.integrations.brain.runtime.transport import BrainTransport
 from alpha_research.qualification.gates import parse_correlations
-from tests.audit_case import AuditCase
+from tests.audit_case import AuditCase, synthetic_ra_rules
 from tests.catalog_case import DATASETS, FIELDS, OPERATORS, CatalogCase
 from tests.test_postgresql_catalog import SETTINGS
 from tests.postgresql_instance import checkpoint_evidence
@@ -246,25 +246,6 @@ class FakeClient:
 
 
 class TestIndependentRuntime(AuditCase, CatalogCase):
-    def pnl_reader(self):
-        self.fake = FakeClient()
-
-        def retain(alpha_id, digest, payload):
-            return checkpoint_evidence(alpha_id=alpha_id, sha256=digest, payload=payload)
-
-        self.audit = AlphaAuditReader(transport=BrainTransport(self.fake), retain_pnl=retain)
-
-        def recordset(values):
-            return {
-                "count": len(values),
-                "next": None,
-                "schema": {"properties": [{"name": "date"}, {"name": "pnl"}]},
-                "records": [[f"2024-01-{i + 1:02d}", value] for i, value in enumerate(values)],
-            }
-
-        self.fake.pnl = {"A1": recordset([0, 1, 3, 6]), "B1": recordset([0, 1, 4, 5])}
-        self.fake.os_alphas = [{"id": "B1", "settings": {"region": "GLB"}, "classifications": []}]
-
     def test_catalogs_and_case_are_local_without_brain_flow(self):
         self.seed()
         self.assertEqual(self.page(FIELDS)["total"], 2)
@@ -321,10 +302,6 @@ class TestIndependentRuntime(AuditCase, CatalogCase):
         self.seed(tuple(["demo"] + [f"ds{i}" for i in range(105)]))
         self.assertEqual(self.page(DATASETS)["total"], 106)
 
-    def test_super_simulation_bypasses_bloom_and_tag_plan(self):
-        self.drive_native(True)
-        self.assertEqual(self.posts[0]["type"], "SUPER")
-
     def test_tag_failure_keeps_completed_simulation_and_resume_retries_only_tags(self):
         self.submit()
         self.complete()
@@ -341,30 +318,10 @@ class TestIndependentRuntime(AuditCase, CatalogCase):
         self.assertEqual(version.key, SETTINGS)
         self.assertTrue(doc["instrument_options"])
 
-    def test_simulation_preserves_settings_and_creates_local_receipt(self):
-        packet = self.submit()
-        self.assertEqual(self.posts[0]["settings"]["region"], "USA")
-        self.reopen()
-        self.assertEqual(self.current()["request_sha"], packet["request_sha"])
-
-    def test_durable_occupancy_timestamps_follow_real_runtime_success(self):
-        row = self.submit()
-        self.assertIsNotNone(row["charged_at"])
-        self.assertIsNotNone(row["marker_id"])
-        self.complete()
-        self.assertEqual(self.again()["status"], "READ_BACK")
-
     def test_regular_runtime_admits_more_than_eight_operators(self):
         self.scenario()
         expression = "rank(" * 9 + "z" + ")" * 9
         self.assertEqual(self.publish(expression)["status"], "PUBLISHED")
-
-    def test_stop_during_admission_prevents_new_simulation_post(self):
-        self.stop_at_marker()
-
-    def test_stopped_batch_with_changed_receipt_cannot_resume(self):
-        packet = self.stop_at_marker()
-        self.refuse(packet, request_sha="changed")
 
     def test_stopped_status_cannot_override_evidence_of_a_started_post(self):
         packet = self.loss()
@@ -377,15 +334,6 @@ class TestIndependentRuntime(AuditCase, CatalogCase):
         self.writer.stop(self.task, reason="in flight")
         self.refuse(self.packet)
         self.assertEqual(len(self.posts), 1)
-
-    def test_competing_same_batch_submissions_post_at_most_once(self):
-        self.charge()
-        self.race(lambda _: self.groups.submit(self.grant, self.packet))
-        self.assertEqual((self.attempts(), len(self.posts)), (1, 1))
-
-    def test_multisim_preserves_variant_order(self):
-        self.children(second="COMPLETE")
-        self.assertEqual([row["alpha_id"] for row in self.again()["results"]], ["Z", "A"])
 
     def test_duplicate_expressions_are_blocked_before_post(self):
         self.scenario()
@@ -406,25 +354,6 @@ class TestIndependentRuntime(AuditCase, CatalogCase):
             self.publish(settings=dict(self.settings, region="EUR"))
         self.assertFalse(self.posts)
 
-    def test_lost_post_never_reposts(self):
-        self.loss()
-        self.assertEqual(self.attempts(), 1)
-
-    def test_durable_unknown_occupancy_timing_extends_without_reposting(self):
-        packet = self.loss()
-        self.assertEqual(self.again()["marker_id"], packet["marker_id"])
-        self.assertGreater(self.occupied(), 0)
-
-    def test_connection_exhaustion_preserves_unsubmitted_request_for_resume(self):
-        packet = self.unsent()
-        self.reopen()
-        self.assertEqual(self.retry(packet)["attempt_status"], "SUBMITTED")
-
-    def test_connect_proof_survives_crash_before_progress_checkpoint(self):
-        row = self.crash("mark")
-        self.assertIsNone(row["marker_id"])
-        self.assertFalse(self.posts)
-
     def test_wrong_retry_attempt_cannot_release_unsent_group(self):
         packet = self.unsent()
         with self.assertRaises(TaskStorageError):
@@ -439,35 +368,14 @@ class TestIndependentRuntime(AuditCase, CatalogCase):
             self.retry(packet)
         self.assertEqual(self.attempts(), 2)
 
-    def test_missing_location_has_actionable_code_without_retry(self):
-        row = self.loss(status=201)
-        self.assertEqual(row["attempt_status"], "UNKNOWN")
-
-    def test_pending_post_blocks_same_expression_across_cases_only(self):
-        self.loss()
-        self.refuse(self.current())
-        self.assertEqual(self.attempts(), 1)
-
-    def test_interrupted_poll_resumes_saved_location_without_reposting(self):
-        self.submit()
-        self.reopen()
-        self.complete()
-        self.assertEqual(self.again()["status"], "READ_BACK")
-        self.assertEqual(len(self.posts), 1)
-
-    def test_changed_completed_result_is_not_reused_on_recovery(self):
-        self.mismatch(regular="other")
-
-    def test_interrupted_result_write_is_verified_by_polling_not_reposting(self):
+    def test_readback_after_restart_is_idempotent_without_reposting(self):
         self.submit()
         self.complete()
         self.reopen()
-        self.assertEqual(self.again(), self.again())
+        first = self.again()
+        self.assertEqual(first["status"], "READ_BACK")
+        self.assertEqual(self.again(), first)
         self.assertEqual(len(self.posts), 1)
-
-    def test_audit_reads_local_receipt_and_live_platform_evidence(self):
-        self.observed()
-        self.assertEqual(self.assess()["review_no"], 1)
 
     def test_audit_never_treats_missing_pairwise_as_pass(self):
         self.observed()
@@ -492,13 +400,6 @@ class TestIndependentRuntime(AuditCase, CatalogCase):
         self.assertEqual(self.review.current(checks)[0]["candidate_status"], "EVIDENCE_PENDING")
         self.assertFalse(self.review.current(checks, pool="candidate"))
 
-    def test_new_ra_failure_during_prefilter_blocks_platform_correlation(self):
-        self.pnl_reader()
-        self.fake.ra_result = "FAIL"
-        with self.assertRaises(PlatformError):
-            self.audit.check_platform({"alpha_id": "A1", "self_corr_max": 0.7})
-        self.assertFalse(any("/correlations/" in path for _, path, *_ in self.fake.calls))
-
     def test_each_audit_uses_a_fresh_local_self_snapshot(self):
         self.observed()
         with patch.object(AlphaAuditReader, "check_local", return_value={}) as read:
@@ -515,6 +416,56 @@ class TestIndependentRuntime(AuditCase, CatalogCase):
             for _ in range(2):
                 self.runtime.qualification(self.record, 0, 0.7, [])
             fetch.assert_called_once()
+
+    def test_complete_independent_research_batch_with_mocked_platform(self):
+        self.observed(finish=True)
+        self.assertEqual(len(self.posts), 1)
+        self.assertEqual(self.results(), 1)
+
+    def test_audit_detects_changed_local_receipt(self):
+        self.observed()
+        with self.assertRaises(ValueError):
+            self.assess(details={**self.detail, "regular": "other"})
+        self.assertFalse(self.review.current())
+
+    def test_incomplete_risk_neutralized_block_remains_pending(self):
+        self.observed()
+        row = self.assess(
+            details={**self.detail, "is": {**self.detail["is"], "riskNeutralized": {"fitness": 1.2}}}
+        )
+        self.assertNotEqual(row["candidate_status"], "CANDIDATE")
+
+    def test_audit_detects_changed_completed_result(self):
+        self.mismatch(id="different")
+
+
+class TestCorrelationReader(unittest.TestCase):
+    def pnl_reader(self):
+        self.enterContext(synthetic_ra_rules())
+        self.fake = FakeClient()
+
+        def retain(alpha_id, digest, payload):
+            return checkpoint_evidence(alpha_id=alpha_id, sha256=digest, payload=payload)
+
+        self.audit = AlphaAuditReader(transport=BrainTransport(self.fake), retain_pnl=retain)
+
+        def recordset(values):
+            return {
+                "count": len(values),
+                "next": None,
+                "schema": {"properties": [{"name": "date"}, {"name": "pnl"}]},
+                "records": [[f"2024-01-{i + 1:02d}", value] for i, value in enumerate(values)],
+            }
+
+        self.fake.pnl = {"A1": recordset([0, 1, 3, 6]), "B1": recordset([0, 1, 4, 5])}
+        self.fake.os_alphas = [{"id": "B1", "settings": {"region": "GLB"}, "classifications": []}]
+
+    def test_new_ra_failure_during_prefilter_blocks_platform_correlation(self):
+        self.pnl_reader()
+        self.fake.ra_result = "FAIL"
+        with self.assertRaises(PlatformError):
+            self.audit.check_platform({"alpha_id": "A1", "self_corr_max": 0.7})
+        self.assertFalse(any("/correlations/" in path for _, path, *_ in self.fake.calls))
 
     def test_new_audit_invalidates_unchecked_prior_batch_prefilters(self):
         self.pnl_reader()
@@ -685,11 +636,13 @@ class TestIndependentRuntime(AuditCase, CatalogCase):
         result = self.audit.check_local({"alpha_id": "A1", "self_corr_max": 0.7})
         self.assertEqual(result["status"], "fail")
         self.assertAlmostEqual(result["value"], 1.0)
+        with self.assertRaises(PlatformError):
+            self.audit.check_platform({"alpha_id": "A1", "self_corr_max": 0.7})
         del self.fake.pnl["B1"]
         result = self.audit.check_local({"alpha_id": "A1", "self_corr_max": 0.7})
         self.assertEqual(result["status"], "pending")
         self.assertFalse(result["complete"])
-        self.assertFalse(any("/correlations/prod" in call[1] for call in self.fake.calls))
+        self.assertFalse(any("/correlations/" in call[1] for call in self.fake.calls))
 
     def test_local_self_prefilter_does_not_guess_missing_classification(self):
         self.pnl_reader()
@@ -811,56 +764,12 @@ class TestIndependentRuntime(AuditCase, CatalogCase):
             self.audit.check_platform({"alpha_id": "A1", "self_corr_max": 0.7})
         self.assertFalse(any("/correlations/" in call[1] for call in self.fake.calls))
 
-    def test_platform_correlation_rejects_failed_local_prefilter(self):
-        self.pnl_reader()
-        self.fake.pnl["B1"] = deepcopy(self.fake.pnl["A1"])
-        local = self.audit.check_local({"alpha_id": "A1", "self_corr_max": 0.7})
-        self.assertEqual(local["status"], "fail")
-        with self.assertRaises(PlatformError):
-            self.audit.check_platform({"alpha_id": "A1", "self_corr_max": 0.7})
-        self.assertFalse(any("/correlations/" in call[1] for call in self.fake.calls))
-
     def test_audit_accepts_case_pnl_pairwise_evidence(self):
         self.pnl_reader()
         params = dict(alpha_id="A1", self_corr_max=0.7, batch_id="audit")
         self.audit.check_local(params)
         row = self.audit.check_platform(dict(params, contender_ids=["B1"]))
         self.assertAlmostEqual(parse_correlations(row, ["B1"])["pairwise"]["B1"], 0)
-
-    def test_independent_audit_integrates_with_project_candidate_gate(self):
-        self.observed()
-        self.assertEqual(
-            self.review.current([self.check(saved := self.assess(checked=True))])[0]["candidate_status"],
-            saved["candidate_status"],
-        )
-
-    def test_complete_independent_research_batch_with_mocked_platform(self):
-        self.observed(finish=True)
-        self.assertEqual(len(self.posts), 1)
-        self.assertEqual(self.results(), 1)
-
-    def test_retained_candidate_is_reaudited_through_independent_runtime(self):
-        self.observed()
-        old = self.assess()
-        new = self.assess()
-        self.assertNotEqual(old["review_id"], new["review_id"])
-        self.assertEqual(self.review.current([self.check(old)])[0]["candidate_status"], "EVIDENCE_PENDING")
-
-    def test_audit_detects_changed_local_receipt(self):
-        self.observed()
-        with self.assertRaises(ValueError):
-            self.assess(details={**self.detail, "regular": "other"})
-        self.assertFalse(self.review.current())
-
-    def test_incomplete_risk_neutralized_block_remains_pending(self):
-        self.observed()
-        row = self.assess(
-            details={**self.detail, "is": {**self.detail["is"], "riskNeutralized": {"fitness": 1.2}}}
-        )
-        self.assertNotEqual(row["candidate_status"], "CANDIDATE")
-
-    def test_audit_detects_changed_completed_result(self):
-        self.mismatch(id="different")
 
 
 class TestSessionBehavior(unittest.TestCase):

@@ -83,14 +83,11 @@ class TestRejections(unittest.TestCase):
         self.assertEqual(res["verdict"], "REJECT")
         self.assertTrue(codes(res) & {"E_MIXED_DATASET", "E_UNKNOWN_FIELD"})
 
-    def test_field_diff_default_reject(self):
+    def test_raw_field_difference_requires_preregistered_reason_and_keeps_warning(self):
         expr = "group_rank(vec_avg(rsk60_offer) - vec_avg(lending_fee_bid_rate), market)"
         res = check(expr)
         self.assertEqual(res["verdict"], "REJECT")
         self.assertIn("E_FIELD_DIFF_RATIO", codes(res))
-
-    def test_field_diff_with_prereg_reason(self):
-        expr = "group_rank(vec_avg(rsk60_offer) - vec_avg(lending_fee_bid_rate), market)"
         res = check(expr, allow_field_diff_ratio=True, diff_ratio_reason="offer-bid spread preregistered")
         self.assertNotEqual(res["verdict"], "REJECT")
         self.assertTrue(res["warnings"], "pass-with-reason must leave a warning")

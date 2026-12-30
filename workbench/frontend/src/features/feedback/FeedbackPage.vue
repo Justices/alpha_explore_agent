@@ -4,7 +4,7 @@ import 'element-plus/es/components/input/style/css'
 import { computed, onUnmounted, reactive, ref } from 'vue'
 import { useWorkbenchStore } from '../../shared/state/workbench.js'
 import { feedbackInbox, feedbackDecision } from '../../shared/api/intelligence.js'
-import {workflowLabel} from '../../shared/ui/research-labels.js'
+import {scopeLabel,workflowLabel} from '../../shared/ui/research-labels.js'
 import OnDemandDetails from '../../shared/ui/OnDemandDetails.vue'
 import StatePanel from '../../shared/ui/StatePanel.vue'
 import './feedback.css'
@@ -16,7 +16,7 @@ const cursor=ref(null),next=ref(null),page=ref(0)
 let request=0
 const available=computed(()=>store.credentials?.configured===true)
 const actionableStatuses=new Set(['PENDING_REVIEW','NEEDS_EVIDENCE'])
-const key=(source,item)=>source.task_id + ':' + item.sha256
+const key=(source,item)=>[source.source,source.task_id,source.batch_ref,source.result_id,item.sha256].join(':')
 function summary(source,item){
   return [item.proposal?.alpha_id || item.proposal?.field_ids?.[0] || workflowLabel(source),item.proposal?.kind || '反馈',
     item.publication?.status || '状态未知'].join(' · ')
@@ -66,14 +66,14 @@ onUnmounted(()=>{request++})
     <div class="form-row">
       <ElButton :disabled="!available || loading || submitting" @click="refresh()">从首页重新扫描</ElButton>
       <ElButton :disabled="!available || loading || submitting || !data" @click="refresh(cursor,page)">核对当前扫描页</ElButton>
-      <span>扫描页 {{ page+1 }} · {{ data?.consistency || '未开始' }}</span>
+      <span>{{data?'扫描页 '+(page+1):loading?'正在扫描':'未开始'}}</span>
     </div>
     <p v-if="loading" class="notice">正在扫描原任务中的反馈与发布回执…</p>
     <ElAlert v-if="error" type="error" :closable="false" show-icon :title="error" />
     <p v-if="message" class="notice" role="status">{{ message }}</p>
     <p v-if="unknown" class="notice warn-text">上次写入已发出或结果未知。全部写操作锁定；必须重新读取当前状态后再人工判断，绝不能直接重发。</p>
     <template v-if="data">
-      <p class="notice">本页共 {{ data.items.length }} 条反馈。</p>
+      <p class="notice">本页共 {{ data.items.length }} 条反馈，含已复核记录。</p>
       <p v-if="!data.items.length" class="notice">本页无待复核反馈；不代表其他任务或未来数据为空。</p>
       <article v-for="source in data.items" :key="source.task_id+':'+source.batch_ref+':'+source.items[0].sha256" class="feedback-source">
         <h3>{{workflowLabel(source)}} · {{source.items?.length??0}} 项反馈</h3>
@@ -81,8 +81,11 @@ onUnmounted(()=>{request++})
           <p class="wrap">{{source.task_id}} · {{source.batch_ref}}</p>
         </OnDemandDetails>
         <OnDemandDetails v-for="item in source.items||[]" :key="item.sha256" class="feedback-proposal" :label="summary(source,item)">
-          <p>Alpha {{ item.proposal?.alpha_id || '未绑定' }} · 字段 {{ item.proposal?.field_ids?.join('、') || '未声明' }}</p>
-          <p v-if="item.proposal?.statement">{{item.proposal.statement}}</p>
+          <p>Alpha {{ item.proposal.alpha_id || '未绑定' }} · {{scopeLabel(item.proposal.scope)}}</p>
+          <p v-if="source.source==='regular'">Dataset {{item.proposal.dataset_id}} · 字段 {{item.proposal.field_ids?.join('、')||'未声明'}}</p>
+          <p v-else class="mono wrap">原结果 {{source.result_id}} · {{item.proposal.sample}} · {{item.proposal.observed_at}}</p>
+          <p v-if="item.proposal.question">{{item.proposal.question}}</p>
+          <p v-if="item.proposal.expression" class="mono wrap">{{item.proposal.expression}}</p>
           <OnDemandDetails label="核对反馈内容与证据">
             <p class="mono wrap">{{item.sha256}}</p><pre class="detail">{{ preview(item) }}</pre>
           </OnDemandDetails>
@@ -90,9 +93,9 @@ onUnmounted(()=>{request++})
             <ElInput type="textarea" resize="vertical" v-model="notes[key(source,item)]" :rows="3" maxlength="1200" show-word-limit placeholder="注明核验依据与不确定性" />
           </label>
           <div class="form-row">
-            <ElButton :disabled="submitting || unknown || !available || !actionableStatuses.has(item.publication?.status)" @click="decide(source,item,'accept')">{{ source.source==='regular' ? '接受本批反馈' : '接受为建议性知识' }}</ElButton>
-            <ElButton :disabled="submitting || unknown || !actionableStatuses.has(item.publication?.status)" @click="decide(source,item,'REJECTED')">拒绝</ElButton>
-            <ElButton :disabled="submitting || unknown || !actionableStatuses.has(item.publication?.status)" @click="decide(source,item,'NEEDS_EVIDENCE')">待补证据</ElButton>
+            <ElButton :disabled="submitting || unknown || !available || !actionableStatuses.has(item.publication.status)" @click="decide(source,item,'accept')">{{ source.source==='regular' ? '接受本条反馈' : '接受为建议性知识' }}</ElButton>
+            <ElButton :disabled="submitting || unknown || !available || !actionableStatuses.has(item.publication.status)" @click="decide(source,item,'REJECTED')">拒绝</ElButton>
+            <ElButton :disabled="submitting || unknown || !available || !actionableStatuses.has(item.publication.status)" @click="decide(source,item,'NEEDS_EVIDENCE')">待补证据</ElButton>
           </div>
         </OnDemandDetails>
       </article>

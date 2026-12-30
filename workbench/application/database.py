@@ -60,8 +60,12 @@ class DatabaseWorkbench:
                               self._database("PROFILE") if publish else None)
 
     def catalog(self, key):
+        return self.catalog_documents(key)[0]
+
+    def catalog_documents(self, *keys):
+        """Read related choices from one bound, repeatable-read catalog snapshot."""
         with catalog_reader(self._database("READ")) as reader:
-            return reader.document(key, choice=True)
+            return tuple(reader.document(key, choice=True) for key in keys)
 
     def feedback(self, batch_id):
         return open_database_feedback(batch_id, databases=self._databases)

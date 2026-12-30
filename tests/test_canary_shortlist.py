@@ -1,6 +1,5 @@
 """Regression contracts for canary shortlist."""
 
-
 from uuid import uuid4
 
 from alpha_research.workflows.regular.canary import assessment as a
@@ -8,11 +7,6 @@ from tests.canary_case import CanaryCase
 
 
 class RoundTwoShortlistTests(CanaryCase):
-    def test_prioritization_does_not_claim_real_performance_or_simulation_permission(self):
-        row=a.review_alternative(self.alternative(),.2657)
-        self.assertFalse(row["simulation_authorized"])
-        self.assertFalse(row["catalog_coverage_equivalent_to_alpha_coverage"])
-
     def test_related_fields_are_only_grounded_catalog_rows_without_auto_substitution(self):
         other=dict(self.field,id="revision_count")
         rows,n=a._related_ebitda_revision_fields(self.save([self.field,other,dict(other,type="VECTOR"),dict(other,dataset="other")]),.2657)

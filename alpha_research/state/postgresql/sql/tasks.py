@@ -21,6 +21,10 @@ WORKER_INPUT = Statement("SELECT ar.worker_input(%s,%s,%s::jsonb) AS result")
 QUEUE_CONTROL = Statement("SELECT ar.control_queue(%s,%s,%s,%s,%s::bigint) AS result")
 QUEUE_RECEIPT = Statement("SELECT ar.queue_receipt(%s,%s,%s) AS result")
 ORIGINAL_OPERATION = Statement("SELECT coalesce(ar.original_operation(%s,%s,%s),'{}') AS result")
+# Two-key transaction locks cannot conflict with the single-key Runtime owner lock.
+LOCK_RESEARCH_ADMISSION = Statement("""
+    SELECT pg_advisory_xact_lock(hashtext('ar.research_admission'), hashtext(%s::text || ':' || %s::text))
+""")
 DISPOSITION_RECEIPT = Statement("SELECT ar.disposition_receipt(%s,%s,%s,%s) AS result")
 ACTION_RECEIPT = Statement("SELECT ar.action_receipt(%s,%s,%s,%s) AS result")
 CONFIRM_LAUNCH = Statement("SELECT ar.confirm_launch(%s,%s,%s,%s,%s,%s::bigint,%s) AS result")

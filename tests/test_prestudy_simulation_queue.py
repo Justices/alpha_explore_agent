@@ -1,6 +1,5 @@
 """Regression contracts for prestudy simulation queue."""
 
-
 from unittest.mock import patch
 
 import requests
@@ -11,13 +10,10 @@ from tests.campaign_case import CampaignCase
 
 
 class PrestudyQueueTests(CampaignCase):
-    def test_faster_second_group_releases_one_slot_and_order_survives(self):
-        self.first_diagnostic()
-        self.assertEqual(self.attempts(),0)
-        self.assertEqual(self.queue()["published_groups"],0)
-
     def test_unknown_keeps_one_slot_then_resumes_only_its_original_reader(self):
-        group=self.first_diagnostic()
+        group = self.first_diagnostic()
+        self.assertEqual(self.attempts(), 0)
+        self.assertEqual(self.queue()["published_groups"], 0)
         with patch.object(self.client,"request",side_effect=requests.ReadTimeout()):self.assertEqual(self.groups.submit(self.grant,group)["attempt_status"],"UNKNOWN")
         self.reopen()
         self.refuse(group)

@@ -1,6 +1,5 @@
 """Regression contracts for profile build contracts."""
 
-
 from unittest.mock import Mock
 from uuid import uuid4
 
@@ -32,12 +31,17 @@ class ProfileContracts(ProfileCase):
         self.assertEqual(plan["status"],"PARTIAL")
         with self.assertRaises((ValueError,TaskStorageError)):self.accept()
 
-    def test_contract_invalid_inputs_and_scope_101(self):
-        for invalid in (dict(delay=True),dict(maximum=101),dict(max_model_calls=0),dict(stages=["unknown"]),dict(target={"kind":"datasets","dataset_ids":["x","x"]})):
-            with self.assertRaises(ValueError):ProfileBuildRequest.parse(payload(**invalid))
-
-    def test_rebind_requires_archived_input_and_stable_meaning(self):
-        self.reuse(lambda fields: fields[0].update(coverage=.82))
+    def test_invalid_profile_requests_are_rejected(self):
+        for invalid in (
+            dict(delay=True),
+            dict(maximum=101),
+            dict(max_model_calls=0),
+            dict(max_reported_tokens=-1),
+            dict(stages=["unknown"]),
+            dict(target={"kind": "datasets", "dataset_ids": ["x", "x"]}),
+        ):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                ProfileBuildRequest.parse(payload(**invalid))
 
     def test_frozen_admission_replay_checks_sources_account_operation_and_cfg(self):
         self.stale()
@@ -51,25 +55,19 @@ class ProfileContracts(ProfileCase):
         self.assertEqual(self.build(invoke=repeat)["model_calls"],1)
         repeat.assert_not_called()
 
-    def test_stop_token_limits_and_invalid_evidence(self):
-        self.stopped()
-        with self.assertRaises(ValueError):ProfileBuildRequest.parse(payload(max_reported_tokens=-1))
-
-    def test_revision_requires_reviewable_prior_and_matching_impact(self):
+    def test_wrong_plan_digest_is_rejected_before_admission(self):
         self.preview()
-        with self.assertRaises(ProfilePlanConflict):self.accept(plan_sha256="d"*64)
+        self.assertEqual(self.plan["planned_items"], 2)
+        with self.assertRaises(ProfilePlanConflict):
+            self.accept(plan_sha256="d" * 64)
         self.assertFalse(self.invocations)
 
-    def test_observation_denominator_never_counts_missing_units_as_comparable(self):
-        report=self.execute()
-        self.assertEqual(report["semantic_usable"],1)
-        self.assertEqual(report["unknown"],1)
-        self.assertEqual(report["semantic_total"],2)
-
-    def test_real_journal_recovery_two_members_and_closed_replay(self):
-        second=self.reuse()
-        self.assertEqual(second["processed"],2)
-        self.assertEqual(self.closed["status"],"completed")
+    def test_profile_report_preserves_plan_and_counts_unknown_members(self):
+        report = self.execute()
+        self.assertEqual(report["plan_sha256"], self.plan["plan_sha256"])
+        self.assertEqual(report["semantic_total"], 2)
+        self.assertEqual(report["semantic_usable"], 1)
+        self.assertEqual(report["unknown"], 1)
 
     def test_explicit_preparation_verifies_retention_without_fetching(self):
         self.seed()

@@ -1,13 +1,12 @@
-from alpha_research.integrations.brain.client import BrainHttpClient
-
 """Regression contracts for simulation pipeline."""
-
 
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
+from unittest import TestCase
 from unittest.mock import Mock
 
 from alpha_research.domain.task_execution import TaskStorageError
+from alpha_research.integrations.brain.client import BrainHttpClient
 from tests.simulation_case import SimulationCase
 
 
@@ -19,11 +18,29 @@ class SimulationPoolTests(SimulationCase):
         self.assertEqual(self.occupied(),8)
         self.assertEqual(task["reserved_slots"],8)
 
-    def test_polling_workers_share_client_and_collect_first_completed(self):
+    def test_group_keeps_variant_order_without_reposting(self):
         self.children(second="COMPLETE")
         self.assertEqual([r["alpha_id"] for r in self.again()["results"]],["Z","A"])
         self.assertEqual(len(self.posts),1)
 
+
+class FieldPipelineTests(SimulationCase):
+    def test_publisher_commits_groups_and_applies_backpressure(self):
+        self.additional_groups = {"two": "z"}
+        self.scenario(slots=1)
+        self.groups.submit(self.grant,self.stage())
+        second=self.stage("z",key="two")
+        self.refuse(second)
+        self.assertEqual(self.queue()["published_groups"],2)
+
+    def test_invalid_allocations_are_rejected_in_runtime_and_workbench(self):
+        for value in (0,9,True,1.1):
+            with self.assertRaises(ValueError):
+                self.register(slots=value)
+        self.assertFalse(self.reader.waiting())
+
+
+class SessionAuthenticationTests(TestCase):
     def test_shared_session_authenticates_once_under_concurrency(self):
         session = Mock()
         session.post.return_value = SimpleNamespace(status_code=201)
@@ -64,19 +81,3 @@ class SimulationPoolTests(SimulationCase):
             self.assertEqual(session.request.call_count, 2)
         finally:
             client.close()
-
-
-class FieldPipelineTests(SimulationCase):
-    def test_publisher_commits_groups_and_applies_backpressure(self):
-        self.additional_groups = {"two": "z"}
-        self.scenario(slots=1)
-        self.groups.submit(self.grant,self.stage())
-        second=self.stage("z",key="two")
-        self.refuse(second)
-        self.assertEqual(self.queue()["published_groups"],2)
-
-    def test_invalid_allocations_are_rejected_in_runtime_and_workbench(self):
-        for value in (0,9,True,1.1):
-            with self.assertRaises(ValueError):
-                self.register(slots=value)
-        self.assertFalse(self.reader.waiting())

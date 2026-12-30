@@ -3,10 +3,19 @@
 from contextlib import contextmanager
 import os
 from threading import Thread, current_thread, main_thread
+from time import monotonic
 from weakref import finalize
 
+from alpha_research.observability import get_logger
+from .roles import LOGINS
 from .sql import Statement
 from .sql import session as sql
+
+logger = get_logger(__name__)
+# With min_size=0 psycopg_pool retires one surplus connection per idle
+# sweep. Keep the usual four-connection pool short-lived between page visits.
+_IDLE_SWEEP_SECONDS = 15
+_MAINTENANCE_SECONDS = 1.0
 
 
 class DatabaseError(RuntimeError):
@@ -28,13 +37,51 @@ def _driver_error(exc):
     return DatabaseError("DATABASE_UNAVAILABLE", state)
 
 
+def _failure_log(phase, exc, started, role, backend=None):
+    logger.warning("PostgreSQL phase=%s role=%s backend=%s cause=%s sqlstate=%s elapsed_ms=%.1f",
+                   phase, role, backend or "-", type(exc).__name__,
+                   getattr(exc, "sqlstate", None) or "-", (monotonic() - started) * 1000)
+
+
+def _bounded_wait(operation, deadline):
+    """Limit only pool I/O, including on psycopg 3.2 which lacks wait(timeout=...)."""
+    try:
+        event = next(operation)
+        while True:
+            ready = yield event
+            if monotonic() >= deadline:
+                raise TimeoutError("database maintenance timeout")
+            event = operation.send(ready)
+    except StopIteration as done:
+        return done.value
+    finally:
+        operation.close()
+
+
+@contextmanager
+def _maintenance(connection, phase):
+    started = monotonic()
+    connection.maintenance_deadline = started + _MAINTENANCE_SECONDS
+    try:
+        yield
+    except Exception as exc:
+        # A timed-out query may still have unread results. It must never
+        # re-enter the pool, even if libpq still reports an open socket.
+        connection.close()
+        _failure_log(phase, exc, started, connection.service_role, connection.service_backend)
+        raise
+    finally:
+        connection.maintenance_deadline = None
+
+
 def _reset(connection):
     # DISCARD also removes prepared statements. Disable the matching driver cache.
     try:
-        connection.execute(sql.RESET.text)
+        with _maintenance(connection, "reset"):
+            connection.execute(sql.RESET.text)
     except Exception:
-        # Pool maintenance runs outside the transaction's exception handler.
-        connection.close()
+        # The lease has already ended. The pool replaces closed connections.
+        return
 
 
 def _finalize_pool(pid, pool):
@@ -58,37 +105,54 @@ def _driver_pool(dsn, max_size, mappings):
         raise DatabaseError("POSTGRESQL_DRIVER_REQUIRED") from None
 
     class ServiceConnection(Connection):
+        maintenance_deadline = None
+
         # Workers can log connection failures and broken connections directly.
         @classmethod
         def connect(cls, *args, **kwargs):
+            started = monotonic()
             try:
-                return super().connect(*args, **kwargs)
-            except (Error, ValueError, TypeError, OSError):
+                connection = super().connect(*args, **kwargs)
+                connection.service_role = role
+                connection.service_backend = connection.info.backend_pid
+                return connection
+            except (Error, ValueError, TypeError, OSError) as exc:
+                _failure_log("connect", exc, started, role)
                 raise OperationalError("database connection unavailable") from None
+
+        def wait(self, gen, *args, **kwargs):
+            # The driver's pool timeout only limits queueing. Its check and
+            # reset callbacks otherwise wait indefinitely for socket I/O.
+            if self.maintenance_deadline is not None:
+                gen = _bounded_wait(gen, self.maintenance_deadline)
+            return super().wait(gen, *args, **kwargs)
 
         def __repr__(self):
             return "<PostgreSQL service connection>"
 
     def check_connection(connection):
         try:
-            ConnectionPool.check_connection(connection)
+            with _maintenance(connection, "check"):
+                ConnectionPool.check_connection(connection)
         except (Error, OSError):
             raise OperationalError("database connection unavailable") from None
 
     try:
         options = conninfo_to_dict(dsn)
+        role = options.get("user") if options.get("user") in LOGINS.values() else "service"
         pool = ConnectionPool(
             connection_class=ServiceConnection,
             kwargs={**options, "row_factory": dict_row if mappings else tuple_row,
                     "connect_timeout": 5, "autocommit": True, "prepare_threshold": None},
-            min_size=0, max_size=max_size, max_waiting=max_size * 2, num_workers=1,
+            min_size=0, max_size=max_size, max_waiting=max_size * 2, num_workers=2,
+            max_idle=_IDLE_SWEEP_SECONDS,
             timeout=6, reconnect_timeout=5, open=False, reset=_reset,
             check=check_connection,
         )
         pool.open()
     except (Error, ValueError, TypeError):
         raise DatabaseError("INVALID_DATABASE_CONFIGURATION") from None
-    return pool, (Error, PoolClosed, PoolTimeout, TooManyRequests)
+    return pool, (Error, PoolClosed, PoolTimeout, TooManyRequests), role
 
 
 class ServicePool:
@@ -98,7 +162,7 @@ class ServicePool:
         if type(max_size) is not int or max_size < 1:
             raise DatabaseError("INVALID_DATABASE_CONFIGURATION")
         self._pid = os.getpid()
-        self._pool, self._errors = _driver_pool(dsn, max_size, mappings)
+        self._pool, self._errors, self._role = _driver_pool(dsn, max_size, mappings)
         # Also clean up standalone ledger instances constructed by library clients.
         self._cleanup = finalize(self, _finalize_pool, self._pid, self._pool)
 
@@ -111,11 +175,14 @@ class ServicePool:
     def connection(self):
         if self._pid != os.getpid():
             raise DatabaseError("DATABASE_PROCESS_CHANGED")
+        started, backend = monotonic(), None
         try:
             with self._pool.connection() as connection:
+                backend = connection.service_backend
                 yield connection
         except self._errors as exc:
             # This includes deferred failures at commit. Never replay a transaction.
+            _failure_log("lease" if backend else "checkout", exc, started, self._role, backend)
             raise _driver_error(exc) from None
 
     @contextmanager

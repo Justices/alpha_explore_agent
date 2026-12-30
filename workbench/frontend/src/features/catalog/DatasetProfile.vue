@@ -1,6 +1,7 @@
 <script setup>
 import { watch } from 'vue'
 import { ElAlert, ElButton, ElOption } from 'element-plus'
+import { statusText } from '../../shared/catalog/field-diagnostics.js'
 import { datasetStructure } from '../../shared/api/catalog.js'
 import SelectField from '../../shared/ui/SelectField.vue'
 import ClassificationEvidence from './ClassificationEvidence.vue'
@@ -44,7 +45,7 @@ defineExpose({load})
     <ClassificationEvidence :scope="scope" :row="structure" :dataset="dataset"
       @graph="emit('graph',$event)" @published="published"/>
     <section class="profile-section">
-      <h3>独立 Dataset 语义 · {{structure.individual_dataset_semantics?.status||'未建设'}}</h3>
+      <h3>独立 Dataset 语义 · {{statusText(structure.individual_dataset_semantics?.status)}}</h3>
       <p>{{structure.dataset?.description||structure.dataset?.name||'原生描述缺失'}}</p>
       <p v-for="c in structure.individual_dataset_semantics?.claims||[]" :key="c.axis">{{c.axis}} · {{c.statement}}（{{c.limitations}}）</p>
       <ProfileEvidence :scope="scope" :target="{kind:'dataset_semantics',dataset_id:dataset,entity_id:dataset}"/>

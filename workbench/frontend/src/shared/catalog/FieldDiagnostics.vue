@@ -2,7 +2,7 @@
 import { ElButton } from 'element-plus'
 import OnDemandDetails from '../ui/OnDemandDetails.vue'
 import {computed, nextTick, ref, watch} from 'vue'
-import {countText, reasonText, scopeLabels, statusText, summarizeField, timeText} from './field-diagnostics.js'
+import {countText, scopeLabels, summarizeField, timeText} from './field-diagnostics.js'
 import DiagnosticFill from './DiagnosticFill.vue'
 import './field-diagnostics.css'
 
@@ -12,7 +12,6 @@ const fieldId=computed(()=>props.row.field_id??props.row.id)
 const data=computed(()=>summarizeField(props.row))
 const scopeInfo=computed(()=>scopeLabels(props.row,props.scope))
 const sides=[{key:'long',label:'多头计数'},{key:'short',label:'空头计数'}]
-const skipped=computed(()=>Object.entries(props.row.batch_skipped??{}))
 async function show(){
   expanded.value=true
   await nextTick()
@@ -58,7 +57,7 @@ watch(()=>props.row,close)
         </div>
         <DiagnosticFill v-if="row.diagnostic_progress" :row="row" :scope="scope"/>
         <p v-else-if="row.diagnostic_progress===null" class="fd-warning">当前字段定义无法核验，请刷新字段目录后再补测。</p>
-        <p v-else class="fd-warning">当前工作台服务未提供补测信息。若刚更新了版本，请等运行中的任务结束后重启工作台服务。</p>
+        <p v-else class="fd-warning">当前记录缺少诊断条件依据，无法核验补测范围。</p>
         <p v-if="data.observationCount" class="fd-intro">
           <strong>如何读数</strong> 多头和空头是诊断组合的持仓计数，不能当作原始样本数或占比。条形长度仅在同一维度内按计数比较。
         </p>
@@ -99,21 +98,19 @@ watch(()=>props.row,close)
                 <strong>{{obs.condition}} · {{obs.status}}</strong>
                 <div>{{obs.time}} · {{obs.adapter}}</div>
                 <div v-if="obs.basis">{{obs.basis}}</div>
+                <div v-if="obs.settings">诊断设置指纹 <code>{{obs.settings}}</code></div>
                 <div>观测指纹 <code>{{obs.digest||'未记录'}}</code></div>
               </div>
             </OnDemandDetails>
           </section>
         </div>
-        <OnDemandDetails class="fd-context" :label="'核对诊断设置与'+(row.batch_id?'批次证据':'画像版本')">
+        <OnDemandDetails class="fd-context" label="核对诊断设置与画像版本">
           <dl class="fd-settings">
             <div v-for="item in scopeInfo.settings" :key="item.name"><dt>{{item.name}}</dt><dd>{{item.value}}</dd></div>
           </dl>
           <p v-if="!scopeInfo.settings.length">未提供诊断设置。</p>
           <p v-if="row.profile_observed_at">画像记录时间 {{timeText(row.profile_observed_at)}}</p>
-          <p v-if="row.batch_id">诊断批次 <code>{{row.batch_id}}</code></p>
-          <p v-if="row.batch_id">全批次新增 {{countText(row.batch_new_probes)}} 条探针，复用 {{countText(row.batch_reused_probes)}} 条。以上数量覆盖批次内所有字段。</p>
-          <ul v-if="skipped.length"><li v-for="[code,n] in skipped" :key="code">{{reasonText(code)}} · {{countText(n)}} 条</li></ul>
-          <p>{{row.batch_id?'批次画像':'字段画像'}} SHA-256 <code>{{row.profile_sha256||'未记录'}}</code></p>
+          <p>字段画像 SHA-256 <code>{{row.profile_sha256||'未记录'}}</code></p>
         </OnDemandDetails>
       </div>
     </dialog>

@@ -1,6 +1,6 @@
 """Regression contracts for catalog failure codes."""
 
-
+from unittest import TestCase
 
 from alpha_research.domain.platform_failures import GatewayError, PlatformError
 from alpha_research.integrations.brain.catalog_error_codes import (
@@ -8,10 +8,9 @@ from alpha_research.integrations.brain.catalog_error_codes import (
     classify_catalog_failure,
 )
 from alpha_research.workflows.regular.scope import discover_regular_scope
-from tests.catalog_case import CatalogCase
 
 
-class CatalogFailureCodeTests(CatalogCase):
+class CatalogFailureCodeTests(TestCase):
     def test_platform_error_categories_never_echo_upstream_text(self):
         examples = {
             "platform catalog changed during pagination": "CATALOG_PAGE_COUNT_CHANGED",
@@ -23,6 +22,7 @@ class CatalogFailureCodeTests(CatalogCase):
             "platform request returned HTTP 503": "CATALOG_UPSTREAM_ERROR",
             "platform request failed: ReadTimeout": "CATALOG_NETWORK_ERROR",
             "private-secret-sentinel": "CATALOG_UNKNOWN",
+            "CATALOG_DUPLICATE_IDS; secret": "CATALOG_UNKNOWN",
         }
         for message, code in examples.items():
             with self.subTest(message=message):
@@ -31,15 +31,11 @@ class CatalogFailureCodeTests(CatalogCase):
         self.assertEqual(classify_catalog_failure(OSError("secret file")), "CATALOG_LOCAL_IO_ERROR")
         self.assertEqual(classify_catalog_failure(ValueError("secret value")), "CATALOG_UNKNOWN")
 
-    def test_gateway_accepts_only_whitelisted_catalog_code(self):
-        from alpha_research.domain.platform_failures import CATALOG_FAILURE_CODES
-        for message in ("private fault","CATALOG_DUPLICATE_IDS; secret","untrusted"):
-            code=classify_catalog_failure(PlatformError(message))
-            self.assertIn(code,CATALOG_FAILURE_CODES)
-            self.assertEqual(code,"CATALOG_UNKNOWN")
-
-    def test_scope_reports_code_and_stays_unresolved(self):
+    def test_scope_propagates_only_allowlisted_failure_details_and_stays_unresolved(self):
         class GatewayStub:
+            def __init__(self, error):
+                self.error = error
+
             def call(self, command, **kwargs):
                 if command == "get_platform_setting_options":
                     return {"instrument_options": [{
@@ -47,13 +43,24 @@ class CatalogFailureCodeTests(CatalogCase):
                         "Delay": 1, "Universe": ["TOP3000"],
                     }]}
                 if command == "get_datasets":
-                    raise GatewayError("unavailable", code="CATALOG_PAGE_COUNT_CHANGED")
-                raise AssertionError("no other request is allowed")
-        result = discover_regular_scope(
-            GatewayStub(), region="USA", delay=1,
-            universe="TOP3000", dataset_ids=["analyst10"])
-        self.assertFalse(result["coverage_complete"])
-        self.assertEqual(result["datasets"], [])
-        self.assertEqual(result["catalogs"], [])
-        self.assertEqual(result["unresolved"][0]["catalog_error_code"],
-                         "CATALOG_PAGE_COUNT_CHANGED")
+                    raise self.error
+                raise AssertionError("unexpected command")
+
+        for code, details in (
+            ("CATALOG_PAGE_COUNT_CHANGED", {}),
+            ("CATALOG_UNKNOWN", {"stage": "CATALOG_SNAPSHOT_READ", "kind": "DATA_SHAPE"}),
+        ):
+            with self.subTest(code=code):
+                error = GatewayError("secret-sentinel", code=code, **details)
+                result = discover_regular_scope(
+                    GatewayStub(error), region="USA", delay=1,
+                    universe="TOP3000", dataset_ids=["analyst10"],
+                )
+                self.assertFalse(result["coverage_complete"])
+                self.assertEqual(result["datasets"], [])
+                self.assertEqual(result["catalogs"], [])
+                issue = result["unresolved"][0]
+                self.assertEqual(issue["catalog_error_code"], code)
+                for key, value in details.items():
+                    self.assertEqual(issue["catalog_error_" + key], value)
+                self.assertNotIn("secret-sentinel", str(result))

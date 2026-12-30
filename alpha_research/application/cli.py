@@ -104,7 +104,8 @@ def run_application(args, arguments):
             row = continuation(task_id=args.task_id, command=action, target=target, workflow=getattr(args, "workflow", None))
         else:
             selection = None if command == "prestudy-fields" else {"lead": args.lead, "executor": args.executor}
-            row = app.start(args, selection, operation_id=getattr(args, "operation_id", None))
+            row = app.start(args, selection, operation_id=getattr(args, "operation_id", None),
+                            confirm_duplicate_of=getattr(args, "confirm_duplicate_of", None))
         if row.get("replayed") or row.get("deleted"):
             return row
 

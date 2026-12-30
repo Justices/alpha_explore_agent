@@ -28,7 +28,7 @@ test('probe parameters describe the frozen conditions and retain counts without 
   assert.equal(conditionText('sign_and_center','mean66_positive'),'66 日均值 > 0')
   assert.equal(conditionText('distribution_shape','zscore_tail3'),'Z 分数绝对值 > 3')
   assert.equal(conditionText('nominal_coverage','nonnull'),'字段值非缺失')
-  const observations=[0,2].map(n=>({status:'PARTIAL',parameter:n?'positive':'negative',adapter:'vec_avg',
+  const observations=[0,2].map(n=>({status:'PARTIAL',fresh:true,parameter:n?'positive':'negative',adapter:'vec_avg',
     counts:{long_count:n,short_count:2118},observed_at:'2026-12-17T07:47:41+00:00',source_sha256:'d'.repeat(64)}))
   const view=summarizeField({diagnostics:{sign_and_center:{status:'PARTIAL',observations}}})
   const sign=view.parts[4]
@@ -41,6 +41,8 @@ test('probe parameters describe the frozen conditions and retain counts without 
   assert.equal(sign.observations[0].digest,'d'.repeat(64))
   assert.equal(sign.observations[0].condition,'字段值 < 0')
   assert.doesNotMatch(JSON.stringify(sign),/%/)
+  const expired=observations.map(row=>({...row,fresh:false}))
+  assert.equal(summarizeField({diagnostics:{sign_and_center:{observations:expired}}}).measured,0)
 })
 
 test('malformed, unknown and skipped evidence cannot produce zero or a measured dimension',()=>{

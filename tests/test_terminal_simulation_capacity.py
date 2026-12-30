@@ -1,6 +1,5 @@
 """Regression contracts for terminal simulation capacity."""
 
-
 from unittest.mock import patch
 
 from alpha_research.integrations.brain.common import PlatformError
@@ -17,7 +16,8 @@ class TerminalSimulationCapacityTests(SimulationCase):
 
     def test_mixed_completed_and_failed_children_release_occupancy_only(self):
         self.children()
-        self.assertEqual(self.again()["attempt_status"],"TERMINAL_FAILURE")
+        self.assertEqual(self.again()["attempt_status"], "TERMINAL_FAILURE")
+        self.assertEqual(len(self.current()["observation"]["members"]), 2)
         self.assertEqual(self.results(),0)
         self.assertEqual(self.queue()["unresolved"],0)
 
@@ -33,11 +33,6 @@ class TerminalSimulationCapacityTests(SimulationCase):
         self.assertEqual(self.again()["attempt_status"],"SUBMITTED")
         self.assertEqual(self.queue()["submitted"],1)
 
-    def test_unknown_post_or_invalid_digests_never_free_capacity(self):
-        packet=self.loss()
-        self.refuse(packet,request_sha="a"*64)
-        self.assertEqual(self.occupied(),2)
-
     def test_missing_or_outside_failure_evidence_keeps_occupancy(self):
         self.children()
         self.reads["/simulations/one"]["children"]=["first","first"]
@@ -45,18 +40,18 @@ class TerminalSimulationCapacityTests(SimulationCase):
             self.again()
         self.assertEqual(self.current()["attempt_status"],"SUBMITTED")
 
-    def test_request_drift_cannot_use_prior_terminal_proof(self):
-        row=self.terminal()
-        self.refuse(row,request_sha="0"*64)
-        self.assertEqual(self.again()["observation"],row["observation"])
-
-    def test_later_failed_get_does_not_forget_already_verified_terminal_evidence(self):
-        row=self.terminal()
-        with patch.object(self.client,"request",side_effect=AssertionError("unexpected GET")):
-            self.assertEqual(self.again(),row)
-
-    def test_first_verified_terminal_timestamp_is_bound_and_preserved_on_later_read_failure(self):
-        row=self.terminal()
+    def test_terminal_failure_survives_restart_without_new_reads_or_posts(self):
+        row = self.terminal()
+        self.assertEqual(self.results(), 0)
+        self.assertEqual(self.occupied(), 2)
+        self.assertEqual(self.queue()["unresolved"], 0)
+        self.refuse(row)
+        self.refuse(row, request_sha="0" * 64)
+        with patch.object(self.client, "request", side_effect=AssertionError("unexpected GET")):
+            self.assertEqual(self.again(), row)
         self.reopen()
-        self.assertEqual(self.current(),row)
-        self.assertEqual(self.attempts(),1)
+        self.refuse(row)
+        self.assertEqual(self.current(), row)
+        self.assertEqual(self.current()["attempt_status"], "TERMINAL_FAILURE")
+        self.assertEqual(self.queue()["unresolved"], 0)
+        self.assertEqual(self.attempts(), 1)

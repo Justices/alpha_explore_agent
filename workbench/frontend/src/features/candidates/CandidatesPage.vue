@@ -59,12 +59,9 @@ function compareSelected(){
 }
 function detail(row){
   return JSON.stringify({
-    candidate_id:row.candidateId,policy_sha256:row.policy,evidence_sha256:row.evidence,
-    expression:row.expression,fields:row.fields,operators:row.operators,idea:row.idea,metrics:row.metrics,
-    data_reason:row.dataReason,operator_reason:row.operatorReason,economics:row.economics,
-    settings:row.settings,units:row.units,failures:row.failures,pending:row.pending,
-    local_self_correlation:row.localSelf,audit_stages:row.auditStages,preferred_evidence_available:row.preferredEvidenceAvailable,preferred_evidence:row.preferredEvidence,
-    source_ref:row.sourceRef,candidate_ref:row.reference,receipt_ref:row.receipt
+    task_id:row.taskId,alpha_id:row.alphaId,candidate_id:row.candidateId,
+    review_id:row.reviewId,audit_id:row.auditRef,policy_sha256:row.policy,evidence_sha256:row.evidence,
+    metrics:row.metrics,audit_stages:row.auditStages,source_ref:row.sourceRef,candidate_ref:row.reference
   },null,2)
 }
 function clearFilters(){Object.assign(filters,defaults)}
@@ -123,18 +120,18 @@ const agentColumns=[{"key":"c0","label":"Alpha ID","required":true,"class":"mono
       <template #cell-c2="{row}"><ElTag round type="info">{{ row.status || '未知' }}</ElTag></template>
       <template #cell-c3="{row}"><ElTag round type="info">{{ row.preferred || '未知' }}</ElTag></template>
       <template #cell-c4="{row}">{{ getValue(row,'ra') }}</template>
-      <template #cell-c5="{row}">{{ row.localSelfStatus }} / {{ getValue(row,'localSelf.value') }}</template>
+      <template #cell-c5="{row}">{{ getValue(row,'metrics.local') }}</template>
       <template #cell-c6="{row}">{{ getValue(row,'metrics.sharpe') }} / {{ getValue(row,'metrics.fitness') }}</template>
       <template #cell-c7="{row}">{{ getValue(row,'metrics.turnover') }} / {{ getValue(row,'metrics.drawdown') }}</template>
       <template #cell-c8="{row}">{{ getValue(row,'metrics.prod') }} / {{ getValue(row,'metrics.self') }}</template>
       <template #cell-c9="{row}">{{ row.evidenceAvailable ? '已匹配' : '评估明细待核验' }}</template>
       <template #cell-c10="{row}"><ElCheckbox :model-value="selected.includes(row.key)" :disabled="selected.length>=4&&!selected.includes(row.key)" :aria-label="'选择 '+row.alphaId+' 对比'" @change="toggle(row)" /></template>
       <template #detail="{row}"><OnDemandDetails :label="row.alphaId+' · 研究与证据详情'">
-        <p v-if="row.expression">表达式 {{row.expression}}</p>
-        <p v-if="row.idea">研究思路 {{row.idea}}</p>
         <p>RA 失败项 {{getValue(row,'ra')}} · PC {{getValue(row,'metrics.prod')}} · SC {{getValue(row,'metrics.self')}}</p>
         <ElAlert v-if="row.failures?.length" type="error" :closable="false" show-icon :title="'失败 ' + getValue(row,'failures')" />
         <p v-if="row.pending?.length" class="warn-text">待补 {{getValue(row,'pending')}}</p>
+        <p v-if="row.auditStages?.preferred.failures?.length">优选未通过项 {{getValue(row,'auditStages.preferred.failures')}}</p>
+        <p v-if="row.auditStages?.preferred.pending?.length" class="warn-text">优选待补 {{getValue(row,'auditStages.preferred.pending')}}</p>
         <OnDemandDetails label="核对原始证据"><pre class="detail">{{detail(row)}}</pre></OnDemandDetails>
       </OnDemandDetails></template>
     </DataTable>

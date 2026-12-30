@@ -21,10 +21,11 @@ export async function catalogSettings({ refresh = false, signal } = {}) {
   if (!Array.isArray(body?.scopes) || body.source !== 'BRAIN') throw new Error('平台设置响应缺少原始证据')
   return body
 }
-export async function catalogDatasetPage(scope,{category='',refresh=false,signal,page=1,pageSize=20,q='',direction='asc'}={}){
+export async function catalogDatasetPage(scope,{category='',refresh=false,signal,page=1,pageSize=20,q='',direction='asc',includeIds=false}={}){
   const p=datasetPageParams(scope)
   if(category)p.set('category',category)
   if(refresh)p.set('refresh','1')
+  if(includeIds)p.set('include_ids','1')
   p.set('page',String(page));p.set('page_size',String(pageSize));p.set('q',q);p.set('direction',direction)
   const {body}=await getJson('/api/catalog/datasets?'+p,{signal})
   validatePage(body,pageSize)
@@ -36,27 +37,34 @@ export async function catalogDatasetPage(scope,{category='',refresh=false,signal
     throw new Error('Dataset 目录范围与当前选择不一致')
   if(category&&body.items.some(row=>!Array.isArray(row.categories)||!row.categories.includes(category)))
     throw new Error('Dataset 目录包含不属于当前 Category 的记录')
+  if(!digest(body.catalog_version)||!Number.isInteger(body.catalog_count)||body.catalog_count<body.total)
+    throw new Error('Dataset 目录缺少版本或完整数量，请重新读取')
+  if(includeIds){
+    const ids=new Set(Array.isArray(body.dataset_ids)?body.dataset_ids:[])
+    if(!Array.isArray(body.dataset_ids)||ids.size!==body.catalog_count||ids.size!==body.dataset_ids.length||
+       body.dataset_ids.some(id=>typeof id!=='string'||!id)||body.items.some(row=>!ids.has(row.id)))
+      throw new Error('Dataset 选择范围与目录版本不一致')
+  }
   return body
 }
 // Explicit field lists may name Datasets outside the displayed page. Keep the
 // lookup read-only and reject a different snapshot before preparing the plan.
 export async function confirmDatasetMembers(scope,ids,version,signal){
   const missing=new Set(ids)
-  for(let page=1;missing.size;page++){
-    const result=await catalogDatasetPage(scope,{signal,page,pageSize:100})
-    if(!result.complete||result.page!==page||result.catalog_version!==version)
-      throw new Error('Dataset 目录已变化或不完整，请重新读取目录后核对。')
-    for(const row of result.items)missing.delete(row.id)
-    if(page===result.total_pages)break
-  }
+  if(!missing.size)return
+  const result=await catalogDatasetPage(scope,{signal,pageSize:1,includeIds:true})
+  if(!result.complete||result.catalog_version!==version)
+    throw new Error('Dataset 目录已变化或不完整，请重新读取目录后核对。')
+  for(const id of result.dataset_ids)missing.delete(id)
   if(missing.size)throw new Error('当前目录中没有这些 Dataset，请核对 '+[...missing].join('、'))
 }
-export async function catalogFields(scope, { category = '', datasetId = '', q = '',
+export async function catalogFields(scope, { category = '', datasetId = '', q = '', profile = false,
   type = '', filters = {}, cursor = null, pageSize = 25, refresh = false, signal } = {}) {
   if (refresh && cursor) throw new Error('刷新字段目录必须从首页开始')
   const p = scopeParams(scope)
   if (category) p.set('category',category)
   if (datasetId) p.set('dataset_id',datasetId)
+  if (profile) p.set('profile','1')
   if (q) p.set('q',q)
   if (type) p.set('field_type',type)
   const filterError=validateFieldFilters(filters);if(filterError)throw new Error(filterError)
@@ -72,6 +80,11 @@ export async function catalogFields(scope, { category = '', datasetId = '', q = 
       (body.next_cursor !== null && typeof body.next_cursor !== 'string')) {
     throw new Error('字段目录游标或分区响应不完整')
   }
+  if(!sameScope(body.scope,scope)||(datasetId&&body.partition_dataset_id!==datasetId)||
+     body.items.some(row=>row.dataset_id!==body.partition_dataset_id||!digest(row.definition_sha256)))
+    throw new Error('字段目录范围或字段定义与当前选择不一致')
+  if(profile&&body.items.some(row=>!row.diagnostics||!row.diagnostic_progress||!row.semantic_status))
+    throw new Error('当前字段缺少画像或诊断信息，请重新读取')
   return body
 }
 export async function categoryStructure(scope, { category = '', refresh = false, signal,
@@ -170,13 +183,19 @@ export async function prepareFieldCatalog(scope, datasetIds) {
   }
   const body = {kind:'fields',region:scope.region,delay:Number(scope.delay),universe:scope.universe,dataset_ids:ids}
   const result = (await postJson('/api/catalog/pull',body)).body
-  if (!result || typeof result !== 'object' || Array.isArray(result)) throw new Error('字段目录准备响应格式无效')
+  const remaining=new Set(ids)
+  if(result?.source!=='BRAIN'||result.complete!==true||!Array.isArray(result.items)||
+     result.items.some(row=>!remaining.delete(row?.dataset_id)||!Number.isInteger(row.count)||row.count<0)||
+     remaining.size||result.count!==result.items.reduce((sum,row)=>sum+row.count,0))
+    throw new Error('字段目录准备结果与所选 Dataset 不一致，请重新读取目录')
   return result
 }
 
 export async function prepareOperatorCatalog() {
   const result=(await postJson('/api/catalog/pull',{kind:'operators'})).body
-  if (!result || typeof result !== 'object' || Array.isArray(result)) throw new Error('算子目录准备响应格式无效')
+  if(result?.source!=='BRAIN'||result.complete!==true||result.items?.length!==1||
+     !Number.isInteger(result.count)||result.count<0||result.items[0]?.count!==result.count)
+    throw new Error('算子目录准备响应格式无效')
   return result
 }
 
@@ -190,14 +209,15 @@ export async function localDataProfiles({kind='scopes',scope,datasetId,q='',filt
   const filterError=validateFieldFilters(filters);if(filterError)throw new Error(filterError)
   if(kind==='fields')appendFieldFilters(p,filters)
   const {body}=await getJson('/api/data-profiles?'+p,{signal})
-  if(body?.source!=='LOCAL_CACHE_ONLY'||body.kind!==kind||!Array.isArray(body.items)||!Array.isArray(body.scopes)||
-     !Number.isInteger(body.total)||body.total<0||body.page!==page||body.page_size!==pageSize)
+  validatePage(body,pageSize)
+  if(body.source!=='LOCAL_CACHE_ONLY'||body.kind!==kind||!Array.isArray(body.scopes)||
+     body.page!==Math.min(page,body.total_pages))
     throw new Error('本地画像证据契约不匹配')
   if(kind!=='scopes'){
     if(scope&&(!body.scope||body.scope.region!==scope.region||String(body.scope.delay)!==String(scope.delay)||body.scope.universe!==scope.universe))
       throw new Error('本地画像范围不匹配')
-    if(kind==='fields'&&datasetId&&body.dataset_id!==datasetId)throw new Error('本地字段归属不匹配')
-    if(body.items.length!==Math.min(pageSize,Math.max(0,body.total-(page-1)*pageSize)))throw new Error('本地画像分页不匹配')
+    if(datasetId&&(body.dataset_id!==datasetId||body.items.some(row=>(kind==='fields'?row.dataset_id:row.id)!==datasetId)))
+      throw new Error('本地画像归属不匹配')
   }
-  return {...body,total_pages:Math.max(1,Math.ceil(body.total/pageSize))}
+  return body
 }

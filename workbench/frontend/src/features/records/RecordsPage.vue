@@ -26,19 +26,15 @@ const snapshot=ref(null)
 const ready=computed(()=>!!snapshot.value?.records&&/^"[0-9a-f]{64}"$/.test(snapshot.value?.etag||''))
 const cases=computed(()=>snapshot.value?.records?.cases||[])
 const alphas=computed(()=>snapshot.value?.records?.alphas||[])
-const caseOptions=computed(()=>{
-  const rows=[...caseRows.value]
-  const selected=cases.value.find(row=>row.id===alphaForm.caseId)
-  if(selected&&!rows.some(row=>row.id===selected.id))rows.unshift(selected)
-  return rows
-})
 const caseQuery=usePagedQuery(args=>readRecordPage('cases',args),{key:'records-cases',initialDirection:'asc'})
 const alphaQuery=usePagedQuery(args=>readRecordPage('alphas',args),{key:'records-alphas',initialDirection:'asc'})
 const {result:casePage,items:caseRows,error:caseError,loading:caseLoading,query:caseSearch,direction:caseDirection,pageSize:caseSize,go:goCase,search:searchCase,order:orderCase,resize:resizeCase,refresh:refreshCases}=caseQuery
 const {result:alphaPage,items:alphaRows,error:alphaError,loading:alphaLoading,query:alphaSearch,direction:alphaDirection,pageSize:alphaSize,go:goAlpha,search:searchAlpha,order:orderAlpha,resize:resizeAlpha,refresh:refreshAlphas}=alphaQuery
 function refreshLists(){return Promise.all([refreshCases(),refreshAlphas()])}
 watch(()=>store.refreshVersion,()=>{if(!caseLoading.value&&!alphaLoading.value)refreshLists()})
-const readOnly=computed(()=>casePage.value?.writable===false || alphaPage.value?.writable===false)
+const revisionMismatch=computed(()=>casePage.value && alphaPage.value && casePage.value.revision!==alphaPage.value.revision)
+const revision=computed(()=>revisionMismatch.value ? null : casePage.value?.revision ?? alphaPage.value?.revision)
+const readOnly=computed(()=>casePage.value?.writable!==true || alphaPage.value?.writable!==true || revisionMismatch.value)
 const busy=ref(false),error=ref(''),notice=ref(''),upload=ref(null)
 const mode=ref('')
 const editingAlpha=ref(null)
@@ -52,10 +48,10 @@ async function loadSnapshot(expected=null){
   snapshot.value=data
 }
 async function openEditor(kind,row=null){
-  if(busy.value||editorOpen.value)return
+  if(readOnly.value||busy.value||editorOpen.value)return
   busy.value=true;error.value='';snapshot.value=null
   try{
-    await loadSnapshot(row?(kind==='case'?casePage.value?.revision:alphaPage.value?.revision):null)
+    await loadSnapshot(revision.value)
     if(row){
       const original=(kind==='case'?cases.value:alphas.value).find(item=>item.id===row.id)
       if(!original)throw new Error('记录已不存在，请刷新列表')
@@ -76,7 +72,7 @@ const caseForm=reactive({name:'',workflow:'regular',region:'',dataset:'',categor
 const alphaForm=reactive({caseId:'',name:'',alphaId:'',dataset:'',category:'',delay:'',universe:'',
   expression:'',fields:'',operators:'',operatorCount:'',idea:'',dataReason:'',operatorReason:'',
   economics:'',settings:'',receipt:'',units:''})
-const selectedCase=computed(()=>caseOptions.value.find(row=>row.id===alphaForm.caseId)||cases.value.find(row=>row.id===alphaForm.caseId)||null)
+const selectedCase=computed(()=>cases.value.find(row=>row.id===alphaForm.caseId)||null)
 watch(()=>caseForm.workflow,workflow=>{
   caseForm.delay=workflow==='regular'?'1':''
   if(workflow!=='optimization'){caseForm.sourceId='';caseForm.sourceType='';caseForm.sourceSnapshot=''}
@@ -142,23 +138,17 @@ async function updateAlpha(next){
   } catch(e) { if(!error.value) error.value=e.message }
 }
 async function exportRecords(){
-  if(busy.value||editorOpen.value)return
+  if(!revision.value||busy.value||editorOpen.value)return
   busy.value=true;error.value=''
   try{
-    await loadSnapshot()
-    if(snapshot.value.database)return await exportDatabaseRecord('manual',snapshot.value.etag,downloads.signal)
-    const blob=new Blob([JSON.stringify(snapshot.value.records,null,2)],{type:'application/json'})
-    const url=URL.createObjectURL(blob)
-    const a=document.createElement('a')
-    a.href=url;a.download='alpha-research-workbench-v1.json';a.click()
-    setTimeout(()=>URL.revokeObjectURL(url),1000)
+    await exportDatabaseRecord('manual',revision.value,downloads.signal)
   }catch(e){error.value=e.message}
   finally{snapshot.value=null;busy.value=false}
 }
 async function importRecords(event){
   const file=event.target.files?.[0]
   event.target.value=''
-  if(!file || busy.value || editorOpen.value)return
+  if(!file || readOnly.value || busy.value || editorOpen.value)return
   try {
     if(file.size>5*1024*1024)throw new Error('文件超过 5 MB')
     busy.value=true;error.value=''
@@ -179,13 +169,14 @@ const alphaColumns=[{"key":"c0","label":"名称","required":true},{"key":"c1","l
   <StatePanel title="手工研究记录" :error="''" :loading="false" :empty="false">
     <ElAlert v-if="caseError||alphaError" type="error" :closable="false" show-icon :title="caseError||alphaError" />
     <p v-if="caseLoading||alphaLoading" class="notice">正在读取项目记录页…</p>
-    <p>手工记录保存在{{casePage?.source==='postgresql'?'项目数据库':'本地'}}，不会启动回测或授予 Alpha 资格。修改表达式、设置或指标后，需要重新核对相关审核证据。</p>
-    <p v-if="readOnly" role="status">当前工作台仅有读取和导出权限。</p>
+    <p>手工记录保存在项目数据库，不会启动回测或授予 Alpha 资格。修改表达式、设置或指标后，需要重新核对相关审核证据。</p>
+    <p v-if="revisionMismatch" class="warn-text" role="status">研究任务与 Alpha 列表版本不一致，请刷新列表版本后再操作。</p>
+    <p v-else-if="casePage?.writable===false || alphaPage?.writable===false" role="status">当前工作台仅有读取和导出权限。</p>
     <div class="actions">
       <ElButton type="primary" :disabled="readOnly||busy||editorOpen" @click="openEditor('case')">新建手工任务</ElButton>
       <ElButton :disabled="readOnly||busy||editorOpen||!casePage?.case_count" @click="openEditor('alpha')">新建手工 Alpha</ElButton>
       <span v-if="editorOpen" role="status">编辑内容尚未保存，请保存或取消后导出</span>
-      <ElButton :disabled="busy||editorOpen" @click="exportRecords">JSON 导出</ElButton>
+      <ElButton :disabled="!revision||busy||editorOpen" @click="exportRecords">JSON 导出</ElButton>
       <ElButton :disabled="readOnly||busy||editorOpen" @click="upload?.click()">JSON 合并导入</ElButton>
       <input ref="upload" type="file" accept="application/json,.json" hidden @change="importRecords" />
       <ElButton :disabled="busy" @click="resetSnapshot">刷新列表版本</ElButton>
@@ -225,8 +216,8 @@ const alphaColumns=[{"key":"c0","label":"名称","required":true},{"key":"c1","l
     </form>
     <form v-if="mode==='alpha'" class="form-grid" @submit.prevent="addAlpha">
       <SelectField label="关联研究任务" v-model="alphaForm.caseId" aria-required="true"
-        clearable value-on-clear="" placeholder="请选择任务（当前 Case 页）" filterable>
-        <ElOption v-for="c in caseOptions" :key="c.id" :value="c.id" :label="c.name + ' / ' + c.workflow" />
+        clearable value-on-clear="" placeholder="请选择任务" filterable>
+        <ElOption v-for="c in cases" :key="c.id" :value="c.id" :label="c.name + ' / ' + c.workflow" />
       </SelectField>
       <label>Alpha 名称<ElInput v-model="alphaForm.name" required maxlength="200" /></label>
       <label>BRAIN Alpha ID（可选）<ElInput v-model="alphaForm.alphaId" /></label>

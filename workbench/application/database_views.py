@@ -15,6 +15,8 @@ from alpha_research.qualification.pool import policy_selection
 from alpha_research.domain.simulation_limits import MAX_SLOTS
 from alpha_research.state.fingerprint import fingerprint_json
 
+from .result_views import simulation_result
+
 
 TASK_VIEW_ROUTE = re.compile(r"/api/tasks/([a-f0-9]{32}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})/(events|detail|status)")
 
@@ -57,13 +59,18 @@ def task_view(row, permits):
     queue_block = ("旧命令或启动依据不符合当前执行契约，无法领取。"
                    if row.get("queue_eligible") is False else None)
     request = row.get("request") or {}
+    scope = {**request, "region": row["region"] or request.get("region"),
+             "alpha_id": row["source_alpha_id"] or request.get("alpha_id")}
+    # A prestudy task owns a single target, not every dataset of the parent plan.
+    if row["mode"] == "field_prestudy" and request.get("target_id"):
+        scope["dataset_ids"] = [request["target_id"]]
     kind = {"field_prestudy": "prestudy", "profile": "cognition"}.get(row["mode"], "alpha")
     public = {key: value for key, value in row.items() if key != "allowed_commands"}
     return {**public, "task_kind": kind, "available_actions": actions, "contract_compatible": compatible, "queue_blocked_reason": queue_block,
             "can_rename": compatible and permits("rename"),
             "can_request_delete": "delete" in actions,
             "action_launch_id": row["launch_id"], "action_revision": row["revision"],
-            "task_scope": {**request, "region": row["region"], "alpha_id": row["source_alpha_id"]},
+            "task_scope": scope,
             "pending_simulations": row["pending_groups"], "simulation_slots": row["slots"],
             "stop_reason": row["reason"], "storage": "postgresql"}
 
@@ -90,13 +97,10 @@ class DatabaseViews:
         return bool(allowed and all(allowed(role) for role in required_roles(command, target, mode=mode)))
 
     def task(self, task_id):
-        report = self.reader.report("tasks", task_id=task_id, limit=1)
-        if not report["rows"]:
+        data = self.browse("tasks", {"task_id": task_id, "page_size": 1}, sort="updated_at", progress=True)
+        if not data["items"]:
             raise TaskStorageError("TASK_NOT_FOUND")
-        row = report["rows"][0]
-        return task_view({"id": row["identity"], "task_id": row["task"], "status": row["state"],
-                          "updated_at": row["stamp"], "label": row["label"],
-                          "evidence_id": row["proof"], **row["attrs"]}, self.permits)
+        return task_view(data["items"][0], self.permits)
 
     def slots(self):
         current = self.reader.capacity()
@@ -217,7 +221,7 @@ class DatabaseViews:
             return self.reader.operation(params["operation_id"])
         area = {"/api/campaigns": "campaigns", "/api/runtime-history": "runtime"}.get(path, "tasks")
         data = self.browse(area, params, sort="updated_at", kind=params.get("kind", "all"),
-                           progress=path == "/api/tasks" and not params)
+                           progress=path == "/api/tasks")
         rows = [task_view(row, self.permits) for row in data["items"]]
         if area == "runtime":
             rows = [dict(row, kind=row["workflow"] + "_runs",
@@ -225,6 +229,8 @@ class DatabaseViews:
         data["items"] = rows
         if path == "/api/launch":
             return rows[0] if rows else {"status": "idle"}
+        if path != "/api/tasks":
+            return data
         return {**data, "queue": {"active": [r["task_id"] for r in rows if r["status"] in ("running", "recovering")],
                                   "waiting": [r["task_id"] for r in rows if r["status"] == "queued"]}, "slots": self.slots()}
 
@@ -234,12 +240,23 @@ class DatabaseViews:
         if ids is not None and (not isinstance(ids, list) or not all(isinstance(i, str) for i in ids)):
             raise ValueError("无效的选择")
         if path == "/api/prestudy-results":
-            return {**self.browse("diagnostics", params, sort="updated_at"), "task_id": tid, "source": "LOCAL_PRESTUDY_EVIDENCE"}
+            data = self.browse("diagnostics", params, sort="updated_at")
+            # A field prestudy has one frozen case. Never join the latest catalog
+            # or a different task's observations to a historical measurement.
+            scope = None
+            if tid and data["items"]:
+                cases = self.reader.report("cases", task_id=tid, limit=1)
+                if cases["rows"] and not cases["more"]:
+                    case = cases["rows"][0]
+                    scope = {key: case["attrs"][key] for key in ("region", "delay", "universe")}
+                    scope["dataset_id"] = case["label"]
+            return {**data, "task_id": tid, "scope": scope, "source": "LOCAL_PRESTUDY_EVIDENCE"}
         if path == "/api/simulation-results":
             verified = params.get("verified_only", "0")
             if verified not in ("0", "1"):
                 raise ValueError("无效的读回筛选")
             data = self.browse("simulations", params, sort="updated_at", verified=verified == "1", ids=ids)
+            data["items"] = [simulation_result(row) for row in data["items"]]
             return {**data, "inventory_scope": "LOCAL_INTENT_EVIDENCE"}
         if path == "/api/evaluations":
             kind, sort = params.get("kind", "candidate"), params.get("sort", "updated_at")
@@ -259,7 +276,7 @@ class DatabaseViews:
             data = self.alpha_report(params, ids)
             data["items"] = [dict(id=e["alpha_id"], name=e["alpha_id"], alphaId=e["alpha_id"], candidateId=e["candidate_id"],
                                   entry=e, status=e["candidate_status"], region=e["region"], workflow=e["workflow"],
-                                  candidate_evidence=e, preferred_evidence=e, metrics=e["metrics"]) for e in data["items"]]
+                                  metrics=e["metrics"]) for e in data["items"]]
             return data
         else:
             raise ValueError("无效的成果来源")
@@ -309,10 +326,11 @@ class DatabaseViews:
             if path == "/api/research-summary":
                 attempts = self.browse("batches", collection_params(params, "research_attempts", primary=True), ref=ref)
                 reviews = self.browse("reviews", collection_params(params, "dataset_reviews"), ref=ref)
-                return dict(research_attempts=attempts.pop("items"), research_attempts_page=attempts,
+                return dict(campaign_id=ref, task_id=params.get("task_id"),
+                            research_attempts=attempts.pop("items"), research_attempts_page=attempts,
                             dataset_reviews=reviews.pop("items"), dataset_reviews_page=reviews)
             view = params.get("view", "subtasks")
             if view not in ("batches", "subtasks", "combinations", "reviews", "selected_datasets", "unselected_datasets", "unresolved"):
                 raise ValueError("未知 Campaign 视图")
-            return {**self.browse(view, params, ref=ref), "campaign_id": ref, "view": view}
+            return {**self.browse(view, params, ref=ref), "campaign_id": ref, "task_id": params.get("task_id"), "view": view}
         raise LookupError(path)

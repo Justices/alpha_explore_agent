@@ -1,6 +1,5 @@
 """Regression contracts for canary distribution package."""
 
-
 from alpha_research.workflows.regular.canary.distribution import distribution_manifest
 from alpha_research.workflows.regular.canary.service import CanaryError
 from tests.distribution_case import DistributionCase
@@ -17,7 +16,9 @@ class CanaryDistributionPackageTests(DistributionCase):
 
     def test_package_generated_manifest_is_idempotent_and_runs_offline_audit(self):
         self._export()
-        first=self._audit()
+        first = self._audit()
+        self.assertFalse(first["simulation_invoked"])
+        self.assertFalse(first["model_invoked"])
         self.assertEqual(self.stored()["manifest"],self.manifest)
         self.assertEqual(self._audit(),first)
         self.assertIsNotNone(first["computed_metrics"])
@@ -51,12 +52,6 @@ class CanaryDistributionPackageTests(DistributionCase):
         with self.assertRaises(CanaryError):
             self._audit()
         self.assertIsNone(self.stored())
-
-    def test_offline_report_never_authorizes_model_or_simulation(self):
-        self._export()
-        report=self._audit()
-        self.assertFalse(report["simulation_invoked"])
-        self.assertFalse(report["model_invoked"])
 
     def test_parser_defaults_are_conservative(self):
         self._export()

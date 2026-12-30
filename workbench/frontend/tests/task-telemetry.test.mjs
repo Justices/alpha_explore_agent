@@ -1,25 +1,15 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {telemetrySummary} from '../src/features/research/task-telemetry.js'
-test('unknown telemetry is not replaced with zero',()=>{
-  const m=telemetrySummary({})
-  assert.equal(m.http,null)
-  assert.equal(m.tokenIn,null)
-  assert.equal(m.catalog[0].lookups,null)
+
+test('missing model totals and unknown token sums stay distinct from measured zero',()=>{
+  assert.deepEqual(telemetrySummary({}),[])
+  assert.deepEqual(telemetrySummary({model_usage:{calls:0,reported_input:null,reported_output:null}}),[['模型调用',0]])
 })
-test('logical operator reads are separated from physical requests and token samples',()=>{
-  const m=telemetrySummary({runtime_observations:{scope:'admitted_connection',state:'active',rows:[
-    {kind:'catalog_lookup',endpoint:'OPERATORS',count:12},
-    {kind:'catalog_case_hit',endpoint:'OPERATORS',count:11},
-    {kind:'catalog_platform_fetch',endpoint:'OPERATORS',count:1},
-    {kind:'http_request',endpoint:'OPERATORS',count:2,http_429:1,errors:0}
-  ]},pipeline_metrics:{scope:'recent_launch_log_window',observations:4,
-    model:{returned:2,failed:0,usage_known:1,usage_unknown:1,token_in:100,token_out:20}}})
-  assert.equal(m.catalog[0].lookups,12)
-  assert.equal(m.catalog[0].http,2)
-  assert.equal(m.catalog[0].caseHits,11)
-  assert.equal(m.rateLimited,1)
-  assert.equal(m.tokenIn,100)
-  assert.equal(m.usageUnknown,1)
-  assert.equal(m.cacheRate,null)
+
+test('task usage reports incomplete observations without manufacturing failed or returned calls',()=>{
+  const stats=telemetrySummary({model_usage:{calls:9,in_flight:2,unknown:1,failed:0,
+    reported_input:100,reported_output:20,incomplete_usage:4}})
+  assert.deepEqual(stats,[['模型调用',9],['调用中',2],['结果待核对',1],['调用失败',0],
+    ['已报告输入 Token',100],['已报告输出 Token',20],['用量不完整',4]])
 })

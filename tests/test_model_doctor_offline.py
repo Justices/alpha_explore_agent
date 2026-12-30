@@ -1,4 +1,5 @@
 """Local Doctor diagnostics remain secret-safe and network-free."""
+
 import unittest
 import json
 from pathlib import Path
@@ -71,36 +72,28 @@ class DoctorOfflineTests(unittest.TestCase):
             self.assertEqual(result["roles"]["research_lead"]["reason"], "CLAUDE_USER_SETTINGS_UNREADABLE")
             self.assertNotIn("private-invalid", str(result))
 
-    def test_valid_sdk_and_environment_ready_without_provider_call(self):
-        with patch("alpha_research.agents.doctor._openai_sdk_present", return_value=True):
-            result = check_registered_roles(deepseek_roles(), environ={
-                "DEEPSEEK_API_KEY": "private-test-value",
-            })
-        self.assertEqual(result["status"], "READY_LOCAL")
-        self.assertFalse(result["provider_invoked"])
-        self.assertFalse(result["brain_invoked"])
-        self.assertFalse(result["remote_health_verified"])
-        self.assertNotIn("private-test-value", str(result))
-
-    def test_missing_environment_has_specific_diagnostic(self):
-        with patch("alpha_research.agents.doctor._openai_sdk_present", return_value=True):
-            result = check_registered_roles(deepseek_roles(), environ={})
-        self.assertEqual(result["status"], "BLOCKED_LOCAL")
-        for role in ("research_lead", "research_executor"):
-            self.assertIn("DEEPSEEK_API_KEY", result["roles"][role]["reason"])
-            self.assertFalse(result["roles"][role]["ready_local"])
-
-    def test_missing_sdk_is_distinguished_from_missing_key(self):
-        with patch("alpha_research.agents.doctor._openai_sdk_present", return_value=False):
-            result = check_registered_roles(deepseek_roles(), environ={
-                "DEEPSEEK_API_KEY": "private-test-value",
-            })
-        self.assertEqual(result["status"], "BLOCKED_LOCAL")
-        for row in result["roles"].values():
-            self.assertIn("OpenAI Python SDK not installed", row["reason"])
-            self.assertNotIn("environment missing", row["reason"])
-            self.assertNotIn("private-test-value", row["reason"])
-
-
+    def test_sdk_diagnostics_distinguish_missing_package_and_missing_credentials(self):
+        configured = {"DEEPSEEK_API_KEY": "private-test-value"}
+        for installed, env, reason in (
+            (True, configured, None),
+            (True, {}, "DEEPSEEK_API_KEY"),
+            (False, configured, "OpenAI Python SDK not installed"),
+        ):
+            with self.subTest(installed=installed, configured=bool(env)), patch(
+                "alpha_research.agents.doctor._openai_sdk_present", return_value=installed
+            ):
+                result = check_registered_roles(deepseek_roles(), environ=env)
+                self.assertEqual(result["status"], "BLOCKED_LOCAL" if reason else "READY_LOCAL")
+                self.assertFalse(result["provider_invoked"])
+                self.assertFalse(result["brain_invoked"])
+                self.assertFalse(result["remote_health_verified"])
+                self.assertNotIn("private-test-value", str(result))
+                for role in ("research_lead", "research_executor"):
+                    row = result["roles"][role]
+                    self.assertEqual(row["ready_local"], reason is None)
+                    if reason:
+                        self.assertIn(reason, row["reason"])
+                    if not installed:
+                        self.assertNotIn("environment missing", row["reason"])
 if __name__ == "__main__":
     unittest.main()

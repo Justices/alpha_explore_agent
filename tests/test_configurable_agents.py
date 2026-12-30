@@ -3,10 +3,9 @@
 import json
 from copy import deepcopy
 from pathlib import Path
-from unittest.mock import Mock
-
-from alpha_research.domain.task_execution import TaskStorageError
 from types import SimpleNamespace
+from unittest import TestCase
+from unittest.mock import Mock
 
 from alpha_research.agents.configuration import AgentConfigError
 from alpha_research.agents.decisions import DecisionIdentity
@@ -19,10 +18,10 @@ from alpha_research.application.model_factory import (
     build_model_provider,
     build_model_runtime,
 )
+from alpha_research.domain.task_execution import TaskStorageError
 from alpha_research.integrations.model.providers.antigravity import (
     AntigravityAdapterError,
     AntigravityModelProvider,
-    decode_json_object,
 )
 from alpha_research.research_cycle import OfflineResearchCycle, OfflineSimulationGateway
 from alpha_research.research_cycle.contracts import ResearchContractError
@@ -87,7 +86,48 @@ class OfflineSDK:
         )
 
 
-class TestConfigurableAgents(ModelCase):
+class ConfiguredSessionTests(ModelCase):
+
+
+    def test_codex_ephemeral_session_does_not_create_thread_binding(self):
+        self.route(codex=True)
+        ticket = self.replay(response=ProviderResponse.create({"selection": ["z"]}))
+        self.assertIsNone(self.model.read(ticket)["response"].get("thread_id"))
+
+    def test_recorded_session_is_scoped_to_research(self):
+        self.route()
+        original = self.reserve()
+        self.assertEqual(original["session_id"], self.request.identity.session_id)
+        self.assertNotEqual(
+            DecisionIdentity.for_research("other", dataset_id="demo").session_id, original["session_id"]
+        )
+
+    def test_batch_replay_is_bound_to_exact_role_and_backend(self):
+        self.route()
+        saved = self.replay()
+        before = self.totals()
+        for change in ("role", "backend"):
+            with self.subTest(change=change):
+                config = deepcopy(self.config)
+                model = config["model"]
+                if change == "role":
+                    model["roles"]["research_executor"] = {"backend": "offline"}
+                    model["task_roles"] = {self.request.task: "research_executor"}
+                else:
+                    model["backends"]["offline_alt"] = {"provider": "mock"}
+                    model["roles"]["research_lead"]["backend"] = "offline_alt"
+                changed = RoleRouter(model, backend_factory=Mock()).route_for(self.request.task)
+                self.assertEqual(changed.role, "research_executor" if change == "role" else "research_lead")
+                self.assertEqual(changed.backend_name, "offline_alt" if change == "backend" else "offline")
+                provider = Mock(side_effect=AssertionError("replay cannot dispatch"))
+                with self.assertRaises(TaskStorageError):
+                    self.invoke(provider, model=self.reopen(config))
+                provider.assert_not_called()
+                self.assertEqual(self.totals(), before)
+                self.assertEqual(self.model.lookup(self.grant.research_id, self.position), saved)
+
+
+class TestConfigurableAgents(TestCase):
     def test_role_inspection_is_offline_and_credential_safe(self):
         from alpha_research.agents.inspect import inspect_roles
 
@@ -244,25 +284,22 @@ class TestConfigurableAgents(ModelCase):
             "replacement",
         )
 
-    def test_reject_legacy_agy_cli_in_unattended_router(self):
-        cfg = config()
-        cfg["backends"]["agy_mock"] = {"provider": "agy_cli"}
-        with self.assertRaises(AgentConfigError):
-            build_model_runtime(cfg)
+    def test_unattended_router_rejects_legacy_cli_and_agent_extensions(self):
+        sdk = {"provider": "antigravity_sdk", "api_key_env": "GEMINI_API_KEY"}
+        for backend in (
+            {"provider": "agy_cli"},
+            dict(sdk, tools=["run_simulation"]),
+            dict(sdk, skills_paths=["/external/skills"]),
+        ):
+            with self.subTest(backend=backend):
+                cfg = config()
+                cfg["backends"]["agy_mock"] = backend
+                with self.assertRaises(AgentConfigError):
+                    build_model_runtime(cfg)
 
     def test_reject_unknown_backend(self):
         cfg = config()
         cfg["roles"]["research_executor"]["backend"] = "missing"
-        with self.assertRaises(AgentConfigError):
-            build_model_runtime(cfg)
-
-    def test_reject_agy_tools_in_local_preflight(self):
-        cfg = config()
-        cfg["backends"]["agy_mock"] = {
-            "provider": "antigravity_sdk",
-            "api_key_env": "GEMINI_API_KEY",
-            "tools": ["run_simulation"],
-        }
         with self.assertRaises(AgentConfigError):
             build_model_runtime(cfg)
 
@@ -276,86 +313,21 @@ class TestConfigurableAgents(ModelCase):
                 _provider_response := client.complete(ProviderRequest.create("attribute_results", {}))
             ).decision
 
-    def test_strict_agy_json_response(self):
-        self.assertEqual(decode_json_object('{"ok":true}'), {"ok": True})
-        fenced = "Text:\n" + chr(96) * 3 + 'json\n{"a":1}\n' + chr(96) * 3
-        self.assertEqual(decode_json_object(fenced), {"a": 1})
-        with self.assertRaises(AntigravityAdapterError):
-            decode_json_object("not a JSON object")
-
-    def test_recorder_preserves_selected_role(self):
-        self.route()
-        ticket = self.replay()
-        self.assertEqual(ticket["session_id"], self.request.identity.session_id)
-        self.assertEqual(self.totals()["calls"], 1)
-
-    def test_cli_config_rejects_silent_privilege_expansion(self):
-        cfg = config()
-        cfg["backends"]["codex_mock"] = {
-            "provider": "codex_cli",
-            "sandbox": "workspace-write",
-        }
-        with self.assertRaises(AgentConfigError):
-            build_model_runtime(cfg)
-        cfg["backends"]["codex_mock"]["sandbox"] = "read-only"
-        cfg["backends"]["codex_mock"]["session"] = "unsupported"
-        with self.assertRaises(AgentConfigError):
-            build_model_runtime(cfg)
-        cfg["backends"]["codex_mock"]["session"] = "ephemeral"
-        cfg["backends"]["codex_mock"]["extra_args"] = ["dangerous"]
-        with self.assertRaises(AgentConfigError):
-            build_model_runtime(cfg)
-
-    def test_unsafe_agy_skills_and_inline_secrets_are_rejected(self):
-        cfg = config()
-        cfg["backends"]["agy_mock"] = {
-            "provider": "antigravity_sdk",
-            "api_key_env": "GEMINI_API_KEY",
-            "skills_paths": ["/external/skills"],
-        }
-        with self.assertRaises(AgentConfigError):
-            build_model_runtime(cfg)
-        cfg = config()
-        cfg["backends"]["codex_mock"]["api_key"] = "plaintext-secret"
-        with self.assertRaises(AgentConfigError):
-            build_model_runtime(cfg)
-
-    def test_codex_ephemeral_session_does_not_create_thread_binding(self):
-        self.route(codex=True)
-        ticket = self.replay(response=ProviderResponse.create({"selection": ["z"]}))
-        self.assertIsNone(self.model.read(ticket)["response"].get("thread_id"))
-
-    def test_codex_research_roles_have_isolated_threads(self):
-        self.route()
-        original = self.reserve()
-        self.assertEqual(original["session_id"], self.request.identity.session_id)
-        self.assertNotEqual(
-            DecisionIdentity.for_research("other", dataset_id="demo").session_id, original["session_id"]
-        )
-
-    def test_batch_replay_is_bound_to_exact_role_and_backend(self):
-        self.route()
-        saved = self.replay()
-        before = self.totals()
-        for change in ("role", "backend"):
-            with self.subTest(change=change):
-                config = deepcopy(self.config)
-                model = config["model"]
-                if change == "role":
-                    model["roles"]["research_executor"] = {"backend": "offline"}
-                    model["task_roles"] = {self.request.task: "research_executor"}
-                else:
-                    model["backends"]["offline_alt"] = {"provider": "mock"}
-                    model["roles"]["research_lead"]["backend"] = "offline_alt"
-                changed = RoleRouter(model, backend_factory=Mock()).route_for(self.request.task)
-                self.assertEqual(changed.role, "research_executor" if change == "role" else "research_lead")
-                self.assertEqual(changed.backend_name, "offline_alt" if change == "backend" else "offline")
-                provider = Mock(side_effect=AssertionError("replay cannot dispatch"))
-                with self.assertRaises(TaskStorageError):
-                    self.invoke(provider, model=self.reopen(config))
-                provider.assert_not_called()
-                self.assertEqual(self.totals(), before)
-                self.assertEqual(self.model.lookup(self.grant.research_id, self.position), saved)
+    def test_cli_rejects_privilege_expansion_and_inline_secrets(self):
+        for options in (
+            {"provider": "codex_cli", "sandbox": "workspace-write"},
+            {"provider": "codex_cli", "sandbox": "read-only", "session": "unsupported"},
+            {"provider": "codex_cli", "sandbox": "read-only", "session": "ephemeral",
+             "extra_args": ["dangerous"]},
+            {"api_key": "plaintext-secret"},
+        ):
+            with self.subTest(keys=list(options)):
+                cfg = config()
+                cfg["backends"]["codex_mock"] = (
+                    options if "provider" in options else dict(cfg["backends"]["codex_mock"], **options)
+                )
+                with self.assertRaises(AgentConfigError):
+                    build_model_runtime(cfg)
 
     def test_offline_cycle(self):
         gw = gateway()

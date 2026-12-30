@@ -6,7 +6,7 @@ const scope={region:'USA',delay:1,universe:'TOP3000'}
 const query='?region=USA&delay=1&universe=TOP3000&dataset=sample'
 const task='a'.repeat(32), digest='b'.repeat(64)
 const probe=(parameter,long,short)=>({
-  parameter,status:'PARTIAL',adapter:'vec_avg',counts:{long_count:long,short_count:short},
+  parameter,status:'PARTIAL',fresh:true,adapter:'vec_avg',counts:{long_count:long,short_count:short},
   observed_at:'2026-12-17T08:00:00+00:00',source_sha256:digest,
 })
 const field={
@@ -23,7 +23,7 @@ const field={
 }
 const family={family_id:'f1',label:'Sample family',member_count:10}
 async function install(page){
-  const reads=[],writes=[]
+  const reads=[],writes=[],profileReads=[]
   await page.route('**/api/**',async route=>{
     const request=route.request(),{pathname,searchParams:p}=new URL(request.url())
     if(request.method()!=='GET'){
@@ -35,16 +35,18 @@ async function install(page){
     if(pathname==='/api/credentials')body={pending_scope:'fixture-workspace',workspace_revision:'fixture-login',configured:true}
     if(pathname==='/api/data-profiles'){
       const kind=p.get('kind')
+      profileReads.push([kind,p.get('dataset_id'),p.get('page_size')])
       const rows=kind==='fields'?[field,{id:'empty',dataset_id:'sample',diagnostics:{}}]:
         kind==='datasets'?[{id:'sample'}]:[]
       body={...mockPage(rows,p),source:'LOCAL_CACHE_ONLY',kind,scope,scopes:[scope],dataset_id:'sample'}
     }
-    if(pathname==='/api/catalog/settings')body={source:'BRAIN',scopes:[{...scope,universes:['TOP3000']}]}
+    if(pathname==='/api/catalog/settings')body={source:'BRAIN',native_field_filter:true,scopes:[{...scope,universes:['TOP3000']}]}
     if(pathname==='/api/catalog/datasets')body=mockDatasetPage({
       ...scope,datasets:[{id:'sample',name:'sample',categories:[]}],complete:true,categories:[],missing_universes:[],
     },p)
     if(pathname==='/api/catalog/fields')body={
-      items:[{...field,...scope,dataset:'sample',category:'Analyst',subcategory:'Estimates',
+      scope,items:[{...field,...scope,dataset:'sample',category:'Analyst',subcategory:'Estimates',
+        diagnostic_progress:{total:12,measured:5,catalog:1,blocked:6,status:'INCOMPLETE',missing:[]},
         date_created:'2026-07-01',definition_sha256:digest,semantic_status:'NOT_FOUND'}],
       datasets:[{id:'sample'}],scan_mode:'sequential_dataset_partitions',complete:true,
       partition_dataset_id:'sample',partition_count:1,completed_partitions:1,next_cursor:null,
@@ -62,21 +64,20 @@ async function install(page){
       task_id:task,task_kind:'prestudy',workflow:'regular',status:'exited',available_actions:[],recovery_choices:[],
     }
     if(pathname==='/api/prestudy-results')body={
-      task_id:task,source:'LOCAL_PRESTUDY_EVIDENCE',...mockPage([
-        {...field,id:'saved',field_id:field.id,status:'FIELD_PRESTUDY_COMPLETE',profile_status:undefined,
-          batch_id:'batch01',batch_new_probes:9,batch_reused_probes:2,batch_skipped:{UNSUPPORTED:4},
-          scope:{...scope,decay:9,neutralization:'INDUSTRY'}},
-        {id:'pending',status:'PENDING_EVIDENCE',field_id:null},
-        {id:'error',status:'UNVERIFIED',field_id:null},
+      task_id:task,scope:{...scope,dataset_id:'analyst39'},source:'LOCAL_PRESTUDY_EVIDENCE',...mockPage([
+        {id:'saved',task_id:task,field_id:field.id,dimension:'update_cadence',status:'VERIFIED',
+          batch_id:'batch01',long_count:0,short_count:7,updated_at:'2026-12-01T05:00:00Z'},
+        {id:'pending',task_id:task,status:'CLAIM_PENDING',field_id:field.id,dimension:'sign_and_center'},
+        {id:'error',task_id:task,status:'UNKNOWN',field_id:field.id,dimension:'value_bounds'}
       ],p),
     }
     return route.fulfill({json:body})
   })
-  return {reads,writes}
+  return {reads,writes,profileReads}
 }
 
 test('local profile presents readable measurements and evidence without additional reads or writes',async({page})=>{
-  const {reads,writes}=await install(page)
+  const {reads,writes,profileReads}=await install(page)
   await page.goto('/#/data/fields'+query)
   const trigger=page.getByRole('button',{name:'查看六维诊断 example_x'})
   await expect(trigger).toContainText('3 / 6 维有计数')
@@ -100,7 +101,7 @@ test('local profile presents readable measurements and evidence without addition
   await expect(detail.getByRole('region',{name:'非零比例'})).toContainText('1,200')
   await expect(detail.getByRole('cell',{name:'0',exact:true})).toBeVisible()
   await expect(detail).toContainText('预算不足')
-  await expect(detail).toContainText('当前工作台服务未提供补测信息')
+  await expect(detail).toContainText('当前记录缺少诊断条件依据，无法核验补测范围')
   await expect(detail).toContainText('不支持')
   await detail.getByText('观测依据 · 3 条').click()
   await expect(detail.getByRole('region',{name:'更新节奏'})).toContainText('vec_avg')
@@ -118,7 +119,10 @@ test('local profile presents readable measurements and evidence without addition
   await page.getByRole('button',{name:'查看字段'}).click()
   await expect(trigger).toBeVisible()
   await expect(page.getByRole('button',{name:'返回数据集列表'})).toBeFocused()
-  expect(reads.filter(path=>path==='/api/data-profiles')).toHaveLength(4)
+  expect(profileReads).toEqual([
+    ['scopes',null,'25'],['datasets','sample','1'],['fields','sample','25'],
+    ['datasets',null,'20'],['fields','sample','25'],
+  ])
   expect(writes).toEqual([])
 })
 
@@ -127,20 +131,12 @@ test('prestudy on a narrow screen separates frozen scope, diagnostic settings an
   const {writes}=await install(page)
   await page.goto('/#/tasks/'+task)
   await page.getByRole('link',{name:'字段诊断结果'}).click()
-  await expect(page.getByText('等待批次封存')).toBeVisible()
-  await expect(page.getByText('证据未核验',{exact:true})).toBeVisible()
-  const buttons=page.getByRole('button',{name:/查看六维诊断/})
-  await expect(buttons).toHaveCount(1)
-  await buttons.click()
-  const detail=page.getByRole('dialog')
-  await expect(detail).toContainText('USA · D1 · TOP3000')
-  await detail.getByText('核对诊断设置与批次证据').click()
-  await expect(detail).toContainText('全批次新增 9 条探针')
-  await expect(detail).toContainText('NONE')
-  await expect(detail).not.toContainText('INDUSTRY')
-  expect(await detail.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true)
-  await detail.getByRole('button',{name:'关闭六维诊断'}).click()
-  await expect(detail).toHaveCount(0)
+  await expect(page.getByText('更新节奏',{exact:true})).toBeVisible()
+  await expect(page.getByText('0 / 7',{exact:true})).toBeVisible()
+  await expect(page.getByText(/同一条件已有任务/)).toBeVisible()
+  await expect(page.getByRole('link',{name:'查看当前画像'}).first()).toHaveAttribute('href',/dataset=analyst39/)
+  await expect(page.getByRole('button',{name:/查看六维诊断/})).toHaveCount(0)
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true)
   expect(writes).toEqual([])
 })
 
@@ -160,7 +156,7 @@ test('profile field rows omit repeated scope and fingerprint only in the profile
     'Field ID / 描述','六维诊断',...attributes,'语义状态（非平台事实）'
   ])
   await expect(table.getByRole('cell')).toHaveCount(12)
-  await expect(table.getByRole('cell').last()).toHaveText('NOT_FOUND')
+  await expect(table.getByRole('cell').last()).toHaveText('暂无画像')
   await expect(table).not.toContainText(digest.slice(0,12))
   expect(await table.evaluate(el=>el.offsetWidth<=el.parentElement.clientWidth)).toBe(true)
   await expect(table.getByRole('button',{name:'查看六维诊断 example_x'})).toBeVisible()
@@ -399,25 +395,40 @@ test('diagnostic fill submits only after confirmation and keeps the source resul
   expect(writes).toEqual([])
 })
 
-test('a sealed task reports incomplete and complete fields separately on mobile',async({page})=>{
+test('a task links to the current profile for complete and incomplete field diagnostics on mobile',async({page})=>{
   const {writes}=await install(page)
-  const row={...field,id:'saved',field_id:field.id,status:'FIELD_PRESTUDY_COMPLETE',scope,
+  const row={...field,profile_status:'CACHED',
     diagnostic_progress:{total:12,measured:11,catalog:1,blocked:0,status:'COMPLETE',missing:[]}}
+  const other={...row,id:'other',diagnostic_progress:{
+    total:12,measured:2,catalog:1,blocked:9,status:'INCOMPLETE',missing:[]}}
+  await page.route('**/api/data-profiles?**',route=>{
+    const params=new URL(route.request().url()).searchParams
+    if(params.get('kind')!=='fields')return route.fallback()
+    const rows=[row,other].filter(item=>item.id.includes(params.get('q')||''))
+    return route.fulfill({json:{...mockPage(rows,params),source:'LOCAL_CACHE_ONLY',
+      kind:'fields',scope,scopes:[scope],dataset_id:'sample'}})
+  })
   await page.route('**/api/prestudy-results?**',route=>route.fulfill({json:{
-    task_id:task,source:'LOCAL_PRESTUDY_EVIDENCE',
-    diagnostic_summary:{complete:1,fields:2,unverified_batches:0},
-    ...mockPage([row,{...row,id:'other',field_id:'other',diagnostic_progress:{
-      total:12,measured:2,catalog:1,blocked:9,status:'INCOMPLETE',missing:[]}}],new URL(route.request().url()).searchParams)
+    task_id:task,scope:{...scope,dataset_id:'sample'},source:'LOCAL_PRESTUDY_EVIDENCE',
+    ...mockPage([row,other].map(item=>({id:item.id,task_id:task,field_id:item.id,
+      status:'VERIFIED',dimension:'nonzero_ratio'})),new URL(route.request().url()).searchParams)
   }}))
   await page.setViewportSize({width:375,height:780})
   await page.goto('/#/tasks/'+task)
   await page.getByRole('link',{name:'字段诊断结果'}).click()
-  await expect(page.getByText(/六维诊断条件齐全 1 个/)).toBeVisible()
-  await expect(page.getByText('未完成 3 / 12')).toBeVisible()
+  const links=page.getByRole('link',{name:'查看当前画像'})
+  await expect(links).toHaveCount(2)
+  await links.first().click()
   await page.getByRole('button',{name:'查看六维诊断 example_x'}).click()
   const modal=page.getByRole('dialog')
   await expect(modal).toContainText('六维诊断条件已齐全')
   await expect(modal.getByRole('button',{name:/一键补测/})).toHaveCount(0)
   expect(await modal.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true)
+  await page.keyboard.press('Escape')
+  await page.goBack()
+  await links.last().click()
+  await page.getByRole('button',{name:'查看六维诊断 other'}).click()
+  await expect(modal).toContainText('六维诊断未完成')
+  await expect(modal).toContainText('已覆盖 3 / 12 个条件')
   expect(writes).toEqual([])
 })

@@ -4,12 +4,14 @@ import {choose} from './controls.js'
 
 const taskId='a'.repeat(32)
 const study={
-  task_id:taskId,task_kind:'prestudy',workflow:'regular',status:'exited',
-  task_scope:{region:'USA',delay:1,universe:'TOP3000',dataset:'analyst48'},
-  pending_simulations:0, outcome:{result_status:'FIELD_PRESTUDY_COMPLETE'},
+  task_id:taskId,task_kind:'prestudy',workflow:'regular',mode:'field_prestudy',status:'completed',run_status:'completed',launch_status:'exited',slots:1,
+  task_scope:{region:'USA',delay:1,universe:'TOP3000',dataset_ids:['analyst48']},
+  pending_groups:0, reserved_slots:null,
   updated_at:'2026-12-17T08:08:36.229766+00:00',contract_compatible:true
 }
-async function install(page,{tasks=[study],simulations=[],failed=false}={}){
+const slots={limit:8,available:5,managed_occupied:1,external_occupied:2,occupied:3,queued:0,
+  queue_paused:false,reconciled:true,capacity_valid:true,last_capacity_check:{checked_at:study.updated_at}}
+async function install(page,{tasks=[study],simulations=[],failed=false,capacity=slots}={}){
   const reads=[],writes=[]
   await page.route('**/api/**',async route=>{
     const request=route.request(),{pathname,searchParams:params}=new URL(request.url())
@@ -22,15 +24,16 @@ async function install(page,{tasks=[study],simulations=[],failed=false}={}){
     if(pathname==='/api/credentials')body={pending_scope:'fixture-workspace',workspace_revision:'fixture-login',configured:true}
     if(pathname==='/api/tasks'){
       if(failed)return route.fulfill({status:503,json:{error:'任务暂不可读'}})
-      body={...mockPage(tasks,params),scheduler:{reserved:0,limit:8},platform:{pending:null},queue_paused:true}
+      body={...mockPage(tasks,params),slots:capacity}
     }
-    if(pathname==='/api/tasks/'+taskId+'/detail')body={...study,available_actions:[],action_notice:'没有通过校验的可恢复证据'}
+    if(pathname==='/api/slots')body=capacity
+    if(pathname==='/api/tasks/'+taskId+'/detail')body={...study,available_actions:[],blocked_reason:'ACCOUNT_NOT_RECONCILED'}
     if(pathname==='/api/models')body={entries:[{id:'example-model'}]}
     if(pathname==='/api/simulation-results'){
       const ids=JSON.parse(params.get('ids')||'null')
       const matches=ids?simulations.filter(row=>ids.includes(row.id))
         :simulations.filter(row=>row.alpha_id.includes(params.get('q')||''))
-      body={inventory_scope:'LOCAL_INTENT_EVIDENCE',scan_complete:true,
+      body={inventory_scope:'LOCAL_INTENT_EVIDENCE',
         ...mockPage(matches,params)}
     }
     return route.fulfill({json:body})
@@ -40,29 +43,28 @@ async function install(page,{tasks=[study],simulations=[],failed=false}={}){
 
 test('overview uses one bounded task read, click through preserves task identity',async({page})=>{
   const tasks=Array.from({length:9},(_,i)=>({...study,task_id:i?String(i).repeat(32):taskId,
-    task_scope:{...study.task_scope,dataset:i?'other-'+i:'analyst48'}}))
-  const {reads,writes}=await install(page,{tasks})
+    task_scope:{...study.task_scope,dataset_ids:[i?'other-'+i:'analyst48']}}))
+  const {reads,writes}=await install(page,{tasks,capacity:{...slots,queue_paused:true,available:0}})
   await page.goto('/#/overview')
   await expect(page.getByText('全部任务（9）')).toBeVisible()
-  await expect(page.getByRole('link',{name:/字段预研任务完成/})).toHaveCount(5)
+  await expect(page.getByRole('link',{name:/字段预研.*已完成/})).toHaveCount(5)
   await expect(page.getByText('已暂停')).toBeVisible()
-  await expect(page.getByText('未知',{exact:true})).toBeVisible()
+  await expect(page.locator('.capacity-summary .amount')).toHaveText('0 / 8')
   await expect(page.locator('main')).not.toContainText(taskId)
   expect(reads.map(r=>r.path).sort()).toEqual(['/api/credentials','/api/tasks'])
   expect(reads.find(r=>r.path==='/api/tasks')).toMatchObject({view:'summary',page_size:'5'})
   await page.getByRole('link',{name:/analyst48/}).click()
   await expect(page.getByRole('heading',{name:'任务详情',level:1})).toBeVisible()
-  await expect(page.getByText('字段预研任务完成',{exact:true})).toBeVisible()
+  await expect(page.getByText('已完成',{exact:true})).toBeVisible()
   await expect(page.getByText('USA / D1 / TOP3000',{exact:false})).toBeVisible()
-  await expect(page.getByText('没有通过校验的可恢复证据')).not.toBeVisible()
-  await page.getByText('恢复操作说明').click()
-  await expect(page.getByText('没有通过校验的可恢复证据')).toBeVisible()
+  await expect(page.getByText(/账号状态尚未核对/)).toBeVisible()
+  await expect(page.getByText(/本次执行已关闭/)).toBeVisible()
   await expect(page.locator('main pre:visible')).toHaveCount(0)
   expect(reads.filter(r=>r.path.endsWith('/detail'))).toHaveLength(1)
   expect(reads.some(r=>r.path==='/api/prestudy-results')).toBe(false)
   await page.getByRole('link',{name:'任务配置',exact:true}).click()
   await page.getByText('任务编号与原始状态').click()
-  await expect(page.getByText(taskId)).toBeVisible()
+  await expect(page.locator('main pre:visible')).toContainText(taskId)
   expect(writes).toEqual([])
 })
 
@@ -72,8 +74,14 @@ test('an empty overview offers a next step and loads system details only on requ
   await page.goto('/#/overview')
   await expect(page.getByText(/还没有任务/)).toBeVisible()
   await expect(page.getByRole('link',{name:/新建研究/})).toBeVisible()
+  const summary=page.locator('.capacity-summary')
+  await expect(summary.locator('.amount')).toHaveText('5 / 8')
+  await expect(summary.locator('dd')).toHaveText(['1','2','0','未暂停'])
+  const overview=await summary.innerText()
   await page.getByRole('link',{name:'管理队列'}).click()
   await expect(page.getByRole('button',{name:'刷新队列'})).toBeVisible()
+  await expect(summary).toHaveText(overview,{useInnerText:true})
+  await expect(page.getByText(/BRAIN 确认其他客户端|组状态未知/)).toHaveCount(0)
   expect(reads.some(r=>r.path==='/api/models'||r.path==='/api/launch')).toBe(false)
   await page.getByText('已注册的模型与 Agent').click()
   await expect(page.getByText('example-model')).toBeVisible()
@@ -81,13 +89,22 @@ test('an empty overview offers a next step and loads system details only on requ
   expect(writes).toEqual([])
 })
 
+test('invalid capacity does not imply empty slots or a zero external count',async({page})=>{
+  await install(page,{capacity:{...slots,available:null,occupied:null,external_occupied:null,capacity_valid:false}})
+  await page.goto('/#/overview')
+  const summary=page.locator('.capacity-summary')
+  await expect(summary.locator('.amount')).toHaveText('未知 / 8')
+  await expect(summary.locator('dd')).toHaveText(['1','未知','0','未暂停'])
+  await expect(page.getByRole('alert')).toContainText('账号容量依据异常')
+})
+
 test('narrow task list keeps range, pending work and action in view',async({page})=>{
   await page.setViewportSize({width:375,height:780})
-  await install(page,{tasks:[{...study,pending_simulations:1,outcome:{result_status:'FAILED'}}]})
+  await install(page,{tasks:[{...study,pending_groups:1,status:'failed',run_status:'failed'}]})
   await page.goto('/#/tasks')
   await expect(page.getByText('analyst48')).toBeVisible()
   await expect(page.getByText('失败',{exact:true})).toBeVisible()
-  await expect(page.getByText('平台在途 1')).toBeVisible()
+  await expect(page.getByText('平台待核对 1 组')).toBeVisible()
   const link=page.getByRole('link',{name:'查看任务'})
   await expect(link).toHaveAttribute('href','#/tasks/'+taskId)
   expect(await link.evaluate(el=>el.getBoundingClientRect().right<=document.documentElement.clientWidth)).toBe(true)

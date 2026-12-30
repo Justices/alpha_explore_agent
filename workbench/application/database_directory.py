@@ -14,11 +14,35 @@ from alpha_research.state.fingerprint import fingerprint_json
 from workbench.application.database_views import DatabaseViews, page
 
 
+def _merge_datasets(rows, categories, member, items, category=None):
+    for item in items:
+        value = item.get("category") or {}
+        value = value if isinstance(value, dict) else {"id": value}
+        key = value.get("id")
+        if key:
+            categories[key] = value.get("name") or key
+        if category and category not in (key, value.get("name")):
+            continue
+        row = rows.setdefault(item["id"], {**item, "categories": [], "universes": [],
+                              "field_count": item.get("fieldCount"), "alpha_count": item.get("alphaCount")})
+        row["universes"].append(member)
+        if key and key not in row["categories"]:
+            row["categories"].append(key)
+
+
+def _target(rows, dataset_id):
+    target = next((row for row in rows if row["id"] == dataset_id), None)
+    if not target:
+        raise ValueError("当前范围没有该 Dataset")
+    return target
+
+
 class DatabaseDirectory:
-    def __init__(self, workspace, credentials):
+    def __init__(self, workspace, credentials, *, native_filter=None):
         self.workspace = workspace
         self.credentials = credentials
         self.db = workspace.database
+        self.native_filter = native_filter
 
     def identity(self):
         return self.db.identity()
@@ -55,24 +79,43 @@ class DatabaseDirectory:
 
     def field_partition(self, *, region, delay, universe, dataset_id, refresh=False, retain=False):
         scope = dict(region=region, delay=delay, universe=universe)
-        directory = self.datasets(**scope, refresh=refresh)
-        if not directory["complete"]:
-            raise CatalogStorageError("CATALOG_NOT_CURRENT")
-        datasets = self.scope_dataset_partition(**scope, pinned=directory["snapshot_sha256"], retain=retain)
-        target = next((r for r in datasets["rows"] if r["id"] == dataset_id), None)
-        if not target:
-            raise ValueError("当前范围没有该 Dataset")
-        part = self.read_partition(**scope, dataset=dataset_id, refresh=refresh)
+        parent = CatalogKey("datasets", **scope)
+        key = CatalogKey("fields", **scope, dataset_id=dataset_id)
+        expected = None
+        if refresh:
+            # Validate the selected parent before asking BRAIN to refresh fields.
+            previous = self.document(parent, True)
+            _target(previous["rows"], dataset_id)
+            expected = fingerprint_json(previous)
+            self._refresh(key)
+        try:
+            (_, doc), (_, fields) = self.db.catalog_documents(parent, key)
+        except CatalogStorageError as exc:
+            if exc.code == "CATALOG_PARENT_NOT_FOUND":
+                raise ValueError("当前范围没有该 Dataset") from None
+            raise
+        digest = fingerprint_json(doc)
+        if expected and expected != digest:
+            raise CatalogVersionChanged("Dataset 目录已变化")
+        datasets = dataset_partition(doc, digest, "postgresql", scope, self.identity()[1], retained=retain)
+        target = _target(datasets["rows"], dataset_id)
+        rows, categories = {}, {}
+        _merge_datasets(rows, categories, universe, doc["rows"])
+        part = self._field_snapshot(fields)
         evidence = dict(self.profile_identity(), kind="field_catalog", scope=scope, dataset_id=dataset_id,
                         sha256=part["snapshot_sha256"], retained=retain, observed_at=part["observed_at"])
         return dict(part, evidence=evidence, scope=scope, dataset=target, dataset_evidence=datasets["evidence"],
-                    datasets=directory["datasets"], categories=directory["categories"])
+                    datasets=[rows[k] for k in sorted(rows)],
+                    categories=[{"id": k, "name": v} for k, v in sorted(categories.items())])
+
+    def _refresh(self, key):
+        if self.credentials is None and not self.workspace.configured_credentials_available():
+            raise ValueError("请先设置 BRAIN 凭证")
+        self.workspace.open(self.credentials).catalog.refresh(key)
 
     def document(self, key, refresh):
         if refresh:
-            if self.credentials is None and not self.workspace.configured_credentials_available():
-                raise ValueError("请先设置 BRAIN 凭证")
-            self.workspace.open(self.credentials).catalog.refresh(key)
+            self._refresh(key)
         return self.db.catalog(key)[1]
 
     def settings(self, refresh=False):
@@ -82,6 +125,7 @@ class DatabaseDirectory:
             if row["InstrumentType"] == "EQUITY":
                 scopes[row["Region"], row["Delay"]].update(row["Universe"])
         return {"source": "BRAIN", "observed_at": doc["metadata"]["fetched_at"], "cache_status": "postgresql",
+                "native_field_filter": self.native_filter is not None,
                 "scopes": [{"region": r, "delay": d, "universes": sorted(values)}
                            for (r, d), values in sorted(scopes.items())]}
 
@@ -102,19 +146,7 @@ class DatabaseDirectory:
                 continue
             versions[member] = fingerprint_json(doc)
             observed.append(doc["metadata"]["fetched_at"])
-            for item in doc["rows"]:
-                value = item.get("category") or {}
-                value = value if isinstance(value, dict) else {"id": value}
-                key = value.get("id")
-                if key:
-                    categories[key] = value.get("name") or key
-                if category and category not in (key, value.get("name")):
-                    continue
-                row = rows.setdefault(item["id"], {**item, "categories": [], "universes": [],
-                                      "field_count": item.get("fieldCount"), "alpha_count": item.get("alphaCount")})
-                row["universes"].append(member)
-                if key and key not in row["categories"]:
-                    row["categories"].append(key)
+            _merge_datasets(rows, categories, member, doc["rows"], category)
         return {"source": "BRAIN", "region": region, "delay": delay, "universe": universe,
                 "missing_universes": missing, "complete": not missing, "cache_status": "postgresql",
                 "count_is_partial": bool(missing), "snapshot_sha256": versions.get(universe),
@@ -127,6 +159,10 @@ class DatabaseDirectory:
 
     def read_partition(self, *, region, delay, universe, dataset, refresh=False, pinned=None):
         doc = self.document(CatalogKey("fields", region, delay, universe, dataset), refresh)
+        return self._field_snapshot(doc, pinned=pinned)
+
+    @staticmethod
+    def _field_snapshot(doc, *, pinned=None):
         digest = fingerprint_json(doc)
         if pinned and digest != pinned:
             raise CatalogVersionChanged("字段版本已变化，请从首页重新查询")
@@ -144,16 +180,25 @@ class DatabaseDirectory:
         filters = {k: params[k] for k in FIELD_FILTER_KEYS if k in params}
         if path == "/api/catalog/datasets":
             result = self.datasets(**scope, category=category, refresh=refresh)
+            if params.get("include_ids") == "1":
+                result["dataset_ids"] = [row["id"] for row in result["datasets"]]
             if "page" in params:
                 # page() consumes descending input. The directory is keyed in ascending ID order.
                 result.update(page(reversed(result["datasets"]), params))
                 result["datasets"] = result["items"]
             return result
         if path == "/api/catalog/fields":
-            return FieldCatalogQuery(self, self.datasets).query(
+            result = FieldCatalogQuery(self, self.datasets, native_filter=self.native_filter).query(
                 **scope, dataset_id=dataset, category=category, filters=filters, q=params.get("q", ""),
                 field_type=params.get("field_type") or None, cursor=params.get("cursor") or None, refresh=refresh,
                 page_size=int(params.get("page_size", 25)), filter_source=params.get("filter_source", "snapshot"))
+            if params.get("profile") == "1" and result["items"]:
+                partition = self.field_partition(**scope, dataset_id=result["partition_dataset_id"])
+                if partition["snapshot_sha256"] != result["snapshot_sha256"]:
+                    raise CatalogVersionChanged("字段目录已变化，请重新查询画像")
+                diagnostics = DiagnosticViews(self.db, partition, arguments=getattr(self.workspace, "arguments", ()))
+                result["items"] = diagnostics.profile_items(result["items"])
+            return result
         views = DatabaseViews(self.db)
         kind = params.get("kind", "scopes")
         if path == "/api/data-profiles":
@@ -182,7 +227,7 @@ class DatabaseDirectory:
                     raise CatalogVersionChanged("请先刷新字段目录")
                 return dict(base, status="EMPTY", **page([], params))
             if kind == "datasets":
-                directory = views.browse("datasets", params, scope=scope, sort="updated_at")
+                directory = views.browse("datasets", params, ref=dataset, scope=scope, sort="updated_at")
             return {**base, "status": "CACHED" if directory["total"] else "EMPTY", **directory}
         service = self.intelligence()
         args = dict(params, **scope)

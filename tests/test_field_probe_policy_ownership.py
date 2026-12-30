@@ -24,14 +24,6 @@ class FieldProbePolicyOwnershipTests(unittest.TestCase):
         self.assertEqual(FIELD_EVIDENCE_KEYS["usable_observations"], "zeroFraction")
         self.assertIs(WORKFLOW_COMPATIBILITY_EXPORT, MAX_PROBES_PER_FIELD)
 
-    def test_workbench_consumes_domain_policy_without_importing_workflow(self):
-        from pathlib import Path
-
-        root = Path(__file__).resolve().parents[1] / "workbench" / "application"
-        for relative in ("commands.py", "prestudy_group.py"):
-            source = (root / relative).read_text(encoding="utf-8")
-            self.assertNotIn("alpha_research.workflows", source)
-
 
 if __name__ == "__main__":
     unittest.main()

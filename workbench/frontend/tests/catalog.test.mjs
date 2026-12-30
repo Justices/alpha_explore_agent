@@ -57,7 +57,7 @@ test('Dataset pages support all eligible universes without transferring the full
     region:'USA',delay:1,universe:null,complete:true,count_is_partial:false,categories:[],missing_universes:[],
     datasets:[{id:'analyst10',name:'Analyst Estimates'},{id:'fundamental6',name:'Fundamentals'}],
     items:[{id:'fundamental6',name:'Fundamentals',universes:['TOP3000']}],
-    page:2,page_size:20,total:21,total_pages:2
+    page:2,page_size:20,total:21,total_pages:2,catalog_version:'c'.repeat(64),catalog_count:24
   }
   globalThis.fetch=async url=>{
     requested=String(url)
@@ -142,11 +142,17 @@ test('Dataset pages require explicit matched scope including zero delay and null
   const original=globalThis.fetch
   const scope={region:'USA',delay:'0'}
   const valid={region:'USA',delay:0,universe:null,complete:true,count_is_partial:false,
+    catalog_version:'c'.repeat(64),catalog_count:0,
     categories:[],missing_universes:[],datasets:[],items:[],page:1,page_size:20,total:0,total_pages:1}
   let body=valid
   globalThis.fetch=async()=>({ok:true,status:200,headers:{get:()=> 'application/json'},json:async()=>body})
   try{
     assert.deepEqual(await catalogDatasetPage(scope),valid)
+    for(const key of ['catalog_version','catalog_count']){
+      body={...valid}
+      delete body[key]
+      await assert.rejects(catalogDatasetPage(scope),/目录缺少版本或完整数量/)
+    }
     for(const key of ['region','delay','universe']){
       body={...valid}
       delete body[key]

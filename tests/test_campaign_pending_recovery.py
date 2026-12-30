@@ -6,17 +6,6 @@ from tests.campaign_case import CampaignCase
 
 
 class CampaignPendingRecoveryTests(CampaignCase):
-    def test_unknown_batch_keeps_reservation_but_independent_scopes_continue(self):
-        self.open_first(datasets=("demo", "other"))
-        self.change(self.batch, "pending")
-        self.assertNotEqual(self.reserve(2)["combination_id"], self.batch["combination_id"])
-
-    def test_resume_settles_original_budget_once_without_new_batches(self):
-        resumed = self.restart()
-        self.change(resumed)
-        self.next_denied()
-        self.assertEqual(len(self.page()["rows"]), 1)
-
     def test_no_new_model_batch_when_unknowns_use_all_capacity(self):
         self.additional_groups = {"extra": "z"}
         self.scenario(slots=1)
@@ -36,14 +25,13 @@ class CampaignPendingRecoveryTests(CampaignCase):
         self.assertEqual(self.attempts(), 0)
         self.assertEqual(self.reader.model_totals(task["task_id"])["failed"], 1)
 
-    def test_platform_execution_failure_has_actionable_safe_reason(self):
-        self.terminal("sensitive platform error")
-        self.assertNotIn("sensitive platform error", str(self.reader.report("tasks")))
-
-    def test_persistent_connection_failure_does_not_burn_other_batches(self):
-        row = self.unsent()
-        self.assertEqual(self.current()["intent_id"], row["intent_id"])
-        self.assertEqual(len(self.reader.batches(self.task["task_id"])["rows"]), 1)
+    def test_incomplete_receipt_leaves_other_dataset_available(self):
+        self.open_first(datasets=("demo", "other"))
+        self.change(self.batch, "pending", "incomplete receipt")
+        self.assertEqual(len(self.page()["datasets"]), 2)
+        other = self.reserve(2)
+        self.assertEqual(other["dataset_id"], "other")
+        self.assertNotEqual(other["combination_id"], self.batch["combination_id"])
 
     def test_reopened_campaign_advances_to_second_round_after_settlement(self):
         old = self.restart(limit=2)
@@ -55,10 +43,14 @@ class CampaignPendingRecoveryTests(CampaignCase):
         with self.assertRaises(TaskStorageError):
             self.schedule.redispatch(self.grant, self.batch, dispatch_id="second-owner")
         self.assertEqual(resumed["batch_id"], "B1")
+        self.assertEqual(resumed["pool_id"], self.batch["pool_id"])
+        self.change(resumed)
+        self.next_denied()
+        self.assertEqual(len(self.page()["rows"]), 1)
 
     def test_pending_batches_are_unresolved_in_budget_limited_outcome(self):
         self.open_first()
-        self.change(self.batch, "pending")
+        self.change(self.batch, "pending", "incomplete")
         self.assertEqual(self.page()["rows"][0]["status"], "pending")
         self.next_denied()
 

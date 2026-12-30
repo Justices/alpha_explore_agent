@@ -6,6 +6,7 @@ from unittest.mock import patch
 from alpha_research.domain.catalog_storage import CatalogStorageError
 from alpha_research.domain.platform_failures import PlatformError
 from alpha_research.integrations.brain.catalog_error_codes import (
+    catalog_failure_stage,
     classify_catalog_failure,
 )
 from tests.catalog_case import DATASETS, FIELDS, OPERATORS, OWNER, CatalogCase
@@ -13,15 +14,12 @@ from tests.test_postgresql_catalog import SETTINGS
 
 
 class CatalogLaunchReadinessTests(CatalogCase):
-    def test_launch_reuses_scope_cache_without_preparing_research_dependencies(self):
-        self.prepare(DATASETS)
+    def test_launch_prepares_dataset_list_once_and_reuses_cached_scope(self):
+        self.warm(DATASETS, ["/simulations", "/data-sets"])
+        self.assertEqual(self.page(DATASETS)["total"], 1)
         self.client.calls.clear()
         self.prepare(DATASETS)
         self.assertEqual(self.paths(), [])
-
-    def test_launch_prepares_dataset_list_when_cache_is_empty(self):
-        self.warm(DATASETS, ["/simulations", "/data-sets"])
-        self.assertEqual(self.page(DATASETS)["total"], 1)
 
     def test_all_requested_universes_are_checked_without_fetching_any_fields(self):
         for universe in ("TOP", "ALT"):
@@ -68,10 +66,13 @@ class CatalogLaunchReadinessTests(CatalogCase):
         self.assertEqual(self.paths().count("/data-sets"), 2)
         self.assertEqual(self.occupied(), 0)
 
+
 class CatalogCampaignFailureTests(CatalogCase):
     def test_missing_catalog_pauses_after_first_attempt_with_actionable_safe_message(self):
         self.prepare(SETTINGS)
-        self.assertEqual(classify_catalog_failure(self.fail_fetch(DATASETS)), "CATALOG_REQUEST_REJECTED")
+        error = self.fail_fetch(DATASETS)
+        self.assertEqual(catalog_failure_stage(error), "CATALOG_REMOTE_PAGINATION")
+        self.assertEqual(classify_catalog_failure(error), "CATALOG_REQUEST_REJECTED")
         self.assertFalse(self.page(DATASETS)["complete"])
 
     def test_remote_catalog_failure_pauses_before_attempting_other_scopes(self):

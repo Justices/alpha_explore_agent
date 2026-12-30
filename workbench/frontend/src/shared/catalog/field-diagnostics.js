@@ -19,10 +19,19 @@ const statuses = {
   INTENT_PENDING:'原提交待核对', INTENT_UNRESOLVED:'原提交待核对', SIMULATION_OUTCOME_UNKNOWN:'提交结果待核对',
   EMPTY:'暂无本地记录', NOT_FOUND:'暂无画像', UNAVAILABLE:'暂不可用', NOT_PREPARED:'未准备',
   PROPOSED:'推断待验证', CLASSIFIED:'已分类', UNCLASSIFIED:'未分类', CONFLICT:'存在冲突', AVAILABLE:'可用',
-  CACHED:'已缓存', STALE:'已过期', FIELD_PRESTUDY_COMPLETE:'已封存',
+  CACHED:'已缓存', STALE:'已过期', EXPIRED:'已过期',
+  PREVIOUSLY_TESTED:'已有历史观测', NOT_REQUESTED:'未授权补测',
   PENDING_EVIDENCE:'等待封存', UNVERIFIED:'未通过核验',
 }
 export const statusText = code => Object.hasOwn(statuses,code) ? statuses[code] : '未知'
+export function classificationText(status, taxonomy) {
+  if (status === 'UNKNOWN') {
+    if (taxonomy === 'NOT_FOUND') return '暂无分类画像'
+    if (taxonomy === 'STALE') return '分类画像已过期'
+    if (taxonomy === 'UNAVAILABLE') return '分类画像暂不可用'
+  }
+  return statusText(status)
+}
 const reasons = {
   MEASURED:'当前条件已有可核对的实测计数',
   MISSING_PLAN_EVIDENCE:'缺少当前设置、算子或字段定义依据，暂不能补测',
@@ -91,7 +100,7 @@ function catalogFacts(key,data,lag){
 
 function observation(key,item){
   const long=item?.counts?.long_count, short=item?.counts?.short_count
-  const measured=item?.fresh!==false && ['PARTIAL','OBSERVED','VERIFIED'].includes(item?.status)
+  const measured=item?.fresh===true && ['PARTIAL','OBSERVED','VERIFIED'].includes(item?.status)
     && validCount(long) && validCount(short)
   return {
     condition:conditionText(key,item?.parameter),
@@ -102,6 +111,7 @@ function observation(key,item){
       || (item?.adapter===null?'原字段':'未记录'),
     digest:clean(item?.source_sha256),
     basis:['method','window','unit','sample'].map(k=>clean(item?.[k])).filter(Boolean).join(' · '),
+    settings:clean(item?.settings_sha),
   }
 }
 

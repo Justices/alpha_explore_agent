@@ -21,21 +21,24 @@ class SemanticAnalysisTests(ProfileCase):
         data["fields"][0]["description"] = "other field"
         self.assertEqual(self.dependency(data), before)
 
-    def test_independent_dynamic_packets_resume_frozen_requests(self):
-        self.packing(21)
-        self.stopped()
-        self.assertEqual(self.build()["processed"], 2)
-
     def test_independent_field_cache_binds_dataset_analysis_and_account(self):
         data = self.inputs()
         base = self.dependency(data)
         self.assertNotEqual(base, self.dependency(data, dataset={"interpretation": "new"}))
         self.assertNotEqual(base, self.dependency(data, account="other"))
 
-    def test_independent_cache_hits_commit_as_one_checkpoint(self):
-        report = self.reuse()
+    def test_same_source_reuses_cached_members_on_repeated_build(self):
+        self.assertEqual(self.execute()["model_calls"], 1)
+        self.preview(seed=False)
+        self.activate()
+        report = self.build()
+        self.assertEqual(report["model_calls"], 0)
         self.assertEqual(report["processed"], 2)
         self.assertEqual(report["unknown"], 1)
+        self.assertEqual(self.build()["processed"], 2)
+        self.assertEqual(len(self.invocations), 1)
+        closed = self.writer.close(self.running, self.lease, receipt=self.receipt(self.running))
+        self.assertEqual(closed["status"], "completed")
 
     def test_independent_cache_invalidates_only_changed_field_diagnostics(self):
         data = self.inputs()
@@ -57,13 +60,9 @@ class SemanticAnalysisTests(ProfileCase):
         self.assertEqual(self.execute()["model_calls"], 1)
 
     def test_field_packets_respect_ten_field_boundary_and_cache_hits(self):
-        for size in (1, 9, 10, 11, 12, 100):
+        for size in (1, 9, 10, 11, 12, 16, 21, 100):
             with self.subTest(fields=size):
                 self.packing(size)
-
-    def test_full_pool_packets_and_same_source_reuse(self):
-        self.packing(16)
-        self.reuse()
 
     def test_fresh_batch_reuses_exact_dataset_and_completed_packet_from_partial_batch(self):
         self.execute()
@@ -97,9 +96,12 @@ class SemanticAnalysisTests(ProfileCase):
         self.assertEqual(before, self.dependency(data))
         self.reuse(lambda fields: fields[0].update(coverage=0.9))
 
-    def test_stop_resumes_at_original_packet(self):
+    def test_stop_resumes_the_original_plan_once(self):
         self.stopped()
-        self.assertEqual(self.build()["plan_sha256"], self.auth["plan_sha256"])
+        report = self.build()
+        self.assertEqual(report["plan_sha256"], self.auth["plan_sha256"])
+        self.assertEqual(report["processed"], 2)
+        self.assertEqual(len(self.invocations), 1)
 
     def test_unknown_is_explicit_and_forged_metadata_rejected(self):
         data = self.inputs(2)
@@ -140,11 +142,6 @@ class SemanticAnalysisTests(ProfileCase):
                 stopped=lambda: False,
             )
         self.assertEqual(checkpoint_evidence(prefix=saved)["prefix"], ["0", "1"])
-
-    def test_optional_source_metadata_keeps_field_packet_and_unknowns(self):
-        report = self.execute()
-        self.assertEqual(report["unknown"], 1)
-        self.assertEqual(report["semantic_usable"], 1)
 
     def test_missing_source_stops_before_model(self):
         self.fields[0].pop("description")

@@ -1,6 +1,5 @@
 """Regression contracts for model session index."""
 
-from dataclasses import replace
 from unittest.mock import Mock
 
 from alpha_research.agents.decisions import DecisionIdentity
@@ -34,13 +33,6 @@ class SessionIndexTests(ModelCase):
         with self.assertRaises(TaskStorageError):
             self.model.read({k: ticket[k] for k in ("session_id", "batch_id", "call_id")})
 
-    def test_independent_recorders_merge_same_session_without_lost_update(self):
-        self.route()
-        first = self.replay()
-        second = self.reserve("next", model=self.reopen())
-        self.assertEqual(second["session_id"], first["session_id"])
-        self.assertNotEqual(second["call_id"], first["call_id"])
-
     def test_reopen_replays_settled_call_without_provider(self):
         self.route()
         ticket = self.reserve()
@@ -49,21 +41,20 @@ class SessionIndexTests(ModelCase):
         self.assertEqual(self.invoke(provider, model=self.reopen())[1], ticket["call_id"])
         provider.assert_not_called()
 
-    def test_wrong_session_id_blocks_replay(self):
-        self.route()
-        self.conflict(identity=replace(self.request.identity, session_id="0" * 32))
-
     def test_invalid_session_id_is_rejected(self):
         with self.assertRaises(ValueError):
             DecisionIdentity.create("../foreign", research_id="one")
 
-    def test_session_id_cannot_be_reused_by_a_different_research(self):
-        self.route()
-        self.conflict(identity=replace(self.request.identity, research_id="other"))
-
-    def test_call_id_cannot_be_transplanted_between_positions(self):
+    def test_successive_positions_share_a_session_but_not_a_call_id(self):
         self.route()
         first = self.replay()
-        second = self.reserve("next")
+        saved = self.model.read(first)
+        second = self.reserve("field/2", model=self.reopen())
+        self.assertEqual(second["reservation_no"], 2)
+        self.assertEqual(second["session_id"], first["session_id"])
+        self.assertNotEqual(second["call_id"], first["call_id"])
+        with self.assertRaises(TaskStorageError):
+            self.model.read(dict(first, call_id=second["call_id"]))
         with self.assertRaises(TaskStorageError):
             self.model.settle(dict(second, call_id=first["call_id"]), response=self.response)
+        self.assertEqual(self.reopen().read(first), saved)

@@ -3,7 +3,10 @@
 from contextlib import contextmanager
 from uuid import UUID
 
-from alpha_research.domain.task_execution import DATABASE_REPORTS, TaskStorageError, current_revision, required_id
+from alpha_research.domain.requests import comparable_research_request
+from alpha_research.domain.task_execution import (
+    DATABASE_REPORTS, DuplicateResearch, TaskStorageError, current_revision, required_id,
+)
 from alpha_research.state.fingerprint import canonical_json_bytes, canonical_json_text
 from .sql import tasks as sql
 from .task_session import result, task_transaction, worker_identity
@@ -43,6 +46,23 @@ class TaskQueries:
     def original(self, operation_id):
         with task_transaction(self._database, readonly=True) as session:
             return result(session, sql.ORIGINAL_OPERATION, required_id(operation_id)) or None
+
+    def check_registration(self, account_id, project_id, registration):
+        """Open the reader snapshot only after the writer owns the admission lock."""
+        spec = registration.spec
+        operation = spec["operation_id"]
+        with task_transaction(self._database, readonly=True) as session:
+            if (session.account_id, session.project_id) != (account_id, project_id):
+                raise TaskStorageError("TASK_BINDING_NOT_FOUND")
+            if result(session, sql.ORIGINAL_OPERATION, operation):
+                # A concurrent replay still goes through admit_research's exact input check.
+                return
+            existing = _matching_research(session, registration)
+            confirmed = spec["admission"].get("confirm_duplicate_of")
+            if existing and confirmed != existing:
+                raise DuplicateResearch(operation, existing)
+            if confirmed and not existing:
+                raise TaskStorageError("DUPLICATE_TARGET_CHANGED")
 
     def disposition(self, task_id, operation_id):
         with task_transaction(self._database, readonly=True) as session:
@@ -99,12 +119,40 @@ class TaskQueries:
                           required_id(task_id), offset, limit)
 
 
+def _matching_research(session, registration):
+    """Newest visible root only. Compare the frozen request and roles, never a mutable label."""
+    request = comparable_research_request(registration.request)
+    roles = registration.spec["admission"]["input"]["roles"]
+    options = dict(kind=request.get("mode", request["workflow"]), owner="all",
+                   sort="created_at", direction="desc", page=1, page_size=100)
+    while True:
+        page = result(session, sql.BROWSER_PAGE, "tasks", None, None, canonical_json_text(options))
+        if page["page"] != options["page"] or not page["items"] and page["total"]:
+            raise TaskStorageError("EVIDENCE_UNAVAILABLE")
+        for row in page["items"]:
+            if row["task_kind"] != "research" or row["slots"] != registration.spec["slots"]:
+                continue
+            if comparable_research_request(row["request"]) != request:
+                continue
+            prior = result(session, sql.ORIGINAL_OPERATION, row["operation_id"])
+            if prior.get("task_id") != row["task_id"]:
+                raise TaskStorageError("EVIDENCE_UNAVAILABLE")
+            original = (prior.get("admission") or {}).get("input") or {}
+            # A legacy task without model evidence cannot establish a different selection.
+            if not original.get("roles") or original["roles"] == roles:
+                return row["task_id"]
+        if page["page"] >= page["total_pages"]:
+            return None
+        options["page"] += 1
+
+
 class TaskSupervisorStore:
     """Each mutation returns a fresh snapshot only after commit. A lease is never included in it."""
 
-    def __init__(self, database, *, control=None):
+    def __init__(self, database, *, control=None, check_registration=None):
         self._database = database
         self._control = control
+        self._check_registration = check_registration
         self._owner = None
 
     @property
@@ -173,6 +221,12 @@ class TaskSupervisorStore:
 
     def register(self, admission):
         with task_transaction(self._database) as session:
+            if "admission" in admission.spec:
+                if self._check_registration is None:
+                    raise TaskStorageError("DATABASE_ACCESS_DENIED")
+                identity = (session.account_id, session.project_id)
+                session.queries.run(sql.LOCK_RESEARCH_ADMISSION, identity)
+                self._check_registration(*identity, admission)
             return result(session, sql.ADMIT_RESEARCH,
                           canonical_json_text(admission.spec), canonical_json_bytes(admission.request),
                           canonical_json_bytes(admission.configuration), canonical_json_bytes(admission.policy))

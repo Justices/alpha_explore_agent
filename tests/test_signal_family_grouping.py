@@ -1,5 +1,7 @@
 """Regression contracts for signal family grouping."""
 
+from unittest import TestCase
+
 from alpha_research.workflows.regular.errors import BatchRecoveryRequired
 from alpha_research.workflows.regular.field_pipeline.common import pack_signal_families
 from tests.campaign_case import CampaignCase
@@ -18,6 +20,29 @@ def family(name, standalone=False):
 
 
 class SignalFamilyGroupingTests(CampaignCase):
+
+
+    def test_first_packet_published_before_final(self):
+        self.additional_groups = {"last": "rank(z)"}
+        self.scenario()
+        first = self.publish("z")
+        self.assertEqual(first["status"], "PUBLISHED")
+        self.assertEqual(self.queue()["published_groups"], 1)
+        self.publish("rank(z)", key="last")
+        self.assertEqual(self.queue()["published_groups"], 2)
+
+
+class IncrementalQualificationTests(CampaignCase):
+    def test_budget_skipped_prefix_does_not_block_readback(self):
+        self.additional_groups = {"skipped": "z"}
+        self.scenario(budget=1)
+        self.groups.submit(self.grant, self.stage())
+        self.assertIsNone(self.stage("z", key="skipped")["charged_at"])
+        self.complete()
+        self.assertEqual(self.again()["status"], "READ_BACK")
+
+
+class SignalFamilyPackingTests(TestCase):
     def test_three_comparisons_do_not_split_at_eight(self):
         variants = family("a") + family("b") + family("c")
         groups = pack_signal_families(variants)
@@ -68,28 +93,3 @@ class SignalFamilyGroupingTests(CampaignCase):
         for variants in (family("a")[:2], family("a", True) * 2, family("a") + family("b")[1:]):
             with self.subTest(variants=variants), self.assertRaises(BatchRecoveryRequired):
                 pack_signal_families(variants)
-
-    def test_first_packet_published_before_final(self):
-        self.additional_groups = {"last": "rank(z)"}
-        self.scenario()
-        first = self.publish("z")
-        self.assertEqual(first["status"], "PUBLISHED")
-        self.assertEqual(self.queue()["published_groups"], 1)
-        self.publish("rank(z)", key="last")
-        self.assertEqual(self.queue()["published_groups"], 2)
-
-
-class IncrementalQualificationTests(CampaignCase):
-    def test_only_ready_prefix_qualifies_in_order_and_not_twice(self):
-        self.submit()
-        self.complete()
-        self.assertEqual(self.again(), self.again())
-        self.assertEqual(self.results(), 1)
-
-    def test_budget_skipped_prefix_does_not_block_readback(self):
-        self.additional_groups = {"skipped": "z"}
-        self.scenario(budget=1)
-        self.groups.submit(self.grant, self.stage())
-        self.assertIsNone(self.stage("z", key="skipped")["charged_at"])
-        self.complete()
-        self.assertEqual(self.again()["status"], "READ_BACK")

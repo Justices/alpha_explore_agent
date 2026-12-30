@@ -8,6 +8,7 @@ import { useWorkbenchStore } from '../../shared/state/workbench.js'
 import { localTime } from '../../shared/ui/research-labels.js'
 import { listModels, saveCredentials, issueTaskAction, readQueueAction } from '../../shared/api/research.js'
 import StatePanel from '../../shared/ui/StatePanel.vue'
+import CapacitySummary from '../../shared/ui/CapacitySummary.vue'
 import LaunchMonitorPanel from '../research/LaunchMonitorPanel.vue'
 import BrainLogin from './BrainLogin.vue'
 const store = useWorkbenchStore()
@@ -83,17 +84,15 @@ onUnmounted(()=>{clearInterval(queueTimer);generation++;input.password='';input.
     <p class="notice"><RouterLink to="/tasks">查看任务运行状态</RouterLink></p>
   </StatePanel>
   <StatePanel v-if="store.credentials?.account_ready!==false" title="公共容量与任务队列" :error="queueNotice">
-    <ElAlert v-if="queue?.reconciled===false" type="warning" :closable="false" show-icon
-      title="全账号占用尚未核清。新回测可排队，暂不发送至 BRAIN。" />
-    <p>可分配 {{ queue?.available ?? '未知' }}/{{ queue?.limit ?? '未知' }} · 本库占用 {{ queue?.managed_occupied ?? queue?.occupied ?? '未知' }} · 其他客户端预约 {{ queue?.external_occupied ?? '未知' }} · 排队 {{ queue?.queued ?? '未知' }}</p>
+    <CapacitySummary :capacity="queue" :loading="store.loading" />
     <p v-if="lastCheck?.checked_at" class="notice">
-      {{ localTime(lastCheck.checked_at) }} 核对时，BRAIN 确认其他客户端有 {{ lastCheck.processing }} 组在途。
-      其他客户端预约按最近核对的等待期限计算。历史回执中 {{ lastCheck.unreadable }} 组状态未知、{{ lastCheck.missing_location }} 组缺少地址，保留供追查。
+      上次核对 {{ localTime(lastCheck.checked_at) }}
+      <span v-if="lastCheck.processing != null"> · 当时其他客户端在途 {{ lastCheck.processing }} 组</span>
+      <span v-if="lastCheck.unreadable != null"> · 状态未知 {{ lastCheck.unreadable }} 组</span>
+      <span v-if="lastCheck.missing_location != null"> · 缺少回执地址 {{ lastCheck.missing_location }} 组</span>
     </p>
     <div class="actions">
     <ElButton @click="refreshQueue">刷新队列</ElButton>
-    <ElAlert v-if="queue?.capacity_valid===false" type="warning" :closable="false"
-      title="账号容量依据异常或已超额，暂停新预约。请核对外部预约和未决请求。"/>
     <p v-if="queue?.queue_paused">账号已暂停。检查队列不会解除暂停。</p>
     <ElButton v-if="queueOperation" :disabled="queueBusy" @click="queueAction('lookup')">核对解除暂停回执</ElButton>
     <ElButton v-else-if="queue?.available_actions?.includes('resume-queue')"

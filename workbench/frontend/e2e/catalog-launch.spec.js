@@ -16,9 +16,9 @@ async function installCatalogApi(page,{extraDatasets=0}={}) {
       else if(path==='/api/runtime-history')body=mockPage([],url.searchParams)
       else if(path==='/api/launch')body={status:'idle'}
       else if(path==='/api/launches')body={items:[],total:0,page:1,page_size:Number(new URL(request.url()).searchParams.get('page_size')||20),total_pages:1}
-      else if(path==='/api/credentials')body={pending_scope:'fixture-workspace',workspace_revision:'fixture-login',configured:true,authenticated:true}
+      else if(path==='/api/credentials')body={pending_scope:'fixture-workspace',workspace_revision:'fixture-login',configured:true,authenticated:true,research_duplicate_guard:true}
       else if(path==='/api/tasks')body={items:[],scheduler:{reserved:0,limit:8,effective_available:8},platform:{pending:0}}
-      else if(path==='/api/catalog/settings')body={source:'BRAIN',scopes:[
+      else if(path==='/api/catalog/settings')body={source:'BRAIN',native_field_filter:true,scopes:[
         {region:'USA',delay:1,universes:['TOP1000','TOP3000']}, {region:'CHN',delay:1,universes:['TOP3000']}
       ]}
       else if(path==='/api/catalog/datasets'){
@@ -42,14 +42,15 @@ async function installCatalogApi(page,{extraDatasets=0}={}) {
         const dataset=url.searchParams.get('dataset_id'),q=url.searchParams.get('q')||''
         reads.push({path,dataset,q,cursor:url.searchParams.get('cursor'),coverage_min:url.searchParams.get('coverage_min'),alpha_count_max:url.searchParams.get('alpha_count_max'),filter_source:url.searchParams.get('filter_source'),theme:url.searchParams.get('theme'),refresh:url.searchParams.get('refresh')})
         const ids=dataset==='analyst10'?['estimate_earnings','estimate_revenue']:['book_value','cash_flow']
-        const items=ids.map((id,index)=>({id,type:'MATRIX',description:id,prestudy_eligible:true,definition_sha256:'a'.repeat(64),alpha_count:index===0?1234:0,coverage:index===0?0.85:null,date_coverage:index===0?0.95:0,user_count:index===0?81:null,pyramid_multiplier:1.5,theme:false,themes:[],underutilized:false,date_created:'2026-07-01',dataset:{id:dataset,name:'Dataset fixture'},category:{id:'analyst',name:'Analyst'},subcategory:{id:'estimates',name:'Estimates'},region:'USA',delay:1,universe:'TOP3000'})).filter(row=>row.id.includes(q)&&(!url.searchParams.has('coverage_min')||(row.coverage!==null&&row.coverage>=Number(url.searchParams.get('coverage_min'))/100))&&(!url.searchParams.has('alpha_count_max')||row.alpha_count<=Number(url.searchParams.get('alpha_count_max'))))
-        body={items,datasets:[{id:dataset}],complete:true,partition_count:1,completed_partitions:1,scan_mode:'sequential_dataset_partitions',next_cursor:null,partition_dataset_id:dataset,partition_total:items.length,prestudy_field_count:ids.length,observed_at:'2026-12-14T00:00:00Z',cache_status:'file_cache',snapshot_sha256:'b'.repeat(64),query_snapshot_sha256:'c'.repeat(64),...(url.searchParams.get('filter_source')==='platform'?{filter_source:'platform',filter_cache_status:'brain_api',filter_observed_at:'2026-12-17T00:00:00Z'}:{filter_source:'snapshot'})}
+        const scope={region:url.searchParams.get('region'),delay:Number(url.searchParams.get('delay')),universe:url.searchParams.get('universe')}
+        const items=ids.map((id,index)=>({id,type:'MATRIX',description:id,prestudy_eligible:true,definition_sha256:'a'.repeat(64),alpha_count:index===0?1234:0,coverage:index===0?0.85:null,date_coverage:index===0?0.95:0,user_count:index===0?81:null,pyramid_multiplier:1.5,theme:false,themes:[],underutilized:false,date_created:'2026-07-01',dataset:{id:dataset,name:'Dataset fixture'},category:{id:'analyst',name:'Analyst'},subcategory:{id:'estimates',name:'Estimates'},...scope,dataset_id:dataset})).filter(row=>row.id.includes(q)&&(!url.searchParams.has('coverage_min')||(row.coverage!==null&&row.coverage>=Number(url.searchParams.get('coverage_min'))/100))&&(!url.searchParams.has('alpha_count_max')||row.alpha_count<=Number(url.searchParams.get('alpha_count_max'))))
+        body={scope,items,datasets:[{id:dataset}],complete:true,partition_count:1,completed_partitions:1,scan_mode:'sequential_dataset_partitions',next_cursor:null,partition_dataset_id:dataset,partition_total:items.length,prestudy_field_count:ids.length,observed_at:'2026-12-14T00:00:00Z',cache_status:'file_cache',snapshot_sha256:'b'.repeat(64),query_snapshot_sha256:'c'.repeat(64),...(url.searchParams.get('filter_source')==='platform'?{filter_source:'platform',filter_cache_status:'brain_api',filter_observed_at:'2026-12-17T00:00:00Z'}:{filter_source:'snapshot'})}
       }
       else if(path==='/api/models')body={entries:[
         {id:'deepseek-flash',kind:'llm',provider:'deepseek'},
         {id:'codex-cli',kind:'agent',provider:'codex'}
       ]}
-      else if(path==='/api/slots')body={available:8}
+      else if(path==='/api/slots')body={available:8,limit:8,capacity_valid:true,reconciled:true}
       if((path==='/api/tasks'||path==='/api/campaigns')&&Array.isArray(body.items)){
         const params=new URL(request.url()).searchParams
         const needle=(params.get('q')||'').toLowerCase()
@@ -63,7 +64,8 @@ async function installCatalogApi(page,{extraDatasets=0}={}) {
     }
     if(request.method()==='POST'&&path==='/api/catalog/pull'){
       const payload=request.postDataJSON();writes.push({path,payload})
-      return route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({status:'PREPARED',kind:payload.kind})})
+      const items=(payload.dataset_ids||[null]).map(dataset_id=>({dataset_id,count:2}))
+      return route.fulfill({json:{source:'BRAIN',complete:true,items,count:items.length*2}})
     }
     writes.push({path,method:request.method()})
     return route.fulfill({status:403,contentType:'application/json',body:JSON.stringify({error:'mock rejects unrelated writes'})})
@@ -214,6 +216,90 @@ test('Regular bulk selects matches across all server pages',async({page})=>{
   expect(writes).toEqual([])
 })
 
+async function finishResearchForm(page) {
+  await page.getByLabel('研究目标',{exact:true}).fill('quality')
+  await choose(page,'研究规划 Lead',/deepseek-flash/)
+  await choose(page,'研究执行 Executor',/codex-cli/)
+  return page.getByRole('button',{name:/启动研究/})
+}
+
+test('an older server cannot receive launches from the updated panel',async({page})=>{
+  const {writes}=await installCatalogApi(page)
+  await page.route('**/api/credentials',route=>route.fulfill({json:{
+    pending_scope:'fixture-workspace',workspace_revision:'fixture-login',configured:true}}))
+  await page.goto('/#/research')
+  await choose(page,'Region','USA')
+  await expect(await finishResearchForm(page)).toBeDisabled()
+  await expect(page.getByText(/当前服务尚不支持跨页重复检查/)).toBeVisible()
+  await expect(page.getByRole('button',{name:/范围预检/})).toBeEnabled()
+  expect(writes).toEqual([])
+})
+
+test('a second tab links to the existing task and requires fresh consent for the newest match',async({page,context})=>{
+  const second=await context.newPage()
+  const posted=[],ids=['a','b','c'].map(c=>c.repeat(32))
+  let current=null
+  async function openForm(tab){
+    await installCatalogApi(tab)
+    await tab.route('**/api/launch',route=>{
+      const payload=route.request().postDataJSON(),operation_id=payload.operation_id
+      posted.push(payload)
+      if(current && payload.confirm_duplicate_of!==current)
+        return route.fulfill({status:409,json:{code:'DUPLICATE_RESEARCH',error:'已有相同参数的研究',
+          operation_id,existing_task_id:current,accepted:false}})
+      current=current ? ids[2] : ids[0]
+      return route.fulfill({status:202,json:{accepted:true,operation_id,task_id:current,current:{status:'queued'}}})
+    })
+    await tab.goto('/#/research')
+    await choose(tab,'Region','USA')
+    return finishResearchForm(tab)
+  }
+  const firstSubmit=await openForm(page),submit=await openForm(second)
+  page.once('dialog',d=>d.accept())
+  await firstSubmit.click()
+  await expect(page.getByRole('link',{name:'查看本次任务'})).toHaveAttribute('href','#/tasks/'+ids[0])
+  second.once('dialog',d=>d.accept())
+  await submit.click()
+  const existing=second.getByRole('link',{name:'查看已有任务'})
+  const again=second.getByRole('button',{name:'准备另建相同任务'})
+  await expect(existing).toHaveAttribute('href','#/tasks/'+ids[0])
+  await expect(second.getByText('已有相同参数的研究，本次未新建任务。')).toBeVisible()
+  await expect(second.getByRole('link',{name:'查看本次任务'})).toHaveCount(0)
+  await expect(submit).toBeDisabled()
+  expect(posted[1].operation_id).not.toBe(posted[0].operation_id)
+  expect(posted[1]).not.toHaveProperty('confirm_duplicate_of')
+  await second.setViewportSize({width:375,height:812})
+  expect(await second.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
+  await again.click()
+  second.once('dialog',d=>d.dismiss())
+  await submit.click()
+  await expect(submit).toBeDisabled()
+  expect(posted).toHaveLength(2)
+  await again.click()
+  await second.getByLabel('研究目标',{exact:true}).fill('different')
+  await expect(existing).toHaveCount(0)
+  await second.getByLabel('研究目标',{exact:true}).fill('quality')
+  await expect(again).toBeVisible()
+  current=ids[1] // A third request won the race before the confirmation arrived.
+  for(const target of ids.slice(0,2)){
+    await expect(existing).toHaveAttribute('href','#/tasks/'+target)
+    await expect(submit).toBeDisabled()
+    await again.click()
+    second.once('dialog',async d=>{
+      expect(d.message()).toContain(target)
+      expect(d.message()).toContain('再次使用预算')
+      await d.accept()
+    })
+    await submit.click()
+    await expect.poll(()=>posted.at(-1).confirm_duplicate_of).toBe(target)
+  }
+  await expect(second.getByRole('link',{name:'查看本次任务'})).toHaveAttribute('href','#/tasks/'+ids[2])
+  await expect(existing).toHaveCount(0)
+  await expect(submit).toBeDisabled()
+  expect(new Set(posted.map(p=>p.operation_id)).size).toBe(4)
+  expect(posted).toHaveLength(4)
+})
+
 test('Regular retains only the confirmed ID across pages, search and a delayed launch receipt',async({page})=>{
   await installCatalogApi(page,{extraDatasets:43})
   const requests=[],lookups=[]
@@ -236,10 +322,7 @@ test('Regular retains only the confirmed ID across pages, search and a delayed l
   await page.getByLabel('搜索 Dataset ID 或名称').fill('fundamental20')
   await expect(page.getByText('共 1 条 · 第 1/1 页')).toBeVisible()
   await expect(page.getByText('已选择 1 个 Dataset（跨页保留选择）')).toBeVisible()
-  await page.getByLabel('研究目标',{exact:true}).fill('quality')
-  await choose(page,'研究规划 Lead',/deepseek-flash/)
-  await choose(page,'研究执行 Executor',/codex-cli/)
-  const submit=page.getByRole('button',{name:/启动研究/})
+  const submit=await finishResearchForm(page)
   page.once('dialog',async dialog=>{
     expect(dialog.message()).toContain('仅研究以下 1 个 Dataset：analyst10')
     await dialog.accept()
@@ -248,17 +331,34 @@ test('Regular retains only the confirmed ID across pages, search and a delayed l
   await expect(page.getByText('提交结果未知',{exact:true})).toBeVisible()
   expect(requests).toHaveLength(1)
   expect(requests[0].dataset_ids).toEqual(['analyst10'])
+  const id=requests[0].operation_id
+  expect(lookups).toEqual([id])
   const lookup=page.getByRole('button',{name:'刷新本地状态并核对'})
   await lookup.click()
   await expect(page.getByText(/尚未查到原操作的受理结果/)).toBeVisible()
   await page.getByLabel('研究目标',{exact:true}).fill('edited')
   await expect(submit).toBeDisabled()
   await page.reload()
-  await expect(lookup).toBeVisible()
+  await expect(page.getByText(/尚未查到原操作的受理结果/)).toBeVisible()
+  await expect(lookup).toBeEnabled()
   accepted=true
+  const other='b'.repeat(32)
+  await page.getByText('按原操作号查询启动回执',{exact:true}).click()
+  await page.getByLabel('原操作号',{exact:true}).fill(other)
+  await page.getByRole('button',{name:'查询启动回执'}).click()
+  await expect(page.getByRole('link',{name:'查看原任务'})).toBeVisible()
+  await expect(page.getByText('原操作号 '+id,{exact:true})).toBeVisible()
+  await expect(page.getByRole('link',{name:'查看本次任务'})).toHaveCount(0)
   await lookup.click()
   await expect(page.getByRole('link',{name:'查看本次任务'})).toHaveAttribute('href','#/tasks/'+'e'.repeat(32))
-  expect(lookups).toEqual([requests[0].operation_id,requests[0].operation_id])
+  await expect(page.getByText(/回执状态 · 排队中/)).toBeVisible()
+  await expect(lookup).toHaveCount(0)
+  await choose(page,'Region','USA')
+  await checkOption(page.getByRole('checkbox',{name:/analyst10/}))
+  await finishResearchForm(page)
+  await expect(page.getByRole('button',{name:'准备另建相同任务'})).toBeVisible()
+  await expect(submit).toBeDisabled()
+  expect(lookups).toEqual([id,id,id,other,id])
   expect(requests).toHaveLength(1)
 })
 
@@ -457,7 +557,8 @@ test('prestudy shows shared capacity and submits the selected slots after explic
   await chooseScope(page,'USA','D1','TOP3000')
   await choose(page,'Dataset','analyst10 · Analyst estimates')
   await checkOption(page.getByRole('checkbox',{name:'选择字段 estimate_earnings'}))
-  await expect(page.getByText(/账户当前可用 8 \/ 8 槽/)).toBeVisible()
+  await expect(page.getByText('可分配槽位',{exact:true})).toBeVisible()
+  await expect(page.locator('.capacity-summary .amount')).toHaveText('8 / 8')
   await expect(dropdown(page,'每个 Dataset 的回测槽位')).toHaveText('2')
   await choose(page,'每个 Dataset 的回测槽位','3')
   const start=page.getByRole('button',{name:'明确授权并启动真实字段诊断'})
@@ -513,19 +614,112 @@ test('research type and optional settings reset without submitting a real reques
   expect(writes).toEqual([])
 })
 
-test('new research can name a plan without changing the request scope',async({page})=>{
+test('named preview and confirmed launch stay separate, with one POST across clicks and reload',async({page},testInfo)=>{
   await installCatalogApi(page)
-  const requests=[]
+  const requests=[], launches=[], lookups=[]
+  const task_id='d'.repeat(32)
+  let release
+  const held=new Promise(resolve=>{release=resolve})
   await page.route('**/api/plan',r=>{
     requests.push(r.request().postDataJSON())
-    return r.fulfill({json:{task_id:'d'.repeat(32)}})
+    return r.fulfill({json:{region:'USA',delay:1}})
+  })
+  await page.route('**/api/launch?operation_id=*',route=>{
+    lookups.push(route.request().url())
+    return route.abort()
+  })
+  await page.route('**/api/launch',async route=>{
+    const request=route.request().postDataJSON()
+    launches.push(request)
+    await held
+    return route.fulfill({status:202,json:{accepted:true,operation_id:request.operation_id,task_id,
+      initial_launch_id:'e'.repeat(32),current:{task_id,status:'running'}}})
   })
   await page.goto('/#/research')
-  await page.getByRole('textbox',{name:'任务名称'}).fill('  美股预检  ')
+  const name=page.getByRole('textbox',{name:'任务名称'})
+  await name.fill('  美股预检  ')
   await choose(page,'Region','USA')
   await expect(page.getByText('analyst10 · Analyst estimates')).toBeVisible()
+  const submit=await finishResearchForm(page)
+  const lookup=page.getByRole('button',{name:'刷新本地状态并核对'})
   page.once('dialog',dialog=>dialog.accept())
   await page.getByRole('button',{name:/范围预检/}).click()
-  await expect.poll(()=>requests.length).toBe(1)
+  await expect(page.getByText(/本次预检未创建研究任务/)).toBeVisible()
+  expect(requests).toHaveLength(1)
   expect(requests[0]).toMatchObject({task_name:'美股预检',workflow:'regular',region:'USA',delay:1})
+  await expect(lookup).toHaveCount(0)
+  await expect(submit).toBeEnabled()
+  expect(launches).toHaveLength(0)
+
+  page.once('dialog',dialog=>dialog.accept())
+  await submit.press('Enter')
+  await expect.poll(()=>launches.length).toBe(1)
+  await expect(submit).toBeDisabled()
+  await page.keyboard.press('Enter')
+  release()
+  await expect(page.getByText('研究请求已受理',{exact:true})).toBeVisible()
+  await expect(page.getByText('回执状态 · 运行中')).toBeVisible()
+  const link=page.getByRole('link',{name:'查看本次任务'})
+  await expect(link).toHaveAttribute('href','#/tasks/'+task_id)
+  await expect(lookup).toHaveCount(0)
+  await expect(page.getByText(/上次操作已发起或状态未知/)).toHaveCount(0)
+  await expect(submit).toBeDisabled()
+  await page.setViewportSize({width:375,height:812})
+  await link.scrollIntoViewIfNeeded()
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
+  if(process.env.WORKBENCH_SCREENSHOTS)
+    await page.screenshot({path:testInfo.outputPath('accepted-research.png'),animations:'disabled'})
+  await name.fill('另一项研究')
+  await expect(submit).toBeEnabled()
+  await name.fill('美股预检')
+  const repeat=page.getByRole('button',{name:'准备另建相同任务'})
+  await expect(repeat).toBeVisible()
+  await expect(submit).toBeDisabled()
+  await repeat.click()
+  page.once('dialog',async dialog=>{
+    expect(dialog.message()).toContain('另建独立任务')
+    await dialog.dismiss()
+  })
+  await submit.click()
+  await page.reload()
+  await name.fill('美股预检')
+  await choose(page,'Region','USA')
+  await finishResearchForm(page)
+  await expect(repeat).toBeVisible()
+  await expect(submit).toBeDisabled()
+  await expect(lookup).toHaveCount(0)
+  expect(lookups).toEqual([])
+  expect(launches).toHaveLength(1)
+})
+
+test('a definite rejection allows correction, while a lost response recovers only by the original ID',async({page})=>{
+  await installCatalogApi(page)
+  const posts=[], reads=[]
+  await page.route('**/api/launch',route=>{
+    posts.push(route.request().postDataJSON())
+    if(posts.length===1)return route.fulfill({status:400,json:{error:'研究目标无效'}})
+    return route.abort('connectionreset')
+  })
+  await page.route('**/api/launch?operation_id=*',route=>{
+    const operation_id=new URL(route.request().url()).searchParams.get('operation_id')
+    reads.push(operation_id)
+    return route.fulfill({json:{operation_id,accepted:true,task_id:'c'.repeat(32),current:{status:'queued'}}})
+  })
+  await page.goto('/#/research')
+  await choose(page,'Region','USA')
+  const submit=await finishResearchForm(page)
+  page.once('dialog',d=>d.accept())
+  await submit.click()
+  await expect(page.getByText('研究目标无效')).toBeVisible()
+  await expect(submit).toBeEnabled()
+  expect(reads).toEqual([])
+  await page.getByLabel('研究目标',{exact:true}).fill('corrected')
+  page.once('dialog',d=>d.accept())
+  await submit.click()
+  await expect(page.getByText('研究请求已受理',{exact:true})).toBeVisible()
+  await expect(page.getByRole('button',{name:'刷新本地状态并核对'})).toHaveCount(0)
+  await expect(submit).toBeDisabled()
+  expect(posts).toHaveLength(2)
+  expect(posts[1].operation_id).not.toBe(posts[0].operation_id)
+  expect(reads).toEqual([posts[1].operation_id])
 })

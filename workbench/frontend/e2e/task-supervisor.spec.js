@@ -2,17 +2,14 @@ import {mockPage} from './mock-pages.js'
 import {test,expect} from '@playwright/test'
 
 const taskId='a'.repeat(32),launch='b'.repeat(32),revision='c'.repeat(64),token='d'.repeat(64),intent='e'.repeat(64)
-const task={task_id:taskId,workflow:'regular',task_kind:'alpha',status:'exited',contract_compatible:true,
-  contract_version:5,action_launch_id:launch,action_revision:revision,available_actions:['recover','resume','delete'],
-  recovery_choices:[{token:intent,label:'原批次',status:'OUTCOME_UNKNOWN'}],
-  action_tokens:{resume:token,delete:token},models:{lead:'deepseek-flash',executor:'codex-cli'},reserved_slots:0,slots:1,pending_simulations:0}
+const task={task_id:taskId,workflow:'regular',task_kind:'alpha',status:'unresolved',mode:'campaign',run_status:'unresolved',launch_status:'exited',contract_compatible:true,
+  contract_version:5,action_launch_id:launch,action_revision:revision,available_actions:['reconcile','resume','delete'],
+  launch_id:launch,revision,reserved_slots:null,slots:1,pending_groups:0}
 
 async function installTaskApi(page,tasks=[task],{reject=false}={}){
   const writes=[],reads=[]
   function listRow(row) {
-    const { available_actions, action_tokens, action_revision, action_launch_id, ...summary } = row
-    return {...summary, launch_id:action_launch_id, revision:action_revision,
-      can_request_delete:available_actions.includes('delete')}
+    return {...row, can_request_delete:row.available_actions.includes('delete')}
   }
   let removed=new Set(),readError=false
   await page.route('**/api/**',async route=>{
@@ -35,9 +32,9 @@ async function installTaskApi(page,tasks=[task],{reject=false}={}){
     if(reject){readError=true;return route.fulfill({status:409,contentType:'application/json',body:JSON.stringify({error:'任务状态版本已变化'})})}
     if(payload.action==='delete'){
       removed.add(payload.task_id)
-      return route.fulfill({json:{task_id:payload.task_id,deleted:'9'.repeat(32)}})
+      return route.fulfill({json:{task_id:payload.task_id,deleted:true,status:'deleted'}})
     }
-    return route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({status:payload.action.toUpperCase()+'_ACCEPTED',action_id:payload.action_id,accepted_launch_id:'e'.repeat(32)})})
+    return route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({task_id:payload.task_id,accepted:true,status:'queued',action_id:payload.action_id,accepted_launch_id:'e'.repeat(32)})})
   })
   return {writes,reads}
 }
@@ -50,8 +47,8 @@ async function openTask(page,id=taskId){
 }
 
 test('the current task submenu shares one detail read and loads only the selected evidence',async({page})=>{
-  const {reads,writes}=await installTaskApi(page,[{...task,pending_simulations:2,
-    task_scope:{dataset:'analyst48',region:'USA',delay:1,universe:'TOP3000'}}])
+  const {reads,writes}=await installTaskApi(page,[{...task,pending_groups:2,
+    task_scope:{dataset_ids:['analyst48'],region:'USA',delay:1,universe:'TOP3000'}}])
   const menu=page.getByRole('group',{name:'当前任务'})
   const link=name=>menu.getByRole('link',{name,exact:true})
   const taskUrl='#/tasks/'+taskId
@@ -64,9 +61,9 @@ test('the current task submenu shares one detail read and loads only the selecte
   await expect(link('任务配置')).toHaveAttribute('href',taskUrl+'/config')
   await link('任务配置').press('Enter')
   await expect(page.getByRole('heading',{name:'执行设置'})).toBeVisible()
-  await expect(page.getByText('deepseek-flash')).toBeVisible()
+  await expect(page.getByText('已指定数据集')).toBeVisible()
   await expect(link('任务配置')).toBeFocused()
-  await expect(page.getByText(/平台在途 2/)).toBeVisible()
+  await expect(page.getByText(/平台待核对 2 组/)).toBeVisible()
   await expect(page.getByRole('button',{name:'删除任务'})).toHaveCount(0)
   expect(reads.sort()).toEqual(['/api/credentials','/api/tasks/'+taskId+'/detail'])
   await link('日志与事件').click()
@@ -103,7 +100,7 @@ test('a narrow event deep link survives reload, distinguishes errors and wraps l
   let fail=true
   await page.route('**/api/tasks/*/events',route=>fail
     ? route.fulfill({status:503,json:{error:'日志暂不可读'}})
-    : route.fulfill({json:{events:[{time:'2026-12-18T05:00:00Z',message:'回执-'+revision.repeat(5)}]}}))
+    : route.fulfill({json:{events:[{id:'1',occurred_at:'2026-12-18T05:00:00Z',kind:'回执-'+revision.repeat(5)}]}}))
   await page.goto('/#/tasks/'+taskId+'/events')
   await expect(page.getByRole('alert')).toContainText('日志暂不可读')
   await expect(page.getByText('暂无事件。')).toHaveCount(0)
@@ -117,7 +114,7 @@ test('a narrow event deep link survives reload, distinguishes errors and wraps l
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth &&
     [...document.querySelectorAll('.panel,.task-submenu')].every(node=>node.scrollWidth<=node.clientWidth))).toBe(true)
   await menu.getByRole('link',{name:'执行进度'}).click()
-  await expect(page.getByRole('button',{name:'恢复执行'})).toBeEnabled()
+  await expect(page.getByRole('button',{name:'仅核对原请求'})).toBeEnabled()
   expect(writes).toEqual([])
 })
 
@@ -125,7 +122,8 @@ test('changing tasks cancels an unfinished read and binds a direct result URL to
   const other='2'.repeat(32)
   const {reads,writes}=await installTaskApi(page,[task,{
     task_id:other,workflow:'research_cognition',task_kind:'cognition',status:'exited',
-    available_actions:[],task_scope:{dataset:'other-dataset'},pending_simulations:0
+    available_actions:[],task_scope:{dataset_ids:['other-dataset']},pending_groups:0,run_status:'partial',
+    publication:{publication_outcome:'PARTIAL',usable:1,conflicts:1}
   }])
   let release
   const delayed=new Promise(resolve=>{release=resolve})
@@ -133,8 +131,6 @@ test('changing tasks cancels an unfinished read and binds a direct result URL to
     await delayed
     await route.fulfill({json:{events:[{message:'上个任务的事件'}]}})
   })
-  await page.route(url=>url.pathname==='/api/tasks/'+other+'/status' && url.searchParams.get('view')==='overview',
-    route=>route.fulfill({json:{task_id:other,publication:{publication_outcome:'PARTIAL',usable:1,conflicts:1}}}))
   const pending=page.waitForRequest('**/api/tasks/*/events')
   await page.goto('/#/tasks/'+taskId+'/events')
   await pending
@@ -143,28 +139,29 @@ test('changing tasks cancels an unfinished read and binds a direct result URL to
   await aborted
   release()
   await expect(page.getByText('other-dataset')).toBeVisible()
-  await expect(page.getByText(/认知结果：PARTIAL/)).toBeVisible()
+  await expect(page.getByText(/发布状态 部分完成/)).toBeVisible()
   await expect(page.getByRole('link',{name:'任务结果'})).toHaveAttribute('aria-current','page')
   await expect(page.getByRole('link',{name:'执行进度'})).toHaveAttribute('href','#/tasks/'+other)
   await expect(page.getByText('上个任务的事件')).toHaveCount(0)
   expect(reads).not.toContain('/api/campaigns')
+  expect(reads.some(path=>path.endsWith('/status'))).toBe(false)
   expect(writes).toEqual([])
 })
 
-test('native and plan result links stay scoped and skip unrelated evidence',async({page})=>{
-  const planId='3'.repeat(32)
+test('native and profile result links stay scoped and skip unrelated evidence',async({page})=>{
+  const profileId='3'.repeat(32)
   const {reads,writes}=await installTaskApi(page,[
-    {...task,workflow:'optimization',task_scope:{alpha_id:'source-alpha'}},
-    {task_id:planId,task_kind:'plan',workflow:'regular_plan',status:'exited',
-      available_actions:[],outcome:{result_status:'FAILED'},pending_simulations:0}
+    {...task,mode:'optimization',workflow:'optimization',task_scope:{alpha_id:'source-alpha'}},
+    {task_id:profileId,task_kind:'cognition',mode:'profile',workflow:'data_cognition',status:'failed',
+      available_actions:[],run_status:'failed',pending_groups:0}
   ])
   const native=page.waitForRequest(r=>new URL(r.url()).pathname==='/api/runtime-history')
   await page.goto('/#/tasks/'+taskId+'/results')
   expect(new URL((await native).url()).searchParams.get('task_id')).toBe(taskId)
   await expect(page.getByText('source-alpha')).toBeVisible()
   await expect(page.getByRole('radiogroup',{name:'研究证据类型'})).toHaveCount(0)
-  await page.goto('/#/tasks/'+planId+'/results')
-  await expect(page.getByText('任务结果 失败')).toBeVisible()
+  await page.goto('/#/tasks/'+profileId+'/results')
+  await expect(page.getByText('研究状态 失败')).toBeVisible()
   await expect(page.getByRole('link',{name:'查看本任务回测成果'})).toHaveCount(0)
   expect(reads.filter(path=>path==='/api/runtime-history')).toHaveLength(1)
   expect(reads.some(path=>path==='/api/campaigns'||path.endsWith('/status'))).toBe(false)
@@ -190,9 +187,9 @@ test('recovery reconciles the current task generation',async({page})=>{
   const {writes}=await installTaskApi(page)
   page.on('dialog',d=>d.accept())
   await openTask(page)
-  await page.getByRole('button',{name:'恢复执行',exact:true}).click()
+  await page.getByRole('button',{name:'仅核对原请求',exact:true}).click()
   await expect.poll(()=>writes.length).toBe(1)
-  expect(writes[0]).toEqual({path:'/api/tasks',payload:{action:'recover',task_id:taskId,launch_id:launch,revision}})
+  expect(writes[0]).toEqual({path:'/api/tasks',payload:{action:'reconcile',task_id:taskId,launch_id:launch,revision}})
 })
 test('campaign continuation preserves original task and campaign revision',async({page})=>{
   const {writes}=await installTaskApi(page)
@@ -224,7 +221,7 @@ test('obsolete recovery tokens cannot grant a task action',async({page})=>{
   const {writes}=await installTaskApi(page,[{...task,available_actions:[],recovery_choices:[{token:intent},{token:'f'.repeat(64)}]}])
   await openTask(page)
   await expect(page.getByRole('button',{name:'恢复所选证据'})).toHaveCount(0)
-  await expect(page.getByRole('button',{name:'恢复执行'})).toHaveCount(0)
+  await expect(page.getByRole('button',{name:'仅核对原请求'})).toHaveCount(0)
   expect(writes).toEqual([])
 })
 test('a pending task list poll cannot swallow the next task search',async({page})=>{
@@ -286,15 +283,15 @@ test('task list reads bounded server pages without detail polling and searches c
 })
 
 test('confirmed interruption can be deleted from the narrow task list after an on-demand version check',async({page})=>{
-  const confirmed={...task,status:'execution_unknown',exit_confirmed:true,stop_requested:true,
-    task_scope:{dataset:'paused_dataset'},available_actions:['resume','delete'],
-    model_preflight:{pending:[{status:'IN_FLIGHT'}]}}
-  const other={...task,task_id:'f'.repeat(32),status:'running',available_actions:['stop'],
-    task_scope:{dataset:'other_dataset'}}
+  const confirmed={...task,status:'stopped',run_status:'stopped',launch_status:'isolated',stop_requested_at:'2026-12-18T05:00:00Z',
+    task_scope:{dataset_ids:['paused_dataset']},available_actions:['resume','delete'],
+    model_usage:{in_flight:1}}
+  const other={...task,task_id:'f'.repeat(32),status:'running',launch_status:'running',reserved_slots:1,available_actions:['stop'],
+    task_scope:{dataset_ids:['other_dataset']}}
   const {reads,writes}=await installTaskApi(page,[confirmed,other])
   await page.setViewportSize({width:390,height:844})
   await page.goto('/#/tasks')
-  await expect(page.getByText('已确认旧进程结束')).toBeVisible()
+  await expect(page.getByText('已请求停止')).toBeVisible()
   const remove=page.getByRole('button',{name:'删除任务',exact:true})
   await expect(remove).toHaveCount(1)
   expect(reads.filter(path=>path.endsWith('/detail'))).toHaveLength(0)
@@ -342,9 +339,9 @@ test('task list keeps rejected deletions visible and does not resubmit',async({p
   expect(writes).toHaveLength(1)
 })
 
-test('a queued plan needs no Campaign token and cannot be submitted twice',async({page})=>{
-  const queued={...task,status:'queued',task_name:'待执行的预检',workflow:'regular_plan',task_kind:'plan',
-    available_actions:['stop','delete'],action_tokens:{},recovery_choices:[]}
+test('a queued task needs no Campaign token and cannot be submitted twice',async({page})=>{
+  const queued={...task,status:'queued',task_name:'待执行的研究',launch_status:'queued',run_status:'queued',
+    available_actions:['stop','delete']}
   const {writes}=await installTaskApi(page,[queued])
   let release
   const pending=new Promise(resolve=>{release=resolve})
@@ -355,7 +352,7 @@ test('a queued plan needs no Campaign token and cannot be submitted twice',async
   await page.goto('/#/tasks')
   await page.getByRole('button',{name:'删除任务',exact:true}).click()
   const dialog=page.getByRole('dialog',{name:'删除任务'})
-  await expect(dialog).toContainText('待执行的预检')
+  await expect(dialog).toContainText('待执行的研究')
   await expect(dialog).toContainText('移出队列')
   const confirm=dialog.getByRole('button',{name:'确认删除'})
   try{

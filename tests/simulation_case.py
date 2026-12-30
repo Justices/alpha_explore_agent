@@ -196,12 +196,6 @@ class SimulationCase(DatabaseCase):
         self.assertFalse(self.posts)
         return receipt
 
-    def wrong_lease(self, **changes):
-        self.charge()
-        with self.assertRaises(TaskStorageError):
-            self.groups.submit(replace(self.grant, **changes), self.packet)
-        self.assertFalse(self.posts)
-
     def attempts(self):
         return self.sql("SELECT count(*) FROM ar.submission_attempt WHERE account_id=%s")
 

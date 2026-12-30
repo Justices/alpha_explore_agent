@@ -2,8 +2,9 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, nullcontext
-from threading import Event
+from threading import Barrier, Event, Thread
 from types import SimpleNamespace
+from unittest import TestCase
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
@@ -20,6 +21,120 @@ from workbench.api.requests import launch_request
 
 
 class ActionContracts(DatabaseCase):
+    def test_duplicate_scope_uses_frozen_roles_and_all_visible_tasks_in_one_project(self):
+        from alpha_research.application.task_composition import open_database_supervisor
+        from alpha_research.application.database_tasks import register_research
+        from alpha_research.domain.task_execution import current_revision
+        from tests.database_case import options
+        from workbench.application.database import DatabaseWorkbench
+
+        def register(writer, *, lead="one", confirm=None):
+            incoming = dict(category="run-campaign", version=2,
+                            input=dict(roles={"lead": lead, "executor": "two"}))
+            if confirm:
+                incoming["confirm_duplicate_of"] = confirm
+            return register_research(writer, self.request, **options(), admission=incoming)
+
+        first = register(self.writer)
+        second = register(self.writer, lead="other")
+        self.assertNotEqual(first["task_id"], second["task_id"])
+        # Force a second page of this same workflow without exercising external services.
+        for _ in range(100):
+            self.register(slots=3)
+        with self.assertRaisesRegex(TaskStorageError, "DUPLICATE_RESEARCH") as blocked:
+            register(self.writer)
+        self.assertEqual(blocked.exception.existing_task_id, first["task_id"])
+        project = uuid4()
+        self.admin.execute("INSERT INTO ar.project(project_id,project_key) VALUES(%s,%s)", (project, project.hex))
+        with open_database_supervisor(environment=dict(self.env, ALPHA_RESEARCH_DB_PROJECT=project.hex)) as writer:
+            self.assertTrue(register(writer)["new_admission"])
+        env = dict(self.env, ALPHA_RESEARCH_DB_CLEANUP_DSN=self.dsn + " user=task_cleanup")
+        with closing(DatabaseWorkbench(env)) as db:
+            deletion = {k: v for k, v in current_revision(first).items() if k != "session_revision"}
+            db.remove({**deletion, "confirm": True})
+        with self.assertRaisesRegex(TaskStorageError, "DUPLICATE_TARGET_CHANGED"):
+            register(self.writer, confirm=first["task_id"])
+        self.assertTrue(register(self.writer)["new_admission"])
+
+    def test_concurrent_http_launch_and_repeat_are_serialized_across_workbenches(self):
+        from http.server import BaseHTTPRequestHandler
+        import os
+        import requests
+        from workbench.application.workspace import WorkbenchWorkspace
+        from workbench.http.handler import handler_for
+        from workbench.serve import WorkbenchServer
+
+        runtime, _ = self.production_fixture()
+        self.addCleanup(runtime.close)
+        self.writer.control_queue("pause", uuid4().hex)
+        self.enterContext(patch.dict(os.environ, self.env))
+        self.enterContext(patch.object(WorkbenchWorkspace, "configured_credentials_available", return_value=True))
+        self.enterContext(patch("alpha_research.agents.readiness.check_registered_roles",
+                                return_value={"status": "READY_LOCAL"}))
+        clients = []
+        for _ in range(2):
+            server = self.enterContext(WorkbenchServer(("127.0.0.1", 0), BaseHTTPRequestHandler))
+            port = server.server_port
+            server.RequestHandlerClass = handler_for([], port, credentials_from_config=True,
+                                                     runtime_transport=SimpleNamespace(account=runtime))
+            self.addCleanup(server.RequestHandlerClass.workspace_resources.close)
+            thread = Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            self.addCleanup(thread.join, 5)
+            self.addCleanup(server.shutdown)
+            origin = f"http://127.0.0.1:{port}"
+            state = requests.get(origin + "/api/credentials", timeout=10).json()
+            self.assertIs(state["research_duplicate_guard"], True)
+            clients.append((origin + "/api/launch", {"Origin": origin, "X-Expected-Workspace": state["workspace_revision"]}))
+
+        def post(index, body):
+            url, headers = clients[index]
+            response = requests.post(url, headers=headers, json=body, timeout=20)
+            return response.status_code, response.json()
+
+        def race(bodies):
+            ready = Barrier(2)
+            def send(index):
+                ready.wait(timeout=5)
+                return post(index, bodies[index])
+            with ThreadPoolExecutor(2) as pool:
+                return sorted(pool.map(send, range(2)), key=lambda pair: pair[0])
+
+        base = dict(region="USA", objective="synthetic", universe="TOP", simulation_slots=2,
+                    max_batches=1, lead="codex", executor="codex", dataset_ids=["one", "two"])
+        for previous in (None, "repeat"):
+            bodies = [dict(base, operation_id=uuid4().hex, task_name="A"),
+                      dict(base, operation_id=uuid4().hex, task_name="B", dataset_ids=["two", "one"],
+                           ppa=False, delay=1, continuous=False)]
+            if previous:
+                for body in bodies:
+                    body["confirm_duplicate_of"] = first
+            (ok, accepted), (conflict, rejected) = race(bodies)
+            self.assertEqual((ok, conflict), (202, 409), (accepted, rejected))
+            self.assertTrue(accepted["accepted"])
+            self.assertEqual(rejected["code"], "DUPLICATE_RESEARCH")
+            self.assertIs(rejected["accepted"], False)
+            self.assertEqual(rejected["existing_task_id"], accepted["task_id"])
+            self.assertEqual({accepted["operation_id"], rejected["operation_id"]},
+                             {body["operation_id"] for body in bodies})
+            self.assertFalse(self.reader.operation(rejected["operation_id"])["accepted"])
+            self.assertEqual(len(self.reader.report("tasks")["rows"]), 2 if previous else 1)
+            if not previous:
+                first = accepted["task_id"]
+                self.assertEqual(post(1, dict(base, confirm_duplicate_of=True))[0], 400)
+                self.assertEqual(post(1, dict(base, confirm_duplicate_of=first, max_batches=3))[1]["code"],
+                                 "DUPLICATE_TARGET_CHANGED")
+        self.assertNotEqual(first, accepted["task_id"])
+        confirmed = next(body for body in bodies if body["operation_id"] == accepted["operation_id"])
+        status, replay = post(0, confirmed)
+        self.assertEqual((status, replay["replayed"], replay["task_id"]), (200, True, accepted["task_id"]))
+        self.assertEqual(self.reader.original(confirmed["operation_id"])["admission"]["confirm_duplicate_of"], first)
+        self.assertEqual(post(0, dict(confirmed, confirm_duplicate_of=accepted["task_id"]))[1]["code"],
+                         "OPERATION_CONFLICT")
+        self.assertEqual(post(1, dict(base, operation_id=uuid4().hex, max_batches=3))[0], 202)
+        self.assertEqual(len(self.reader.report("tasks")["rows"]), 3)
+        self.assertEqual(self.posts, [])
+
     def test_queue_actions_replay_only_the_original_pause(self):
         first = self.writer.control_queue("pause", uuid4().hex)
         op = uuid4().hex
@@ -111,6 +226,12 @@ class ActionContracts(DatabaseCase):
                     args.simulation_slots = value
                     with self.assertRaises(ValueError):
                         app.start(args, roles, operation_id=op)
+            args.simulation_slots = 8
+            with self.assertRaisesRegex(TaskStorageError, "DUPLICATE_RESEARCH") as duplicate:
+                app.start(args, roles, operation_id=uuid4().hex)
+            self.assertEqual(duplicate.exception.recovery_details()["existing_task_id"], row["task_id"])
+            args.simulation_slots = 1
+            self.assertNotEqual(app.start(args, roles)["task_id"], row["task_id"])
 
     def test_bad_external_snapshot_blocks_admission_and_is_not_empty(self):
         stamp = "2026-12-28T00:00:00Z"
@@ -195,6 +316,12 @@ class ActionContracts(DatabaseCase):
             args.max_iterations = 1
             with self.assertRaisesRegex(TaskStorageError, "OPERATION_CONFLICT"):
                 app.start(args, roles, operation_id=op)
+            with self.assertRaisesRegex(TaskStorageError, "DUPLICATE_RESEARCH"):
+                app.start(args, roles, operation_id=uuid4().hex)
+            repeated = parse_research_arguments(["run-super", "--region", "USA", "--objective", "signal",
+                                                 "--confirm-duplicate-of", saved["task_id"]])
+            extra = app.start(repeated, roles, confirm_duplicate_of=repeated.confirm_duplicate_of)
+            self.assertNotEqual(extra["task_id"], saved["task_id"])
 
     def test_idle_resident_rechecks_without_dispatch_from_wait(self):
         started, exit_allowed = Event(), Event()
@@ -325,6 +452,8 @@ class ActionContracts(DatabaseCase):
             self.assertEqual(supervisor.wait(first)["status"], "stopped")
             self.assertTrue(supervisor.wait(second)["closed_at"])
 
+
+class LaunchHandoffTests(TestCase):
     def test_cli_wait_keeps_initial_receipt_and_observed_generation(self):
         app = Mock()
         original = dict(accepted=True, operation_id="op", initial_launch_id="old", accepted_at="time",

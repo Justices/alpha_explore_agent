@@ -1,5 +1,6 @@
 """Admission boundary shared by CLI and Workbench. No workspace or file-backed tasks."""
 
+import re
 from dataclasses import replace
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
@@ -119,7 +120,8 @@ class DatabaseApplication:
             receipt.update(launch_id=receipt["initial_launch_id"])
         return receipt
 
-    def start(self, args, selection, *, operation_id=None, task_name=None, slots=None, entry="cli"):
+    def start(self, args, selection, *, operation_id=None, task_name=None, slots=None, entry="cli",
+              confirm_duplicate_of=None):
 
         operation = required_id(operation_id) if operation_id is not None else uuid4().hex
         supplied = getattr(args, "simulation_slots", None)
@@ -127,12 +129,18 @@ class DatabaseApplication:
             supplied = slots
         if supplied is not None:
             simulation_slots(supplied)
+        if confirm_duplicate_of is not None and (
+                not isinstance(confirm_duplicate_of, str) or not re.fullmatch(r"[0-9a-f]{32}", confirm_duplicate_of)
+                or args.command == "prestudy-fields"):
+            raise ValueError("另建相同研究需要明确指定已有研究任务号")
         if args.command == "prestudy-fields":
             return self._prestudy(args, operation, supplied, task_name)
         explicit = {key: getattr(args, key, None) for key in _INPUTS}
         explicit.update(simulation_slots=supplied, task_name=task_name,
                         roles={k: (selection or {}).get(k) for k in ("lead", "executor")})
         admission = dict(input=explicit, category=args.command, version=2, entry=entry)
+        if confirm_duplicate_of is not None:
+            admission["confirm_duplicate_of"] = confirm_duplicate_of
         prior = self._replay(operation, admission)
         if prior:
             return prior

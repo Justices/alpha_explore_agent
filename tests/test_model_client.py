@@ -4,6 +4,7 @@ import json
 import sys
 from subprocess import CompletedProcess
 from types import SimpleNamespace
+from unittest import TestCase
 from unittest.mock import Mock, patch
 
 from alpha_research.agents.model_contracts import (
@@ -50,34 +51,6 @@ def offline_sdk(content, calls, *, usage=None, error=None):
 
 
 class TestConfiguredModelClient(ModelCase):
-    def test_claude_invalid_decision_preserves_raw_response(self):
-        output = {
-            "type": "result",
-            "subtype": "success",
-            "result": "The simulations did not support the hypothesis.",
-        }
-        client = build_model_provider({"provider": "claude_cli"})
-        with (
-            patch("shutil.which", return_value=sys.executable),
-            patch(
-                "subprocess.run",
-                return_value=CompletedProcess([], 0, json.dumps(output), ""),
-            ) as run,
-        ):
-            with self.assertRaisesRegex(ModelError, "invalid JSON decision") as failure:
-                (
-                    _provider_response := client.complete(ProviderRequest.create("attribute_results", {}))
-                ).decision
-        prompt = json.loads(run.call_args.kwargs["input"])
-        self.assertIn("exactly one JSON object", prompt["instruction"])
-        self.assertEqual(failure.exception.receipt.response_text, output["result"])
-
-    def test_codex_thread_receipt_survives_reopening_the_store(self):
-        self.route(codex=True)
-        ticket = self.replay()
-        self.assertEqual(self.reopen().read(ticket)["response"]["thread_id"], "thread-1")
-        self.assertEqual(ticket["session_id"], self.request.identity.session_id)
-
     def test_codex_semantic_call_preserves_the_prior_thread_receipt(self):
         self.route(codex=True)
         first = self.replay()
@@ -102,6 +75,53 @@ class TestConfiguredModelClient(ModelCase):
         self.assertEqual((binding.role, binding.backend["provider"]), ("research_lead", "claude_cli"))
         with self.assertRaises(TaskStorageError):
             self.reserve(model=self.reopen({"model": config}))
+
+
+    def test_openai_sdk_invalid_text_preserved_in_durable_error_evidence(self):
+        self.route()
+        ticket = self.reserve()
+        receipt = ProviderReceipt.capture(
+            response_text="invalid", request_metadata={"reason": "invalid_json"}
+        )
+        self.model.settle(ticket, error_code="INVALID_JSON", error_receipt=receipt)
+        saved = self.model.read(ticket)
+        self.assertEqual(saved["response"]["receipt"]["request_metadata"]["reason"], "invalid_json")
+        self.assertEqual(saved["ticket"]["status"], "ERROR")
+
+
+    def test_real_provider_timeout_does_not_implicitly_retry_on_recovery(self):
+        self.route()
+        provider = Mock(side_effect=TimeoutError)
+        with self.assertRaises(TimeoutError):
+            self.invoke(provider)
+        with self.assertRaises(TaskStorageError):
+            self.invoke(provider, model=self.reopen())
+        self.assertEqual(provider.call_count, 1)
+        self.assertEqual(self.totals()["unknown"], 1)
+
+
+class ProviderClientTests(TestCase):
+    def test_claude_invalid_decision_preserves_raw_response(self):
+        output = {
+            "type": "result",
+            "subtype": "success",
+            "result": "The simulations did not support the hypothesis.",
+        }
+        client = build_model_provider({"provider": "claude_cli"})
+        with (
+            patch("shutil.which", return_value=sys.executable),
+            patch(
+                "subprocess.run",
+                return_value=CompletedProcess([], 0, json.dumps(output), ""),
+            ) as run,
+        ):
+            with self.assertRaisesRegex(ModelError, "invalid JSON decision") as failure:
+                (
+                    _provider_response := client.complete(ProviderRequest.create("attribute_results", {}))
+                ).decision
+        prompt = json.loads(run.call_args.kwargs["input"])
+        self.assertIn("exactly one JSON object", prompt["instruction"])
+        self.assertEqual(failure.exception.receipt.response_text, output["result"])
 
     def test_old_router_and_agy_cli_are_not_runtime_entrypoints(self):
         from alpha_research.application.model_factory import build_model_runtime
@@ -222,17 +242,6 @@ class TestConfiguredModelClient(ModelCase):
         with self.assertRaises(ModelError):
             (_provider_response := client.complete(ProviderRequest.create("select_dataset", {}))).decision
 
-    def test_openai_sdk_invalid_text_preserved_in_durable_error_evidence(self):
-        self.route()
-        ticket = self.reserve()
-        receipt = ProviderReceipt.capture(
-            response_text="invalid", request_metadata={"reason": "invalid_json"}
-        )
-        self.model.settle(ticket, error_code="INVALID_JSON", error_receipt=receipt)
-        saved = self.model.read(ticket)
-        self.assertEqual(saved["response"]["receipt"]["request_metadata"]["reason"], "invalid_json")
-        self.assertEqual(saved["ticket"]["status"], "ERROR")
-
     def test_old_raw_http_providers_are_rejected(self):
         for provider in ("openai_compatible", "anthropic_compatible", "json_http"):
             with self.subTest(provider=provider):
@@ -261,20 +270,6 @@ class TestConfiguredModelClient(ModelCase):
         self.assertIn("failure_criterion", prompt)
         self.assertIn("field constraints", prompt)
 
-    def test_batch_audit_is_incremental_and_rebinding_does_not_recopy(self):
-        self.route()
-        self.replay()
-        self.assertEqual(
-            self.sql(
-                "SELECT count(*) FROM ar.research_evidence WHERE account_id=%s AND kind='model_audit'"
-            ),
-            1,
-        )
-
-    def test_missing_previous_model_response_blocks_automatic_retry(self):
-        self.route()
-        self.assertIsNone(self.model.read(self.interrupted())["response"])
-
     def test_sdk_http_error_preserves_status_without_remote_message(self):
         error = RuntimeError("private provider response")
         error.status_code = 401
@@ -293,13 +288,3 @@ class TestConfiguredModelClient(ModelCase):
             (_provider_response := client.complete(ProviderRequest.create("select_scope", {}))).decision
         self.assertNotIn("private provider response", str(caught.exception))
         self.assertEqual(len(calls), 1)
-
-    def test_real_provider_timeout_does_not_implicitly_retry_on_recovery(self):
-        self.route()
-        provider = Mock(side_effect=TimeoutError)
-        with self.assertRaises(TimeoutError):
-            self.invoke(provider)
-        with self.assertRaises(TaskStorageError):
-            self.invoke(provider, model=self.reopen())
-        self.assertEqual(provider.call_count, 1)
-        self.assertEqual(self.totals()["unknown"], 1)

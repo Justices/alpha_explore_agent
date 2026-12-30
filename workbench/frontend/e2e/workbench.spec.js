@@ -5,34 +5,22 @@ import {candidateFilterOptions,filterCandidateRows} from '../tests/candidate-fil
 import {mockPage,mockDatasetPage} from './mock-pages.js'
 import { test, expect } from '@playwright/test'
 import { readFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
 
 const policySha='f'.repeat(64)
-function agentStatus(count=5){
-  const entries=Array.from({length:count},(_,index)=>{
-    const alphaId='AGENT-'+(index+1),candidateId='candidate-'+(index+1)
-    return {alpha_id:alphaId,candidate_id:candidateId,candidate_status:'CANDIDATE',
-      preferred_status:'PENDING',latest_policy_sha256:policySha,
-      latest_evidence_sha256:index<9?String(index+1).repeat(64):(index+1).toString(16).padStart(64,'0'),
-      sources:[{candidate_id:candidateId,workflow:'regular',region:'USA'}]}
+function alphaEntries(count=5){
+  return Array.from({length:count},(_,index)=>{
+    const alpha_id='AGENT-'+(index+1),candidate_id='candidate-'+(index+1)
+    const evidence_sha=(index+1).toString(16).padStart(64,'0')
+    const review_id='review-'+(index+1)
+    return {alpha_id,candidate_id,candidate_status:'CANDIDATE',preferred_status:'PENDING_PREFERRED',
+      recorded_candidate:'CANDIDATE',recorded_preferred:'PENDING_PREFERRED',review_id,current_review_id:review_id,
+      audit_id:'audit-'+(index+1),policy_sha:policySha,latest_policy_sha256:policySha,evidence_sha,latest_evidence_sha256:evidence_sha,
+      workflow:'regular',region:'USA',ra_fail_count:0,local_corr:.21,
+      metrics:{sharpe:1.5+index/10,fitness:1.1,turnover:.2,drawdown:.1,prod:.3,self:.1,pairwise:.2},
+      audit:{gate:{ra_fail_count:0,correlation_allowed:true,failures:[],pending:[]},
+        preferred:{policy_version:'preferred-v1',qualified:false,thresholds:{sharpe_min:1.58},failures:[],pending:['preferred_evidence_pending']}}}
   })
-  const evaluations=entries.map((row,index)=>({
-      alpha_id:row.alpha_id,candidate_id:row.candidate_id,evidence_origin:'PLATFORM',
-      evidence_sha256:row.latest_evidence_sha256,policy_sha256:policySha,
-      workflow:'regular',region:'USA',ra_fail_count:0,
-      metrics:{sharpe:1.5+index/10,fitness:1.1,turnover:.2,drawdown:.1},
-      correlations:{prod:.3,self:.1,pairwise:{'peer':.2}},
-      gate_evidence:{ra_fail_count:0,correlation_allowed:true},
-      evidence_refs:{local_self_correlation:{status:'pass',value:.21,limit:.7,window_years:4,comparison_count:18,complete:true}},
-      audit_ref:'candidate-audit.json',
-      expression:'rank(close)',fields:['close'],operators:['rank'],
-      idea:'analyst revision persistence',data_reason:'forward-looking analyst estimates',
-      operator_reason:'cross-sectional rank normalization',economics:'underreaction to revisions'
-    }))
-  const preferred=entries.map(row=>({alpha_id:row.alpha_id,candidate_id:row.candidate_id,
-    evidence_sha256:row.latest_evidence_sha256,policy_sha256:policySha,status:'PENDING_PREFERRED',
-    qualified:false,metrics:{sharpe:1.5,fitness:1.1},thresholds:{sharpe_min:1.58},failures:[],pending:['preferred_evidence_pending']}))
-  return {global_alpha_pool:{status:'available',alpha_count:count,candidate_count:count,preferred_count:0,entries},
-    current_candidate_evaluations:evaluations,preferred_evaluations:preferred}
 }
 const initialRecords={
   version:1,
@@ -45,34 +33,34 @@ const initialRecords={
     preferredStatus:'preferred',preferredRef:'preferred-ref',fields:'close,volume',
     operators:'rank,zscore',idea:'manual hypothesis'}]
 }
+const recordEtag=records=>'"'+createHash('sha256').update(JSON.stringify(records)).digest('hex')+'"'
 async function mockWorkbenchApi(page,{feedbackEnabled=false,cognitionEnabled=false,taskStopEnabled=false,candidateCount=5}={}){
   const writes=[],reads=[]
+  const pool={status:'available',alpha_count:candidateCount,candidate_count:candidateCount,preferred_count:0}
   let records=structuredClone(initialRecords)
-  let etag='"'+'a'.repeat(64)+'"'
-  let revision=0,taskStopRequested=false
+  let etag=recordEtag(records),taskStopRequested=false
   await page.route('**/api/**',async route=>{
     const request=route.request(),url=new URL(request.url()),path=url.pathname
     if(request.method()==='GET'){
       let body={}
       reads.push({path,view:url.searchParams.get('view'),ids:url.searchParams.get('ids')})
       if(path==='/api/status'){
-        const state=agentStatus(candidateCount)
         const view=url.searchParams.get('view')
-        body=view==='policy'?{qualification_policy:{status:'available',policy_sha256:policySha}}:state
+        body=view==='policy'?{qualification_policy:{status:'available',policy_sha256:policySha}}:{global_alpha_pool:pool}
       }
       else if(path==='/api/alpha-results'){
-        const params=url.searchParams,source=params.get('source'),state=agentStatus(candidateCount)
-        const envelopes=source==='agent'?state.global_alpha_pool.entries.map(entry=>({id:entry.alpha_id,entry,
-          candidate_evidence:state.current_candidate_evaluations.find(row=>row.candidate_id===entry.candidate_id),
-          preferred_evidence:state.preferred_evaluations.find(row=>row.candidate_id===entry.candidate_id)})):
+        const params=url.searchParams,source=params.get('source')
+        const envelopes=source==='agent'?alphaEntries(candidateCount).map(entry=>({
+          id:entry.alpha_id,alphaId:entry.alpha_id,candidateId:entry.candidate_id,entry})):
           records.alphas.map(alpha=>({id:alpha.id,alpha,case:records.cases.find(row=>row.id===alpha.caseId)}))
         const rows=resultRows(source,envelopes)
         const ids=params.has('ids')?JSON.parse(params.get('ids')):null
         const filters={...Object.fromEntries(params),query:params.get('q')||''}
-        const selected=filterCandidateRows(rows,filters).filter(row=>!ids||ids.includes(row.id))
+        const selected=filterCandidateRows(rows,filters).filter(row=>(!ids||ids.includes(row.id))&&
+          (filters.qualification!=='preferred'||row.preferred==='PREFERRED'))
         selected.sort((a,b)=>a.id.localeCompare(b.id)*(params.get('direction')==='desc'?-1:1))
         body={...mockPage(selected.map(row=>envelopes.find(item=>item.id===row.id)),params),
-          options:candidateFilterOptions(rows),...(source==='agent'?{pool:state.global_alpha_pool}:{revision:etag})}
+          options:candidateFilterOptions(rows),...(source==='agent'?{pool}:{revision:etag})}
       }
       else if(path==='/api/record-page'){
         const params=url.searchParams,kind=params.get('kind')
@@ -82,11 +70,14 @@ async function mockWorkbenchApi(page,{feedbackEnabled=false,cognitionEnabled=fal
         const needle=(params.get('q')||'').toLowerCase()
         const matches=rows.filter(row=>Object.values(row).some(value=>String(value??'').toLowerCase().includes(needle)))
         matches.sort((a,b)=>a.id.localeCompare(b.id)*(params.get('direction')==='desc'?-1:1))
-        body={...mockPage(matches,params),kind,revision:etag,case_count:records.cases.length,alpha_count:records.alphas.length}
+        body={...mockPage(matches,params),kind,source:'postgresql',writable:true,revision:etag,case_count:records.cases.length,alpha_count:records.alphas.length}
       }
       else if(path==='/api/campaigns')body=mockPage([],url.searchParams)
       else if(path==='/api/workbench-records')return route.fulfill({
-        status:200,contentType:'application/json',headers:{ETag:etag},body:JSON.stringify(records)
+        status:200,contentType:'application/json',headers:{ETag:etag,'X-Records-Scope':'project'},body:JSON.stringify(records)
+      })
+      else if(path==='/api/database/export'&&url.searchParams.get('id')==='manual')return route.fulfill({
+        status:200,contentType:'application/octet-stream',headers:{ETag:etag},body:JSON.stringify(records)
       })
       else if(path==='/api/runtime-history')body=mockPage([],url.searchParams)
       else if(path==='/api/launch')body={status:'idle'}
@@ -95,7 +86,7 @@ async function mockWorkbenchApi(page,{feedbackEnabled=false,cognitionEnabled=fal
       else if(path==='/api/tasks')body={items:taskStopEnabled?[{task_id:'1'.repeat(32),workflow:'regular',status:'running',campaign_id:'campaign-stop-1',reserved_slots:1,slots:1,pending_simulations:0,stop_requested:taskStopRequested,models:{lead:'deepseek-flash',executor:'codex-cli'}}]:[],scheduler:{reserved:taskStopEnabled?1:0,limit:8,effective_available:taskStopEnabled?7:8},platform:{pending:0}}
       else if(path==='/api/tasks/'+'1'.repeat(32)+'/detail')body={task_id:'1'.repeat(32),workflow:'regular',task_kind:'alpha',status:'running',action_launch_id:'2'.repeat(32),action_revision:'3'.repeat(64),available_actions:taskStopRequested?[]:['stop'],stop_requested:taskStopRequested,recovery_choices:[]}
       else if(path==='/api/tasks/'+'1'.repeat(32)+'/events')body={events:[]}
-      else if(path==='/api/simulation-results')body={...mockPage([],url.searchParams),inventory_scope:'LOCAL_INTENT_EVIDENCE',scan_complete:true}
+      else if(path==='/api/simulation-results')body={...mockPage([],url.searchParams),inventory_scope:'LOCAL_INTENT_EVIDENCE'}
       else if(path==='/api/catalog/settings')body={source:'BRAIN',scopes:[
         {region:'USA',delay:1,universes:['TOP3000']}
       ]}
@@ -111,16 +102,17 @@ async function mockWorkbenchApi(page,{feedbackEnabled=false,cognitionEnabled=fal
         const sort=url.searchParams.get('sort')||'updated_at'
         const direction=url.searchParams.get('direction')||'desc'
         reads.push({kind,page:pageNumber,page_size:pageSize,sort,direction})
-        body={kind,rows:[{id:'evaluation-1',alpha_id:'AGENT-1',workflow:'regular',
-          evidence_origin:'PLATFORM',ra_fail_count:0,candidate_status:'CANDIDATE',
-          preferred_status:'PENDING_PREFERRED',status:'CANDIDATE',
-          metrics:{sharpe:1.6,fitness:1.2,turnover:.2,drawdown:.1,coverage:.9,robustness:.85,costs:.02},
-          correlations:{prod:.3,self:.1,pairwise:{'peer-alpha':.2}},
-          gate_evidence:{ra_final:'pass',ra_fail_count:0,correlation_allowed:true},
+        body={kind,rows:[{id:'evaluation-1',current_review_id:'evaluation-1',evidence_id:'audit-1',
+          alpha_id:'AGENT-1',workflow:'regular',evidence_origin:'PLATFORM_READBACK',ra_fail_count:0,
+          recorded_candidate:'CANDIDATE',recorded_preferred:'PENDING_PREFERRED',
+          current_candidate_status:'CANDIDATE',current_preferred_status:'PENDING_PREFERRED',
+          status:kind==='candidate'?'CANDIDATE':'PENDING_PREFERRED',
+          metrics:{sharpe:1.6,fitness:1.2,turnover:.2,drawdown:.1,coverage:.9,weight:.02},
+          correlations:{prod:.3,self:.1,pairwise:{'peer-alpha':.2}},pairwise:.2,
           evidence_refs:{local_self_correlation:{status:'pass',value:.2,limit:.7,window_years:4,comparison_count:18,complete:true}},
-          policy_current:true,qualified:true,thresholds:{sharpe_min:1.58,fitness_min:1},failures:[],pending:[],
+          policy_current:true,qualified:kind==='candidate',failures:[],pending:[],
           policy_sha256:policySha,evidence_sha256:'1'.repeat(64),
-          source_ref:'source.json',candidate_ref:'candidate.json'}],
+          source_ref:'source',candidate_ref:'candidate'}],
           page:pageNumber,page_size:pageSize,total:45,total_pages:Math.max(1,Math.ceil(45/pageSize)),sort,direction}
       }
       else if(path==='/api/slots')body={available:0}
@@ -139,7 +131,8 @@ async function mockWorkbenchApi(page,{feedbackEnabled=false,cognitionEnabled=fal
       const payload=request.postDataJSON()
       writes.push({path,method:'POST',payload})
       if(payload.action==='stop')taskStopRequested=true
-      return route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({status:'STOP_REQUESTED'})})
+      return route.fulfill({status:200,json:{task_id:payload.task_id,launch_id:payload.launch_id,
+        status:'running',stop_requested_at:'2026-12-17T08:00:00Z'}})
     }
     if(request.method()==='POST'&&path==='/api/intelligence/tasks'){
       const payload=request.postDataJSON()
@@ -165,10 +158,9 @@ async function mockWorkbenchApi(page,{feedbackEnabled=false,cognitionEnabled=fal
       const payload=request.postDataJSON()
       writes.push({path,headers:request.headers(),payload})
       records=payload
-      revision++
-      etag='"'+String.fromCharCode(97+revision).repeat(64)+'"'
+      etag=recordEtag(records)
       return route.fulfill({status:200,contentType:'application/json',headers:{ETag:etag},
-        body:JSON.stringify({case_count:records.cases.length,alpha_count:records.alphas.length})})
+        body:JSON.stringify({saved:true,case_count:records.cases.length,alpha_count:records.alphas.length})})
     }
     writes.push({path,method:request.method()})
     return route.fulfill({status:403,contentType:'application/json',body:JSON.stringify({error:'E2E mock rejects all non-record writes'})})
@@ -192,7 +184,7 @@ test('all migrated routes render without issuing platform writes',async({page})=
     ['Alpha 研究','研究任务','研究任务'],
     ['数据画像','字段画像','字段画像'],
     ['研究知识','研究方向','研究方向'],
-    ['研究成果','回测成果','本地回测成果'],
+    ['研究成果','回测成果','项目回测成果'],
     ['系统管理','系统管理','系统配置与运行']
   ]
   await expect(page.locator('aside nav a')).toHaveCount(6)
@@ -424,20 +416,21 @@ test('audit history exposes all stored metrics and gate evidence without recalcu
   await page.goto('/#/audit')
   const candidatePanel=page.locator('.panel').filter({has:page.getByRole('heading',{name:'Candidate 审核历史 · 只读'})})
   await expect(candidatePanel).toBeVisible()
-  await expect(candidatePanel.getByText('0.1 / 0.9 / 0.85 / 0.02')).toHaveCount(0)
+  await expect(candidatePanel.getByText('0.1 / 0.9 / 0.02')).toHaveCount(0)
   await candidatePanel.getByRole('button',{name:/列设置/}).click()
   const settings=page.getByRole('dialog',{name:/列设置/})
-  for(const name of ['Drawdown / Coverage / Robustness / Costs','PC / SC / Pairwise','本地自相关预检'])
+  for(const name of ['Drawdown / Coverage / Weight','PC / SC / Pairwise','本地自相关预检'])
     await settings.getByText(name,{exact:true}).click()
   await settings.getByRole('button',{name:'完成'}).click()
   await expect(settings).not.toBeVisible()
-  await expect(candidatePanel.getByText('0.1 / 0.9 / 0.85 / 0.02')).toBeVisible()
+  await expect(candidatePanel.getByText('0.1 / 0.9 / 0.02')).toBeVisible()
   await expect(candidatePanel.getByText('pass / 0.2 / 0.7')).toBeVisible()
   await expect(candidatePanel.getByText(/peer-alpha 0\.2/)).toBeVisible()
   const detail=candidatePanel.locator('details').filter({hasText:'审核 / 证据明细'}).first()
   await detail.locator('summary').click()
-  await expect(detail.locator('pre.detail')).toContainText('gate_evidence')
-  await expect(detail.locator('pre.detail')).toContainText('thresholds')
+  await expect(detail.locator('pre.detail')).toContainText('candidate_failures')
+  await expect(detail.locator('pre.detail')).toContainText('current_review_id')
+  await expect(detail.locator('pre.detail')).toContainText('audit-1')
 })
 
 test('audit history sorting, paging and page size remain independent per list',async({page})=>{
@@ -489,15 +482,16 @@ test('Candidate filters, evidence matching and four-item comparison work in the 
   await mockWorkbenchApi(page)
   await page.goto('/#/candidates')
   await expect(page.getByRole('heading',{name:'候选 Alpha 列表'})).toBeVisible()
-  await expect(page.getByText('pass / 0.21').first()).toBeVisible()
+  await expect(page.getByText('0.21',{exact:true}).first()).toBeVisible()
   const evidenceDetails=page.locator('details').filter({hasText:'AGENT-1 · 研究与证据详情'})
   await evidenceDetails.locator('summary').click()
   await expect(evidenceDetails.getByText(/RA 失败项/)).toBeVisible()
   await expect(evidenceDetails.locator('pre.detail')).toHaveCount(0)
   await evidenceDetails.getByText('核对原始证据').click()
   await expect(evidenceDetails.locator('pre.detail')).toContainText('local_self_correlation')
-  await expect(evidenceDetails.locator('pre.detail')).toContainText('preferred-v1 优选复核')
-  await expect(evidenceDetails.locator('pre.detail')).toContainText('evidenceMatched')
+  await expect(evidenceDetails.locator('pre.detail')).toContainText('preferred-v1')
+  await expect(evidenceDetails.locator('pre.detail')).toContainText('preferred_evidence_pending')
+  await expect(evidenceDetails.locator('pre.detail')).toContainText('audit-1')
   await page.getByPlaceholder('搜索标识').fill('AGENT-1')
   await expect(checkboxControl(page,'选择 AGENT-1 对比')).toBeVisible()
   await expect(page.getByRole('checkbox',{name:'选择 AGENT-2 对比'})).toHaveCount(0)
@@ -524,7 +518,7 @@ test('manual Case and Alpha creation use the latest ETag and preserve research f
   await page.getByRole('button',{name:'保存手工任务'}).click()
   await expect(page.locator('.notice[role="status"]')).toContainText('服务端原子保存成功')
   expect(writes).toHaveLength(1)
-  expect(writes[0].headers['if-match']).toBe('"'+ 'a'.repeat(64)+'"')
+  expect(writes[0].headers['if-match']).toBe(recordEtag(initialRecords))
   const createdCase=writes[0].payload.cases.find(row=>row.name==='E2E Regular')
   expect(createdCase).toMatchObject({workflow:'regular',region:'USA',dataset:'analyst10',
     category:'analyst',delay:1,universe:'TOP3000',ppa:true})
@@ -548,7 +542,7 @@ test('manual Case and Alpha creation use the latest ETag and preserve research f
   await page.getByRole('button',{name:'保存手工 Alpha（审核待补）'}).click()
   await expect(page.locator('.notice[role="status"]')).toContainText('服务端原子保存成功')
   expect(writes).toHaveLength(2)
-  expect(writes[1].headers['if-match']).toBe('"'+ 'b'.repeat(64)+'"')
+  expect(writes[1].headers['if-match']).toBe(recordEtag(writes[0].payload))
   const createdAlpha=writes[1].payload.alphas.find(row=>row.name==='E2E Alpha')
   expect(createdAlpha).toMatchObject({alphaId:'E2E-BRAIN-ALPHA',dataset:'analyst10',
     category:'analyst',delay:1,universe:'TOP3000',operatorCount:3,
@@ -580,7 +574,7 @@ test('JSON export and merge import preserve v1 records and reject ID conflicts w
   })
   await expect(page.locator('.notice[role="status"]')).toContainText('服务端原子保存成功')
   expect(writes).toHaveLength(1)
-  expect(writes[0].headers['if-match']).toBe('"'+ 'a'.repeat(64)+'"')
+  expect(writes[0].headers['if-match']).toBe(recordEtag(initialRecords))
   expect(writes[0].payload.cases.map(row=>row.id)).toEqual(['case-existing','case-imported'])
   expect(writes[0].payload.alphas.map(row=>row.id)).toEqual(['manual-existing','alpha-imported'])
 
@@ -642,18 +636,19 @@ test('feedback review requires a note and explicit confirmation, then locks writ
   await page.getByText('核对来源任务和批次').click()
   await expect(page.getByText(/task-feedback-1 · batch-feedback-1/)).toBeVisible()
   await page.locator('.feedback-proposal > summary').click()
-  await page.getByRole('button',{name:'接受本批反馈'}).click()
+  const accept=page.getByRole('button',{name:'接受本条反馈'})
+  await accept.click()
   await expect(page.getByRole('alert')).toContainText('复核依据不能为空')
   expect(writes).toHaveLength(0)
   await page.getByLabel('复核依据（必填）').fill('已核对原任务冻结证据；仅作为建议性知识，不代表预测效应。')
   page.once('dialog',dialog=>dialog.dismiss())
-  await page.getByRole('button',{name:'接受本批反馈'}).click()
+  await accept.click()
   expect(writes).toHaveLength(0)
   page.once('dialog',dialog=>dialog.accept())
-  await page.getByRole('button',{name:'接受本批反馈'}).click()
+  await accept.click()
   await expect(page.locator('p.notice[role="status"]')).toContainText('REVIEW_RECORDED')
   await expect(page.getByText(/上次写入已发出或结果未知/)).toBeVisible()
-  await expect(page.getByRole('button',{name:'接受本批反馈'})).toBeDisabled()
+  await expect(accept).toBeDisabled()
   expect(writes).toHaveLength(1)
   expect(writes[0]).toMatchObject({path:'/api/intelligence/feedback',payload:{
     action:'accept',task_id:'task-feedback-1',batch_ref:'batch-feedback-1',
@@ -737,7 +732,7 @@ test('task stop requires confirmation and original task generation',async({page}
   expect(writes).toHaveLength(0)
   page.once('dialog',dialog=>dialog.accept())
   await button.click()
-  await expect(page.locator('.notice[role="status"]')).toContainText('STOP_REQUESTED')
+  await expect(page.locator('.notice[role="status"]')).toContainText('已提交停止请求，请核对任务状态。（运行中）')
   await expect(button).toHaveCount(0)
   expect(writes).toEqual([expect.objectContaining({path:'/api/tasks',payload:{action:'stop',task_id:'1'.repeat(32),launch_id:'2'.repeat(32),revision:'3'.repeat(64)}})])
 })

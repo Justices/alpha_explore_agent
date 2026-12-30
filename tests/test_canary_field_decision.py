@@ -1,6 +1,5 @@
 """Regression contracts for canary field decision."""
 
-
 from alpha_research.workflows.regular.canary import assessment as a
 from alpha_research.workflows.regular.canary.service import CanaryError
 from tests.canary_case import CanaryCase
@@ -26,6 +25,19 @@ class CanaryFieldDecisionTests(CanaryCase):
     def test_inconsistent_upstream_review_refuses_decision(self):
         with self.assertRaisesRegex(CanaryError,"delta"): a.review_alternative(self.alternative(),.1)
 
-    def test_static_decision_counts_valid_expressions_without_fetching_data(self):
-        self.assertEqual(a.review_alternative(self.alternative(),.2657)["static_pass_count"],2)
+    def test_static_passes_do_not_authorize_simulation_or_substitution(self):
+        alternative = self.alternative()
+        for row in alternative["candidate_expressions"]:
+            self.assertEqual(row["status"], "STATIC_PASS")
+            self.assertFalse(row["simulation_authorized"] or row["substitution_approved"])
+        result = a.review_alternative(alternative, .2657)
+        self.assertEqual(result["static_pass_count"], 2)
+        self.assertFalse(result["simulation_authorized"])
+        self.assertFalse(result["catalog_coverage_equivalent_to_alpha_coverage"])
         self.assertFalse(self.client.calls)
+
+    def test_semantics_are_only_clues_never_equivalence(self):
+        fact = self.alternative()["semantics"]
+        self.assertEqual(fact["catalog_measure_clue"], "revision_count")
+        self.assertEqual(fact["directionality_clue"], "upward_only")
+        self.assertEqual(fact["economic_semantic_equivalence_to_source"], "UNVERIFIED")

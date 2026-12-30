@@ -1,4 +1,5 @@
 import { getJson } from './http.js'
+import { validatePage } from './pagination.js'
 
 function ensureObject(value, label) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
@@ -39,9 +40,5 @@ export async function readLaunchHistory({page=1,pageSize=20,q='',pageVersion,sig
   const params=new URLSearchParams({page:String(page),page_size:String(pageSize),q})
   if(pageVersion)params.set('page_version',pageVersion)
   const {body}=await getJson('/api/launches?'+params,{signal})
-  if (!Array.isArray(body?.items)||!Number.isInteger(body.total)||body.total<0||
-      !Number.isInteger(body.page)||!Number.isInteger(body.page_size)||body.page_size!==pageSize||
-      !Number.isInteger(body.total_pages)||body.total_pages<1||body.page<1||
-      body.page>body.total_pages||body.items.length>pageSize) throw new Error('启动历史分页契约不匹配')
-  return body
+  return validatePage(body,pageSize)
 }

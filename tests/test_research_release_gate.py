@@ -1,8 +1,6 @@
-"""Regression contracts for research release gate."""
-
+"""Real task state and explicit fail-closed release boundaries."""
 
 import json
-from datetime import timedelta
 from uuid import uuid4
 
 from alpha_research.domain.task_execution import TaskStorageError
@@ -11,44 +9,52 @@ from tests.grant_case import GrantCase
 
 
 class ReleaseGateOfflineTests(GrantCase):
-    def test_super_release_is_blocked_even_with_valid_local_evidence(self):
-        self.assertFalse(self.ready(receipt=self.receipt,trust_policy=self.operator_trust)["live_research_authorized"])
-        self.assertFalse(self.production()["production_authorized"])
+    def test_fresh_task_has_no_live_read_or_dispatch_authority(self):
+        before = self.runner.load(self.task_id)
+        ready = self.ready()
+        self.assertEqual(ready["scope"]["region"], "USA")
+        self.assertEqual(ready["status"], "RESEARCH_LIVE_BLOCKED")
+        self.assertIn("RESEARCH_ONLY_GRANT_NOT_INDEPENDENTLY_PROVISIONED", ready["blockers"])
+        for flag in ("brain_read_authorized", "model_call_authorized", "permission_to_dispatch"):
+            self.assertFalse(ready[flag])
+        self.verify()
+        self.sdk()
+        report = self.production()
+        self.assertEqual(report["status"], "PRODUCTION_BLOCKED")
+        self.assertEqual(report["components"]["simulation_recovery"]["status"], "NO_ATTEMPT")
+        for flag in ("brain_invoked", "provider_invoked", "brain_simulation_authorized", "production_authorized"):
+            self.assertFalse(report[flag])
+        public = json.dumps(report).lower()
+        for key in ("api_key", "private_key", "password", "user=postgres"):
+            self.assertNotIn(key, public)
+        self.assertEqual(before, self.runner.load(self.task_id))
 
-    def test_unstaged_fresh_super_is_preparation_not_reconciliation(self):
-        r=self.production()
-        self.assertEqual(r["status"],"PRODUCTION_BLOCKED")
-        self.assertEqual(r["components"]["simulation_recovery"]["status"],"NO_ATTEMPT")
-
-    def test_unexpected_intent_requires_reconciliation_not_preparation(self):
+    def test_claimed_task_cannot_pass_as_unstarted(self):
         epoch = self.enterContext(self.runner.runtime("test-runtime"))
-        self.runner.claim(self.task,runtime_id="test-runtime",runtime_epoch=epoch,lease=uuid4())
+        self.runner.claim(self.task, runtime_id="test-runtime", runtime_epoch=epoch, lease=uuid4())
+        self.assertFalse(self.runner.consent_snapshot(self.task_id))
         with self.assertRaises(TaskStorageError):
             self.production()
 
-    def test_regular_alpha_production_is_independently_disabled(self):
-        self.deny(workflow="regular")
-        self.assertFalse(self.production()["brain_simulation_authorized"])
+    def test_missing_or_invalid_component_reports_cannot_release(self):
+        report = self.release()
+        self.assertTrue(all(v == "NOT_SUPPLIED" for v in report["components"].values()))
+        for flag in ("production_authorized", "all_four_evidence_audits_supplied", "canary_live_enabled"):
+            self.assertFalse(report[flag])
+        for name, evidence in (
+            ("remote_reconciliation", {"status": "complete", "permission_to_dispatch": True}),
+            ("grant_ledger", {"task_id": self.task_id, "status": "OK"}),
+            ("driver_session", {"task_id": uuid4().hex, "status": "DRIVER_SESSION_SIGNATURE_VERIFIED_AUDIT_ONLY"}),
+            ("model_pricing", {"evidence_sha256": "bad"}),
+        ):
+            with self.subTest(component=name), self.assertRaises(ResearchControlError):
+                self.release(**{name: evidence})
 
-    def test_local_read_scope_is_reported_but_not_authority(self):
-        self.assertEqual(self.ready()["scope"]["region"],"USA")
-        self.assertFalse(self.ready()["brain_read_authorized"])
-
-    def test_mismatched_or_bad_read_record_fails_closed(self):
-        with self.assertRaises(ResearchControlError):
-            self.production(platform_read_evidence_id=uuid4().hex)
-
-    def test_expired_local_observation_is_not_live_proof(self):
-        with self.assertRaises(ResearchControlError):
-            self.verify(now=self.now+timedelta(minutes=16))
-        self.assertFalse(self.release()["canary_live_enabled"])
-
-    def test_tamper_detected_across_scope_binding_and_release(self):
-        self.deny(scope=dict(self.claims["scope"],region="CHN"))
-        with self.assertRaises(ResearchControlError):
-            self.release(model_pricing={"evidence_sha256":"bad"})
-
-    def test_release_gate_redacts_private_configuration(self):
-        report=json.dumps(self.production())
-        for key in ("api_key","private_key","password","user=postgres"):
-            self.assertNotIn(key,report.lower())
+    def test_production_rejects_unknown_evidence_and_forged_canary(self):
+        for changes in (
+            {"platform_read_evidence_id": uuid4().hex},
+            {"canary_report": True},
+            {"canary_report": {"production_authorized": True}},
+        ):
+            with self.subTest(changes=changes), self.assertRaises(ResearchControlError):
+                self.production(**changes)

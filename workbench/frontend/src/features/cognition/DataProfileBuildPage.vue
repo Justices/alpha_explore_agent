@@ -12,6 +12,7 @@ import {useRoute} from 'vue-router'
 import {useWorkbenchStore} from '../../shared/state/workbench.js'
 import {catalogSettings,catalogDatasetPage,confirmDatasetMembers,categoryStructure,datasetStructure,fieldMemberPage} from '../../shared/api/catalog.js'
 import {refreshTaxonomy,taxonomyPredecessor} from '../../shared/api/data-intelligence.js'
+import {classificationText,statusText} from '../../shared/catalog/field-diagnostics.js'
 import {exactScope} from '../../shared/catalog/scope.js'
 import ScopePicker from '../../shared/ui/ScopePicker.vue'
 import StatePanel from '../../shared/ui/StatePanel.vue'
@@ -98,7 +99,8 @@ async function readDirectory(page=1){
   if(!ready.value)return
   profile.value=null;launch.value=null;members.value=null;memberFamily.value='';directory.value=null
   const selected={...scope.value}
-  await run(signal=>catalogDatasetPage(selected,{signal,page,pageSize:pageSize.value,q:search.value.trim()}),value=>{
+  const includeIds=Boolean(dataset.value&&!seenDatasets.has(dataset.value))
+  await run(signal=>catalogDatasetPage(selected,{signal,page,pageSize:pageSize.value,q:search.value.trim(),includeIds}),value=>{
     const version=value.complete&&/^[a-f0-9]{64}$/.test(value.catalog_version||'')?value.catalog_version:null
     if(!version||version!==catalogVersion){
       if(selectedDatasets.value.length)notice.value='Dataset 目录已变化，请重新选择画像目标。'
@@ -107,6 +109,7 @@ async function readDirectory(page=1){
     if(value.complete&&!version)throw new Error('未取得完整目录版本，请重新读取 Dataset 目录。')
     catalogVersion=version
     for(const row of value.items)seenDatasets.add(row.id)
+    if(includeIds&&value.dataset_ids.includes(dataset.value))seenDatasets.add(dataset.value)
     directory.value=value
     if(!value.complete||!value.categories.some(row=>row.id===category.value))category.value=''
     if(!value.complete||!seenDatasets.has(dataset.value))dataset.value=''
@@ -248,7 +251,7 @@ onUnmounted(()=>{disposed=true;generation++;controller?.abort()})
   </StatePanel>
   <StatePanel v-if="profile&&verifiedTarget?.dataset_id" title="字段成员与语义覆盖" :empty="false">
     <p v-if="profile.profile_build_plan" class="notice">建设预览 {{profile.profile_build_plan.status}}：目标 {{profile.profile_build_plan.target_count}} 字段；待模型分析 {{profile.profile_build_plan.pending_model_fields}}；定义不足 {{profile.profile_build_plan.pending_definition_unknown}}；不可读 {{profile.profile_build_plan.unavailable}}。分类调用 {{profile.profile_build_plan.taxonomy_model_call?'需要':'可复用'}}，Dataset 语义调用 {{profile.profile_build_plan.dataset_model_call?'需要':'可复用'}}；模型调用数上界 {{profile.profile_build_plan.model_call_upper_bound}}，实际按任务额度分批。目录 SHA {{profile.profile_build_plan.catalog_sha256?.slice(0,12)}}。</p>
-    <p class="notice">独立 Dataset 语义：{{profile.individual_dataset_semantics?.status||'NOT_FOUND'}}；语义版本 {{profile.individual_dataset_semantics?.sha256?.slice(0,12)||'无'}}；实测 {{profile.individual_dataset_semantics?.observations_status||'UNKNOWN'}}。</p>
+    <p class="notice">独立 Dataset 语义：{{statusText(profile.individual_dataset_semantics?.status)}}；语义版本 {{profile.individual_dataset_semantics?.sha256?.slice(0,12)||'无'}}；实测 {{profile.individual_dataset_semantics?.observations_status||'UNKNOWN'}}。</p>
     <p v-if="profile.individual_dataset_semantics?.reason" class="notice">未形成语义主张：{{profile.individual_dataset_semantics.reason}}</p>
     <div v-for="claim in profile.individual_dataset_semantics?.claims||[]" :key="claim.axis" class="notice">{{claim.axis}}：{{claim.statement}}<span class="muted">（{{claim.limitations}}）</span></div>
     <p v-if="profile.field_semantic_coverage" class="notice">逐字段语义 {{profile.field_semantic_coverage.proposed}} / {{profile.field_semantic_coverage.total}}；缺失 {{profile.field_semantic_coverage.missing}}，定义不足 {{profile.field_semantic_coverage.unknown}}，过期 {{profile.field_semantic_coverage.stale}}，不可读 {{profile.field_semantic_coverage.unavailable}}。语义为推断，实测仍未知。</p>
@@ -270,8 +273,8 @@ onUnmounted(()=>{disposed=true;generation++;controller?.abort()})
       <tr v-for="row in members.items" :key="row.id">
         <td><ElCheckbox :aria-label="'选择字段 '+row.id" :value="row.id" /></td>
         <td>{{row.id}}<div class="muted">{{row.description||row.name||'定义缺失'}} · {{row.type||'类型未知'}}</div><div class="muted">定义 SHA {{row.definition_sha256?.slice(0,12)}}</div></td>
-        <td>{{row.classification_status}}<div v-for="tag in row.classification" :key="tag.axis+tag.label">{{tag.axis}} / {{tag.label}}</div><div v-if="row.conflicting_axes.length" class="warn-text">冲突 {{row.conflicting_axes.join('、')}}</div></td>
-        <td>{{row.semantic_status}}<div v-if="row.semantic_reason" class="muted">{{row.semantic_reason}}</div><div v-for="claim in row.semantic_claims" :key="claim.axis">{{claim.axis}}：{{claim.statement}}<span class="muted">（{{claim.limitations}}）</span></div><div class="muted">语义 SHA {{row.semantic_sha256?.slice(0,12)||'无'}}；观测 {{row.semantic_observations_status}}</div></td>
+        <td>{{classificationText(row.classification_status,members.taxonomy_status)}}<div v-for="tag in row.classification" :key="tag.axis+tag.label">{{tag.axis}} / {{tag.label}}</div><div v-if="row.conflicting_axes.length" class="warn-text">冲突 {{row.conflicting_axes.join('、')}}</div></td>
+        <td>{{statusText(row.semantic_status)}}<div v-if="row.semantic_reason" class="muted">{{row.semantic_reason}}</div><div v-for="claim in row.semantic_claims" :key="claim.axis">{{claim.axis}}：{{claim.statement}}<span class="muted">（{{claim.limitations}}）</span></div><div class="muted">语义 SHA {{row.semantic_sha256?.slice(0,12)||'无'}}；观测 {{row.semantic_observations_status}}</div></td>
       </tr>
     </tbody></table></ElCheckboxGroup>
     <p v-else-if="members">没有匹配的字段成员。</p>

@@ -320,11 +320,6 @@ class GrantCase(unittest.TestCase):
         return verify_research_grant(self.runner,task_id or self.task_id,self.model,self.policy,
                                      receipt or self.receipt, trust or self.operator_trust,now=now or self.now)
 
-    def deny(self, **changes):
-        with self.assertRaises(ResearchControlError):
-            self.verify(self.issue(**changes))
-        self.assertEqual(self.runner.load(self.task_id)["status"],"CREATED")
-
     def service(self, *, arm=False):
         return ReferenceExternalGrantLedger(self.authority,signer=self.consumer_private,
             operator_trust=self.operator_trust,consumer_id="consumer",key_id="consumer-key",

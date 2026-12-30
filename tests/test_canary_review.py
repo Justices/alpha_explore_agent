@@ -29,10 +29,6 @@ class CanaryReviewTests(CanaryCase):
         self.assertEqual(ra_correlation_check_state(out["details"]), "fail")
         self.assertFalse(out["simulation_authorized"])
 
-    def test_offline_ra_failure_is_read_without_network(self):
-        self.assertEqual(ra_correlation_check_state(self.save(self.details)), "fail")
-        self.assertFalse(self.client.calls)
-
     def test_modified_output_rejected_not_replaced(self):
         for update in (
             {"status": "PASS"}, {"regular": "rank(other)"}, {"is": {"checks": []}},
@@ -57,17 +53,12 @@ class CanaryReviewTests(CanaryCase):
                 ["testPeriod"],
             )
 
-    def test_absent_nonoptional_setting_does_not_pass(self):
-        echo = self.save(self.settings_input)
-        del echo["delay"]
-        with self.assertRaisesRegex(CanaryError, "delay"):
-            a._compare_alpha_settings(self.settings_input, echo)
-
-    def test_source_settings_mismatch_rejected(self):
-        with self.assertRaisesRegex(CanaryError, "region"):
-            a._compare_alpha_settings(
-                self.settings_input, self.save(dict(self.settings_input, region="EUR"))
-            )
+    def test_required_settings_cannot_be_missing_or_changed(self):
+        without_delay = self.settings_input.copy()
+        del without_delay["delay"]
+        for key, echo in (("delay", without_delay), ("region", dict(self.settings_input, region="EUR"))):
+            with self.subTest(key=key), self.assertRaisesRegex(CanaryError, key):
+                a._compare_alpha_settings(self.settings_input, self.save(echo))
 
     def test_canary_diagnosis_reads_exact_failed_ra_and_signatures(self):
         detail = self.save(self.details)
@@ -76,11 +67,12 @@ class CanaryReviewTests(CanaryCase):
             ["CONCENTRATED_WEIGHT", "HIGH_TURNOVER", "LOW_SHARPE"],
         )
         self.assertEqual(ra_correlation_check_state(detail), "fail")
+        self.assertFalse(self.client.calls)
 
-    def test_diagnosis_blocks_invalid_ra_checks(self):
-        self.details["is"]["checks"][0]["result"] = "BAD"
-        self.assertEqual(ra_correlation_check_state(self.save(self.details)), "unavailable")
-
-    def test_missing_ra_does_not_get_assumed_pass(self):
-        del self.details["is"]["checks"]
-        self.assertEqual(ra_correlation_check_state(self.save(self.details)), "unavailable")
+    def test_invalid_or_missing_ra_checks_are_unavailable(self):
+        checks = self.details["is"].pop("checks")
+        checks[0]["result"] = "BAD"
+        for metrics in (dict(self.details["is"], checks=checks), self.details["is"]):
+            with self.subTest(metrics=metrics):
+                detail = self.save({**self.details, "is": metrics})
+                self.assertEqual(ra_correlation_check_state(detail), "unavailable")

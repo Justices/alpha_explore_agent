@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 from types import SimpleNamespace
+from unittest import TestCase
 
 from alpha_research.application.research_requests import (
     campaign_recovery,
@@ -25,29 +26,6 @@ class CampaignContinuousTests(CampaignCase):
         self.assertEqual(proof["completed_batch_refs"], [self.batch["batch_id"]])
         self.assertEqual(proof["next_attempts"], [2])
 
-    def test_explicit_batch_limit_stays_binding(self):
-        self.assertEqual(len(self.rotations(("demo",), 2)), 2)
-
-    def test_resolver_keeps_campaign_identity_when_enabling_continuation(self):
-        r = RegularRequest("cont", "USA")
-        self.assertEqual(regular_campaign_id(r), regular_campaign_id(replace(r, continuous=True)))
-
-    def test_continuation_requires_unbounded_batch_budget(self):
-        self.assertTrue(campaign_can_resume({"continuous": True, "request": {"max_batches": None}}))
-        self.assertFalse(campaign_can_resume({"continuous": True, "request": {"max_batches": 1}}))
-
-    def test_explicit_simulation_budget_stops_new_rounds(self):
-        self.additional_groups = {"second": "z"}
-        self.scenario(budget=1)
-        self.stage()
-        self.assertFalse(self.stage("z", key="second")["charged_at"])
-        self.assertFalse(self.posts)
-
-    def test_controlled_execution_cannot_enable_continuation(self):
-        with self.assertRaises(ValueError):
-            campaign_recovery(
-                SimpleNamespace(resume_campaign="task", continuous=True, attribution_only=True, ppa=False)
-            )
 
     def test_verified_child_can_advance_when_its_only_parent_is_pending(self):
         checkpoint = self.progress(
@@ -79,6 +57,22 @@ class ContinuousBoundaryTests(CampaignCase):
         request = RegularRequest("continue", "USA", continuous=True)
         self.assertTrue(request.campaign_arguments()["continuous"])
         self.assertEqual(self.register(resolved(request))["status"], "queued")
+
+
+class ContinuousRequestTests(TestCase):
+    def test_resolver_keeps_campaign_identity_when_enabling_continuation(self):
+        r = RegularRequest("cont", "USA")
+        self.assertEqual(regular_campaign_id(r), regular_campaign_id(replace(r, continuous=True)))
+
+    def test_continuation_requires_unbounded_batch_budget(self):
+        self.assertTrue(campaign_can_resume({"continuous": True, "request": {"max_batches": None}}))
+        self.assertFalse(campaign_can_resume({"continuous": True, "request": {"max_batches": 1}}))
+
+    def test_controlled_execution_cannot_enable_continuation(self):
+        with self.assertRaises(ValueError):
+            campaign_recovery(
+                SimpleNamespace(resume_campaign="task", continuous=True, attribution_only=True, ppa=False)
+            )
 
     def test_resume_action_carries_explicit_enablement(self):
         for continuous, cmd in ((False, "resume"), (True, "continue")):

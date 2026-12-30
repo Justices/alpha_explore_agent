@@ -3,7 +3,7 @@ import { ElAlert, ElButton, ElInput } from 'element-plus'
 import OnDemandDetails from '../../shared/ui/OnDemandDetails.vue'
 import 'element-plus/es/components/input/style/css'
 import FieldDiagnostics from '../../shared/catalog/FieldDiagnostics.vue'
-import {statusText,timeText} from '../../shared/catalog/field-diagnostics.js'
+import {classificationText,statusText,timeText} from '../../shared/catalog/field-diagnostics.js'
 import ProfileEvidence from './ProfileEvidence.vue'
 import {datasetProfile} from '../../shared/api/data-intelligence.js'
 import {computed,ref,nextTick,onMounted,onUnmounted,watch} from 'vue'
@@ -59,9 +59,15 @@ async function readScopes(){
   if(!ready.value){
     const initial={region:queryString('region'),delay:queryString('delay'),universe:queryString('universe')}
     if(exactScope(initial,scopes.value)){
-      scope.value=initial;await loadDatasets(1)
+      scope.value=initial
       const id=queryString('dataset')
-      if(!disposed&&ready.value&&datasets.value?.items?.some(row=>row.id===id)){dataset.value=id;await loadFields(1)}
+      if(!id){await loadDatasets(1);return}
+      const found=await run(signal=>localDataProfiles({kind:'datasets',scope:initial,datasetId:id,pageSize:1,signal}),data=>{
+        if(!data.items.length){message.value='当前本地范围中没有该 Dataset，请重新选择。';return}
+        dataset.value=id;fieldQuery.value=queryString('field')
+      })
+      if(found&&dataset.value===id)await loadFields(1)
+      else if(found)await loadDatasets(1)
       return
     }
     scope.value={region:'',delay:'',universe:''};datasets.value=null;fields.value=null;dataset.value=''
@@ -86,6 +92,7 @@ function selectDataset(id){
 function returnToDatasets(){
   generation++;controller?.abort();busy.value=false
   dataset.value='';fields.value=null;message.value='';error.value=''
+  if(!datasets.value)loadDatasets(1)
   nextTick(()=>datasetSearch.value?.focus())
 }
 function changeFieldFilters(value){fieldFilters.value=value;fields.value=null;generation++;controller?.abort();busy.value=false}
@@ -100,7 +107,14 @@ async function prepare(){
   if(!window.confirm('明确准备当前 Dataset 的字段目录？仅平台元数据，不发起 Simulation 或模型。'))return
   preparing.value=true;message.value='';error.value=''
   const selected={...queryScope.value},id=dataset.value
-  try{await prepareFieldCatalog(selected,id);message.value='字段目录准备请求已返回，请核对本地快照。';if(dataset.value===id&&JSON.stringify(selected)===JSON.stringify(queryScope.value))await loadFields(1)}
+  try{
+    const result=await prepareFieldCatalog(selected,id)
+    if(dataset.value===id&&JSON.stringify(selected)===JSON.stringify(queryScope.value)){
+      message.value=id+' 字段目录已刷新，共 '+result.count+' 个字段。'
+      datasets.value=null
+      await loadFields(1)
+    }
+  }
   catch(e){error.value=e.message}
   finally{preparing.value=false}
 }
@@ -134,7 +148,7 @@ onUnmounted(()=>{disposed=true;generation++;controller?.abort()})
     <template #actions><ElButton ref="backButton" :disabled="preparing" @click="returnToDatasets">返回数据集列表</ElButton></template>
     <p v-if="busy" role="status">正在读取字段资料…</p>
     <p>
-      {{scopeLabel(queryScope)}} · 仅查看本地记录
+      {{scopeLabel(queryScope)}} · 仅查看研究库记录
       <template v-if="fields"> · {{statusText(fields.status)}}
         <span v-if="fields.observed_at"> · {{timeText(fields.observed_at)}}</span>
         <span v-if="fields.prestudy_field_count!=null"> · 可预研 {{fields.prestudy_field_count}} 个字段</span>
@@ -164,7 +178,7 @@ onUnmounted(()=>{disposed=true;generation++;controller?.abort()})
     <DataTable stack-on-mobile v-if="fields?.items?.length" :columns="fieldColumns" :rows="fields.items" row-key="id" layout-key="local-field-profiles" label="字段画像">
       <template #cell-id="{row}"><div class="fd-field-id"><strong>{{row.id}}</strong><div class="muted">{{row.description||'无描述'}}</div></div></template>
       <template #cell-classification_tags="{row}">
-        {{statusText(row.classification_status)}}
+        {{classificationText(row.classification_status,fields.taxonomy_status)}}
         <div v-for="tag in row.classification_tags" :key="tag.axis+tag.label">{{tag.axis}} · {{tag.label}}</div>
         <div v-for="f in row.family_refs" :key="f.family_id">{{f.label}} · {{f.version.slice(0,12)}}</div>
         <span class="warn-text" v-if="row.conflicting_axes?.length">冲突 {{row.conflicting_axes.join('、')}}</span>

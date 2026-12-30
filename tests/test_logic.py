@@ -28,25 +28,22 @@ class TestConfig(unittest.TestCase):
 
 
 class TestGatekeeper(unittest.TestCase):
-    def test_prod_and_self_threshold_is_strict(self):
-        ok, _ = gatekeeper.correlation_verdict(0.6999, 0.5, {}, DEFAULT_CONFIG)
-        self.assertTrue(ok)
-        ok, reasons = gatekeeper.correlation_verdict(0.70, 0.5, {}, DEFAULT_CONFIG)
-        self.assertFalse(ok, "project configuration rejects exactly 0.70")
-        ok, reasons = gatekeeper.correlation_verdict(0.7001, 0.5, {}, DEFAULT_CONFIG)
-        self.assertFalse(ok)
-        self.assertTrue(reasons)
-
-    def test_pairwise_threshold(self):
-        ok, _ = gatekeeper.correlation_verdict(0.1, 0.1, {"A1": 0.399}, DEFAULT_CONFIG)
-        self.assertTrue(ok)
-        ok, _ = gatekeeper.correlation_verdict(0.1, 0.1, {"A1": 0.40}, DEFAULT_CONFIG)
-        self.assertFalse(ok)
-
-    def test_correlation_thresholds_use_absolute_values(self):
-        self.assertFalse(gatekeeper.correlation_verdict(-0.8, 0.1, {}, DEFAULT_CONFIG)[0])
-        self.assertFalse(gatekeeper.correlation_verdict(0.1, -0.8, {}, DEFAULT_CONFIG)[0])
-        self.assertFalse(gatekeeper.correlation_verdict(0.1, 0.1, {"A1": -0.4}, DEFAULT_CONFIG)[0])
+    def test_individual_and_pairwise_limits_use_strict_absolute_values(self):
+        for prod, own, pairs, allowed in (
+            (0.6999, 0.5, {}, True),
+            (0.70, 0.5, {}, False),
+            (0.7001, 0.5, {}, False),
+            (-0.8, 0.1, {}, False),
+            (0.1, -0.8, {}, False),
+            (0.1, 0.1, {"A1": 0.399}, True),
+            (0.1, 0.1, {"A1": 0.40}, False),
+            (0.1, 0.1, {"A1": -0.40}, False),
+        ):
+            with self.subTest(prod=prod, own=own, pairs=pairs):
+                ok, reasons = gatekeeper.correlation_verdict(prod, own, pairs, DEFAULT_CONFIG)
+                self.assertEqual(ok, allowed)
+                if not allowed:
+                    self.assertTrue(reasons)
 
     def test_correlation_requires_ra_passed(self):
         with self.assertRaises(gatekeeper.GateOrderError):

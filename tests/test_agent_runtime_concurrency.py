@@ -1,11 +1,11 @@
 """Regression contracts for agent runtime concurrency."""
 
-
 import json
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
+from unittest import TestCase
 from unittest.mock import Mock
 
 from alpha_research.agents.model_contracts import (
@@ -72,6 +72,17 @@ def reported(receipt):
 
 
 class AgentRuntimeConcurrencyTests(ModelCase):
+
+
+    def test_one_recorder_serializes_its_own_session_and_manifest(self):
+        self.route()
+        provider = Mock(return_value=self.response)
+        calls = self.concurrent(lambda i: self.invoke(provider))
+        self.assertEqual(calls[0], calls[1])
+        self.assertEqual(provider.call_count, 1)
+
+
+class ConcurrentRouterTests(TestCase):
     def test_interleaved_different_backend_calls_preserve_thread_local_receipts(self):
         router = RoleRouter(role_config(), backend_factory=MetadataBackend)
         first_returned = threading.Event()
@@ -407,10 +418,3 @@ class AgentRuntimeConcurrencyTests(ModelCase):
             ).decision
         self.assertIsNone(failure.exception.receipt)
         self.assertEqual(_provider_response.receipt.response_text, '{"marker": 1}')
-
-    def test_one_recorder_serializes_its_own_session_and_manifest(self):
-        self.route()
-        provider = Mock(return_value=self.response)
-        calls = self.concurrent(lambda i: self.invoke(provider))
-        self.assertEqual(calls[0], calls[1])
-        self.assertEqual(provider.call_count, 1)

@@ -1,36 +1,45 @@
 <script setup>
-import { taskValue as show } from '../../shared/ui/research-labels.js'
+import { computed } from 'vue'
+import { scopeLabel, statusLabel } from '../../shared/ui/research-labels.js'
 import StatePanel from '../../shared/ui/StatePanel.vue'
 import OnDemandDetails from '../../shared/ui/OnDemandDetails.vue'
 
-defineProps({row:{type:Object,required:true}})
+const props=defineProps({row:{type:Object,required:true}})
+const scope=computed(()=>props.row.task_scope)
+const execution=computed(()=>{
+  const {task_id,workflow,mode,status,run_status,research_id,campaign_id,launch_id,launch_status,
+    generation,session_status,stop_requested_at,stop_reason,contract_version,revision}=props.row
+  return {task_id,workflow,mode,status,run_status,research_id,campaign_id,launch_id,launch_status,
+    generation,session_status,stop_requested_at,stop_reason,contract_version,revision}
+})
 </script>
 
 <template>
   <StatePanel title="执行设置">
-    <p v-if="row.task_scope?.objective">目标 {{row.task_scope.objective}}</p>
+    <p v-if="row.objective">目标 {{row.objective}}</p>
     <dl class="settings">
-      <div v-if="row.task_scope?.category"><dt>分类</dt><dd>{{row.task_scope.category}}</dd></div>
-      <div v-if="row.task_scope?.max_batches!=null"><dt>每个数据集最多批次</dt><dd>{{show(row.task_scope.max_batches)}}</dd></div>
-      <div><dt>Lead</dt><dd>{{show(row.models?.lead)}}</dd></div>
-      <div><dt>Executor</dt><dd>{{show(row.models?.executor)}}</dd></div>
-      <div><dt>槽位配额</dt><dd>{{show(row.slots)}}</dd></div>
-      <div><dt>当前执行契约</dt><dd>{{row.contract_compatible?'兼容':'不可恢复或未确认'}}</dd></div>
+      <div v-if="scope"><dt>研究范围</dt><dd>{{scopeLabel(scope)}}</dd></div>
+      <div v-if="scope?.alpha_id"><dt>来源 Alpha</dt><dd>{{scope.alpha_id}}</dd></div>
+      <div v-if="scope?.category"><dt>分类</dt><dd>{{scope.category}}</dd></div>
+      <div v-if="scope?.dataset_ids?.length"><dt>已指定数据集</dt><dd>{{scope.dataset_ids.join('、')}}</dd></div>
+      <div v-if="scope?.max_batches!=null"><dt>{{row.mode==='campaign'?'每个数据集最多批次':'批次上限'}}</dt><dd>{{scope.max_batches}}</dd></div>
+      <div v-if="scope?.max_iterations!=null"><dt>迭代上限</dt><dd>{{scope.max_iterations}}</dd></div>
+      <div v-if="row.budget?.limits?.simulations!=null"><dt>回测预算（条）</dt><dd>{{row.budget.limits.simulations}}</dd></div>
+      <div v-if="scope?.lead"><dt>Lead 模型</dt><dd>{{scope.lead}}</dd></div>
+      <div v-if="scope?.executor"><dt>Executor 模型</dt><dd>{{scope.executor}}</dd></div>
+      <div><dt>申请槽位</dt><dd>{{row.slots ?? '—'}}</dd></div>
+      <div><dt>当前执行契约</dt><dd>{{row.contract_compatible===true?'兼容':row.contract_compatible===false?'不兼容':'待核对'}}</dd></div>
+      <div><dt>启动代次</dt><dd>{{row.generation ?? '—'}} · {{statusLabel(row.launch_status)}}</dd></div>
+      <div v-if="row.session_status"><dt>研究会话</dt><dd>{{statusLabel(row.session_status)}}</dd></div>
     </dl>
     <OnDemandDetails label="任务编号与原始状态">
-      <p class="mono wrap">{{row.task_id}}</p>
-      <p>{{row.workflow}} · {{row.status}} · {{row.outcome?.result_status||row.outcome?.status||'未知'}}</p>
+      <pre class="detail">{{JSON.stringify(execution,null,2)}}</pre>
     </OnDemandDetails>
-    <OnDemandDetails label="阶段观测与原始证据">
-      <pre class="detail">{{JSON.stringify({stages:row.pipeline_stages,metrics:row.pipeline_metrics,
-        outcome:row.outcome,recovery:row.recovery,errors:row.errors},null,2)}}</pre>
+    <OnDemandDetails v-if="row.request" label="原始请求范围">
+      <pre class="detail">{{JSON.stringify(row.request,null,2)}}</pre>
     </OnDemandDetails>
-    <OnDemandDetails label="启动编号与完整请求范围">
-      <p class="mono wrap">{{show(row.launch_id)}}</p>
-      <pre class="detail">{{JSON.stringify(row.task_scope,null,2)}}</pre>
-    </OnDemandDetails>
-    <OnDemandDetails label="原始命令参数（只读）">
-      <pre class="detail">{{JSON.stringify(row.args,null,2)}}</pre>
+    <OnDemandDetails v-if="row.model_usage" label="模型用量原始记录">
+      <pre class="detail">{{JSON.stringify(row.model_usage,null,2)}}</pre>
     </OnDemandDetails>
   </StatePanel>
 </template>

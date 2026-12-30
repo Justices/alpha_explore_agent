@@ -109,9 +109,7 @@ jobs:
           python -m alpha_research models list
           python -m alpha_research --lead codex --executor glm models inspect
           python -m alpha_research --lead kimi --executor claude-code models inspect
-      - name: Verify both model roles with injected offline providers
-        run: python -m unittest tests.test_model_smoke_pair tests.test_model_bridge -v
-      - name: Full offline suite (single run; includes all domain and tests)
+      - name: Full offline suite including both model roles
         run: python -m unittest discover -s tests -v
       - name: PostgreSQL query and restart benchmarks
         if: runner.os == 'Linux'

@@ -1,7 +1,6 @@
 """Model call scenarios use the supervisor, role router, receipt journal and read model."""
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
-from dataclasses import replace
 import json
 import os
 from unittest.mock import Mock, patch
@@ -94,14 +93,6 @@ class ModelCase(DatabaseCase):
         self.assertEqual(verified["ticket"]["status"], "IN_FLIGHT" if pending else "OK")
         if not pending:
             self.assertEqual(verified["response"]["result"], self.response.decision)
-
-    def conflict(self, **changes):
-        saved = self.replay()
-        provider = Mock(side_effect=AssertionError("changed position cannot be sent"))
-        with self.assertRaises((TaskStorageError, ValueError)):
-            self.invoke(provider, request=replace(self.request, **changes), model=self.reopen())
-        provider.assert_not_called()
-        self.assertEqual(self.model.lookup(self.grant.research_id, self.position), saved)
 
     def concurrent(self, action, count=2):
         from threading import Barrier

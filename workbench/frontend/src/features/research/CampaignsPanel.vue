@@ -21,14 +21,18 @@ const summaryPageSize=ref(20),reviewPageSize=ref(20)
 const {result:summary,loading:summaryLoading,error,read:readFunnel,reset:resetFunnel}=useLatestRead()
 const detailTarget=ref(null),detailView=ref('subtasks'),detailPageSize=ref(20)
 const {result:detailResult,loading:detailLoading,error:detailError,read:readDetail,reset:resetDetail}=useLatestRead()
-const {result:campaignPage,items:campaigns,error:queryError,loading:queryLoading,query,pageSize,direction,go,search,resize,order,refresh}=usePagedQuery(args=>readCampaignPage({...args,taskId:props.taskId||undefined,owner:props.taskId?'all':'unassigned'}),{key:props.taskId?'':'unassigned-campaigns',interval:30000,canRefresh:()=>!busy.value})
+const {result:campaignPage,items:campaigns,error:queryError,loading:queryLoading,query,pageSize,direction,go,search,resize,order,refresh}=usePagedQuery(args=>readCampaignPage({...args,taskId:props.taskId||undefined,owner:'all'}),{key:props.taskId?'':'project-campaigns',interval:30000,canRefresh:()=>!busy.value})
 watch(()=>store.refreshVersion,()=>{if(!queryLoading.value)refresh()})
-function campaignId(row){return row.campaign_id||row.id||''}
-function detail(row){return JSON.stringify({request:row.request,coverage:row.coverage,budget:row.budget,active_scope:row.active_scope,subtasks_count:row.subtasks_count,unresolved_count:row.unresolved_count,unselected_dataset_count:row.unselected_dataset_count},null,2)}
+function campaignId(row){return row.campaign_id||''}
+function detail(row){return JSON.stringify({request:row.request,coverage:row.coverage,budget:row.budget,subtasks_count:row.subtasks_count,unresolved_count:row.unresolved_count},null,2)}
 async function loadDetail(row=null,view=detailView.value,page=1,retainVersion=false){
-  if(row)detailTarget.value=row
+  if(detailLoading.value)return
+  if(row){
+    if(summaryTaskId.value!==row.task_id){resetFunnel();summaryId.value='';summaryTaskId.value=''}
+    detailTarget.value=row
+  }
   const target=detailTarget.value
-  if(!target||!campaignId(target)||['ownership_ambiguous','unreadable'].includes(target.status)||detailLoading.value)return
+  if(!target||!campaignId(target))return
   const pageVersion=retainVersion ? detailResult.value?.page_version : undefined
   detailView.value=view
   await readDetail(signal=>readCampaignDetail(campaignId(target),target.task_id,
@@ -51,6 +55,7 @@ async function loadSummaryPage(collection='research_attempts',number=1,size){
 }
 async function openSummary(row){
   if(busy.value||summaryLoading.value||!row||!campaignId(row)||!row.task_id)return
+  if(detailTarget.value?.task_id!==row.task_id){resetDetail();detailTarget.value=null}
   resetFunnel();summaryId.value=campaignId(row);summaryTaskId.value=row.task_id
   await loadSummaryPage()
 }
@@ -58,27 +63,30 @@ const viewLabels={subtasks:'数据集进度',combinations:'冻结组合',unresol
 const campaignColumns=[{"key":"c0","label":"研究范围","required":true,"class":"wrap"},{"key":"c1","label":"状态"},{"key":"c2","label":"批次完成 / 尝试"},{"key":"c3","label":"覆盖率"},{"key":"c4","label":"任务回测预算"},{"key":"c5","label":"操作","required":true}]
 </script>
 <template>
-  <StatePanel :title="props.taskId?'Regular Campaign · 范围与预算':'未归属 Regular 历史证据'" :empty="false">
-    <FilterBar v-model:query="query" :direction="direction" :busy="busy||queryLoading" placeholder="Campaign / Task / 状态 / Region" sort-label="Campaign ID" @search="search" @order="order" @refresh="refresh" />
+  <StatePanel :title="props.taskId?'Regular Campaign · 范围与预算':'Regular 历史研究'" :empty="false">
+    <FilterBar v-model:query="query" :direction="direction" :busy="busy||queryLoading" placeholder="Campaign / Task / 状态 / Region" sort-label="更新时间" @search="search" @order="order" @refresh="refresh" />
     <ElAlert v-if="queryError" type="error" :closable="false" show-icon :title="queryError" />
     <p v-else-if="queryLoading && !campaignPage" class="notice" role="status">正在读取 Campaign 页…</p>
-    <p v-if="!props.taskId">仅显示未关联任务的 Campaign。</p>
     <p v-if="campaignPage && !campaigns.length" class="notice">当前查询没有匹配的 Regular Campaign 记录。</p>
-    <DataTable stack-on-mobile v-if="campaigns.length" :columns="campaignColumns" :rows="campaigns" :row-key="row=>campaignId(row)+':'+(row.task_id||'')+':'+(row.path||'')" layout-key="campaigns" label="Campaign 管理">
-      <template #cell-c0="{row}">{{ scopeLabel(row.request||row.active_scope||row) }}<div class="mono muted" :title="campaignId(row)">{{props.taskId?campaignId(row).slice(0,8):campaignId(row)}}</div></template>
-      <template #cell-c1="{row}">{{ statusLabel(row.status) }} <ElTag v-if="row.contract_compatible===false" type="warning" round>旧契约不可续跑</ElTag></template>
+    <DataTable stack-on-mobile v-if="campaigns.length" :columns="campaignColumns" :rows="campaigns" :row-key="row=>campaignId(row)+':'+(row.task_id||'')" layout-key="campaigns" label="Campaign 管理">
+      <template #cell-c0="{row}">
+        {{ scopeLabel(row.task_scope) }}
+        <div v-if="!props.taskId" class="muted" :title="row.task_id">{{row.task_name || '研究任务'}} · {{row.task_id.slice(0,8)}}</div>
+        <div v-else class="mono muted" :title="campaignId(row)">Campaign {{campaignId(row).slice(0,8)}}</div>
+      </template>
+      <template #cell-c1="{row}">{{ statusLabel(row.run_status) }} <small v-if="row.status!==row.run_status" class="muted">任务 {{ statusLabel(row.status) }}</small> <ElTag v-if="row.contract_compatible===false" type="warning" round>旧契约不可续跑</ElTag></template>
       <template #cell-c2="{row}">{{ row.batches_completed??'未知' }} / {{ row.batches_attempted??'未知' }}</template>
       <template #cell-c3="{row}">{{ row.coverage?.completed_combinations??'未知' }} / {{ row.coverage?.eligible_combinations??'未知' }}</template>
-      <template #cell-c4="{row}">{{ row.budget?.used?.simulations??'未知' }} / {{ row.budget?.limits?.simulations??'未设上限' }}</template>
+      <template #cell-c4="{row}">{{ row.budget?.used?.simulations??'未知' }} / {{ row.budget?.limits?.simulations===null?'未设上限':row.budget?.limits?.simulations??'未知' }}</template>
       <template #cell-c5="{row}"><div class="actions">
-          <ElButton v-if="row.has_summary&&row.task_id" :disabled="busy||summaryLoading" @click="openSummary(row)">查看复盘</ElButton>
+          <ElButton v-if="row.task_id && (row.has_summary || row.batches_attempted>0)" :disabled="busy||summaryLoading" @click="openSummary(row)">查看复盘</ElButton>
           <RouterLink v-if="row.task_id&&!props.taskId" :to="{name:'task-detail',params:{taskId:row.task_id}}">查看任务</RouterLink>
         </div></template>
       <template #detail="{row}">
         <OnDemandDetails :label="'范围详情 · 数据集任务 ' + (row.subtasks_count??'未知') + ' · 未解决 ' + (row.unresolved_count??'未知')">
           <div class="actions">
             <ElButton v-for="(label,view) in viewLabels" :key="view"
-              :disabled="detailLoading||['ownership_ambiguous','unreadable'].includes(row.status)"
+              :disabled="detailLoading"
               @click="loadDetail(row,view,1)">{{label}}</ElButton>
           </div>
           <OnDemandDetails :label="'原始范围与预算 · ' + campaignId(row)"><pre class="detail">{{ detail(row) }}</pre></OnDemandDetails>
@@ -87,20 +95,23 @@ const campaignColumns=[{"key":"c0","label":"研究范围","required":true,"class
     </DataTable>
     <PaginationControls :result="campaignPage" :page-size="pageSize" :busy="busy||queryLoading" @page="go" @size="resize" />
     <section v-if="detailTarget" class="panel" aria-label="Campaign 分页详情">
-      <div class="panel-head"><h3>{{ viewLabels[detailView] }} · {{ campaignId(detailTarget).slice(0,8) }}</h3><ElButton @click="resetDetail();detailTarget=null">关闭</ElButton></div>
+      <div class="panel-head"><h3>{{ viewLabels[detailView] }} · 任务 {{ detailTarget.task_id.slice(0,8) }}</h3><ElButton @click="resetDetail();detailTarget=null">关闭</ElButton></div>
       <ElAlert v-if="detailError" type="error" :closable="false" show-icon :title="detailError" />
       <ElButton v-if="detailError" @click="loadDetail()">从第一页重读</ElButton>
       <p v-if="detailLoading" class="notice">正在读取 Campaign 详情页…</p>
       <div v-if="detailResult?.items?.length" class="cards">
         <article v-for="(item,index) in detailResult.items" :key="index" class="card">
-          <h3>{{item.dataset_id||item.alpha_id||item.id||'记录 '+(index+1)}}</h3>
+          <h3>{{item.dataset_id||item.alpha_id||item.batch_id||'记录 '+(index+1)}}</h3>
           <template v-if="item">
             <p v-if="item.alpha_id || item.selection?.alpha_id">Alpha {{item.alpha_id || item.selection.alpha_id}}</p>
             <p v-if="item.summary">{{item.summary}}</p>
             <p v-if="item.selection_reason">{{item.selection_reason}}</p>
             <p v-if="'attribution' in item">归因 {{attributionLabel(item.attribution)}}</p>
             <p v-if="item.branch">优化分支 {{item.child_status || item.branch}}</p>
-            <p>{{statusLabel(item.status)}} · {{scopeLabel(item.scope||item)}}</p>
+            <p v-if="item.status">{{statusLabel(item.status)}}</p>
+            <p v-if="item.region || item.universe">{{scopeLabel(item)}}</p>
+            <p v-if="item.attempts!=null">尝试 {{item.attempts}} 次</p>
+            <p v-if="item.expected_visits!=null">计划访问 {{item.expected_visits}} 次</p>
             <p v-if="item.reason||item.message">{{item.reason||item.message}}</p>
             <OnDemandDetails label="查看原始记录"><pre class="detail">{{JSON.stringify(item,null,2)}}</pre></OnDemandDetails>
           </template>
@@ -111,10 +122,10 @@ const campaignColumns=[{"key":"c0","label":"研究范围","required":true,"class
     </section>
     <ElAlert v-if="error" type="error" :closable="false" show-icon :title="error" />
     <ElButton v-if="error" @click="loadSummaryPage()">从第一页重读复盘</ElButton>
-    <p v-if="summaryLoading" class="notice">正在读取研究漏斗分页…</p>
+    <p v-if="summaryLoading" class="notice">正在读取复盘与尝试记录…</p>
     <ResearchFunnelPanel :summary="summary" :attempts-page-size="summaryPageSize" :reviews-page-size="reviewPageSize"
       :attempts-busy="summaryLoading" @page="loadSummaryPage('research_attempts',$event)" @size="loadSummaryPage('research_attempts',1,$event)"
       @review-page="loadSummaryPage('dataset_reviews',$event)" @review-size="loadSummaryPage('dataset_reviews',1,$event)" />
-    <OnDemandDetails v-if="summary" :label="'原始复盘记录 · '+summaryId.slice(0,8)"><pre class="detail">{{ JSON.stringify(summary,null,2) }}</pre></OnDemandDetails>
+    <OnDemandDetails v-if="summary" :label="'原始复盘记录 · 任务 '+summaryTaskId.slice(0,8)"><pre class="detail">{{ JSON.stringify(summary,null,2) }}</pre></OnDemandDetails>
   </StatePanel>
 </template>

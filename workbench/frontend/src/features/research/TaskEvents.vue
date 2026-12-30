@@ -3,7 +3,7 @@ import { computed, ref, onMounted } from 'vue'
 import { ElButton } from 'element-plus'
 import { readTaskEvents } from '../../shared/api/research.js'
 import { useLatestRead } from '../../shared/state/useLatestRead.js'
-import { localTime, taskValue } from '../../shared/ui/research-labels.js'
+import { localTime, statusLabel } from '../../shared/ui/research-labels.js'
 import PaginationControls from '../../shared/ui/PaginationControls.vue'
 import StatePanel from '../../shared/ui/StatePanel.vue'
 import OnDemandDetails from '../../shared/ui/OnDemandDetails.vue'
@@ -20,14 +20,14 @@ onMounted(refresh)
 </script>
 
 <template>
-  <StatePanel title="本次启动事件" :loading="loading" :error="error">
+  <StatePanel title="任务事件" :loading="loading" :error="error">
     <template #actions><ElButton @click="refresh()" :disabled="loading">刷新事件</ElButton></template>
-    <p>按发生时间倒序显示。刷新后从最新事件开始。</p>
+    <p>包含该任务各次启动的研究事件，按发生时间倒序显示。</p>
     <p v-if="events && !events.length">暂无事件。</p>
     <ol v-else class="event-list">
-      <li v-for="(event,index) in events" :key="index">
-        <span class="muted">{{localTime(event.occurred_at||event.time||event.timestamp)}}</span>
-        <span>{{taskValue(event.message||event.stage||event.event||event.kind)}}</span>
+      <li v-for="event in events" :key="event.id">
+        <span class="muted">{{localTime(event.occurred_at)}}</span>
+        <span>{{[event.kind,event.stage,event.status && statusLabel(event.status),event.reason].filter(Boolean).join(' · ')}}</span>
       </li>
     </ol>
     <PaginationControls :result="result" :page-size="pageSize" :busy="loading" @page="refresh"

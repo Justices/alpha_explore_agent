@@ -33,26 +33,26 @@ class TestGlobalCandidatePool(AuditCase):
         self.assertEqual(self.record["research_id"], str(self.grant.research_id))
         self.assertEqual(self.detail["id"], "AA")
 
-    def test_different_source_rejected_and_only_latest_review_is_current(self):
-        self.observed()
-        first = self.assess()
-        with self.assertRaises(TaskStorageError):
-            self.assess(source_ref="independent")
-        second = self.assess()
-        self.assertEqual(len(self.review.current()), 1)
-        self.assertNotEqual(first["review_id"], second["review_id"])
-
-    def test_same_review_id_replays_and_new_id_increments_revision(self):
+    def test_replay_preserves_revision_and_only_latest_matching_review_is_current(self):
         self.observed()
         rid = uuid4()
         first = self.assess(review_id=rid)
+        self.assertEqual(first["review_no"], 1)
         self.assertEqual(self.assess(review_id=rid), first)
-        self.assertEqual(self.assess()["review_no"], 2)
+        with self.assertRaises(TaskStorageError):
+            self.assess(source_ref="independent")
+        second = self.assess()
+        self.assertEqual(second["review_no"], 2)
+        self.assertEqual(len(self.review.current()), 1)
+        self.assertNotEqual(first["review_id"], second["review_id"])
+        self.assertEqual(self.review.current([self.check(first)])[0]["candidate_status"], "EVIDENCE_PENDING")
 
     def test_expired_unverified_or_changed_evidence_cannot_reuse_a_candidate(self):
         self.observed()
         first = self.assess(checked=True)
-        self.assertEqual(len(self.review.current([self.check(first)], pool="candidate")), 1)
+        current = self.review.current([self.check(first)], pool="candidate")
+        self.assertEqual(len(current), 1)
+        self.assertEqual(current[0]["candidate_status"], first["candidate_status"])
         for changes in (
             {"verified": False},
             {"valid_until": "2000-01-01T00:00:00Z"},
@@ -84,11 +84,6 @@ class TestGlobalCandidatePool(AuditCase):
                     self.assertEqual(self.review.current(checks)[0]["candidate_status"], effective)
                     self.assertFalse(self.review.current(checks, pool="candidate"))
 
-    def test_unmatched_preferred_cannot_promote_candidate(self):
-        self.observed()
-        self.assess()
-        self.assertEqual(self.review.current(pool="preferred"), [])
-
     def test_failed_ra_never_requests_correlations(self):
         self.observed(checks="FAIL")
         with (
@@ -104,7 +99,7 @@ class TestGlobalCandidatePool(AuditCase):
             platform.assert_not_called()
         self.assertEqual(self.assess()["candidate_status"], "RA_FAILED")
 
-    def test_missing_preferred_is_pending_not_not_candidate(self):
+    def test_missing_checks_leave_preferred_pending(self):
         self.observed(checks=None)
         self.assertEqual(self.assess()["preferred_status"], "PENDING_PREFERRED")
 
@@ -113,15 +108,11 @@ class TestGlobalCandidatePool(AuditCase):
         self.assertNotEqual(self.assess()["candidate_status"], "CANDIDATE")
         self.assertEqual(self.current()["readback"]["members"][0]["metrics"]["sharpe"], 0.01)
 
-    def test_policy_change_invalidates_previously_qualified_candidate(self):
+    def test_reopened_review_requires_same_policy_and_one_matching_check(self):
         self.observed()
         row = self.assess(checked=True)
         changed = self.open_review(self_corr_max=0.25)
         self.assertEqual(changed.current([self.check(row)], pool="candidate"), [])
-
-    def test_reopening_preserves_review_but_duplicate_checks_are_pending(self):
-        self.observed()
-        row = self.assess(checked=True)
         self.assertEqual(
             self.open_review().current([self.check(row)]), self.review.current([self.check(row)])
         )
@@ -216,11 +207,12 @@ class TestGlobalCandidatePool(AuditCase):
         self.assertFalse(self.review.current())
         self.assertEqual(self.assess()["review_no"], 1)
 
-    def test_review_without_current_checks_is_pending(self):
+    def test_review_without_current_checks_stays_out_of_both_pools(self):
         self.observed()
         self.assess()
         self.assertEqual(self.review.current()[0]["candidate_status"], "EVIDENCE_PENDING")
         self.assertFalse(self.review.current(pool="candidate"))
+        self.assertEqual(self.review.current(pool="preferred"), [])
 
     def test_strict_correlation_boundary(self):
         self.observed()

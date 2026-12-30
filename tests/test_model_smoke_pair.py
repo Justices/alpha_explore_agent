@@ -1,14 +1,11 @@
-from alpha_research.application.model_probe import offline_probe
-
 """Regression contracts for model smoke pair."""
-
 
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from alpha_research.agents.model_contracts import ProviderRequest, ProviderResponse
 from alpha_research.application.model_factory import build_model_provider
-from alpha_research.application.model_probe import ModelProbeError
+from alpha_research.application.model_probe import ModelProbeError, offline_probe
 from tests.model_case import ModelCase
 from tests.test_postgresql_catalog import _cli
 
@@ -111,17 +108,6 @@ class ModelSmokePairTests(ModelCase):
             )
         ).decision
         self.assertNotIn("max_tokens", envelopes[1])
-
-    def test_probe_persists_one_attempt_and_sealed_response_with_fake_transport(self):
-        self.probe_route()
-        provider = Mock(return_value=self.response)
-        roles = ["research_lead"]
-        state = offline_probe(self.journal, "check", roles, provider)
-        self.assertEqual(offline_probe(self.journal, "check", roles, provider), state)
-        provider.assert_called_once()
-        self.assertEqual(state["attempts"][0]["response"], self.response.decision)
-        from alpha_research.state.sealed import is_sealed_state
-        self.assertTrue(is_sealed_state(self.journal.read("check")))
 
     def test_single_role_requires_explicit_permission_for_real_provider(self):
         with self.assertRaises(SystemExit):

@@ -1,72 +1,59 @@
-// Only unique, policy-and-evidence-matched non-mock Agent evaluations supply metrics.
-export function agentAlphaRows(status) {
-  const pool=status?.global_alpha_pool
-  if (pool?.status!=='available' || !Array.isArray(pool.entries)) return []
-  const evaluations=Array.isArray(status.current_candidate_evaluations)?status.current_candidate_evaluations:
-    Array.isArray(status.candidate_evaluations)?status.candidate_evaluations:[]
-  const preferredEvaluations=Array.isArray(status.preferred_evaluations)?status.preferred_evaluations:[]
-  return pool.entries.filter(x=>typeof x.alpha_id==='string'&&typeof x.candidate_id==='string').map(row=>{
-    const matches=evaluations.filter(e=>e?.alpha_id===row.alpha_id&&e.candidate_id===row.candidate_id &&
-      e.evidence_origin!=='OFFLINE_DOMAIN_MOCK' && e.evidence_sha256===row.latest_evidence_sha256 &&
-      e.policy_sha256===row.latest_policy_sha256 && /^[0-9a-f]{64}$/.test(e.evidence_sha256||'') &&
-      /^[0-9a-f]{64}$/.test(e.policy_sha256||''))
-    const e=matches.length===1?matches[0]:null
-    const source=(Array.isArray(row.sources)?row.sources:[]).find(x=>x.candidate_id===row.candidate_id)
-    const preferredMatches=preferredEvaluations.filter(p=>p?.candidate_id===row.candidate_id&&p.alpha_id===row.alpha_id&&
-      p.evidence_sha256===row.latest_evidence_sha256&&p.policy_sha256===row.latest_policy_sha256&&
-      p.evidence_origin!=='OFFLINE_DOMAIN_MOCK'&&/^[0-9a-f]{64}$/.test(p.evidence_sha256||'')&&
-      /^[0-9a-f]{64}$/.test(p.policy_sha256||''))
-    const preferredEvidence=preferredMatches.length===1?preferredMatches[0]:null
-    const correlations=e?.correlations||{}
-    const localSelfRaw=e?.evidence_refs?.local_self_correlation
-    const localSelf=localSelfRaw&&typeof localSelfRaw==='object'?Object.fromEntries(
-      ['status','value','limit','window_years','comparison_count','complete']
-        .filter(key=>localSelfRaw[key]!==undefined).map(key=>[key,localSelfRaw[key]])) : null
-    const gate=e?.gate_evidence||{}
-    const pair=correlations.pairwise&&typeof correlations.pairwise==='object'?Object.values(correlations.pairwise).filter(x=>typeof x==='number'&&Number.isFinite(x)):[]
-    return {id:row.alpha_id,name:row.alpha_id,source:'Agent',alphaId:row.alpha_id,candidateId:row.candidate_id,
-      workflow:e?.workflow||source?.workflow,region:e?.region||source?.region,status:row.candidate_status,preferred:row.preferred_status,
-      ra:e?.ra_fail_count??gate.ra_fail_count,policy:row.latest_policy_sha256,evidence:row.latest_evidence_sha256,evidenceAvailable:!!e,
-      localSelf:localSelf&&typeof localSelf==='object'?localSelf:null,
-      localSelfStatus:localSelf&&typeof localSelf==='object'?(localSelf.status||'未决'):'未记录',
-      auditStages:{
-        order:['RA 终态与 fail count','本地自相关预检','平台 PC / SC 与组内相关性','Agent Candidate 完整审计','preferred-v1 优选复核'],
-        ra:{failCount:e?.ra_fail_count??gate.ra_fail_count,correlationAllowed:gate.correlation_allowed},
-        localSelf:localSelf&&typeof localSelf==='object'?localSelf:null,
-        platformCorrelation:{prod:correlations.prod,self:correlations.self,pairwise:correlations.pairwise},
-        candidate:{status:e?.candidate_status??e?.status??row.candidate_status,failures:e?.failures,pending:e?.pending,auditRef:e?.audit_ref},
-        preferred:{status:preferredEvidence?.status??row.preferred_status,evidenceMatched:!!preferredEvidence,qualified:preferredEvidence?.qualified,metrics:preferredEvidence?.metrics,thresholds:preferredEvidence?.thresholds,failures:preferredEvidence?.failures,pending:preferredEvidence?.pending}
-      },preferredEvidenceAvailable:!!preferredEvidence,preferredEvidence:preferredEvidence?{status:preferredEvidence.status,qualified:preferredEvidence.qualified,metrics:preferredEvidence.metrics,thresholds:preferredEvidence.thresholds,failures:preferredEvidence.failures,pending:preferredEvidence.pending,evidence_refs:preferredEvidence.evidence_refs}:null,
-      reference:e?.candidate_ref||source?.candidate_ref,sourceRef:e?.source_ref||source?.source_ref,receipt:e?.receipt_ref,
-      expression:e?.expression??e?.selection??e?.combo,fields:e?.fields??e?.field_ids,
-      operators:e?.operators??e?.operator_ids,idea:e?.idea,dataReason:e?.data_reason??e?.dataReason,
-      operatorReason:e?.operator_reason??e?.operatorReason,economics:e?.economics??e?.rationale,
-      settings:e?.settings,units:e?.units,failures:e?.failures,pending:e?.pending,
-      metrics:e?{...e.metrics,prod:correlations.prod,self:correlations.self,pairwise:pair.length?Math.max(...pair.map(Math.abs)):null}:{}
-    }
-  })
+// alpha_browser returns one immutable review and its effective statuses per Alpha.
+// Candidate and Preferred share the review. A matching digest is not a verdict.
+const digest=/^[0-9a-f]{64}$/
+export function agentAlphaRow(item) {
+  const row=item.entry
+  const linked=Boolean(row.review_id && row.review_id===row.current_review_id && row.audit_id &&
+    row.evidence_origin!=='OFFLINE_DOMAIN_MOCK' && row.evidence_origin!=='SYNTHETIC' &&
+    digest.test(row.policy_sha) && row.policy_sha===row.latest_policy_sha256 &&
+    digest.test(row.evidence_sha) && row.evidence_sha===row.latest_evidence_sha256)
+  const review=linked ? row : null
+  const gate=review?.audit?.gate
+  const preferred=review?.audit?.preferred
+  const metrics=review ? {...review.metrics,local:review.local_corr} : {}
+  return {
+    id:item.id,key:'agent:'+item.id,name:item.id,source:'Agent',alphaId:row.alpha_id,candidateId:row.candidate_id,
+    workflow:row.workflow,region:row.region,scope:scopeText(row),status:row.candidate_status,preferred:row.preferred_status,
+    reviewId:row.review_id,taskId:row.task_id,recordedCandidate:row.recorded_candidate,recordedPreferred:row.recorded_preferred,
+    policy:row.policy_sha,evidence:row.evidence_sha,evidenceAvailable:linked,
+    ra:review?.ra_fail_count,metrics,reference:review?.candidate_ref,sourceRef:review?.source_ref,
+    auditRef:review?.audit_id,failures:gate?.failures,pending:gate?.pending,
+    auditStages:review ? {
+      ra:{failCount:review.ra_fail_count,correlationAllowed:gate?.correlation_allowed},
+      local_self_correlation:review.local_corr,
+      platformCorrelation:{prod:metrics.prod,self:metrics.self,pairwiseMaxAbs:metrics.pairwise},
+      candidate:{recorded:row.recorded_candidate,effective:row.candidate_status,failures:gate?.failures,pending:gate?.pending},
+      preferred:{recorded:row.recorded_preferred,effective:row.preferred_status,policyVersion:preferred?.policy_version,
+        thresholds:preferred?.thresholds,failures:preferred?.failures,pending:preferred?.pending}
+    } : null
+  }
+}
+export function scopeText(row){
+  return [row.dataset,row.category,row.delay,row.universe].map(v=>v??'—').join(' / ')
 }
 export function manualAlphaRows(records) {
   const cases=new Map((records?.cases||[]).map(x=>[x.id,x]))
   return (records?.alphas||[]).map(a=>{
     const c=cases.get(a.caseId)
     return {id:a.id,name:a.name||a.id,source:'手工 · 非权威',workflow:c?.workflow,region:c?.region,
-      alphaId:a.alphaId,status:a.auditStatus||a.status||'手工录入',preferred:a.preferredStatus,ra:a.raCount,
-      candidateId:null,policy:a.policyRef,evidence:a.evidenceRef,reference:a.settings,sourceRef:c?.sourceSnapshot||c?.sourceId,receipt:a.receipt,
-      scope:[a.dataset||c?.dataset,a.category||c?.category,a.delay??c?.delay,a.universe||c?.universe].map(v=>v??'—').join(' / '),
+      alphaId:a.alphaId,status:a.auditStatus,preferred:a.preferredStatus,ra:a.raCount,
+      auditRef:a.auditRef,preferredRef:a.preferredRef,policy:a.policyRef,sourceRef:c?.sourceSnapshot||c?.sourceId,receipt:a.receipt,
+      scope:scopeText({dataset:a.dataset||c?.dataset,category:a.category||c?.category,delay:a.delay??c?.delay,universe:a.universe||c?.universe}),
       expression:a.expression,fields:a.fields,operators:a.operators,idea:a.idea,dataReason:a.dataReason,
       operatorReason:a.operatorReason,economics:a.economics,settings:a.settings,units:a.units,
-      failures:a.failures,pending:a.pending,metrics:a.metrics||{},evidenceAvailable:false}
+      metrics:a.metrics||{},evidenceAvailable:false}
   })
 }
 export const comparisonFields=[
   ['source','证据来源'],['workflow','工作流'],['region','区域'],['scope','Dataset / Category / Delay / Universe'],['alphaId','Alpha ID'],['candidateId','Candidate ID'],
-  ['status','记录中的 Candidate 状态'],['preferred','记录中的 Preferred 状态'],
-  ['ra','RA fail count'],['policy','策略 SHA'],['evidence','证据 SHA'],['reference','候选引用 / 设置'],['sourceRef','来源引用'],['receipt','回执引用'],
+  ['simulationStatus','回测状态'],['status','Candidate 状态'],['preferred','Preferred 状态'],
+  ['recordedCandidate','审核时 Candidate 结论'],['recordedPreferred','审核时 Preferred 结论'],
+  ['ra','RA fail count'],['policy','策略 SHA'],['evidence','证据 SHA'],['reference','候选引用'],['sourceRef','来源引用'],['receipt','回执引用'],
+  ['taskId','任务编号'],['reviewId','审核编号'],['auditRef','审核证据'],['preferredRef','手工优选引用'],
   ['expression','表达式 / Selection / Combo'],['fields','数据字段'],['operators','操作符及组合'],['idea','Idea'],['dataReason','Rationale for data used'],['operatorReason','Rationale for operators used'],['economics','经济含义、失效条件与不确定性'],['settings','固定设置与预回测证据'],['units','指标单位与口径'],
   ['metrics.sharpe','Sharpe'],['metrics.fitness','Fitness'],['metrics.turnover','Turnover'],
   ['metrics.drawdown','Drawdown'],['metrics.coverage','Coverage'],['metrics.robustness','Robustness'],
-  ['metrics.prod','PC'],['metrics.self','SC'],['metrics.pairwise','组内相关性'],
+  ['metrics.local','本地自相关'],['metrics.prod','PC'],['metrics.self','SC'],['metrics.pairwise','组内相关性（Agent 取最大绝对值）'],
   ['metrics.weight','Weight'],['metrics.costs','Transaction costs']
 ]
 export function getValue(row,path){

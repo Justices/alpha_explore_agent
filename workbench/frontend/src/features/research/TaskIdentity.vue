@@ -6,7 +6,7 @@ const scope = computed(()=>props.row.task_scope || {})
 const subject = computed(()=>{
   const s = scope.value
   if (s.dataset_ids?.length>1) return s.dataset_ids[0]+' 等 '+s.dataset_ids.length+' 个数据集'
-  return s.alpha_id || s.dataset || s.category
+  return s.alpha_id || s.dataset_ids?.[0] || s.category
 })
 const subtitle = computed(()=>[
   props.row.task_name || subject.value ? workflowLabel(props.row) : '',

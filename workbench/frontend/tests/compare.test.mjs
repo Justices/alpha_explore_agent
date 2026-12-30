@@ -1,19 +1,43 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { agentAlphaRows, manualAlphaRows, getValue } from '../src/features/compare/compare.js'
+import { manualAlphaRows, getValue } from '../src/features/compare/compare.js'
+import { resultRows } from '../src/features/compare/result-rows.js'
+import { readAlphaPage } from '../src/shared/api/alpha-results.js'
+
 const policy='a'.repeat(64),evidence='b'.repeat(64)
-const row={candidate_id:'x',alpha_id:'A',latest_policy_sha256:policy,latest_evidence_sha256:evidence}
-const ev={candidate_id:'x',alpha_id:'A',policy_sha256:policy,evidence_sha256:evidence,metrics:{sharpe:1.7}}
-const state=(rows)=>({global_alpha_pool:{status:'available',entries:[row]},candidate_evaluations:rows})
-test('unique Agent evidence is required for metric linkage',()=>{
-  assert.equal(agentAlphaRows(state([ev]))[0].metrics.sharpe,1.7)
-  assert.equal(agentAlphaRows(state([{...ev,policy_sha256:'c'.repeat(64)}]))[0].evidenceAvailable,false)
-  assert.equal(agentAlphaRows(state([ev,ev]))[0].evidenceAvailable,false)
-  assert.equal(agentAlphaRows(state([{...ev,evidence_origin:'OFFLINE_DOMAIN_MOCK'}]))[0].evidenceAvailable,false)
+const entry={
+  alpha_id:'A',candidate_id:'x',review_id:'review',current_review_id:'review',audit_id:'audit',
+  policy_sha:policy,evidence_sha:evidence,latest_policy_sha256:policy,latest_evidence_sha256:evidence,
+  recorded_candidate:'CANDIDATE',recorded_preferred:'PREFERRED',candidate_status:'CANDIDATE',preferred_status:'PREFERRED',
+  metrics:{sharpe:1.7,prod:0,self:.1,pairwise:.3},local_corr:0,ra_fail_count:0,
+  audit:{gate:{correlation_allowed:true,failures:[],pending:[]},
+    preferred:{policy_version:'preferred-v1',thresholds:{sharpe_min:1.5},pending:[],failures:[]}}
+}
+const item={id:'A',alphaId:'A',candidateId:'x',entry}
+const fromEntry=changes=>resultRows('agent',[{...item,entry:{...entry,...changes}}])[0]
+
+test('invalid or ambiguous Alpha result envelopes fail at the HTTP boundary',async t=>{
+  const original=globalThis.fetch
+  t.after(()=>{globalThis.fetch=original})
+  async function read(items,source='agent'){
+    const page={items,page:1,page_size:20,total:items.length,total_pages:1,pool:{status:'available'},
+      revision:'"'+policy+'"',options:{regions:[],workflows:[],statuses:[],metrics:[]}}
+    globalThis.fetch=async()=>Response.json(page)
+    return readAlphaPage(source)
+  }
+  await assert.rejects(read([item,item]),/重复/)
+  await assert.rejects(read([{...item,candidateId:'other'}]),/标识不一致/)
+  await assert.rejects(read([{...item,alphaId:'other'}]),/标识不一致/)
+  await assert.rejects(read([{id:'m',case:{id:'a'},alpha:{id:'m',caseId:'b'}}],'manual'),/关联标识不一致/)
 })
-test('missing metric stays unknown and manual record stays non-authoritative',()=>{
-  assert.equal(getValue(agentAlphaRows(state([]))[0],'metrics.sharpe'),'—')
-  assert.match(manualAlphaRows({cases:[],alphas:[{id:'a',metrics:{sharpe:1}}]})[0].source,/非权威/)
+test('unlinked reviews supply neither Candidate metrics nor Preferred details',()=>{
+  for(const change of [{policy_sha:'c'.repeat(64)},{evidence_sha:'c'.repeat(64)},{audit_id:null},
+    {current_review_id:'new'},{evidence_origin:'OFFLINE_DOMAIN_MOCK'},{evidence_origin:'SYNTHETIC'}]){
+    const row=fromEntry(change)
+    assert.equal(row.evidenceAvailable,false)
+    assert.equal(row.auditStages,null)
+    assert.equal(getValue(row,'metrics.sharpe'),'—')
+  }
 })
 
 
@@ -34,53 +58,31 @@ test('manual research details stay available but remain non-authoritative',()=>{
 })
 
 
-test('Candidate detail preserves the ordered RA, local SC, platform correlation, audit and Preferred evidence',()=>{
-  const local={status:'pass',value:.21,limit:.7,window_years:4,comparison_count:18,complete:true}
-  const preferred={candidate_id:'x',alpha_id:'A',policy_sha256:policy,evidence_sha256:evidence,
-    status:'PREFERRED',qualified:true,metrics:{sharpe:1.8,fitness:1.4},thresholds:{sharpe_min:1.5}}
-  const [candidate]=agentAlphaRows({
-    global_alpha_pool:{status:'available',entries:[row]},
-    current_candidate_evaluations:[{...ev,ra_fail_count:0,candidate_status:'CANDIDATE',
-      gate_evidence:{ra_fail_count:0,correlation_allowed:true},
-      evidence_refs:{local_self_correlation:local},correlations:{prod:.2,self:.1,pairwise:{B:.3}},
-      failures:[],pending:[],audit_ref:'candidate-audit.json'}],
-    preferred_evaluations:[preferred]
-  })
-  assert.deepEqual(candidate.auditStages.order,[
-    'RA 终态与 fail count','本地自相关预检','平台 PC / SC 与组内相关性',
-    'Agent Candidate 完整审计','preferred-v1 优选复核'
-  ])
-  assert.equal(candidate.auditStages.ra.correlationAllowed,true)
-  assert.deepEqual(candidate.localSelf,local)
-  assert.deepEqual(candidate.auditStages.platformCorrelation,{prod:.2,self:.1,pairwise:{B:.3}})
-  assert.equal(candidate.auditStages.candidate.auditRef,'candidate-audit.json')
-  assert.equal(candidate.auditStages.preferred.evidenceMatched,true)
-  assert.equal(candidate.preferredEvidenceAvailable,true)
+test('one review supplies recorded and effective decisions, exact correlations and separate audit details',()=>{
+  const row=fromEntry({candidate_status:'POLICY_STALE',preferred_status:'NOT_CANDIDATE',
+    audit:{...entry.audit,checks:[{large_private_payload:'must-not-be-copied'}]}})
+  assert.equal(row.auditRef,'audit')
+  assert.equal(row.status,'POLICY_STALE')
+  assert.equal(row.preferred,'NOT_CANDIDATE')
+  assert.equal(row.metrics.sharpe,1.7)
+  assert.equal(getValue(row,'metrics.local'),'0')
+  assert.equal(getValue(row,'metrics.fitness'),'—')
+  assert.equal(row.auditStages.ra.failCount,0)
+  assert.equal(row.auditStages.ra.correlationAllowed,true)
+  assert.deepEqual(row.auditStages.platformCorrelation,{prod:0,self:.1,pairwiseMaxAbs:.3})
+  assert.equal(row.auditStages.candidate.recorded,'CANDIDATE')
+  assert.equal(row.auditStages.preferred.recorded,'PREFERRED')
+  assert.equal(row.auditStages.preferred.thresholds.sharpe_min,1.5)
+  assert.equal(JSON.stringify(row).includes('large_private_payload'),false)
 })
-test('Preferred evidence is not attached when candidate, Alpha, evidence or policy identity differs',()=>{
-  const [candidate]=agentAlphaRows({
-    global_alpha_pool:{status:'available',entries:[row]},
-    current_candidate_evaluations:[ev],
-    preferred_evaluations:[
-      {candidate_id:'other',alpha_id:'A',policy_sha256:policy,evidence_sha256:evidence,status:'PREFERRED'},
-      {candidate_id:'x',alpha_id:'A',policy_sha256:policy,evidence_sha256:'c'.repeat(64),status:'PREFERRED'}
-    ]
-  })
-  assert.equal(candidate.preferredEvidenceAvailable,false)
-  assert.equal(candidate.auditStages.preferred.evidenceMatched,false)
-})
-
-
-test('local self-correlation projection excludes embedded Alpha detail payloads',()=>{
-  const [candidate]=agentAlphaRows({
-    global_alpha_pool:{status:'available',entries:[row]},
-    current_candidate_evaluations:[{...ev,evidence_refs:{local_self_correlation:{
-      status:'pass',value:.2,limit:.7,window_years:4,comparison_count:12,complete:true,
-      ra_details:{id:'A',large_private_payload:'must-not-be-copied'}
-    }}}]
-  })
-  assert.deepEqual(candidate.localSelf,{
-    status:'pass',value:.2,limit:.7,window_years:4,comparison_count:12,complete:true
-  })
-  assert.equal(JSON.stringify(candidate.auditStages).includes('large_private_payload'),false)
+test('readback comparison preserves zero without asserting Candidate status or expanding a member count',()=>{
+  const raw={id:'r',batch_id:'b',alpha_id:'A',members:8,status:'READ_BACK',
+    evidence_id:'receipt',evidence_status:'VERIFIED_LOCAL_READBACK',metrics:{sharpe:0}}
+  const rows=resultRows('simulation',[raw,{...raw,id:'other',evidence_status:'READBACK_UNVERIFIED'}])
+  assert.equal(rows.length,1)
+  assert.equal(rows[0].receipt,'receipt')
+  assert.equal(rows[0].simulationStatus,'READ_BACK')
+  assert.equal(getValue(rows[0],'status'),'—')
+  assert.equal(getValue(rows[0],'metrics.sharpe'),'0')
+  assert.equal(getValue(rows[0],'metrics.fitness'),'—')
 })

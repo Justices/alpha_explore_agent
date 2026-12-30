@@ -5,8 +5,9 @@ const workflows = {
   regular_plan:'Regular 预检', super_plan:'Super 预检', optimization_plan:'优化预检'
 }
 const states = {
+  ACTIVE:'调度中', NO_PROPOSALS:'无发布提案', DRAINING:'收尾中', STARTING:'启动中',
   QUEUED:'排队中', RUNNING:'运行中', RECOVERING:'恢复中', EXECUTION_UNKNOWN:'执行状态待核对',
-  EXITED:'执行已结束', CANCELLED:'已取消', CANCELED:'已取消', STOPPED:'已停止',
+  EXITED:'执行已结束', ISOLATED:'执行已隔离', IDLE:'暂无启动记录', CANCELLED:'已取消', CANCELED:'已取消', STOPPED:'已停止',
   PREPARED:'准备就绪', POSTING:'提交中', SUBMITTED:'已提交回测', RESPONSE_RECEIVED:'已收到响应',
   OUTCOME_UNKNOWN:'提交结果待核对', READ_BACK:'已读回', UNRESOLVED:'结果待核对',
   PENDING:'待核验', FAILED:'失败', ERROR:'出错', BLOCKED:'受阻', PAUSED:'已暂停',
@@ -23,6 +24,12 @@ export function statusLabel(value) {
   if (typeof value !== 'string' || !value.trim()) return '未知'
   const key=value.toUpperCase()
   return Object.hasOwn(states,key) ? states[key] : value
+}
+// The intent stays POSTING after the platform has acknowledged the attempt.
+// A recorded Location is that acknowledgment, never a result or permission to retry.
+export function simulationStatusLabel({status, location}) {
+  if (status === 'POSTING' && typeof location === 'string' && location.trim()) return '已提交待读回'
+  return statusLabel(status)
 }
 export function taskValue(value) {
   if (value == null || value === '') return '未知'

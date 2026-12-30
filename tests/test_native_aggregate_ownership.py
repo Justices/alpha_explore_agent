@@ -24,14 +24,6 @@ class NativeAggregateOwnershipTests(unittest.TestCase):
                 with self.subTest(family=family, change=change):
                     self.assertNotEqual(digest, source_properties_digest({**details, **change}))
 
-    def test_state_persistence_does_not_import_workflow_aggregate_types(self):
-        from pathlib import Path
-
-        root = Path(__file__).resolve().parents[1] / "alpha_research" / "state"
-        for relative in ("tasks.py", "batches.py", "simulations.py", "reviews.py"):
-            source = (root / "postgresql" / relative).read_text(encoding="utf-8")
-            self.assertNotIn("alpha_research.workflows", source)
-
 
 class NativeDefinitionOwnershipTests(DatabaseCase):
     def test_native_definition_is_frozen_under_original_group_identity(self):

@@ -21,7 +21,7 @@ test('Python static routes serve overview, task and result chunks including Vue 
     if(new URL(res.url()).pathname.startsWith('/assets/') && !res.ok())errors.push(res.url())
   })
   await page.goto('/#/overview')
-  await expect(page.getByRole('heading',{name:'最近创建的任务'})).toBeVisible()
+  await expect(page.getByRole('heading',{name:'最近更新的任务'})).toBeVisible()
   await page.getByRole('link',{name:'Alpha 研究',exact:true}).click()
   await expect(page.getByRole('heading',{name:'任务列表'})).toBeVisible()
   await page.getByRole('link',{name:'研究成果',exact:true}).click()
@@ -165,7 +165,7 @@ test('the Python task list can remove an acknowledged temporary Campaign without
   expect(campaign).toMatchObject({workflow:'regular',status:'unresolved',launch_status:'exited'})
   const id=campaign.task_id
   await page.goto('/#/tasks')
-  await expect(page.getByText('disposable_fixture')).toBeVisible()
+  await expect(page.getByText('disposable_fixture',{exact:true})).toBeVisible()
   await page.locator('a[href="#/tasks/'+id+'"]').click()
   await expect(page.getByRole('region',{name:'任务状态'})).toContainText('disposable_fixture')
   await page.getByRole('button',{name:'修改任务名称'}).click()

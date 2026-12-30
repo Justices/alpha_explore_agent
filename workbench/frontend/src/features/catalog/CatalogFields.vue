@@ -4,6 +4,7 @@ import { ElAlert, ElButton, ElInput, ElOption } from 'element-plus'
 import 'element-plus/es/components/input/style/css'
 import { catalogFields } from '../../shared/api/catalog.js'
 import FieldDiagnostics from '../../shared/catalog/FieldDiagnostics.vue'
+import {statusText} from '../../shared/catalog/field-diagnostics.js'
 import { appendFieldFilters,validateFieldFilters } from '../../shared/catalog/field-filters.js'
 import { fieldAttributeColumns,platformCatalogColumns,fieldMetadataLabel } from '../../shared/catalog/field-metadata.js'
 import FieldFilters from '../../shared/ui/FieldFilters.vue'
@@ -11,7 +12,7 @@ import OnDemandDetails from '../../shared/ui/OnDemandDetails.vue'
 import SelectField from '../../shared/ui/SelectField.vue'
 import { useLatestRead } from '../../shared/state/useLatestRead.js'
 
-const props=defineProps({scope:Object,category:String,datasets:Array,disabled:Boolean,profile:Boolean})
+const props=defineProps({scope:Object,category:String,datasets:Array,disabled:Boolean,profile:Boolean,nativeFilter:Boolean})
 const dataset=defineModel('dataset',{type:String,required:true})
 const q=ref(''),filters=ref({}),filterOpen=ref(false)
 const filterCount=computed(()=>appendFieldFilters(new URLSearchParams(),filters.value).size)
@@ -25,7 +26,7 @@ async function load(page=0,refresh=false){
   if(props.disabled||invalid.value)return
   const cursor=cursors.value[page]
   const result=await read(signal=>catalogFields(props.scope,{
-    category:props.category,datasetId:dataset.value,q:q.value.trim(),
+    category:props.category,datasetId:dataset.value,q:q.value.trim(),profile:props.profile,
     filters:filters.value,cursor,pageSize:25,refresh,signal
   }))
   if(!result)return
@@ -52,11 +53,12 @@ defineExpose({locateField})
   </form>
   <OnDemandDetails v-if="profile" class="profile-filters" @toggle="filterOpen=$event"
     :label="'高级筛选'+(filterCount?'（已设置 '+filterCount+' 项）':'')+(filters.platform_filter?' · 平台原生筛选（联网）':'')">
-    <FieldFilters allow-platform v-model="filters" :disabled="loading" @clear="q='';filters={}"/>
+    <FieldFilters :allow-platform="nativeFilter" v-model="filters" :disabled="loading" @clear="q='';filters={}"/>
   </OnDemandDetails>
   <div v-else class="notice">
-    <FieldFilters allow-platform v-model="filters" :disabled="loading" @clear="q='';filters={}"/>
+    <FieldFilters :allow-platform="nativeFilter" v-model="filters" :disabled="loading" @clear="q='';filters={}"/>
   </div>
+  <p v-if="!nativeFilter" class="muted">筛选使用本地字段快照。需要更新数据时，请刷新当前分区。</p>
   <ElAlert v-if="profile && invalid && !filterOpen" type="error" :closable="false" show-icon :title="invalid" />
   <ElAlert v-if="error" type="error" :closable="false" show-icon :title="error" />
   <p v-else-if="loading" class="notice" role="status">正在读取字段目录…</p>
@@ -77,7 +79,8 @@ defineExpose({locateField})
         <td class="wrap"><span class="mono">{{ item.id }}</span><div class="muted">{{ item.description || '无描述' }}</div></td>
         <td v-if="profile"><FieldDiagnostics :row="item" :scope="scope"/></td>
         <td v-for="column in fieldColumns" :key="column.key" :class="column.class">{{fieldMetadataLabel(item,column.key)}}</td>
-        <td v-if="profile" class="wrap">{{ item.semantic_status || '未核验' }}
+        <td v-if="profile" class="wrap">{{ statusText(item.semantic_status) }}
+          <p v-if="item.semantic_reason">{{item.semantic_reason}}</p>
           <OnDemandDetails v-if="item.semantic_claims?.length || item.semantic_sha256 || item.semantic_observations_status" label="字段语义依据">
             <p v-for="claim in item.semantic_claims" :key="claim.axis">{{claim.axis}} · {{claim.statement}} <span class="muted">{{claim.limitations}}</span></p>
             <div v-if="item.semantic_observations_status">观测依据 {{item.semantic_observations_status}}</div>

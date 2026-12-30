@@ -1,6 +1,5 @@
 """Regression contracts for campaign feedback."""
 
-
 from tests.campaign_case import CampaignCase
 
 
@@ -15,6 +14,8 @@ class CampaignFeedbackTests(CampaignCase):
         self.open_first()
         self.assertEqual(self.sql("SELECT array_agg(member_key ORDER BY member_pos) FROM ar.evidence_member WHERE account_id=%s AND evidence_id=%s",self.batch["pool_id"]),["a","z"])
 
-    def test_repeated_attempts_and_failed_generation_are_visible_without_causal_claim(self):
-        self.rotations(("demo",),2)
-        self.assertEqual([b["status"] for b in self.page()["rows"]],["failed","failed"])
+    def test_failed_attempts_count_against_one_dataset_limit(self):
+        rows = self.rotations(("demo",), 2)
+        self.assertEqual(len(rows), 2)
+        self.assertEqual([r["round_no"] for r in rows], [1, 2])
+        self.assertEqual([r["status"] for r in self.page()["rows"]], ["failed", "failed"])

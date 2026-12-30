@@ -69,7 +69,7 @@ def handler_for(
             except OSError:
                 self.respond_json(503, {"code": "VAULT_UNAVAILABLE", "error": "本机系统凭据库不可用，请检查访问权限。"})
             else:
-                self.respond_json(200, result, cookie)
+                self.respond_json(200, dict(result, research_duplicate_guard=True), cookie)
 
         def do_POST(self):
             if (
@@ -182,7 +182,11 @@ def handler_for(
                                     "retry_after_seconds": exc.retry_after_seconds})
 
         def _database_error(self, exc):
-            self.respond_json(*database_failure(exc))
+            status, body = database_failure(exc)
+            if status >= 500:
+                code = exc.code if re.fullmatch(r"[A-Z][A-Z0-9_]{0,63}", exc.code) else "UNKNOWN"
+                logger.error("HTTP 研究库请求失败 route=%s code=%s", log_route(self.path), code)
+            self.respond_json(status, body)
 
         def _database_get(self, url, database):
             try:

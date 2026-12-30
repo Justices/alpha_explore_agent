@@ -13,6 +13,21 @@ research-scope conflicts, the approved scope document takes precedence.
 requirements and historical phase documents live only in Git history. Do not
 inject superseded constraints from them. The user's current request takes precedence.
 
+## 文档与临时文件管理（强制）
+
+- **默认不新建技术文档。** 优先在已有文档的对应章节就地更新。除非用户明确要求，
+  只有确需长期独立维护且无法合并到现有文档的内容才可另建文档。不得按日期、
+  任务、评审轮次或角色交接另建报告、清单或方案副本。
+- **临时文件一律放在项目目录之外。** 临时脚本、JSON、CSV、日志、测试报告、
+  截图和跟踪文件等使用项目外的系统临时目录。运行工具前将临时输出重定向到
+  项目外，`.gitignore` 已忽略的目录也不例外。
+- **[架构文档](design/CURRENT_DESIGN.md)只保留当前设计。** 设计变化时直接修订
+  相应章节，删除失效或重复内容。禁止追加修改记录、历史方案、施工进度、
+  逐轮评审或测试流水。变更历史通过 Git 查阅。
+- **[验收记录](design/OFFLINE_VALIDATION.md)按现有条目更新。** 简要保留验证范围、
+  关键证据、结论和未决风险，不逐次追加原始输出。研究证据与回执仍按下文的
+  持久化要求保存。
+
 ## Product, architecture, and implementation responsibilities
 
 实质性产品功能由**产品专家**梳理需求，**专职架构师**评审并设计方案，再由
@@ -27,7 +42,7 @@ inject superseded constraints from them. The user's current request takes preced
 - 从对话、提示和后续修正中**梳理用户意图**，明确目标用户、使用场景、
   要解决的问题和预期结果。区分用户明确要求、工作假设和待决事项，保留用户
   指定的范围与约束。研究边界遵循 [RESEARCH_SCOPE.md](design/RESEARCH_SCOPE.md)。
-- **编写和维护产品需求文档（PRD）**，按需求编号写清本次要做和不做的内容、
+- **在现有需求文档中维护产品需求（PRD）**，按需求编号写清本次要做和不做的内容、
   功能与非功能要求、信息架构和关键交互。为每项需求列出正常、边界和异常
   场景下可验证的预期结果。数据画像需求沿用[现有 PRD](design/DATA_PROFILE_REQUIREMENTS.md)。
 - 将 **PRD、验收场景和待决事项**交给专职架构师评审，需求变化时更新对应条目。
@@ -40,7 +55,7 @@ inject superseded constraints from them. The user's current request takes preced
   一致、可实现、可验收。记录评审结论和影响范围。将业务歧义或范围冲突交回
   产品专家澄清，不自行改变产品目标或放宽验收标准。
 - 在 [CURRENT_DESIGN.md](design/CURRENT_DESIGN.md) 中维护**唯一的技术方案**。
-  按需求编号说明复用、新增和修改的模块及其职责，定义数据模型、公开契约、
+  按需求编号说明当前模块及其职责，定义数据模型、公开契约、
   依赖方向、存储、算法、调用顺序和状态变化。按需说明授权、并发、失败恢复、
   兼容性、容量和测试策略，记录关键方案的取舍依据。
 - 按下文的**六项原则**逐项审查方案，说明如何落实单一职责（SRP）、开闭（OCP）、
@@ -83,14 +98,22 @@ inject superseded constraints from them. The user's current request takes preced
   检查视觉层级、可读性、响应式布局、焦点和操作结果。按需求编号记录实际验证、
   失败与未覆盖项，交产品专家验收。截图和静态原型不能代替可操作功能。
 
-### 整体测试与验收时机（强制）
+### 测试用例维护与整体验收时机（强制）
 
-- **每次需求的全部功能和必要集成均实现后，才进行整体测试。** 以用户本次
-  要求交付的完整范围为准。不得在完成单个模块、子任务或中间提交时提前启动
-  整体测试，也不得将拆分出的开发步骤当作独立需求反复执行整体测试。
-- 开发期间可编写测试用例、审查代码并进行必要的静态检查。局部验证遵循
-  现有授权和时机约束。局部验证、已编写的测试或界面原型均不能替代整体测试。
-- 全部实现后，由承担本次实现的开发专家在授权范围内集中执行整体测试，
+- **先完成本次需求的全部代码修改和必要集成，再新增或改写测试用例。** 开发
+  期间可梳理验收场景、阅读已有测试、审查代码并做必要的静态检查。不得边改
+  实现边生成用例，也不得按中间方案、修改轮次或临时排查过程留存测试。
+- **先清理和复用，再补缺口。** 对照最终行为逐项检查受影响的现有测试，在
+  同一次交付中删除已失效的用例，合并覆盖相同前提、操作和断言的重复用例，
+  同步清理无引用的夹具、样本、辅助代码和运行清单。仅为尚未覆盖的有效行为
+  或回归风险补充必要用例，优先修改原用例。已有覆盖足够时不新增。
+- 清理前核对每项断言保护的行为。不同权限、边界、异常、并发和恢复路径
+  分别保留有效覆盖。不得为了通过测试、减少数量或缩短耗时而删除有效回归
+  保护、放宽断言或跳过失败。一次性验证脚本及输出放在项目外。
+- **用例整理完毕后再集中执行整体测试。** 以用户本次要求的完整范围和受影响
+  的调用路径确定回归范围，不按子任务、中间提交反复跑整套测试。局部验证
+  遵循现有授权和时机约束，不能代替整体验收。
+- 由承担本次实现的开发专家在授权范围内组织验证，
   涉及前端时由前端开发专家负责页面和交互验证，跨端流程由双方联调。覆盖本次需求的
   验收场景、跨模块流程及受影响功能的回归。测试失败后修复并复测。未执行、
   未通过或缺少证据的项目须明确记录，整体测试通过后方可由产品专家确认验收。
@@ -166,9 +189,8 @@ abstraction layers.
 - Before a substantive code change, inspect the existing design and affected
   call paths. Identify responsibility owners, module boundaries, dependency
   directions, public contracts, justified extension points and affected
-  invariants. Use the current design rather than inventing a competing
-  architecture; record material architectural changes in
-  `design/CURRENT_DESIGN.md`.
+  invariants. Update the affected sections of `design/CURRENT_DESIGN.md`
+  in place so they describe only the current architecture.
 - During implementation, review the affected code against all six principles,
   including existing violations in the touched path. Do not introduce or
   worsen a violation. Correct relevant violations within the authorized
@@ -180,8 +202,8 @@ abstraction layers.
   source/import checks, contract tests and integration or recovery tests as
   appropriate. Review all six principles; mark genuinely inapplicable
   checks with a reason rather than claiming blanket compliance.
-- Record actual verification evidence and outstanding violations in the
-  existing review/acceptance records under the current design. A structural
+- Update the relevant entries in `design/OFFLINE_VALIDATION.md` with key
+  verification evidence and outstanding violations. A structural
   change, source inspection, authored test or queued CI run is not proof of
   a passed runtime contract. If test execution is deferred or unauthorized,
   retain the corresponding validation as pending. Do not mark an affected

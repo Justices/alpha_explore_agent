@@ -85,7 +85,7 @@ def campaign_recovery(args):
         raise ValueError("单独归因需要指定原 Campaign 且不能同时启用持续研究")
     if any(getattr(args, k, None) is not None for k in (
             "region", "delay", "dataset", "category", "universe", "max_batches", "max_simulations",
-            "simulation_slots", "lead", "executor", "operation_id")) or args.ppa:
+            "simulation_slots", "lead", "executor", "operation_id", "confirm_duplicate_of")) or args.ppa:
         raise ValueError("恢复必须沿用原任务的范围、预算、槽位和模型")
     action = "attribution" if args.attribution_only else "continue" if args.continuous else "resume"
     return dict(task_id=args.resume_campaign, workflow="regular", mode="campaign", command=action)

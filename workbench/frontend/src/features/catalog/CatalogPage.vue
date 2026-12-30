@@ -41,7 +41,8 @@ const ready=computed(()=>exactScope(scope.value,settings.value?.scopes))
 const scopeParams=computed(()=>({region:scope.value.region,delay:scope.value.delay,universe:scope.value.universe}))
 const rawCategories=computed(()=>catalog.value?.categories || [])
 const datasetRows=computed(()=>catalog.value?.complete?catalog.value.items:[])
-const datasets=computed(()=>catalog.value?.complete?catalog.value.datasets:[])
+const datasets=computed(()=>catalog.value?.complete&&isCognition.value
+  ? catalog.value.dataset_ids.map(id=>({id})) : datasetRows.value)
 const available=computed(()=>ready.value && store.credentials?.configured && catalog.value?.complete===true)
 const graphCategories=computed(()=>rawCategories.value.filter(row=>!category.value||row.id===category.value))
 const guidance=computed(()=>{
@@ -54,10 +55,11 @@ const guidance=computed(()=>{
   return ''
 })
 const datasetOptionCache=new Map()
+let optionVersion=null
 const datasetOptions=computed(()=>{
   const rows=[...datasetRows.value]
   if(dataset.value&&!rows.some(row=>row.id===dataset.value)){
-    const selected=datasetOptionCache.get(dataset.value)||catalog.value?.datasets?.find(row=>row.id===dataset.value)
+    const selected=datasetOptionCache.get(dataset.value)
     if(selected)rows.unshift(selected)
   }
   return rows
@@ -102,13 +104,20 @@ async function loadDatasets(refresh=false,page=datasetPage.value){
   if(!ready.value) return
   catalogLoading.value=true
   try {
-    const data=await catalogDatasetPage(scopeParams.value,{category:category.value,refresh,signal:catalogController.signal,page,pageSize:datasetSize.value,q:datasetFilter.value,direction:datasetDirection.value})
+    const data=await catalogDatasetPage(scopeParams.value,{category:category.value,refresh,signal:catalogController.signal,page,pageSize:datasetSize.value,q:datasetFilter.value,direction:datasetDirection.value,includeIds:isCognition.value})
     if(generation===catalogGen) {
       catalog.value=data;datasetPage.value=data.page
+      if(optionVersion!==data.catalog_version||!data.complete){
+        datasetOptionCache.clear()
+        if(optionVersion&&dataset.value){
+          dataset.value=''
+          directoryRevision.value++
+        }
+      }
+      optionVersion=data.catalog_version
       if(!isCognition.value){
         for(const row of data.items||[])datasetOptionCache.set(row.id,row)
       }
-      if(dataset.value && !data.datasets.some(row=>row.id===dataset.value)) dataset.value=''
       if(initialDataset && data.complete===true){
         const target=initialDataset;initialDataset=''
         chooseDataset(target,false)
@@ -144,7 +153,7 @@ async function prepareDatasetFields(datasetId){
   preparingDataset.value=datasetId;prepareNotice.value='';prepareError.value=''
   try{
     const result=await prepareFieldCatalog(scopeParams.value,datasetId)
-    prepareNotice.value='字段目录准备请求已受理：'+(result.status||'已返回')+'。请重新读取字段分区以查看结果。'
+    prepareNotice.value=datasetId+' 字段目录已刷新，共 '+result.count+' 个字段。请重新读取字段分区以查看结果。'
   }catch(e){prepareError.value=e.message}
   finally{preparingDataset.value=''}
 }
@@ -218,7 +227,7 @@ const datasetColumns=[{"key":"c0","label":"Dataset","required":true,"class":"mon
     <ElAlert v-if="catalogError" type="error" :closable="false" show-icon :title="catalogError"/>
     <p v-if="catalog && !catalog.complete" class="notice warn-text" role="status">{{ sourceNote }}</p>
     <div class="profile-sources">
-      <span v-if="available" role="status">{{ datasets.length ? '目录完整 · '+datasets.length+' 个数据集' : '目录完整，暂无匹配数据集' }}</span>
+      <span v-if="available" role="status">{{ catalog.catalog_count ? '目录完整 · '+catalog.catalog_count+' 个数据集' : '目录完整，暂无匹配数据集' }}</span>
       <span v-else>可浏览 D0 目录，Regular 研究固定使用 D1。</span>
       <OnDemandDetails v-if="settings" label="来源与观测时间">
         <p>平台设置 {{ settings.cache_status || '未知' }} · 观测 {{ settings.observed_at || '未知' }}</p>
@@ -234,7 +243,7 @@ const datasetColumns=[{"key":"c0","label":"Dataset","required":true,"class":"mon
       <p v-if="settingsLoading" class="notice">正在读取平台设置…</p>
       <div class="form-row">
         <ElButton :disabled="settingsLoading || !store.credentials?.configured" @click="loadSettings(true)">刷新平台设置</ElButton>
-        <span class="muted">来源 {{ settings?.cache_status || '未知' }} · 观测 {{ settings?.observed_at || '未知' }}</span>
+        <span v-if="settings && !settingsLoading" class="muted">来源 {{ settings?.cache_status || '未知' }} · 观测 {{ settings?.observed_at || '未知' }}</span>
       </div>
       <ScopePicker :model-value="scope" :scopes="settings?.scopes || []" :disabled="!store.credentials?.configured || settingsLoading" @update:model-value="switchScope" />
     </StatePanel>
@@ -259,14 +268,14 @@ const datasetColumns=[{"key":"c0","label":"Dataset","required":true,"class":"mon
         <template #cell-c3="{row}">{{ row.field_count ?? '未报告' }}</template>
         <template #cell-c4="{row}"><div class="actions"><ElButton @click="chooseDataset(row.id)">查看画像</ElButton><ElButton :disabled="preparingDataset!==''" @click="prepareDatasetFields(row.id)">{{ preparingDataset===row.id?'准备中…':'准备字段目录' }}</ElButton></div></template>
       </DataTable>
-      <p v-else-if="catalog?.complete && !datasets.length" class="notice">平台返回了完整但无匹配的数据集目录。</p>
+      <p v-else-if="catalog?.complete && !catalog.catalog_count" class="notice">平台返回了完整但无匹配的数据集目录。</p>
       <p v-else-if="catalog?.complete && !datasetRows.length" class="notice">当前搜索无匹配 Dataset。</p>
       <PaginationControls v-if="catalog?.complete" :result="catalog" :page-size="datasetSize" :busy="catalogLoading" @page="goDatasetPage" @size="resizeDatasets" />
     </StatePanel>
 
     <StatePanel v-if="ready" title="平台字段浏览">
       <CatalogFields :key="directoryRevision" v-model:dataset="dataset" :scope="scopeParams" :category="category"
-        :datasets="datasetOptions" :disabled="!available"/>
+        :datasets="datasetOptions" :disabled="!available" :native-filter="settings?.native_field_filter===true"/>
     </StatePanel>
   </template>
 
@@ -283,7 +292,7 @@ const datasetColumns=[{"key":"c0","label":"Dataset","required":true,"class":"mon
       </ElTabPane>
       <ElTabPane name="fields" label="字段目录" lazy>
         <CatalogFields v-if="available" ref="fieldPane" v-model:dataset="dataset" :scope="scopeParams"
-          :category="category" :datasets="datasets" profile/>
+          :category="category" :datasets="datasets" :native-filter="settings?.native_field_filter===true" profile/>
       </ElTabPane>
       <ElTabPane name="graph" label="关系图谱" lazy>
         <ClassificationGraph v-if="available" ref="graphPane" :key="graphRevision" :scope="scopeParams"

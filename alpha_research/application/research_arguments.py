@@ -5,6 +5,11 @@ import argparse
 from alpha_research.domain.simulation_limits import MAX_SLOTS
 
 
+def duplicate_confirmation(parser):
+    parser.add_argument("--confirm-duplicate-of", metavar="TASK_ID",
+                        help="核对最近相同研究的任务号后，明确授权再建一项独立任务并使用预算")
+
+
 def register_launch_arguments(sub):
     planning = sub.add_parser("plan-regular", help="discover a Regular Campaign scope without simulation")
     planning.add_argument("--region")
@@ -75,6 +80,7 @@ def register_launch_arguments(sub):
                            help=argparse.SUPPRESS)
     for parser in (campaign, optimization_run, super_run):
         parser.add_argument("--operation-id", help="原操作 ID 可用于核对重复请求")
+        duplicate_confirmation(parser)
 
 
 class _RequestParser(argparse.ArgumentParser):

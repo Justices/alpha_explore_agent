@@ -1,36 +1,34 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { metricTransition, researchEvidenceRows } from '../src/features/research/research-evidence.js'
+import {simulationStatusLabel} from '../src/shared/ui/research-labels.js'
+import {researchEvidenceRows} from '../src/features/research/research-evidence.js'
 
-test('Super evidence keeps unknown side-effect flags unknown and preserves references',()=>{
-  const [row]=researchEvidenceRows({super_runs:[{
-    run_id:'run-1',region:'USA',requested_delay:0,status:'completed',simulation_invoked:false,
-    alpha_submission_invoked:null,policy_current:true,receipt_ref:'receipt.json',selection:'s1',combo:'c1'
-  }]})
-  assert.equal(row.kind,'Super')
+test('a native run retains the scope, task identity and recorded zero counts',()=>{
+  const record={run_id:'run-1',task_id:'task-1',workflow:'super',status:'completed',
+    task_scope:{region:'USA',delay:0},batches_attempted:2,batches_completed:0}
+  const [row]=researchEvidenceRows([{task_id:'task-1',status:'unresolved',record}])
   assert.equal(row.scope,'USA / D0')
-  assert.equal(row.simulationInvoked,'否')
-  assert.equal(row.submissionInvoked,'未记录')
-  assert.equal(row.policyStatus,'策略一致')
-  assert.deepEqual(row.refs,[{key:'receipt_ref',value:'receipt.json'}])
-  assert.equal(row.details.selection,'s1')
+  assert.equal(row.status,'已完成')
+  assert.equal(row.taskStatus,'结果待核对')
+  assert.equal(row.completed,0)
+  assert.equal(row.id,'run-1')
+  assert.deepEqual(row.record,record)
 })
-test('Optimization evidence compares source and candidate settings and metrics without qualification',()=>{
-  const [row]=researchEvidenceRows({candidate_branches:[{
-    branch_id:'branch-1',source_alpha_id:'A1',candidate_alpha_id:'A2',status:'unresolved',
-    source_settings:{region:'USA',delay:1,universe:'TOP3000'},
-    candidate_settings:{region:'USA',delay:1,universe:'TOP1000'},
-    source_metrics:{sharpe:1.1},candidate_metrics:{sharpe:1.4},metric_deltas:{sharpe:.3},
-    source_unchanged_verified:true,simulation_invoked:true,alpha_submission_invoked:false
-  }]})
-  assert.equal(row.scope,'USA / D1 / TOP3000 → USA / D1 / TOP1000')
-  assert.equal(row.sharpe,'1.1 → 1.4 (0.3)')
-  assert.equal(row.sourceUnchanged,'已核验')
-  assert.equal(row.simulationInvoked,'是')
-  assert.equal(row.submissionInvoked,'否')
-  assert.equal(row.candidateAlphaId,'A2')
+test('a child optimization preserves source identity and makes no qualification claim',()=>{
+  const record={run_id:'run-2',task_id:'task-1',workflow:'optimization',source_alpha_id:'A1'}
+  const [row]=researchEvidenceRows([{task_id:'task-1',record}])
+  assert.equal(row.sourceAlphaId,'A1')
+  assert.equal(row.status,'未知')
+  assert.equal(row.completed,undefined)
+  assert.equal(row.candidateStatus,undefined)
+  assert.throws(()=>researchEvidenceRows([{task_id:'other',record}]),/不匹配/)
+  assert.deepEqual(researchEvidenceRows([]),[])
 })
-test('missing collections and missing metrics remain empty or unknown',()=>{
-  assert.deepEqual(researchEvidenceRows({}),[])
-  assert.equal(metricTransition({source_metrics:{},candidate_metrics:{}},'fitness'),'—')
+
+test('only an acknowledged posting has the submitted label, unresolved remains unresolved',()=>{
+  const location='/simulations/received'
+  assert.equal(simulationStatusLabel({status:'POSTING',location}), '已提交待读回')
+  assert.equal(simulationStatusLabel({status:'POSTING',location:null}), '提交中')
+  assert.equal(simulationStatusLabel({status:'OUTCOME_UNKNOWN',location}), '提交结果待核对')
+  assert.equal(simulationStatusLabel({status:'READ_BACK',location}), '已读回')
 })

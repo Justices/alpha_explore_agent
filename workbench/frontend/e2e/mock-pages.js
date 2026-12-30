@@ -11,5 +11,7 @@ export function mockDatasetPage(body,params){
   rows.sort((a,b)=>a.id.localeCompare(b.id)*(params.get('direction')==='desc'?-1:1))
   const page=mockPage(rows,params)
   return {region:params.get('region'),delay:Number(params.get('delay')),universe:params.get('universe'),
-    catalog_version:'c'.repeat(64),catalog_count:body.datasets.length,...body,...page,datasets:page.items,count_is_partial:!body.complete}
+    catalog_version:'c'.repeat(64),catalog_count:body.datasets.length,
+    ...(params.get('include_ids')==='1'?{dataset_ids:body.datasets.map(row=>row.id)}:{}),
+    ...body,...page,datasets:page.items,count_is_partial:!body.complete}
 }

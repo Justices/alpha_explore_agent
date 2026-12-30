@@ -14,6 +14,7 @@ import FieldFilters from '../../shared/ui/FieldFilters.vue'
 import {validateFieldFilters} from '../../shared/catalog/field-filters.js'
 import {fieldMetadataColumns,fieldMetadataLabel} from '../../shared/catalog/field-metadata.js'
 import ScopePicker from '../../shared/ui/ScopePicker.vue'
+import CapacitySummary from '../../shared/ui/CapacitySummary.vue'
 import StatePanel from '../../shared/ui/StatePanel.vue'
 import PaginationControls from '../../shared/ui/PaginationControls.vue'
 import BulkSelection from '../../shared/ui/BulkSelection.vue'
@@ -82,10 +83,13 @@ async function loadDirectory({page=1,reset=false}={}){
   try{
     const response=await catalogDatasetPage(scope.value,{signal:directoryAbort.signal,page,pageSize:directoryPageSize.value,q:directorySearch.value,category:category.value})
     if(gen===directoryGeneration){
+      if(!response.complete||directory.value?.catalog_version!==response.catalog_version){
+        if(dataset.value)error.value='目录已变化，请重新选择 Dataset 和字段。'
+        dataset.value='';datasetOptionCache.clear();q.value='';fieldFilters.value={};clearSelection();clearFields()
+      }
       directory.value=response
-      if(!category.value)categories.value=response.categories
-      for(const row of response.items||[])datasetOptionCache.set(row.id,row)
-      if(!response.complete){dataset.value='';q.value='';fieldFilters.value={};clearSelection();clearFields()}
+      categories.value=response.categories
+      if(response.complete)for(const row of response.items)datasetOptionCache.set(row.id,row)
     }
   }catch(e){if(gen===directoryGeneration&&e.name!=='AbortError'){directory.value=null;dataset.value='';q.value='';datasetOptionCache.clear();clearSelection();clearFields();error.value=e.message}}
   finally{if(gen===directoryGeneration)directoryLoading.value=false}
@@ -115,7 +119,7 @@ function changeCategory(value){
 }
 function selectDataset(value){
   if(directoryLoading.value||directory.value?.complete!==true||value===dataset.value)return
-  if(value&&!directory.value.datasets.some(row=>row.id===value))return
+  if(value&&!datasetOptionCache.has(value))return
   dataset.value=value;q.value='';fieldFilters.value={};clearSelection();clearFields()
   if(value)queryFields()
 }
@@ -144,12 +148,17 @@ async function queryFields({cursor=null,number=0,refresh=false}={}){
     })
     if(gen!==fieldGeneration||dataset.value!==requestedDataset)return
     if(result.partition_dataset_id!==requestedDataset)throw new Error('字段目录分区与所选 Dataset 不一致')
+    if(selectedCount.value&&selectionVersion!==result.snapshot_sha256){
+      clearSelection()
+      fieldError.value='字段目录已变化，请重新核对字段定义后再选择。'
+    }
     fields.value=result;page.value=number
     cursors.value=[...cursors.value.slice(0,number),cursor]
     if(result.next_cursor)cursors.value[number+1]=result.next_cursor
   }catch(e){if(gen===fieldGeneration&&e.name!=='AbortError'){fields.value=null;fieldError.value=e.message}}
   finally{if(gen===fieldGeneration)loadingFields.value=false}
 }
+let selectionVersion=null
 function applyFields(items){
   const existing=selectedForCurrent.value
   const valid=items.filter(eligibleField)
@@ -157,6 +166,7 @@ function applyFields(items){
   if(!keys){bulkError.value='最多选择 100 个字段；请缩小搜索范围或取消部分选择。';return false}
   const update={...existing}
   for(const item of valid)update[item.id]=item.definition_sha256
+  selectionVersion=fields.value.snapshot_sha256
   selection.value=Object.keys(update).length?{[dataset.value]:update}:{}
   bulkError.value=''
   return true
@@ -174,7 +184,7 @@ function toggleField(item) {
     bulkError.value=''
   }else applyFields([item])
 }
-function clearSelection(){selection.value={};budgetCap.value='';bulkError.value=''}
+function clearSelection(){selection.value={};selectionVersion=null;budgetCap.value='';bulkError.value=''}
 async function selectAllFields(){
   if(bulkBusy.value||busy.value||loadingFields.value||!dataset.value||!validScope.value||!fields.value)return
   const gen=++bulkGeneration
@@ -315,7 +325,7 @@ onUnmounted(()=>{cancelBulk();clearTimeout(directorySearchTimer);clearTimeout(fi
           <ElButton native-type="submit" :disabled="!dataset || !validScope || !directory?.complete || directoryLoading || loadingFields || busy">{{fieldFilters.platform_filter?'应用平台筛选':'查询字段'}}</ElButton>
           <ElButton :disabled="!dataset||!validScope||!directory?.complete||directoryLoading||loadingFields||bulkBusy||busy" @click="queryFields({refresh:true})">刷新平台字段目录</ElButton>
         </form>
-        <FieldFilters v-if="dataset" allow-platform :model-value="fieldFilters" :disabled="busy" @update:model-value="changeFieldFilters" @clear="clearFieldFilters"/>
+        <FieldFilters v-if="dataset" :allow-platform="settings?.native_field_filter===true" :model-value="fieldFilters" :disabled="busy" @update:model-value="changeFieldFilters" @clear="clearFieldFilters"/>
         <p v-if="!dataset" class="prestudy-hint muted">选择 Dataset 后自动读取字段目录；切换 Dataset 或 Category 会清空原选择。</p>
         <ElAlert v-if="fieldError" type="error" :closable="false" show-icon :title="fieldError" />
         <p v-if="loadingFields" class="prestudy-hint muted" role="status">正在读取 {{ dataset }} 字段目录…</p>
@@ -370,11 +380,9 @@ onUnmounted(()=>{cancelBulk();clearTimeout(directorySearchTimer);clearTimeout(fi
       </label>
       <ElButton v-if="!fields" :disabled="busy||bulkBusy||!selectedCount" @click="clearSelection">清空选择</ElButton>
     </div>
-    <p class="prestudy-hint">
-      账户当前可用 {{ store.errors.slots ? '未知' : (store.slots?.available ?? '未知') }} / 8 槽。
-      每槽同时处理一组，每组最多 8 条表达式。配额不足时任务排队，任一组完成后自动接续。
-    </p>
-    <p v-if="store.slots?.reconciled===false" class="notice warn-text">账号占用尚未核清。诊断任务将排队，暂不发送至 BRAIN。</p>
+    <ElAlert v-if="store.errors.slots" type="warning" :closable="false" show-icon :title="store.errors.slots"/>
+    <CapacitySummary :capacity="store.errors.slots?null:store.slots" :loading="store.loading"/>
+    <p class="prestudy-hint">每槽同时处理一组，每组最多 8 条表达式。配额不足时任务排队，任一组完成后自动接续。</p>
     <p v-if="budgetPreview" class="notice">本次总上限 {{ budgetPreview.total }} 条。按 Dataset ID 顺序轮流分配，达到各组模板上限后跳过；预算不足的诊断维度仍为未测，未使用预算不自动跨任务转移。</p>
     <div v-for="[datasetId,items] in groups" :key="datasetId" class="prestudy-group">
       <strong>{{ datasetId }} · {{ Object.keys(items).length }} 个字段 · 预算 {{ budgetPreview?.limits[datasetId] ?? "待确认" }}</strong>

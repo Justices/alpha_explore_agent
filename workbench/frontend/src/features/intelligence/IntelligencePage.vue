@@ -46,18 +46,24 @@ async function loadSettings(){
 }
 async function loadDirectory({page=1,reset=false}={}){
   const current=++dirGen;dirAbort?.abort();dirAbort=new AbortController()
+  clearTimeout(directorySearchTimer)
   if(reset){directory.value=null;dataset.value='';datasetOptionCache.clear();directoryPage.value=1;clearResults()}
   catalogError.value=''
-  if(!validScope.value || !store.credentials?.configured)return
+  if(!validScope.value || !store.credentials?.configured){readingCatalog.value=false;return}
   readingCatalog.value=true
   try{
     const result=await catalogDatasetPage(scope.value,{signal:dirAbort.signal,page,pageSize:directoryPageSize.value,q:directorySearch.value,direction:'asc'})
     if(current===dirGen){
+      if(!result.complete||directory.value?.catalog_version!==result.catalog_version){
+        if(dataset.value)catalogError.value='目录已变化，请重新选择 Dataset 并核对研究知识。'
+        dataset.value='';datasetOptionCache.clear();cognitionTarget.value=null;clearResults()
+      }
       directory.value=result;directoryPage.value=result.page
-      for(const row of result.items||[])datasetOptionCache.set(row.id,row)
-      if(!result.complete){dataset.value='';datasetOptionCache.clear()}
+      if(result.complete)for(const row of result.items)datasetOptionCache.set(row.id,row)
     }
-  }catch(e){if(current===dirGen && e.name!=='AbortError'){directory.value=null;catalogError.value=e.message}}
+  }catch(e){if(current===dirGen && e.name!=='AbortError'){
+    directory.value=null;dataset.value='';datasetOptionCache.clear();cognitionTarget.value=null;clearResults();catalogError.value=e.message
+  }}
   finally{if(current===dirGen)readingCatalog.value=false}
 }
 function changeDirectoryPage(page){

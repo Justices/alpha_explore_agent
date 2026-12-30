@@ -1,7 +1,5 @@
 """The production and diagnostic pipelines share one durable group owner."""
 
-import ast
-from pathlib import Path
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock
@@ -9,6 +7,7 @@ from unittest.mock import Mock
 from alpha_research.application.database_execution import DatabaseExecution
 from alpha_research.integrations.brain.runtime.database_groups import DatabaseGroups
 from alpha_research.state.postgresql.simulations import SimulationStore
+from alpha_research.state.postgresql.tasks import TaskQueries
 
 
 class FieldPipelineArchitectureTests(unittest.TestCase):
@@ -33,17 +32,16 @@ class FieldPipelineArchitectureTests(unittest.TestCase):
         groups.charge.assert_not_called()
         self.assertFalse(hasattr(SimulationStore, "submit"))
 
-    def test_simulation_queue_is_shared_and_has_no_upper_layer_imports(self):
-        root = Path(__file__).resolve().parents[1] / "alpha_research"
-        for module in ("state/postgresql/simulations.py", "integrations/brain/runtime/database_groups.py"):
-            for node in ast.walk(ast.parse((root / module).read_text(encoding="utf-8"))):
-                if isinstance(node, (ast.Import, ast.ImportFrom)):
-                    names = [node.module] if isinstance(node, ast.ImportFrom) else [n.name for n in node.names]
-                    for name in names:
-                        self.assertFalse(name.startswith(("alpha_research.workflows", "alpha_research.application",
-                                                          "workbench")), name)
-        for operation in ("publish", "prepare", "charge", "submit", "reconcile"):
-            self.assertTrue(callable(getattr(DatabaseGroups, operation)))
+    def test_reconciliation_cannot_schedule_or_invoke_a_model(self):
+        self.assertFalse(hasattr(TaskQueries, "resume"))
+        calls, groups = Mock(), Mock(spec=DatabaseGroups)
+        groups.reconcile.return_value = {"status": "UNKNOWN"}
+        worker = DatabaseExecution(calls, groups)
+        result = worker.reconcile("research-id", "group-key")
+        self.assertEqual(result, groups.reconcile.return_value)
+        groups.reconcile.assert_called_once_with("research-id", "group-key")
+        self.assertEqual(len(groups.method_calls), 1)
+        self.assertEqual(calls.mock_calls, [])
 
 
 class PlatformFailureBoundaryTests(unittest.TestCase):

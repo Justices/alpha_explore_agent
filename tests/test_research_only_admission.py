@@ -4,6 +4,7 @@ import base64
 import copy
 import json
 from datetime import timedelta
+from uuid import uuid4
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -14,7 +15,7 @@ from alpha_research.orchestration.admission.research import (
     inspect_research_live_readiness,
     verify_research_grant,
 )
-from alpha_research.state.fingerprint import canonical_json_bytes
+from alpha_research.state.fingerprint import canonical_json_bytes, fingerprint_json
 from tests.grant_case import GrantCase
 
 
@@ -41,7 +42,11 @@ class ResearchOnlyGrantTests(GrantCase):
             now=self.now,
         )
         self.assertEqual(handoff["status"], "AWAITING_INDEPENDENT_GLOBAL_CONSUMER")
-        self.assertEqual(handoff["fixed_claims"]["grant_id"], "a" * 32)
+        claims = handoff["fixed_claims"]
+        self.assertEqual(claims["grant_id"], "a" * 32)
+        self.assertEqual(claims["model_profile_sha256"], self.claims["model_profile_sha256"])
+        self.assertEqual(claims["research_receipt_sha256"], fingerprint_json(grant))
+        self.assertEqual(claims["max_model_calls"], 2)
         self.assertFalse(handoff["model_call_authorized"])
         self.assertFalse(handoff["global_single_use_attested"])
         consumer_key = Ed25519PrivateKey.generate()
@@ -155,6 +160,7 @@ class ResearchOnlyGrantTests(GrantCase):
         self.assertEqual(plan["fixed_sdk_options"]["n"], 1)
         self.assertEqual(set(plan["fixed_sdk_options"]), {"model", "max_tokens", "stream", "n"})
         self.assertEqual(plan["provider"], "openai_sdk")
+        self.assertEqual(plan["task_id"], self.task_id)
         self.assertEqual(plan["worst_case_request_usd_micros"], 5000)
         self.assertFalse(plan["provider_tokenizer_attested"])
         self.assertFalse(plan["model_call_authorized"])
@@ -222,6 +228,14 @@ class ResearchOnlyGrantTests(GrantCase):
                 "instrument_type": "EQUITY",
             },
         )
+        claims = request["fixed_claims"]
+        self.assertEqual(claims["task_id"], self.task_id)
+        self.assertEqual(claims["model_profile_sha256"], fingerprint_json(self.model))
+        self.assertEqual(claims["model_governance_policy_sha256"], fingerprint_json(self.policy))
+        self.assertEqual(claims["request_sha256"], self.runner.consent_snapshot(self.task_id)["request_sha256"])
+        self.assertFalse(request["permission_to_dispatch"])
+        self.assertEqual(self.preview(), request)
+        self.assertEqual(before["budget"]["used"], 0)
         self.assertEqual(request["fixed_claims"]["max_model_calls"], 2)
         self.assertIsNone(request["fixed_claims"]["max_reported_tokens"])
         self.assertFalse(request["fixed_claims"]["allow_brain_simulation"])
@@ -229,13 +243,26 @@ class ResearchOnlyGrantTests(GrantCase):
         self.assertFalse(request["model_call_authorized"])
         self.assertFalse(request["provider_price_independently_attested"])
         self.assertNotIn("api_key", json.dumps(request).lower())
+        claims.clear()
+        self.assertEqual(self.preview()["fixed_claims"]["workflow"], "super")
         self.assertEqual(before, self.runner.load(self.task_id))
+
+    def test_issuer_rejects_unknown_task_and_configuration_drift(self):
+        for changes in (
+            {"task_id": uuid4().hex},
+            {"model": {}},
+            {"model": dict(self.model, default_role="foreign")},
+            {"policy": dict(self.policy, max_calls=3)},
+        ):
+            with self.subTest(changes=tuple(changes)), self.assertRaises(ResearchControlError):
+                self.preview(**changes)
 
     def test_valid_ed25519_signature_is_audit_only_not_production_grant(self):
         before = self.runner.load(self.task_id)
         result = self.verify()
         self.assertEqual(result["status"], "EXTERNAL_RESEARCH_SIGNATURE_VERIFIED_AUDIT_ONLY")
         self.assertTrue(result["signature_verified"])
+        self.assertFalse(result["permission_to_dispatch"])
         self.assertEqual(result["cost_envelope"]["worst_case_usd_micros"], 12_000)
         self.assertEqual(result["cost_envelope"]["approved_usd_micros"], 15_000)
         self.assertFalse(result["trusted_issuer_independently_provisioned"])
@@ -262,6 +289,7 @@ class ResearchOnlyGrantTests(GrantCase):
         )
         self.assertIn("RESEARCH_PAID_MODEL_ADAPTER_DISABLED", readiness["blockers"])
         self.assertFalse(readiness["brain_read_authorized"])
+        self.assertFalse(readiness["live_research_authorized"])
         self.assertFalse(readiness["model_call_authorized"])
         self.assertEqual(before, self.runner.load(self.task_id))
 
@@ -291,6 +319,8 @@ class ResearchOnlyGrantTests(GrantCase):
         self.assertIn("RESEARCH_OFFLINE_DEFAULTS_NOT_LIVE_CONFIG", result["blockers"])
         self.assertIn("RESEARCH_ONLY_GRANT_NOT_INDEPENDENTLY_PROVISIONED", result["blockers"])
         self.assertIsNone(result["grant_verification"])
+        self.assertFalse(result["provider_invoked"])
+        self.assertFalse(result["brain_invoked"])
         self.assertEqual(before, self.runner.load(self.task_id))
 
     def test_rejects_expiry_replay_source_and_cross_operation(self):
@@ -307,6 +337,15 @@ class ResearchOnlyGrantTests(GrantCase):
                 }
             },
             {"operation": "brain_simulation"},
+            {"workflow": "regular"},
+            {"issuer_id": "untrusted"},
+            {"scope": {"region": "USA"}},
+            {"scope": dict(self.claims["scope"], universe="OTHER")},
+            {"scope": dict(self.claims["scope"], delay=0)},
+            {"proposal_sha256": None},
+            {"proposal_sha256": "f" * 64},
+            {"request_sha256": "invalid"},
+            {"model_profile_sha256": fingerprint_json({"provider": "mock"})},
             {"allow_brain_simulation": True},
             {"allow_alpha_submission": True},
             {"max_model_calls": 3},
@@ -316,6 +355,7 @@ class ResearchOnlyGrantTests(GrantCase):
             {"currency": "EUR"},
             {"price_evidence_sha256": "invalid"},
             {"max_total_cost_usd_micros": 1000},
+            {"max_total_cost_usd_micros": 1},
             {"max_total_cost_usd_micros": True},
             {"max_total_cost_usd_micros": 100_000_001},
             {"max_input_tokens_per_call": 2001},
@@ -325,6 +365,7 @@ class ResearchOnlyGrantTests(GrantCase):
                 candidate = {**self.claims, **update}
                 with self.assertRaises(ResearchControlError):
                     self.verify(self.issue(**candidate))
+                self.assertEqual(self.runner.load(self.task_id)["status"], "CREATED")
         revoked = {**self.operator_trust, "revoked_grants": ["a" * 32]}
         with self.assertRaisesRegex(ResearchControlError, "revoked"):
             self.verify(trust=revoked)
@@ -344,17 +385,6 @@ class ResearchOnlyGrantTests(GrantCase):
                 self.operator_trust,
                 now=self.now,
             )
-
-    def test_stopped_task_cannot_be_verified_for_admission(self):
-        self.runner.stop(self.task, reason="user stop")
-        with self.assertRaises(ResearchControlError):
-            self.verify()
-
-    def test_composed_runtime_plan_binds_signed_claim_and_cost(self):
-        plan = self.sdk()
-        self.assertEqual(plan["worst_case_request_usd_micros"], 5000)
-        self.assertFalse(plan["permission_to_dispatch"])
-        self.assertEqual(plan["task_id"], self.task_id)
 
     def test_corrupt_audit_cannot_form_valid_runtime_plan(self):
         from alpha_research.orchestration.governance.provider import (
@@ -420,30 +450,24 @@ class ResearchOnlyGrantTests(GrantCase):
                         **args,
                     )
 
-    def test_global_audit_prevents_grant_and_approval_reuse_across_tasks(self):
+    def test_approval_cannot_be_transferred_to_a_different_task(self):
         self.consumed()
         with self.assertRaises(ResearchControlError):
             self.consume(grant_id="8" * 32)
+        other = self.another_task(objective="another")
+        next_claims = self.preview(task_id=other["task_id"])["fixed_claims"]
+        self.assertNotEqual(next_claims["task_id"], self.task_id)
+        self.assertNotEqual(next_claims["proposal_sha256"], self.claims["proposal_sha256"])
         with self.assertRaises(ResearchControlError):
-            self.verify(task_id=self.another_task()["task_id"])
+            self.verify(task_id=other["task_id"])
 
-    def test_authority_transaction_rejects_research_database(self):
-        from alpha_research.orchestration.authority.postgresql import (
-            authority_transaction,
-        )
+    def test_authority_transactions_never_accept_the_research_database(self):
+        from alpha_research.orchestration.authority.postgresql import authority_transaction
 
-        with self.assertRaises(ResearchControlError):
-            with authority_transaction(self.dsn + " user=postgres"):
-                self.fail("foreign schema")
+        for options in ({}, {"write": True}, {"initialize": True}):
+            with self.subTest(options=options), self.assertRaises(ResearchControlError):
+                with authority_transaction(self.dsn + " user=postgres", **options):
+                    self.fail("research database accepted as authority")
 
     def test_two_concurrent_local_claims_cannot_consume_twice(self):
         self.contest(distinct=True)
-
-
-class ResearchGrantCliTests(GrantCase):
-    def test_research_readiness_cli_requires_no_file_and_no_provider(self):
-        before = self.runner.load(self.task_id)
-        report = self.ready("builtin_offline_defaults")
-        self.assertFalse(report["provider_invoked"])
-        self.assertFalse(report["brain_invoked"])
-        self.assertEqual(self.runner.load(self.task_id), before)
