@@ -1,13 +1,13 @@
 """Regression contracts for campaign continuous."""
 
 from dataclasses import replace
-from types import SimpleNamespace
 from unittest import TestCase
 
 from alpha_research.application.research_requests import (
     campaign_recovery,
     regular_campaign_id,
 )
+from alpha_research.cli_commands.parser import build_parser
 from alpha_research.domain.requests import RegularRequest
 from alpha_research.domain.task_execution import TaskStorageError
 from tests.campaign_case import CampaignCase
@@ -61,15 +61,11 @@ class ContinuousRequestTests(TestCase):
         r = RegularRequest("cont", "USA")
         self.assertEqual(regular_campaign_id(r), regular_campaign_id(replace(r, continuous=True)))
 
-    def test_controlled_execution_cannot_enable_continuation(self):
-        with self.assertRaises(ValueError):
-            campaign_recovery(
-                SimpleNamespace(resume_campaign="task", continuous=True, attribution_only=True, ppa=False)
-            )
-
     def test_resume_action_carries_explicit_enablement(self):
-        for continuous, cmd in ((False, "resume"), (True, "continue")):
-            args = SimpleNamespace(
-                resume_campaign="T", continuous=continuous, attribution_only=False, ppa=False
-            )
-            self.assertEqual(campaign_recovery(args)["command"], cmd)
+        parser = build_parser()
+        for flags, action in (([], "resume"), (["--continuous"], "continue"), (["--attribution-only"], "attribution")):
+            with self.subTest(action=action):
+                args = parser.parse_args(["run-campaign", "--resume-campaign", "original", *flags])
+                self.assertIsNone(args.ppa)
+                self.assertEqual(campaign_recovery(args), dict(task_id="original", workflow="regular",
+                                                                mode="campaign", command=action))

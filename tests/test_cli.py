@@ -142,10 +142,6 @@ class ResearchScopeTests(unittest.TestCase):
     def test_recovery_cannot_rebind_scope_budget_or_authority(self):
         command = ["run-campaign", "--resume-campaign", "original"]
         parse = build_parser().parse_args
-        self.assertEqual(campaign_recovery(parse(command))["task_id"], "original")
-        self.assertEqual(
-            campaign_recovery(parse(command + ["--attribution-only"]))["command"], "attribution"
-        )
         for flags in (
             ["--continuous", "--attribution-only"],
             ["--region", "USA"],
