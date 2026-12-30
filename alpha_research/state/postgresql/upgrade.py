@@ -75,6 +75,16 @@ REGULAR_V5_MEDIA = {
 }
 
 
+SERIAL_MODEL_MEDIA = {
+    **REGULAR_V5_MEDIA,
+    "research_schema": "596ededf4e1066419e439cfddb94707844a110af11c2cf94198eb16ddaed84f8",
+    "task_service": "105fc4b3d2bf278038ee4a00902ef5a77426b646fc33b19a7ba458fc82ac177d",
+    "batch_service": "fc8cca239a4049876d5a04a26f40c7b2fc6da55e45f092fd2403f5a5ca479c14",
+    "model_service": "95d4b3c1b57509e0c2d0c709af0f175808083971f019fc1c1b24c845f4121375",
+    "task_access": "a9c58dbfae630a0caa289b39cca492ba9951ddf82666417ca81767e77c0abbee",
+}
+
+
 def baseline_scripts(scripts):
     if script_manifest(scripts) != [{"name": k, "sha256": v} for k, v in BASELINE.items()]:
         raise ValueError("Unrecognized legacy script set")
@@ -114,7 +124,9 @@ def upgrade_schema(source, restored, reference, *, roles, scripts, legacy_script
     revision = status.get("revision")
     if revision in (2, 3):
         media = script_manifest(legacy_scripts)
-        approved = (REVISION_TWO,) if revision == 2 else (PRIOR_THREE, PACKAGED_THREE, REGULAR_V5_MEDIA)
+        approved = (REVISION_TWO,) if revision == 2 else (
+            PRIOR_THREE, PACKAGED_THREE, REGULAR_V5_MEDIA, SERIAL_MODEL_MEDIA,
+        )
         if all(media != [{"name": k, "sha256": v} for k, v in release.items()] for release in approved):
             raise ValueError("Unrecognized revision two release" if revision == 2 else "Unrecognized revision three release")
         prior = inspect_schema(source, scripts=legacy_scripts, expected_revision=revision)

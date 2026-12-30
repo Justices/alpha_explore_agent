@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       full_regression:
-        description: Run the full offline suite for release evidence
+        description: Run the full offline suite
         type: boolean
         default: false
 
@@ -91,9 +91,7 @@ jobs:
         if: matrix.os == 'ubuntu-latest'
         run: python deploy/authority/container_smoke.py
       - name: Authority, SDK, mTLS and Canary offline contracts
-        run: python -m unittest discover -s tests -p 'test_research_final_release.py' -v
-      - name: Production release remains negative
-        run: python -m unittest discover -s tests -p 'test_research_release_gate.py' -v
-      - name: Full offline regression (release evidence only)
+        run: python -m unittest discover -s tests -p 'test_authority_service.py' -v
+      - name: Full offline regression
         if: github.event_name == 'workflow_dispatch' && inputs.full_regression
         run: python -m unittest discover -s tests -v

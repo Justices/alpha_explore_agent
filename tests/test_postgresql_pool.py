@@ -2,7 +2,6 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
-import os
 import unittest
 from unittest.mock import Mock, patch
 from uuid import UUID, uuid4
@@ -236,19 +235,6 @@ class PoolContracts(unittest.TestCase):
             with self.assertRaisesRegex(CatalogStorageError, "DATABASE_UNAVAILABLE"):
                 with borrowed.transaction(readonly=True):
                     self.fail("Closed resources reopened")
-
-    def test_diagnostic_bridge_reuses_reader_across_frames(self):
-        from alpha_research.application.platform_query import PlatformQuery
-
-        account = Mock()
-        with (patch.dict(os.environ, self.env),
-              patch("alpha_research.application.database.Transactions", wraps=Transactions) as factory,
-              closing(PlatformQuery(account)) as bridge):
-            for _ in range(2):
-                with self.assertRaisesRegex(CatalogStorageError, "CATALOG_NOT_CURRENT"):
-                    bridge.dispatch("get_operators", {})
-            factory.assert_called_once()
-        account.close.assert_called_once()
 
     def test_reset_role_settings_and_reject_stale_sessions(self):
         db = self.database()

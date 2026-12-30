@@ -67,7 +67,6 @@ class ExternalConsentTests(GrantCase):
         snapshot = self.spend().snapshot()
         self.assertEqual(snapshot["by_status"], {"UNKNOWN": 1})
         self.assertEqual(snapshot["committed_reservation_usd_micros"], 6000)
-        self.assertFalse(self.release()["automatic_retry_allowed"])
 
     def test_escrow_concurrent_reservations_single_winner(self):
         from concurrent.futures import ThreadPoolExecutor
@@ -118,15 +117,3 @@ class ExternalConsentTests(GrantCase):
         with self.assertRaises(ResearchControlError):
             self.reserve(self.spend())
         self.assertEqual(ledger.snapshot()["reserved_attempts"], 1)
-
-    def test_consumption_grants_no_execution_authority(self):
-        self.consumed()
-        self.assertFalse(self.production()["production_authorized"])
-        self.assertFalse(self.release()["canary_live_enabled"])
-
-    def test_gateway_does_not_accept_escrow_receipt(self):
-        from alpha_research.integrations.brain.guarded_protocol import (
-            guarded_request_allowed,
-        )
-
-        self.assertFalse(guarded_request_allowed("simulate_batch", {"escrow": self.consumed()}))

@@ -2,9 +2,9 @@
 
 from unittest import TestCase
 
-from alpha_research.domain.platform_failures import CATALOG_FAILURE_CODES, GatewayError, PlatformError
+from alpha_research.domain.catalog_storage import CatalogStorageError
+from alpha_research.domain.platform_failures import PlatformError
 from alpha_research.integrations.brain.catalog_error_codes import classify_catalog_failure
-from alpha_research.workflows.regular.scope import discover_regular_scope
 
 
 class CatalogFailureCodeTests(TestCase):
@@ -24,40 +24,12 @@ class CatalogFailureCodeTests(TestCase):
         for message, code in examples.items():
             with self.subTest(message=message):
                 self.assertEqual(classify_catalog_failure(PlatformError(message)), code)
-                self.assertIn(code, CATALOG_FAILURE_CODES)
         self.assertEqual(classify_catalog_failure(OSError("secret file")), "CATALOG_LOCAL_IO_ERROR")
         self.assertEqual(classify_catalog_failure(ValueError("secret value")), "CATALOG_UNKNOWN")
 
-    def test_scope_propagates_only_allowlisted_failure_details_and_stays_unresolved(self):
-        class GatewayStub:
-            def __init__(self, error):
-                self.error = error
-
-            def call(self, command, **kwargs):
-                if command == "get_platform_setting_options":
-                    return {"instrument_options": [{
-                        "InstrumentType": "EQUITY", "Region": "USA",
-                        "Delay": 1, "Universe": ["TOP3000"],
-                    }]}
-                if command == "get_datasets":
-                    raise self.error
-                raise AssertionError("unexpected command")
-
-        for code, details in (
-            ("CATALOG_PAGE_COUNT_CHANGED", {}),
-            ("CATALOG_UNKNOWN", {"stage": "CATALOG_SNAPSHOT_READ", "kind": "DATA_SHAPE"}),
-        ):
-            with self.subTest(code=code):
-                error = GatewayError("secret-sentinel", code=code, **details)
-                result = discover_regular_scope(
-                    GatewayStub(error), region="USA", delay=1,
-                    universe="TOP3000", dataset_ids=["analyst10"],
-                )
-                self.assertFalse(result["coverage_complete"])
-                self.assertEqual(result["datasets"], [])
-                self.assertEqual(result["catalogs"], [])
-                issue = result["unresolved"][0]
-                self.assertEqual(issue["catalog_error_code"], code)
-                for key, value in details.items():
-                    self.assertEqual(issue["catalog_error_" + key], value)
-                self.assertNotIn("secret-sentinel", str(result))
+    def test_catalog_lock_contention_is_distinct_from_database_unavailability(self):
+        self.assertEqual(classify_catalog_failure(CatalogStorageError("CATALOG_BUSY")), "CATALOG_LOCK_UNAVAILABLE")
+        self.assertEqual(
+            classify_catalog_failure(CatalogStorageError("DATABASE_UNAVAILABLE", "55P03")),
+            "CATALOG_DATABASE_UNAVAILABLE",
+        )

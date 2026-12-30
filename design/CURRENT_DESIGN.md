@@ -96,7 +96,7 @@ alpha_research/
 │   ├── brain/runtime/                         认证、平台取证、回测和回执
 │   └── model/                                 模型提供方适配
 ├── state/postgresql/                         存储适配、角色、事务与 SQL 调用
-├── orchestration/                            独立授权演练、治理和发布检查
+├── orchestration/                            独立授权演练、预算与恢复
 └── research_cycle/                           离线模拟循环
 
 workbench/
@@ -146,9 +146,9 @@ deploy/ · scripts/ · tests/                   部署、维护与验证
 
 [离线循环](../alpha_research/research_cycle/__main__.py)仅用非 LIVE 身份、模拟模型和独立检查点。[离线执行器](../alpha_research/research_cycle/durable.py)允许显式作废错误的模型检查点，按原离线样本核对未决实验，禁止自动重发。正式执行不依赖其他仓库。
 
-[独立授权服务](../alpha_research/orchestration/authority/server.py)限本机演练，通过 [HTTP 接口](../alpha_research/orchestration/authority/http.py)区分普通和管理操作。授权库负责消费、预算、读回和急停，不能签发真实执行许可。部署探测直接访问服务。[发布检查](../alpha_research/orchestration/release/gate.py)和 [Canary 检查](../alpha_research/orchestration/release/canary.py)只核对输入报告和任务快照，报告就绪情况和阻断原因。
+[独立授权服务](../alpha_research/orchestration/authority/server.py)限本机演练，通过 [HTTP 接口](../alpha_research/orchestration/authority/http.py)区分普通和管理操作。授权库负责消费、预算、读回和急停，不能签发真实执行许可。部署探测直接访问服务。模型操作恢复由[授权库的恢复服务](../alpha_research/orchestration/authority/model_recovery.py)核验签名和账本，不重发未决请求。
 
-目录分页由 [BrainTransport](../alpha_research/integrations/brain/runtime/transport.py)执行。研究批次和画像在各自事务内通过 [CatalogEvidence](../alpha_research/state/postgresql/catalog_evidence.py)冻结输入。字段选择与诊断以[预研受理](../alpha_research/application/prestudy_admission.py)和[探针执行](../alpha_research/application/probe_execution.py)为准。资格与反馈分别复用[审核规则](../alpha_research/qualification/policy.py)和[批次反馈](../alpha_research/workflows/regular/batch_feedback.py)。候选筛选走工作台 `/api/alpha-results`，页面使用服务端返回的结果和选项。
+[目录命令](../alpha_research/cli_commands/database_catalog.py)、工作台和研究任务通过项目目录服务查询。Regular 的范围来自已核实的完整目录，缺少分类或精确范围证据时保留未决。目录分页由 [BrainTransport](../alpha_research/integrations/brain/runtime/transport.py)执行。研究批次和画像在各自事务内通过 [CatalogEvidence](../alpha_research/state/postgresql/catalog_evidence.py)冻结输入。字段选择与诊断以[预研受理](../alpha_research/application/prestudy_admission.py)和[探针执行](../alpha_research/application/probe_execution.py)为准。资格与反馈分别复用[审核规则](../alpha_research/qualification/policy.py)和[批次反馈](../alpha_research/workflows/regular/batch_feedback.py)。候选筛选走工作台 `/api/alpha-results`，页面使用服务端返回的结果和选项。
 
 <a id="ar-effects"></a>
 
@@ -425,12 +425,12 @@ deploy/ · scripts/ · tests/                   部署、维护与验证
 | 业务事实 | 维护入口 | 保持不变的关系 |
 | --- | --- | --- |
 | 项目、账号与平台目录 · DB-01、08、09 | [工作区](postgresql/brain_workspace_access.sql)、[目录取证](../alpha_research/state/postgresql/catalog_evidence.py) | 目录按账号和范围分区。选项要求观测距今不足 168 小时，快照允许恰好 168 小时。已冻结证据不随缓存刷新而替换 |
-| 任务、批次与调用 · DB-01 至 03 | [任务](postgresql/task_service.sql)、[批次](postgresql/batch_service.sql)、[模型](postgresql/model_service.sql) | 原请求、派发、输入、扣额、回放和用量更正可以追溯到同一业务位置 |
+| 任务、批次与调用 · DB-01 至 03 | [任务](postgresql/task_service.sql)、[批次](postgresql/batch_service.sql)、[模型](postgresql/model_service.sql) | 原请求、派发、输入、扣额和回放可追溯。统计用量时保留已生效的历史更正 |
 | 回测与审核 · DB-04、05 | [回测服务](postgresql/simulation_service.sql) | 从预登记、尝试和成员定位原件，保留历史审核和当前有效性所需证明 |
 | 画像与研究知识 · DB-06、10 | [画像](postgresql/profile_service.sql)、[知识](postgresql/knowledge_service.sql) | 标明来源、版本、前驱和消费关系。跨项目复用不得扩大原件可见范围 |
 | 工作台与离线研究 · DB-07、08 | [工作台](postgresql/workbench_service.sql)、[离线检查点](../alpha_research/state/postgresql/offline.py) | 查询结果和手工集合各自带版本。离线循环仅用非 LIVE 身份和模拟模型 |
 
-[研究库结构](postgresql/research_schema.sql)定义 38 张表和 22 个视图，关系见[数据字典](postgresql/data_dictionary.html)。表约束、触发器和服务函数共同校验身份、状态迁移、证据链和预算。应用层负责组织步骤和处理外部结果。部署配置、凭据、密钥及显式导出文件与业务状态分离。启动、查询和恢复不读取历史状态文件。
+[研究库结构](postgresql/research_schema.sql)定义 38 张表和 15 个视图，关系见[数据字典](postgresql/data_dictionary.html)。表约束、触发器和服务函数共同校验身份、状态迁移、证据链和预算。应用层负责组织步骤和处理外部结果。部署配置、凭据、密钥及显式导出文件与业务状态分离。启动、查询和恢复不读取历史状态文件。
 
 <a id="db-modules"></a>
 

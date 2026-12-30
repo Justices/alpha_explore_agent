@@ -223,8 +223,6 @@ BEGIN
         ASSERT tag=encode(sha256(input),'hex');
         ASSERT (SELECT records::jsonb=collection AND manual_etag=tag AND manual_revision=2 AND manual_bytes=input
             AND records::jsonb#>'{alphas,0,status}'='false'::jsonb FROM read_manual_records(project_ref));
-        ASSERT (SELECT notes ? 'sourceId' AND NOT notes ? 'sourceType' AND delay=0 FROM manual_case);
-        ASSERT (SELECT count(*)=1 FROM manual_alpha WHERE universe='U1' AND sharpe=1 AND notes->'status'='false'::jsonb);
         BEGIN
             PERFORM replace_manual_records(project_ref,prior,input);
             RAISE EXCEPTION 'Stale manual edit accepted';
@@ -275,11 +273,6 @@ BEGIN
             ASSERT current_tag=expected_tag;
             ASSERT (SELECT manual_bytes=bytes_in AND records::text=sample AND manual_etag=current_tag
                     FROM read_manual_records(project_ref));
-            ASSERT (SELECT dataset='D2' AND local_corr=0 AND notes->'status'='false'::jsonb
-                    FROM manual_alpha WHERE project_id=project_ref);
-            IF strpos(sample,'\u0000')>0 THEN
-                ASSERT (SELECT notes->>'extra'=chr(1)||'0' FROM manual_case WHERE project_id=project_ref);
-            END IF;
         END LOOP;
         -- R13 时间分隔符、时区、强 ETag 和下载原件。服务校验及浏览器导入上限均为 5 MiB。
         ASSERT manual_history_time('20261221T090001Z') AND manual_history_time('2026-W52-1T09:00:01,123+08:00');
@@ -305,7 +298,6 @@ BEGIN
             SELECT manual_bytes INTO STRICT bytes_in FROM read_manual_records(project_ref);
             ASSERT octet_length(bytes_in)=5242738 AND convert_from(bytes_in,'UTF8')=sample;
             ASSERT replace_manual_records(project_ref,expected_tag,bytes_in)=expected_tag;
-            ASSERT (SELECT notes#>>'{extra,id}'='9007199254740993' FROM manual_case WHERE project_id=project_ref);
             BEGIN
                 PERFORM replace_manual_records(project_ref,expected_tag,bytes_in||convert_to(repeat(' ',145),'UTF8'));
                 RAISE EXCEPTION 'Oversized manual input';
@@ -579,12 +571,11 @@ BEGIN
     ASSERT EXISTS(SELECT 1 FROM platform_theme WHERE theme_id='PBVkxVD' AND power_pool=false AND multiplier=2
         AND announcement_date=date '2026-12-06' AND start_date=date '2026-12-07' AND end_date=date '2027-01-03'
         AND cardinality(recommended_articles)=2 AND multiplier_description LIKE '%3X%' AND requirements LIKE '%techindi_model%');
-    ASSERT (SELECT count(*) FROM theme_recommendations WHERE theme_id='PBVkxVD')=14;
-    ASSERT EXISTS(SELECT 1 FROM theme_recommendations WHERE position=1 AND dataset_id='stock_cluster_dl');
-    ASSERT EXISTS(SELECT 1 FROM theme_recommendations WHERE position=14 AND dataset_id='pv29');
+    ASSERT (SELECT cardinality(recommended_datasets)=14
+        AND (recommended_datasets[1]).id='stock_cluster_dl' AND (recommended_datasets[14]).id='pv29'
+        FROM platform_theme WHERE theme_id='PBVkxVD');
     ASSERT EXISTS(SELECT 1 FROM current_field_profile p JOIN platform_theme h ON p.account_id=h.account_id AND h.theme_id=ANY(p.theme_ids)
-        WHERE p.field_id='G' AND NOT EXISTS(SELECT 1 FROM theme_recommendations r WHERE r.account_id=h.account_id
-           AND r.theme_id=h.theme_id AND r.dataset_id=p.dataset_id));
+        WHERE p.field_id='G' AND NOT EXISTS(SELECT FROM unnest(h.recommended_datasets) r WHERE r.id=p.dataset_id));
     ASSERT EXISTS(SELECT 1 FROM platform_theme WHERE theme_id='PBVkxVD'
         AND (recommended_articles[1]).title='Cluster Alpha Research'
         AND (recommended_articles[2]).url LIKE '%region-agnostic-alpha'
@@ -594,13 +585,13 @@ BEGIN
             '[{"id":"a","name":"Demo","startDate":"2026-02-20","endDate":"2026-01-20"}]','UTF8'),NULL,1,true);
         RAISE EXCEPTION 'Invalid theme time range accepted';
     EXCEPTION WHEN check_violation THEN NULL; END;
-    ASSERT (SELECT count(*) FROM theme_recommendations)=14;
+    ASSERT (SELECT cardinality(recommended_datasets)=14 FROM platform_theme WHERE theme_id='PBVkxVD');
     BEGIN
         PERFORM pg_temp.fixture_publish(a,'themes',a,t,t2,convert_to(
             '[{"id":"a","name":"Demo","recommendedDatasets":[{"name":"No ID"}]}]','UTF8'),NULL,1,true);
         RAISE EXCEPTION 'Broken recommendation accepted';
     EXCEPTION WHEN check_violation THEN NULL; END;
-    ASSERT (SELECT count(*) FROM theme_recommendations)=14;
+    ASSERT (SELECT cardinality(recommended_datasets)=14 FROM platform_theme WHERE theme_id='PBVkxVD');
     th:=freeze_catalog_input(a,project_ref,'themes',a,t,'plan','p','theme','fixture',ARRAY['PBVkxVD']);
     INSERT INTO data_profile(account_id,profile_id,key_sha,profile_sha,kind,scope_sha,dataset_id,entity_id,
         input_sha,contract,source_id,body_id,status,content,created_at,region,delay,universe)
@@ -673,7 +664,7 @@ BEGIN
     INSERT INTO plan_target(account_id,project_id,plan_id,position,target_id,dataset_id,operation_id,input_id,simulation_limit)
         VALUES(a,project_ref,'pre',0,'D1','D1','child-op',f,12);
     SET CONSTRAINTS ALL IMMEDIATE;
-    ASSERT (SELECT admission_status='PARTIAL' AND admitted_targets=0 FROM plan_progress WHERE plan_id='pre');
+    ASSERT (SELECT count(*)>0 AND count(task_id)=0 FROM admitted_target WHERE plan_id='pre');
     BEGIN
         UPDATE plan_target SET input_id=full_ref WHERE plan_id='pre';
         RAISE EXCEPTION 'Planned fields changed';
@@ -929,7 +920,6 @@ BEGIN
         VALUES(a,proj,'research-plan',0,'A','op',raw_id,'t',NULL),
               (a,proj,'research-plan',1,'B','next-op',raw_id,NULL,'ADMISSION_PENDING');
     SET CONSTRAINTS ALL IMMEDIATE;
-    ASSERT (SELECT admitted_targets=1 AND admission_status='PARTIAL' FROM plan_progress WHERE plan_id='research-plan');
     ASSERT (SELECT count(*)=1 FROM admitted_target WHERE plan_id='research-plan' AND task_id='t');
     ASSERT (SELECT count(*)=1 FROM admitted_target WHERE plan_id='research-plan' AND task_id IS NULL);
     INSERT INTO research_run(account_id,research_id,business_research_id,campaign_id,project_id,workspace_id,
@@ -1164,7 +1154,7 @@ BEGIN
         INSERT INTO plan_target(account_id,project_id,plan_id,position,target_id,input_id,dataset_id)
             VALUES(a,proj,'preview',0,'F',same_input,'D1'),(a,proj,'preview',1,'G',catalog_ref,'D1');
         SET CONSTRAINTS ALL IMMEDIATE;
-        ASSERT (SELECT admission_status='PREVIEW' AND preview_status='PARTIAL' FROM plan_progress WHERE plan_id='preview');
+        ASSERT (SELECT profile_task_id IS NULL AND preview_status='PARTIAL' FROM research_plan WHERE plan_id='preview');
         BEGIN
             INSERT INTO research_plan(account_id,project_id,plan_id,operation_id,kind,request_id,manifest_id,plan_sha,
                 target_count,preview_status,profile_configuration_sha,profile_call_limit,profile_token_limit)
@@ -1196,9 +1186,8 @@ BEGIN
         EXCEPTION WHEN check_violation THEN NULL; END;
         ASSERT admit_profile_plan(a,proj,'preview',x,true,true)='preview';
         ASSERT admit_profile_plan(a,proj,'preview',x,true,true)='preview';
-        ASSERT (SELECT admission_status='ADMITTED' AND admitted_targets=2 AND preview_status='PARTIAL'
-            FROM plan_progress WHERE plan_id='preview');
-        ASSERT (SELECT count(DISTINCT task_id)=1 FROM admitted_target WHERE plan_id='preview');
+        ASSERT (SELECT preview_status='PARTIAL' FROM research_plan WHERE plan_id='preview');
+        ASSERT (SELECT count(task_id)=2 AND count(DISTINCT task_id)=1 FROM admitted_target WHERE plan_id='preview');
         INSERT INTO research_run(account_id,research_id,business_research_id,project_id,workspace_id,task_id,
             workflow,mode,request_id,policy_id,contract_version,status,revision,created_at,updated_at,plan_id)
             VALUES(a,'profile-run','profile-preview',proj,ws,'preview','data_cognition','profile',
@@ -1209,7 +1198,7 @@ BEGIN
             RAISE EXCEPTION 'Mismatched prestudy task admitted';
         EXCEPTION WHEN check_violation OR foreign_key_violation THEN NULL; END;
         UPDATE plan_target SET task_id='child' WHERE plan_id='pre';
-        ASSERT (SELECT admission_status='ADMITTED' FROM plan_progress WHERE plan_id='pre');
+        ASSERT EXISTS(SELECT FROM admitted_target WHERE plan_id='pre' AND task_id='child');
         BEGIN
             INSERT INTO research_run(account_id,research_id,business_research_id,project_id,workspace_id,task_id,
                 workflow,mode,request_id,policy_id,contract_version,status,revision,created_at,updated_at,request_region,plan_id,campaign_batch_limit)
@@ -1733,10 +1722,9 @@ BEGIN
             l.execution_id,p_batch,op,p_dispatch,evidence,now(),p_sha,p_prior,'{}');
     END $dispatch$;
     PERFORM pg_temp.dispatch_fixture(a,proj,'launch','r','b','e3',3,y,x);
-    ASSERT (SELECT count(*) FROM research_event WHERE batch_id='b' AND execution_id='session-r')=1;
-    -- R15 第一代实际派发，尚无归因参与者。
-    ASSERT (SELECT execution_ids=ARRAY['session-r'] AND participating_execution_ids=execution_ids
-            AND attribution_execution_ids IS NULL FROM batch_session_ids(a,'b'));
+    ASSERT (SELECT count(*) FROM research_event WHERE batch_id='b' AND execution_id='session-r'
+        AND dispatch_id IS NOT NULL)=1;
+    ASSERT NOT EXISTS(SELECT FROM research_event WHERE batch_id='b' AND stream_kind='attribution');
     -- V21 查询未知项不建关系。咨询和实际消费都核对版本、来源与作用域。
     DECLARE proposed uuid; unknown_ref uuid; native_ref uuid:=gen_random_uuid(); feedback uuid:=gen_random_uuid();
     BEGIN
@@ -2685,8 +2673,8 @@ BEGIN
                 cancel_id:=pg_temp.sim_proof(a,proj,intent,'cancel_unsubmitted',gate_id,x);
                 PERFORM close_unsubmitted(a,intent,x,'CANCELLED_UNSENT',cancel_id);
                 PERFORM close_unsubmitted(a,intent,x,'CANCELLED_UNSENT',cancel_id);
-                ASSERT EXISTS(SELECT FROM simulation_summary WHERE intent_id=intent AND evidence_status='CANCELLED_UNSENT');
-                ASSERT EXISTS(SELECT FROM simulation_intent WHERE intent_id=intent AND charged_at=charged AND close_id=cancel_id);
+                ASSERT EXISTS(SELECT FROM simulation_intent WHERE intent_id=intent AND status='CANCELLED_UNSENT'
+                    AND charged_at=charged AND close_id=cancel_id);
                 ASSERT EXISTS(SELECT FROM backtest_fingerprint WHERE source_id=sync_id);
                 ASSERT EXISTS(SELECT FROM submission_attempt WHERE attempt_id=att AND status='PROVEN_UNSENT');
                 ASSERT NOT EXISTS(SELECT FROM research_expression WHERE unit_id=unit AND key_held);
@@ -2867,7 +2855,7 @@ BEGIN
                 END;
                 ASSERT (SELECT occupied FROM account_capacity WHERE account_id=a)=4;
                 ASSERT (SELECT pending_groups FROM pending_capacity WHERE account_id=a)=1;
-                ASSERT NOT EXISTS (SELECT FROM simulation_summary WHERE task_id='t');
+                ASSERT NOT EXISTS (SELECT FROM visible_run WHERE task_id='t');
                 ASSERT (SELECT count(*) FROM research_expression WHERE unit_id=unit AND key_held)=cnt;
                 RAISE SQLSTATE 'PZ001';
             EXCEPTION WHEN SQLSTATE 'PZ001' THEN NULL; END;
@@ -2932,8 +2920,8 @@ BEGIN
                 IF SQLERRM<>'Attempt already settled or missing' THEN RAISE; END IF;
             END;
             ASSERT NOT EXISTS (SELECT 1 FROM pending_capacity WHERE account_id=a);
-            ASSERT EXISTS (SELECT FROM simulation_summary WHERE intent_id=intent AND status='OUTCOME_UNKNOWN'
-                           AND attempt_status='TERMINAL_FAILURE' AND evidence_status='FAILURE_PROTECTED');
+            ASSERT EXISTS (SELECT FROM simulation_intent WHERE intent_id=intent AND status='OUTCOME_UNKNOWN');
+            ASSERT EXISTS (SELECT FROM submission_attempt WHERE attempt_id=att AND status='TERMINAL_FAILURE');
             BEGIN
                 UPDATE research_expression SET key_held=false WHERE unit_id=unit;
                 RAISE EXCEPTION 'Terminal failure lost protection';
@@ -3497,7 +3485,7 @@ BEGIN
             RAISE EXCEPTION 'Immutable fact changed';
         EXCEPTION WHEN check_violation THEN NULL; END;
         IF n IN (2,3) THEN
-            ASSERT EXISTS(SELECT FROM simulation_summary WHERE result_id=res);
+            ASSERT EXISTS(SELECT FROM alpha_result WHERE result_id=res);
             DECLARE verdict alpha_review; bad alpha_review; peers jsonb:='[]'; valid review_check[]; observation uuid;
             BEGIN
                 verdict.account_id:=a; verdict.project_id:=proj; verdict.result_id:=res; verdict.review_no:=1;
@@ -3717,7 +3705,7 @@ BEGIN
                 WHERE observation_id=obs;
             ASSERT EXISTS (SELECT 1 FROM probe_observation p JOIN alpha_result r USING(account_id,result_id)
                            WHERE p.observation_id=obs AND r.long_count=0);
-            ASSERT NOT EXISTS(SELECT 1 FROM simulation_summary WHERE result_id=res);
+            ASSERT NOT EXISTS(SELECT FROM assessment_history WHERE result_id=res);
             BEGIN
                 INSERT INTO alpha_review(account_id,project_id,result_id,review_no,review_id,candidate_id,source_ref,candidate_ref,
                 candidate_status,preferred_status,policy_sha,evidence_sha,audit_id,reviewed_at,sharpe,audit,ra_fail_count,
@@ -3770,7 +3758,6 @@ BEGIN
     ASSERT (SELECT count(*) FROM alpha_latest WHERE alpha_id='SAME')=1;
     ASSERT (SELECT count(*) FROM assessment_history WHERE sharpe=1.5)=3;
     ASSERT (SELECT count(*) FROM alpha_result WHERE sharpe=1.2)=4;
-    ASSERT (SELECT count(*) FROM field_results WHERE field_id='F' AND result_id IS NOT NULL)=2;
 END $research$;
 SET CONSTRAINTS ALL IMMEDIATE;
 -- 墓碑只改变可见性。退出、后续恢复、清理及其原始证据分别留存。
@@ -3976,9 +3963,9 @@ BEGIN
                             AND stream_id=original::text)=fragments;
                     ASSERT NOT batch_attribution_outstanding(a,'b');
                     -- R15 补片参与归因，不会成为该批次的实际派发。
-                    ASSERT (SELECT execution_ids=ARRAY['session-r']
-                          AND participating_execution_ids=ARRAY['next-session','session-r']
-                          AND attribution_execution_ids=ARRAY['next-session'] FROM batch_session_ids(a,'b'));
+                    ASSERT EXISTS(SELECT FROM research_event WHERE batch_id='b' AND execution_id='next-session'
+                        AND stream_kind='attribution' AND dispatch_id IS NULL);
+                    ASSERT (SELECT count(*) FROM research_event WHERE batch_id='b' AND dispatch_id IS NOT NULL)=1;
                     ASSERT EXISTS(SELECT FROM research_batch WHERE batch_id='b' AND attribution_status='pending');
                     BEGIN
                         PERFORM pg_temp.run_part(a,proj,'next',original,1,'already-applied');
@@ -4029,11 +4016,9 @@ BEGIN
         deleted_revision=revision,cleanup_status='pending' WHERE task_id='t';
     ASSERT NOT EXISTS (SELECT FROM task_summary WHERE task_id='t');
     ASSERT NOT EXISTS (SELECT FROM visible_run WHERE task_id='t');
-    ASSERT NOT EXISTS (SELECT FROM simulation_summary WHERE task_id='t');
     ASSERT NOT EXISTS (SELECT FROM assessment_history WHERE research_id='r');
     ASSERT EXISTS (SELECT FROM assessment_history WHERE research_id='s');
     ASSERT NOT EXISTS (SELECT FROM alpha_latest WHERE account_id=a AND alpha_id='SAME');
-    ASSERT NOT EXISTS (SELECT FROM field_results WHERE research_id='r');
     -- V21 即使内容和来源都适用，任务删除后也不能追加咨询。
     BEGIN
         INSERT INTO profile_relation(account_id,relation_id,profile_id,relation,research_id,consumption_input_id)
@@ -4049,8 +4034,6 @@ BEGIN
     ASSERT EXISTS (SELECT FROM alpha_review WHERE account_id=a);
     -- V23 查询隐藏 Case，受理控制仍能区分已删除与未受理。
     ASSERT NOT EXISTS(SELECT FROM case_scope WHERE case_id='c');
-    ASSERT (SELECT execution_ids IS NULL AND participating_execution_ids IS NULL AND attribution_execution_ids IS NULL
-            FROM batch_session_ids(a,'b'));
     ASSERT EXISTS(SELECT FROM admitted_target WHERE task_id='t' AND task_deleted);
     DECLARE
         victim uuid:=gen_random_uuid(); proof uuid; h digest_hex; content bytea:=convert_to('private attachment','UTF8');

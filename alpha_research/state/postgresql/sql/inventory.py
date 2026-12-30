@@ -349,7 +349,6 @@ BASE_OBJECTS = Statement("""
     SELECT count(*) FILTER (WHERE relkind='r'),count(*) FILTER (WHERE relkind='v')
     FROM pg_class WHERE relnamespace='ar'::regnamespace
 """)
-INSTALLED = Statement("SELECT count(*) FROM ar_deploy.release")
 ACTIVE_USERS = Statement("""
     SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND pid<>pg_backend_pid()
         AND (backend_type='client backend' OR backend_type IS NULL)

@@ -10,14 +10,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from alpha_research.expressions.validator import (
     field_catalog,
-    extract_rows,
     regular_operator_names,
     operator_signature,
     validate,
 )
 
 FIX = Path(__file__).parent / "fixtures"
-CATALOG = field_catalog(extract_rows(json.loads((FIX / "catalog_risk60.json").read_text(encoding="utf8"))))
+CATALOG = field_catalog(json.loads((FIX / "catalog_risk60.json").read_text(encoding="utf8")))
 OPERATORS = {r["name"] for r in json.loads((FIX / "operators.json").read_text(encoding="utf8"))}
 
 BATCH21 = [

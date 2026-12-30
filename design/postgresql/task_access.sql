@@ -54,7 +54,7 @@ GRANT EXECUTE ON FUNCTION ar.begin_group_tags(uuid,uuid,jsonb,jsonb,bytea),
     ar.record_group_tags(uuid,uuid,jsonb,bytea) TO :"task_tags";
 GRANT EXECUTE ON FUNCTION ar.complete_position(uuid,uuid,jsonb,text,bigint,bigint,jsonb),
     ar.complete_scope(uuid,uuid,jsonb,text) TO :"task_dispatcher";
-GRANT EXECUTE ON FUNCTION ar.adopt_attribution(uuid,uuid,jsonb), ar.correct_usage(uuid,uuid,bytea) TO :"task_model";
+GRANT EXECUTE ON FUNCTION ar.adopt_attribution(uuid,uuid,jsonb) TO :"task_model";
 GRANT EXECUTE ON FUNCTION ar.start_native(uuid,uuid,jsonb,jsonb,uuid),
     ar.native_action(uuid,uuid,jsonb,text,text,jsonb) TO :"task_dispatcher";
 GRANT USAGE ON SCHEMA ar TO :"task_review";
@@ -119,7 +119,6 @@ GRANT EXECUTE ON FUNCTION ar.feedback_page(uuid,uuid,text,uuid,integer), ar.feed
     TO :"task_review";
 GRANT EXECUTE ON FUNCTION ar.browser_page(uuid,uuid,text,text,text,jsonb),ar.operation_receipt(uuid,uuid,text) TO :"task_reader";
 GRANT EXECUTE ON FUNCTION ar.alpha_browser(uuid,uuid,text,text,jsonb) TO :"task_reader";
-GRANT EXECUTE ON FUNCTION ar.visible_assessments(uuid,uuid,text,bigint,integer) TO :"task_reader";
 GRANT EXECUTE ON FUNCTION ar.publish_knowledge(uuid,uuid,uuid,text,bytea,text) TO :"task_profile";
 GRANT EXECUTE ON FUNCTION ar.knowledge_history(uuid,uuid,text,boolean,bigint,integer),
     ar.knowledge_scan(uuid,uuid,jsonb,text,integer),ar.profile_record(uuid,uuid,text,text),
@@ -133,7 +132,6 @@ GRANT EXECUTE ON FUNCTION ar.offline_checkpoint(uuid,uuid,text,text,bytea) TO :"
 GRANT EXECUTE ON FUNCTION ar.remedy_observation(uuid,uuid,text,text), ar.remedy_entries(uuid,uuid),
     ar.remedy_decision(uuid,uuid,bytea), ar.research_feedback(uuid,uuid,text,text,integer),
     ar.record_feedback(uuid,uuid,text,text,bytea) TO :"task_review";
-GRANT EXECUTE ON FUNCTION ar.consent_snapshot(uuid,uuid,text) TO :"task_supervisor";
 GRANT EXECUTE ON FUNCTION ar.read_annotations(uuid,uuid,text), ar.annotate_knowledge(uuid,uuid,bytea),
-    ar.knowledge_index(uuid,uuid), ar.lookup_note(uuid,uuid,text,text), ar.rule_sources(uuid,uuid) TO :"task_review";
+    ar.knowledge_index(uuid,uuid) TO :"task_review";
 COMMIT;

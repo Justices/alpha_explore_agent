@@ -171,7 +171,6 @@ class CliBoundaryTests(unittest.TestCase):
     def test_old_workspace_commands_are_unavailable(self):
         for command in (
             "orchestration-status",
-            "orchestration-release-gate",
             "brain-readonly-check",
             "db-catalog-project",
             "sync-backtest-cache",

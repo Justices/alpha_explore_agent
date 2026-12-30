@@ -182,17 +182,6 @@ class TaskSupervisorStore:
             return result(session, MARK_GROUP, worker_identity(grant, runtime_id=runtime_id),
                           submission_reference(attempt))
 
-    def load(self, task_id):
-        """Read the preparation-only control view. No launch or simulated permission."""
-        task = self.consent_snapshot(task_id)
-        if not task:
-            raise TaskStorageError("TASK_NOT_ELIGIBLE")
-        return dict(task, status="CREATED", budget={"limit": task["max_simulations"], "used": 0, "reserved": 0})
-
-    def consent_snapshot(self, task_id):
-        with task_transaction(self._database, readonly=True) as session:
-            return result(session, sql.CONSENT_SNAPSHOT, task_id)
-
     def inputs(self, grant):
         with task_transaction(self._database, readonly=True) as session:
             return result(session, sql.WORKER_INPUT, worker_identity(grant))

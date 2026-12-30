@@ -8,7 +8,7 @@ import sys
 
 from alpha_research.domain.catalog_storage import CatalogBinding
 from alpha_research.knowledge.common import rule_document
-from alpha_research.state.postgresql.deployment import bind_project, install_schema
+from alpha_research.state.postgresql.deployment import install_schema
 from alpha_research.state.postgresql.pool import deployment_connection
 from alpha_research.state.postgresql.roles import CATALOG, TASKS
 
@@ -47,10 +47,6 @@ def rules():
     rules = {"canonical": (_ASSETS if _WHEEL else _ASSETS.parent) / "AGENTS.md",
              "scope": _ASSETS / "RESEARCH_SCOPE.md"}
     return [rule_document(name, path.read_bytes()) for name, path in rules.items()]
-
-
-def bind(connection, binding):
-    bind_project(connection, binding, rules())
 
 
 def deployment_binding(environment):

@@ -53,10 +53,6 @@ class ModelDecisionStore:
         with task_transaction(self._database) as session:
             return result(session, sql.ADOPT_ATTRIBUTION, canonical_json_text(ticket))
 
-    def correct(self, usage):
-        with task_transaction(self._database) as session:
-            return result(session, sql.CORRECT_USAGE, canonical_json_bytes(usage))
-
     def read(self, ticket):
         with task_transaction(self._database, readonly=True) as session:
             record = result(session, sql.READ_MODEL_DECISION, canonical_json_text(ticket))

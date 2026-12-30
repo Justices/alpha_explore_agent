@@ -3,9 +3,7 @@
 import math
 from alpha_research.config import DEFAULT_CONFIG
 from alpha_research.workflows.regular.contracts import platform_settings
-from alpha_research.workflows.regular.scope import (
-    regular_delay, exact_catalog_scope,
-)
+from alpha_research.workflows.regular.scope import regular_delay
 from alpha_research.workflows.regular.errors import ResearchError
 from alpha_research.workflows.regular.settings_validation import validate_test_period
 
@@ -20,18 +18,17 @@ def diagnostic_settings(config, batch, options):
 
 
 def _settings(config, batch, options, *, objective, decisions=None, diagnostic=False):
-    resolver = RegularScopeResolver(gateway=None, config=config, decisions=decisions)
+    resolver = RegularScopeResolver(config=config, decisions=decisions)
     resolver.validate_policy()
     resolver.validate_authorization()
     scope = {k: batch[k] for k in ("region", "universe", "delay", "dataset_id")}
-    effective = resolver.resolve(objective, scope, options=options, dataset_id=scope["dataset_id"],
+    effective = resolver.resolve(objective, scope, options=options,
                                  identity=None if diagnostic else decisions.identity, diagnostic_only=diagnostic)
     return platform_settings(effective, probe=diagnostic)
 
 
 class RegularScopeResolver:
-    def __init__(self, *, gateway, config, decisions):
-        self.gateway = gateway
+    def __init__(self, *, config, decisions):
         self.config = config
         self.decisions = decisions
 
@@ -74,8 +71,7 @@ class RegularScopeResolver:
                 f"authorization mode {mode} is not implemented for unattended execution"
             )
 
-    def resolve(self, objective, scope_override=None, *, identity, options=None,
-                dataset_id=None, dataset_scope_proof=None, diagnostic_only=False):
+    def resolve(self, objective, scope_override=None, *, identity, options, diagnostic_only=False):
         scope = dict(self.config.get("scope") or {})
         for key, value in (scope_override or {}).items():
             if scope.get(key) is not None and scope[key] != value:
@@ -84,10 +80,6 @@ class RegularScopeResolver:
         if not scope.get("region"):
             raise ResearchError("Region is required before platform research")
         scope["delay"] = regular_delay(scope.get("delay"))
-        if options is None:
-            options = self.gateway.call(
-                "get_platform_setting_options", include_schema=True
-            )
         combos = (
             options.get("instrument_options") if isinstance(options, dict) else None
         )
@@ -98,8 +90,6 @@ class RegularScopeResolver:
             effective.pop("test_period", None)
             effective.pop("_test_period_evidence", None)
         schema = options.get("simulation_settings_schema")
-        if schema is None:
-            schema = self.gateway.call("get_simulation_settings_schema")
         if not isinstance(schema, dict):
             raise ResearchError("live simulation settings schema unavailable")
         setting_schema_keys = {
@@ -112,7 +102,7 @@ class RegularScopeResolver:
         }
         selected_keys = ("universe", "delay", "neutralization", *setting_schema_keys)
         if diagnostic_only:
-            if not effective.get("universe") or not dataset_id:
+            if not effective.get("universe") or not effective.get("dataset_id"):
                 raise ResearchError("field prestudy requires a fixed universe and Dataset")
             defaults = {"neutralization": "NONE", "decay": 0, "truncation": 0.08,
                         "pasteurization": "ON", "unit_handling": "VERIFY", "nan_handling": "OFF", "max_trade": "OFF"}
@@ -123,8 +113,6 @@ class RegularScopeResolver:
         if any(effective.get(key) is None for key in selected_keys):
             if diagnostic_only:
                 raise ResearchError("incomplete diagnostic settings")
-            if dataset_scope_proof is not None:
-                self._validate_dataset_proof(scope, dataset_id, dataset_scope_proof)
             selected = (
                 _decision := self.decisions.decide(
                     "select_scope",
@@ -215,15 +203,3 @@ class RegularScopeResolver:
                 effective["test_period"], schema.get("testPeriod")
             )
         return effective
-
-    def _validate_dataset_proof(self, scope, dataset_id, proof):
-        """Validate scope without fetching catalogs unused by setting selection.
-
-        Preparation captures the field/operator evidence once, bound to the
-        selected Dataset and effective settings, before expression construction.
-        """
-        if (not dataset_id or not isinstance(proof, dict)
-                or proof.get("dataset_id") != dataset_id
-                or not all(scope.get(key) is not None for key in ("region", "delay", "universe"))
-                or exact_catalog_scope(proof.get("detail_scope"), scope) is None):
-            raise ResearchError("Campaign Dataset evidence does not match the exact scope")

@@ -834,7 +834,8 @@ class PostgreSQLTasks(DatabaseCase):
         self.groups.verify_tags(grant, "probe")
         self.assertIn("DIAGNOSTIC_PROBE", self.alphas["/alphas/probe1"]["tags"])
         self.assertEqual(self.groups.close_probe(claim["observation_id"])["status"], "PARTIAL")
-        self.assertEqual(self.sql("SELECT count(*) FROM ar.simulation_summary WHERE account_id=%s"), 0)
+        self.assertTrue(self.reader.report("diagnostics")["rows"])
+        self.assertEqual(self.reader.report("simulations")["rows"], [])
         self.schedule.complete(grant, batch, cursor=0, report={"observations": 1})
         self.assertEqual(self.finish(task, "completed")["status"], "completed")
 
@@ -1314,22 +1315,25 @@ class PostgreSQLTasks(DatabaseCase):
         self.assertEqual(failure.exception.code, "NO_VERIFIED_PROGRESS")
         self.assertEqual(self.sql("SELECT count(*) FROM ar.research_batch WHERE account_id=%s"), 2)
 
-    def test_supervisor_worker(self):
+    def test_supervisor_keeps_empty_campaign_unresolved_and_releases_slots(self):
         from alpha_research.application.task_supervisor import TaskSupervisor
 
+        observed = {}
+
         def run(grant, inputs):
-            self.assertEqual(inputs["request"]["objective"], "check thesis")
-            self.assertEqual(inputs["mode"], "campaign")
-            self.assertEqual(self.occupied(), 2)
-            self.schedule.freeze_scope(grant)
+            observed.update(objective=inputs["request"]["objective"], mode=inputs["mode"], slots=self.occupied())
+            observed["items"] = self.schedule.freeze_scope(grant)["items"]
 
         self.seed(datasets=())
         with closing(TaskSupervisor(self.reader, self.writer, "test-worker", run)) as supervisor:
             task = supervisor.dispatch(self.register(req=resolved(RegularRequest("check thesis", "USA"))))
             closed = supervisor.wait(task["task_id"])
-            self.assertEqual(closed["status"], "completed", closed)
+            self.assertEqual(observed, {"objective": "check thesis", "mode": "campaign", "slots": 2, "items": []})
+            self.assertEqual(closed["status"], "unresolved", closed)
+            self.assertTrue(closed["unsettled"])
+            self.assertEqual(closed["stop_reason"], "outstanding evidence")
+            self.assertEqual(closed["launch_status"], "exited")
             self.assertEqual(self.occupied(), 0)
-            self.assertEqual(supervisor.rename(task["task_id"], "已完成")["task_name"], "已完成")
 
     def test_database_driver(self):
         from alpha_research.application.task_composition import database_application
@@ -1387,6 +1391,8 @@ class PostgreSQLTasks(DatabaseCase):
             report = views.results("/api/alpha-results", {"source": "agent"})
             self.assertEqual(report["items"][0]["status"], "EVIDENCE_PENDING")
             self.assertFalse((self.root / "state" / "tasks").exists())
+            self.assertEqual(self.occupied(), 0)
+            self.assertEqual(app.supervisor.rename(queued["task_id"], "已完成")["task_name"], "已完成")
 
     def test_drive_super(self):
         self.drive_native(True)
@@ -1857,12 +1863,13 @@ class PostgreSQLTasks(DatabaseCase):
 
     def test_deployment_binding(self):
         from alpha_research.domain.catalog_storage import CatalogBinding
-        from scripts.install_postgresql import bind, install
+        from alpha_research.state.postgresql.deployment import bind_project
+        from scripts.install_postgresql import install, rules
 
         binding = CatalogBinding(
             "fresh-" + uuid4().hex, "https://isolated.invalid", uuid4().hex * 2, "SYNTHETIC"
         )
-        bind(self.admin, binding)
+        bind_project(self.admin, binding, rules())
         account = self.admin.execute(
             "SELECT reconciled FROM ar.platform_account WHERE account_namespace=%s",
             (binding.account_namespace,),

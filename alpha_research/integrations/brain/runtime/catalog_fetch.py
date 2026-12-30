@@ -1,21 +1,12 @@
 """Read complete platform metadata through the shared account transport."""
 
 from alpha_research.integrations.brain.common import PlatformError
-from alpha_research.integrations.brain.catalog_error_codes import catalog_stage
 
 
 def fetch_catalog(transport, query):
     if query.rows_key == "operators":
-        with catalog_stage("CATALOG_REMOTE_OPERATORS"):
-            return operator_rows(transport.json(transport.request("GET", query.endpoint)))
-    if "dataset" in query.expected and query.rows_key == "rows":
-        with catalog_stage("CATALOG_REMOTE_PAGINATION"):
-            row = transport.json(transport.request("GET", query.endpoint))
-            if not isinstance(row, dict) or row.get("id") != query.expected["dataset"]:
-                raise PlatformError("dataset detail is unavailable")
-            return [row]
-    with catalog_stage("CATALOG_REMOTE_PAGINATION"):
-        return transport.paginate(query.endpoint, query.parameters)
+        return operator_rows(transport.json(transport.request("GET", query.endpoint)))
+    return transport.paginate(query.endpoint, query.parameters)
 
 
 def operator_rows(payload):

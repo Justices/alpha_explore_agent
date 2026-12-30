@@ -165,23 +165,6 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,ar,pg_temp AS $$
           AND starts_with(stream_id,p::text||':') ORDER BY stream_id,seq DESC) entries
 $$;
 
--- Keep the original annotation unchanged for compare-and-set. Retrieval uses the
--- effective validity of the current proof only, never a superseded revision.
-CREATE FUNCTION ar.lookup_note(a uuid,p uuid,topic text,k text) RETURNS jsonb
-LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,ar,pg_temp AS $$
-    WITH latest AS (
-        SELECT proof_id, evidence_json(a,proof_id)->'value' AS note
-        FROM research_event WHERE account_id=a AND stream_kind=topic
-          AND topic IN ('operator_note','field_note') AND stream_id=p::text||':'||k
-        ORDER BY seq DESC LIMIT 1
-    )
-    SELECT coalesce((SELECT note FROM latest
-        WHERE coalesce((SELECT evidence_json(a,v.proof_id)#>>'{value,validity}'
-                        FROM research_event v WHERE v.account_id=a AND v.stream_kind='evidence_validity'
-                          AND v.stream_id=p::text||':'||latest.proof_id::text
-                        ORDER BY v.seq DESC LIMIT 1),note->>'validity')='valid'),'{}')
-$$;
-
 CREATE FUNCTION ar.annotate_knowledge(a uuid,p uuid,raw bytea) RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,ar,pg_temp AS $$
 DECLARE doc jsonb:=convert_from(raw,'UTF8')::jsonb; topic text:=doc->>'topic'; k text:=doc->>'key';
@@ -229,14 +212,6 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,ar,pg_temp AS $$
     CROSS JOIN LATERAL (SELECT evidence_json(a,e.evidence_id) doc) d
     WHERE e.account_id=a AND e.project_id=p AND e.kind IN
         ('knowledge_pack','feedback_decision','remedy_decision','operator_note_decision','field_note_decision')
-$$;
-
-CREATE FUNCTION ar.rule_sources(a uuid,p uuid) RETURNS jsonb
-LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,ar,pg_temp AS $$
-    SELECT coalesce(jsonb_object_agg(owner_id,evidence_json(a,evidence_id)),'{}') FROM
-    (SELECT DISTINCT ON (owner_id) owner_id,evidence_id FROM research_evidence
-      WHERE account_id=a AND project_id=p AND kind='project_rule' AND owner_kind='project_rule'
-      ORDER BY owner_id,observed_at DESC) rules
 $$;
 
 REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA ar FROM PUBLIC;

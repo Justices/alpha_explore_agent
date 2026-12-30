@@ -1,13 +1,8 @@
-"""Discover Regular Campaign scope from live BRAIN catalogs.
-
-The caller owns the platform session and sets its case before catalog reads.
-Discovery is read-only and never chooses simulation defaults.
-"""
+"""Discover Regular scope from current or frozen catalogs without choosing defaults."""
 
 from datetime import datetime, timezone
 
 from alpha_research.domain.catalog import dataset_category, category_matches
-from alpha_research.domain.platform_failures import GatewayError, CATALOG_FAILURE_CODES, CATALOG_FAILURE_STAGES
 
 
 class ScopeDiscoveryError(ValueError):
@@ -29,16 +24,8 @@ def exact_catalog_scope(row, scope):
     return None
 
 
-def _rows(value):
-    if isinstance(value, list):
-        return value
-    if isinstance(value, dict) and isinstance(value.get("results"), list):
-        return value["results"]
-    raise ScopeDiscoveryError("platform catalog is unreadable")
-
-
 def discover_regular_scope(gateway, *, region, dataset_ids=None, category=None,
-                           delay=None, universe=None, options=None, catalog_only=False):
+                           delay=None, universe=None, options=None):
     """Return every proven eligible Dataset/Delay/Universe combination.
 
     A supplied Dataset or Category whose eligibility cannot be proved is
@@ -86,34 +73,11 @@ def discover_regular_scope(gateway, *, region, dataset_ids=None, category=None,
     discovered = {}
     unresolved = []
     catalogs = []
-    detail_cache = {}
     for current_delay, current_universe in settings:
         scope = {"instrument_type": "EQUITY", "region": region,
                  "delay": current_delay, "universe": current_universe}
-        try:
-            catalog = _rows(gateway.call("get_datasets", **scope))
-        except GatewayError as exc:
-            issue = {"scope": scope, "reason": "dataset_catalog_unavailable"}
-            if getattr(exc, "code", None) in CATALOG_FAILURE_CODES:
-                issue["catalog_error_code"] = exc.code
-            if getattr(exc, "stage", None) in CATALOG_FAILURE_STAGES:
-                issue["catalog_error_stage"] = exc.stage
-            if getattr(exc, "kind", None) in {"LOCK", "PERMISSION", "OS", "PLATFORM",
-                                              "DATA_SHAPE", "UNEXPECTED"}:
-                issue["catalog_error_kind"] = exc.kind
-            if getattr(exc, "phase", None) in {"FRAME_DECODE", "FRAME_VALIDATE",
-                                               "PLATFORM_DISPATCH", "FRAME_WRITE"}:
-                issue["catalog_error_phase"] = exc.phase
-            source = getattr(exc, "source", None)
-            if (isinstance(source, dict) and set(source) == {"module", "function", "line"}
-                    and isinstance(source["module"], str)
-                    and source["module"].startswith("alpha_research.")
-                    and isinstance(source["function"], str)
-                    and type(source["line"]) is int):
-                issue["catalog_error_source"] = source
-            unresolved.append(issue)
-            continue
-        except ScopeDiscoveryError:
+        catalog = gateway.call("get_datasets", **scope)
+        if not isinstance(catalog, list):
             unresolved.append({"scope": scope, "reason": "dataset_catalog_unavailable",
                                "catalog_error_code": "CATALOG_INVALID_PAGE"})
             continue
@@ -129,30 +93,7 @@ def discover_regular_scope(gateway, *, region, dataset_ids=None, category=None,
             category_value = catalog_row.get("category")
             actual_category = dataset_category(category_value)
             evidence = exact_catalog_scope(catalog_row, scope)
-            source = "exact_catalog"
-            detail = None
-            if not catalog_only and (evidence is None or (category is not None and actual_category is None)):
-                if dataset_id not in detail_cache:
-                    try:
-                        detail_cache[dataset_id] = gateway.call(
-                            "get_dataset_details", dataset_id=dataset_id)
-                    except GatewayError:
-                        detail_cache[dataset_id] = None
-                detail = detail_cache[dataset_id]
-                if not isinstance(detail, dict) or detail.get("id") != dataset_id:
-                    unresolved.append({"dataset_id": dataset_id, "scope": scope,
-                                       "reason": "dataset_detail_unreadable"})
-                    continue
-                if dataset_category(detail.get("category")) is not None:
-                    category_value = detail["category"]
-                    actual_category = dataset_category(category_value)
-                if evidence is None:
-                    data = detail.get("data")
-                    if isinstance(data, list):
-                        evidence = next((item for item in data
-                                         if exact_catalog_scope(item, scope)), None)
-                    source = "dataset_detail"
-            if actual_category is None and (category is not None or catalog_only):
+            if actual_category is None:
                 unresolved.append({"dataset_id": dataset_id, "scope": scope,
                                    "reason": "category_unverified"})
                 continue
@@ -167,9 +108,8 @@ def discover_regular_scope(gateway, *, region, dataset_ids=None, category=None,
                 "combinations": []})["combinations"].append({
                     "region": region, "delay": current_delay,
                     "universe": current_universe, "category": actual_category, "detail_scope": evidence,
-                    "scope_evidence_source": source,
-                    "dataset_description": catalog_row.get("description") or
-                                           (detail or {}).get("description")})
+                    "scope_evidence_source": "exact_catalog",
+                    "dataset_description": catalog_row.get("description") or None})
     if dataset_ids and len(catalogs) == len(settings):
         uncertain = {issue.get("dataset_id") for issue in unresolved}
         for dataset_id in dataset_ids:

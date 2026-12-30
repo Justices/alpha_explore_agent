@@ -35,7 +35,7 @@ CREATE TABLE project (
     UNIQUE (project_key),
     CHECK (octet_length(manual_bytes) <= 5*1024*1024)
 );
-COMMENT ON TABLE project IS '项目持有一份手工集合。整组条件写入，浏览视图与自动研究和资格判断隔离。';
+COMMENT ON TABLE project IS '项目持有一份手工集合。整组条件写入，与自动研究和资格判断隔离。';
 COMMENT ON COLUMN project.project_id IS '项目标识，限制手工记录、任务和研究证据的可见范围';
 COMMENT ON COLUMN project.project_key IS '稳定的项目业务键';
 COMMENT ON COLUMN project.manual_bytes IS 'UTF-8 规范原件，上限 5 MiB。按原字节和强 ETag 下载，服务端合并时保留未知键与精确数值';
@@ -95,83 +95,6 @@ BEGIN
     RETURN zone IS NULL OR zone[1]::int*3600+coalesce(zone[2]::int,0)*60+coalesce(zone[3]::int,0)<86400;
 EXCEPTION WHEN data_exception THEN RETURN false;
 END $$;
-
--- 两个只读投影保留手工页的筛选列和原顺序，导出禁止从投影拼回文档。
-CREATE VIEW manual_case AS
-SELECT p.project_id AS project_id,replace(j->>'id',chr(1)||'1',chr(1)) AS case_id,(pos-1)::int AS ordinal,replace(j->>'name',chr(1)||'1',chr(1)) AS name,
-       j->>'workflow' AS workflow,j->>'phase' AS phase,replace(j->>'region',chr(1)||'1',chr(1)) AS region,replace(j->>'dataset',chr(1)||'1',chr(1)) AS dataset,
-       replace(j->>'category',chr(1)||'1',chr(1)) AS category,(j->>'delay')::numeric AS delay,replace(j->>'universe',chr(1)||'1',chr(1)) AS universe,
-       (j->>'ppa')::boolean AS ppa,replace(j->>'sourceId',chr(1)||'1',chr(1)) AS source_id,j->>'sourceType' AS source_type,
-       replace(j->>'objective',chr(1)||'1',chr(1)) AS objective,
-       j-ARRAY(SELECT k FROM unnest(ARRAY['id','name','workflow','phase','region','dataset','category',
-              'delay','universe','ppa','sourceId','sourceType','objective']) k WHERE j->>k IS NOT NULL) AS notes
-FROM project p CROSS JOIN LATERAL jsonb_array_elements(manual_projection(p.manual_bytes)->'cases')
-    WITH ORDINALITY AS t(j,pos);
-COMMENT ON VIEW manual_case IS '手工 Case 的只读检索投影。顺序取自项目内原始数组。';
-COMMENT ON COLUMN manual_case.project_id IS '项目标识，限制访问范围';
-COMMENT ON COLUMN manual_case.case_id IS '手工 Case 的原始 ID';
-COMMENT ON COLUMN manual_case.ordinal IS '集合中的原始位置';
-COMMENT ON COLUMN manual_case.name IS '手工 Case 名称';
-COMMENT ON COLUMN manual_case.workflow IS '实际采用的研究流程';
-COMMENT ON COLUMN manual_case.phase IS '手工阶段';
-COMMENT ON COLUMN manual_case.region IS '用户指定的地区';
-COMMENT ON COLUMN manual_case.dataset IS '保留手工输入的 Dataset 文本及顺序';
-COMMENT ON COLUMN manual_case.category IS '用户指定的分类';
-COMMENT ON COLUMN manual_case.delay IS '原始非负整数延迟';
-COMMENT ON COLUMN manual_case.universe IS '股票池';
-COMMENT ON COLUMN manual_case.ppa IS '用户选择的 PPA 模式';
-COMMENT ON COLUMN manual_case.source_id IS '优化来源 Alpha';
-COMMENT ON COLUMN manual_case.source_type IS '手工来源类型';
-COMMENT ON COLUMN manual_case.objective IS '本次研究目标';
-COMMENT ON COLUMN manual_case.notes IS '仅存不参加筛选的研究说明、约束、阶段历史及未声明扩展。保留缺省和显式空的差异。';
-
-CREATE VIEW manual_alpha AS
-SELECT p.project_id AS project_id,replace(j->>'id',chr(1)||'1',chr(1)) AS record_id,replace(j->>'caseId',chr(1)||'1',chr(1)) AS case_id,(pos-1)::int AS ordinal,
-       replace(j->>'name',chr(1)||'1',chr(1)) AS name,replace(j->>'alphaId',chr(1)||'1',chr(1)) AS alpha_id,replace(j->>'dataset',chr(1)||'1',chr(1)) AS dataset,replace(j->>'category',chr(1)||'1',chr(1)) AS category,
-       replace(j->>'universe',chr(1)||'1',chr(1)) AS universe,(j->>'delay')::numeric AS delay,replace(j->>'expression',chr(1)||'1',chr(1)) AS expression,
-       replace(j->>'receipt',chr(1)||'1',chr(1)) AS receipt,j->>'auditStatus' AS audit_status,j->>'preferredStatus' AS preferred_status,
-       CASE WHEN jsonb_typeof(j->'status')='string' AND strpos(j->>'status',chr(1)||'0')=0
-            THEN replace(j->>'status',chr(1)||'1',chr(1)) END AS legacy_status,
-       m.sharpe AS sharpe,m.fitness AS fitness,m.turnover AS turnover,m.drawdown AS drawdown,
-       m.coverage AS coverage,m.robustness AS robustness,m.costs AS costs,m.weight AS weight,
-       m.local AS local_corr,m.prod AS prod_corr,m.self AS self_corr,m.pairwise AS pairwise_corr,
-       j-ARRAY(SELECT k FROM unnest(ARRAY['id','caseId','name','alphaId','dataset','category','universe',
-              'delay','expression','receipt','auditStatus','preferredStatus','metrics','status']) k
-              WHERE j->>k IS NOT NULL AND (k<>'status' OR (jsonb_typeof(j->k)='string' AND strpos(j->>k,chr(1)||'0')=0))) AS notes
-FROM project p CROSS JOIN LATERAL jsonb_array_elements(manual_projection(p.manual_bytes)->'alphas')
-    WITH ORDINALITY AS t(j,pos)
-CROSS JOIN LATERAL jsonb_to_record(j->'metrics') m(sharpe finite_value,fitness finite_value,turnover finite_value,
-    drawdown finite_value,coverage finite_value,robustness finite_value,costs finite_value,
-    weight finite_value,local finite_value,prod finite_value,self finite_value,pairwise finite_value);
-COMMENT ON VIEW manual_alpha IS '手工 Alpha 的只读检索投影，手填审核和优选结论不能用于生产资格。';
-COMMENT ON COLUMN manual_alpha.project_id IS '项目标识，限制访问范围';
-COMMENT ON COLUMN manual_alpha.record_id IS '手工记录 ID';
-COMMENT ON COLUMN manual_alpha.case_id IS '所属手工 Case';
-COMMENT ON COLUMN manual_alpha.ordinal IS '集合中的原始位置';
-COMMENT ON COLUMN manual_alpha.name IS '手工名称';
-COMMENT ON COLUMN manual_alpha.alpha_id IS '可选平台标识';
-COMMENT ON COLUMN manual_alpha.dataset IS '手工 Dataset';
-COMMENT ON COLUMN manual_alpha.category IS '手工分类';
-COMMENT ON COLUMN manual_alpha.universe IS '手工股票池';
-COMMENT ON COLUMN manual_alpha.delay IS '手工延迟';
-COMMENT ON COLUMN manual_alpha.expression IS '表达式原文';
-COMMENT ON COLUMN manual_alpha.receipt IS '手工回执原文';
-COMMENT ON COLUMN manual_alpha.audit_status IS '手工审核结论';
-COMMENT ON COLUMN manual_alpha.preferred_status IS '手工优选结论';
-COMMENT ON COLUMN manual_alpha.legacy_status IS '仅供手工页展示的旧状态属性';
-COMMENT ON COLUMN manual_alpha.sharpe IS '手工夏普比率';
-COMMENT ON COLUMN manual_alpha.fitness IS '手工 Fitness';
-COMMENT ON COLUMN manual_alpha.turnover IS '手工换手率';
-COMMENT ON COLUMN manual_alpha.drawdown IS '手工回撤';
-COMMENT ON COLUMN manual_alpha.coverage IS '手工覆盖率';
-COMMENT ON COLUMN manual_alpha.robustness IS '手工稳健性';
-COMMENT ON COLUMN manual_alpha.costs IS '手工成本';
-COMMENT ON COLUMN manual_alpha.weight IS '手工权重';
-COMMENT ON COLUMN manual_alpha.local_corr IS '手工本地相关性';
-COMMENT ON COLUMN manual_alpha.prod_corr IS '手工生产相关性';
-COMMENT ON COLUMN manual_alpha.self_corr IS '手工自相关性';
-COMMENT ON COLUMN manual_alpha.pairwise_corr IS '手工成对相关性';
-COMMENT ON COLUMN manual_alpha.notes IS '手工说明、检查、引用、扩展和显式 null 键。非文本的 status 扩展保留原类型。';
 
 CREATE TABLE platform_account (
     account_id uuid NOT NULL,
@@ -3171,7 +3094,7 @@ SELECT k.account_id,k.research_id,k.case_id,k.subtask_id,k.combination_id,
 FROM research_case k JOIN visible_run v USING(account_id,research_id)
 LEFT JOIN research_combination c USING(account_id,research_id,subtask_id,combination_id);
 
--- 计划只投影受理进度。已删除任务不会被当成缺少受理的目标。
+-- 已删除任务仍保留受理记录，避免重复受理。
 -- 受理视图保留尚未启动的目标。画像每个目标共用同一受理，不能按目标重复计费。
 CREATE VIEW admitted_target AS
 SELECT g.account_id AS account_id,g.project_id AS project_id,g.plan_id AS plan_id,g.position AS position,
@@ -3182,16 +3105,6 @@ SELECT g.account_id AS account_id,g.project_id AS project_id,g.plan_id AS plan_i
        EXISTS(SELECT FROM research_task t WHERE t.account_id=p.account_id AND t.deleted_at IS NOT NULL
                AND t.task_id=CASE WHEN p.kind='profile' THEN p.profile_task_id ELSE g.task_id END) AS task_deleted
 FROM research_plan p JOIN plan_target g USING(account_id,project_id,plan_id);
-
-CREATE VIEW plan_progress AS
-SELECT p.account_id AS account_id,p.project_id AS project_id,p.plan_id AS plan_id,p.kind AS kind,
-       p.operation_id AS operation_id,p.target_count AS target_count,count(g.task_id) AS admitted_targets,
-       CASE WHEN p.target_count=0 THEN 'PREVIEW'
-            WHEN count(g.task_id)=p.target_count THEN 'ADMITTED'
-            WHEN p.kind='prestudy' OR count(g.task_id)>0 THEN 'PARTIAL'
-            ELSE 'PREVIEW' END AS admission_status,p.preview_status AS preview_status
-FROM research_plan p LEFT JOIN admitted_target g USING(account_id,plan_id)
-GROUP BY p.account_id,p.plan_id;
 
 -- R05 常规完成只接受已发布、已复用或已明确为 UNKNOWN 的位置。
 -- 失败、冲突、不可用、预算等待及空派生清单留给部分结果或显式终止，不冒充全量完成。
@@ -6435,11 +6348,6 @@ SELECT k.account_id,k.scope_id,k.instrument_type,k.region,k.delay,k.universe,d.d
            AS source_consistent
 FROM platform_dataset d JOIN platform_scope k USING(scope_id) JOIN platform_account a USING(account_id);
 
--- 按主题与原始推荐顺序查询，未拉取或其他范围的推荐也保留。查询指定范围时再 LEFT JOIN current_dataset。
-CREATE VIEW theme_recommendations AS
-SELECT t.account_id,t.theme_id,r.pos AS position,r.id AS dataset_id,r.name AS recommended_name
-FROM platform_theme t CROSS JOIN LATERAL unnest(t.recommended_datasets) WITH ORDINALITY r(id,name,pos);
-
 CREATE VIEW current_field_profile AS
 SELECT c.account_id,c.scope_id,c.dataset_key,c.instrument_type,c.region,c.delay,c.universe,c.dataset_id,
        c.name AS dataset_name,c.category_id,c.category_name,c.subcategory_id,c.subcategory_name,
@@ -6477,18 +6385,6 @@ LEFT JOIN LATERAL (
     ORDER BY x.observed_at DESC,x.observation_id LIMIT 1
 ) probe ON true;
 
--- R15 逐批区分实际派发与参与。归因补记保留自己的会话，不能增加实际派发次数。
-CREATE FUNCTION batch_session_ids(p_account uuid,p_batch text)
-RETURNS TABLE(execution_ids text[],participating_execution_ids text[],attribution_execution_ids text[])
-LANGUAGE sql STABLE SET search_path=pg_catalog,ar,pg_temp AS $$
-    SELECT array_agg(DISTINCT e.execution_id ORDER BY e.execution_id) FILTER (WHERE e.dispatch_id IS NOT NULL),
-           array_agg(DISTINCT e.execution_id ORDER BY e.execution_id),
-           array_agg(DISTINCT e.execution_id ORDER BY e.execution_id) FILTER (WHERE e.stream_kind='attribution')
-    FROM research_event e JOIN research_batch b USING(account_id,research_id,batch_id)
-    JOIN visible_run r USING(account_id,research_id)
-    WHERE e.account_id=p_account AND e.batch_id=p_batch AND e.execution_id IS NOT NULL
-$$;
-
 CREATE VIEW task_summary AS
 SELECT t.account_id,t.project_id,t.task_id,t.task_name,t.kind,t.workflow,t.status,t.revision,
        t.created_at,t.updated_at,l.launch_id,l.generation,l.status AS launch_status,
@@ -6510,19 +6406,6 @@ SELECT c.account_id,c.research_id,c.subtask_id,c.dataset_id,c.combination_id,c.i
 FROM research_combination c JOIN visible_run r USING(account_id,research_id) LEFT JOIN research_batch b USING(account_id,research_id,combination_id)
 GROUP BY c.account_id,c.research_id,c.combination_id;
 
-CREATE VIEW dataset_work AS
-SELECT d.account_id,d.research_id,d.subtask_id,d.dataset_id,d.status,d.reason,
-       b.batch_id,b.started_at,b.pool_id,e.member_count AS pool_size,
-       (SELECT count(*) FROM research_expression m JOIN research_batch t USING(account_id,research_id,batch_id)
-         WHERE t.account_id=d.account_id AND t.research_id=d.research_id AND t.subtask_id=d.subtask_id) AS expression_count
-FROM dataset_subtask d JOIN visible_run v USING(account_id,research_id)
-LEFT JOIN LATERAL (
-    SELECT x.batch_id,x.started_at,x.pool_id FROM research_batch x
-    WHERE x.account_id=d.account_id AND x.subtask_id=d.subtask_id AND x.started_at IS NOT NULL
-    ORDER BY x.started_at DESC,x.batch_id DESC LIMIT 1
-) b ON true
-LEFT JOIN research_evidence e ON e.account_id=d.account_id AND e.evidence_id=b.pool_id;
-
 CREATE VIEW model_usage AS
 SELECT c.account_id,c.research_id,c.batch_id,c.dataset_id,c.call_id,c.call_task,c.status,c.reservation_no,
        c.token_in,c.token_out,h.applied_at,
@@ -6532,29 +6415,6 @@ FROM model_call c JOIN visible_run r USING(account_id,research_id)
 LEFT JOIN usage_correction h ON (h.account_id,h.research_id,h.thread_id)=(c.account_id,c.research_id,c.thread_id)
     AND c.reservation_no<=h.last_reservation
 WINDOW w AS (PARTITION BY c.account_id,c.research_id,c.thread_id ORDER BY c.reservation_no);
-
-CREATE VIEW simulation_summary AS
-SELECT i.account_id,r.project_id,r.task_id,i.research_id,i.batch_id,i.intent_id,i.status,i.kind,i.updated_at,
-       i.effective_type,i.branch_id,i.region,i.delay,i.universe,i.request_sha,
-       t.attempt_id,t.attempt_no,t.status AS attempt_status,t.settled_at,
-       a.result_id,a.member_no,a.alpha_id,a.sharpe,a.fitness,a.turnover,a.margin,a.returns,a.drawdown,a.max_weight,
-       CASE WHEN i.status='READ_BACK' AND a.result_id IS NULL THEN 'READBACK_UNVERIFIED'
-            WHEN i.status='READ_BACK' THEN 'READBACK_RECORDED'
-            WHEN t.status='TERMINAL_FAILURE' THEN 'FAILURE_PROTECTED'
-            WHEN i.status='CANCELLED_UNSENT' THEN 'CANCELLED_UNSENT'
-            WHEN t.status='PROVEN_UNSENT' THEN 'UNSENT_VERIFIED'
-            WHEN t.status='COMPLETE' THEN 'READBACK_PENDING'
-            WHEN t.attempt_id IS NOT NULL THEN 'UNRESOLVED'
-            WHEN i.status='BUDGET_EXHAUSTED' THEN 'BUDGET_EXHAUSTED'
-            ELSE 'INTENT_ONLY' END AS evidence_status
-FROM simulation_intent i JOIN platform_account p USING (account_id)
-JOIN visible_run r USING (account_id,research_id)
-LEFT JOIN LATERAL (
-    SELECT s.attempt_id,s.attempt_no,s.status,s.settled_at FROM submission_attempt s
-    WHERE s.account_id=i.account_id AND s.intent_id=i.intent_id ORDER BY s.attempt_no DESC LIMIT 1
-) t ON true
-LEFT JOIN alpha_result a ON a.account_id=i.account_id AND a.unit_id=i.unit_id AND i.status='READ_BACK'
-WHERE i.intent_id IS NOT NULL AND p.source_type='LIVE' AND i.kind<>'diagnostic';
 
 CREATE VIEW assessment_history AS
 SELECT h.*,a.research_id,a.alpha_id,r.workflow,i.batch_id AS origin_batch_id,i.region,i.delay,i.universe
@@ -6598,24 +6458,6 @@ LANGUAGE sql STABLE SET search_path=pg_catalog,ar,pg_temp AS $$
         CASE WHEN a.effective IN ('CANDIDATE','EVALUATION_PENDING') THEN a.recorded_preferred
             ELSE 'NOT_CANDIDATE' END FROM assessed a
 $$;
-
-CREATE VIEW field_results AS
-SELECT f.account_id,e.project_id,e.region,e.delay,e.universe,e.dataset_id,f.field_id,f.definition_sha,
-       f.pool_id,f.expression_id,x.research_id,x.batch_id,x.family_key,x.stage,x.validation_status,
-       i.intent_id,i.status AS simulation_status,a.result_id,a.alpha_id,
-       CASE WHEN a.result_id IS NOT NULL THEN coalesce(h.candidate_status,'UNREVIEWED') END AS recorded_candidate,
-       CASE WHEN a.result_id IS NOT NULL THEN coalesce(h.preferred_status,'UNREVIEWED') END AS recorded_preferred
-FROM expression_field f JOIN research_evidence e ON e.account_id=f.account_id AND e.evidence_id=f.pool_id
-JOIN research_expression x ON x.account_id=f.account_id AND x.expression_id=f.expression_id
-JOIN visible_run r ON r.account_id=x.account_id AND r.research_id=x.research_id
-JOIN platform_account p ON p.account_id=f.account_id
-LEFT JOIN simulation_intent i ON i.account_id=x.account_id AND i.unit_id=x.unit_id
-LEFT JOIN alpha_result a ON a.account_id=x.account_id AND a.unit_id=x.unit_id AND a.member_no=x.member_no
-LEFT JOIN LATERAL (
-    SELECT candidate_status,preferred_status FROM alpha_review
-    WHERE account_id=a.account_id AND result_id=a.result_id ORDER BY review_no DESC LIMIT 1
-) h ON true
-WHERE p.source_type='LIVE' AND i.kind IS DISTINCT FROM 'diagnostic';
 
 CREATE FUNCTION immutable_record() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN

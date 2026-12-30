@@ -292,27 +292,6 @@ BEGIN
     RETURN jsonb_build_object('part',part.manifest,'adopted',true);
 END $$;
 
-CREATE FUNCTION ar.correct_usage(a uuid,p uuid,raw bytea) RETURNS jsonb
-LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,ar,pg_temp AS $$
-DECLARE doc jsonb:=convert_from(raw,'UTF8')::jsonb; r research_run%ROWTYPE; t text:=doc->>'thread_id';
-        c usage_correction%ROWTYPE; proof uuid;
-BEGIN
-    SELECT * INTO STRICT r FROM research_run WHERE account_id=a AND project_id=p
-        AND research_id=doc->>'research_id' AND deleted_at IS NULL FOR UPDATE;
-    SELECT * INTO c FROM usage_correction WHERE account_id=a AND research_id=r.research_id AND thread_id=t;
-    IF FOUND THEN
-        IF evidence_json(a,c.proof_id) IS DISTINCT FROM doc THEN
-            RAISE EXCEPTION 'Conflicting correction' USING ERRCODE='23514';
-        END IF;
-    ELSE
-        proof:=task_proof(a,p,'research',r.research_id,'usage:'||t,'model_usage',raw,r.request_id);
-        INSERT INTO usage_correction(account_id,research_id,correction_id,thread_id,proof_id,created_at)
-            VALUES(a,r.research_id,gen_random_uuid(),t,proof,clock_timestamp()) RETURNING * INTO c;
-        UPDATE usage_correction SET applied_at=clock_timestamp() WHERE account_id=a AND correction_id=c.correction_id RETURNING * INTO c;
-    END IF;
-    RETURN to_jsonb(c)-'account_id';
-END $$;
-
 CREATE FUNCTION ar.model_receipt(a uuid,p uuid,tid text,requested text,reason text)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,ar,pg_temp AS $$
 DECLARE c model_call%ROWTYPE; ticket jsonb; audit jsonb;

@@ -47,22 +47,4 @@ BEGIN
 END $$;
 
 REVOKE EXECUTE ON FUNCTION ar.offline_checkpoint(uuid,uuid,text,text,bytea) FROM PUBLIC;
--- Read-only consent verification for a fresh, explicitly bounded task.
-CREATE FUNCTION ar.consent_snapshot(a uuid,p uuid,tid text) RETURNS jsonb
-LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,ar,pg_temp AS $$
-    SELECT jsonb_build_object('task_id',t.task_id,'workflow',t.workflow,'request_sha256',t.request_sha,
-        'request',evidence_json(a,t.request_id),'max_simulations',t.expression_limit,
-        'policy',evidence_json(a,r.policy_id),'proposal_sha256',t.revision,
-        'model',coalesce(evidence_json(a,t.configuration_id)#>'{configuration,model}',
-                         evidence_json(a,t.configuration_id)->'model'))
-    FROM research_task t JOIN visible_run r USING(account_id,project_id,task_id)
-    JOIN platform_account ac USING(account_id)
-    WHERE t.account_id=a AND t.project_id=p AND t.task_id=tid AND t.status='queued'
-      AND t.stop_requested_at IS NULL AND ac.source_type='LIVE' AND NOT ac.stop_requested AND ac.reconciled
-      AND t.expression_limit=1 AND r.status='queued' AND t.workflow IN ('super','optimization')
-      AND NOT EXISTS (SELECT FROM task_execution WHERE account_id=a AND task_id=tid AND status<>'queued')
-      AND NOT EXISTS (SELECT FROM model_call WHERE account_id=a AND research_id=r.research_id)
-      AND NOT EXISTS (SELECT FROM simulation_intent WHERE account_id=a AND research_id=r.research_id)
-$$;
-REVOKE EXECUTE ON FUNCTION ar.consent_snapshot(uuid,uuid,text) FROM PUBLIC;
 COMMIT;

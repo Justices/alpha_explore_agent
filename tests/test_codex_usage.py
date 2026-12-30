@@ -4,14 +4,6 @@ from tests.model_case import ModelCase
 
 
 class CodexUsageTests(ModelCase):
-    def test_real_cumulative_sequence_counts_once_after_restart(self):
-        proof = self.usage_proof(((100, 12), (165, 25), (190, 35)))
-        self.corrected(proof)
-        self.assertEqual(self.totals()["calls"], 3)
-
-    def test_decreasing_counter_blocks_later_calls(self):
-        self.reject_correction(self.usage_proof(((12, 8), (11, 9))))
-
     def test_invalid_decision_still_charges_observed_tokens(self):
         self.route()
         ticket = self.reserve()

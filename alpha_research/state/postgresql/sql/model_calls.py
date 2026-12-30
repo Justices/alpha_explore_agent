@@ -8,7 +8,6 @@ RESERVE_MODEL_DECISION = Statement(
 )
 SETTLE_MODEL_DECISION = Statement("SELECT ar.settle_model_decision(%s,%s,%s::jsonb,%s::bytea,%s) AS result")
 ADOPT_ATTRIBUTION = Statement("SELECT ar.adopt_attribution(%s,%s,%s::jsonb) AS result")
-CORRECT_USAGE = Statement("SELECT ar.correct_usage(%s,%s,%s) AS result")
 READ_MODEL_DECISION = Statement("SELECT ar.read_model_decision(%s,%s,%s::jsonb) AS result")
 PROFILE_DECISION = Statement("SELECT ar.profile_decision(%s,%s,%s,%s,%s) AS result")
 MODEL_RECEIPT = Statement("SELECT ar.model_receipt(%s,%s,%s,%s,%s) AS result")

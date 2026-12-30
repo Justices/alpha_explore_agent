@@ -12,7 +12,7 @@ from alpha_research.integrations.brain.client import BrainHttpClient
 from alpha_research.integrations.brain.common import PlatformError
 from alpha_research.integrations.brain.runtime.database_account import DatabaseAccount
 from scripts import install_postgresql
-from scripts.install_postgresql import bind
+from alpha_research.state.postgresql.deployment import bind_project
 from tests.postgresql_instance import fixture_target, regression_cluster
 from workbench.application.database import DatabaseWorkbench
 from workbench.persistence.records import WorkbenchRecordConflict
@@ -77,7 +77,8 @@ class AccountWorkspaceTests(TestCase):
                     "ALPHA_RESEARCH_DB_SUPERVISOR_DSN": self.dsn + " user=task_supervisor",
                     "ALPHA_RESEARCH_DB_TASK_READ_DSN": self.dsn + " user=task_reader",
                     "ALPHA_RESEARCH_DB_MANUAL_DSN": self.dsn + " user=task_manual"}
-        bind(self.admin, CatalogBinding(self.base, BrainHttpClient.base_url, uuid4().hex * 2, "LIVE"))
+        binding = CatalogBinding(self.base, BrainHttpClient.base_url, uuid4().hex * 2, "LIVE")
+        bind_project(self.admin, binding, install_postgresql.rules())
 
     def test_two_concurrent_first_logins_share_but_other_account_is_isolated(self):
         subject = uuid4().hex

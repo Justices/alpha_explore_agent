@@ -46,9 +46,6 @@ class ModelJournal(ModelReader, Protocol):
     def reserve(self, grant, identity, context, dispatch_id) -> dict: ...
     def settle(self, ticket, payload, audit) -> dict: ...
     def adopt(self, ticket) -> dict: ...
-    def correct(self, usage) -> dict: ...
-
-
 @dataclass(frozen=True)
 class ModelDelivery:
     """The guard runs before even constructing a possibly networked provider."""
@@ -253,10 +250,6 @@ class RecordedDecisions:
 
     def adopt_attribution(self, ticket):
         return self._journal.adopt(ticket)
-
-    def correct_usage(self, usage):
-        refuse_inline_secrets(usage)
-        return self._journal.correct(usage)
 
     def settle(self, ticket, *, response=None, error_code=None, error_receipt=None, duration_ms=None):
         payload, audit = self._outcome(ticket, response=response, error_code=error_code,

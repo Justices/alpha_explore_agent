@@ -59,7 +59,7 @@ class DatabaseCatalog:
 
     def regular(self, request):
         scope = {key: request.get(key) for key in ("region", "delay", "universe", "category", "dataset_ids")}
-        return discover_regular_scope(self, **scope, catalog_only=True)
+        return discover_regular_scope(self, **scope)
 
     def fields(self, scope):
         key = CatalogKey("fields", scope["region"], scope["delay"], scope["universe"], scope["dataset_id"])

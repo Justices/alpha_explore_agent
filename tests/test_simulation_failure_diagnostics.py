@@ -41,9 +41,3 @@ class SimulationFailureDiagnosticsTests(SimulationCase):
             with self.assertRaises(PlatformError):
                 self.again()
             self.assertEqual(send.call_count,1)
-
-    def test_driver_and_gateway_keep_only_safe_failure_code(self):
-        from alpha_research.domain.platform_failures import SIMULATION_FAILURE_MESSAGES
-        self.assertIn("SIMULATION_PLATFORM_FAILED",SIMULATION_FAILURE_MESSAGES)
-        self.assertIn("SIMULATION_RESOURCE_LIMIT",SIMULATION_FAILURE_MESSAGES)
-        self.assertNotIn("secret",str(self.terminal("secret")["attempt_status"]))

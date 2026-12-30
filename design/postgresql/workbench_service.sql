@@ -523,20 +523,6 @@ END $$;
 
 -- A browser cannot assert that it verified evidence. Keep recorded verdicts
 -- available only as history and apply the current policy before filtering.
-CREATE FUNCTION ar.visible_assessments(a uuid,p uuid,policy text,skip_rows bigint,take_rows integer)
-RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,ar,pg_temp AS $$
-    SELECT coalesce(jsonb_agg(to_jsonb(s) ORDER BY s.reviewed_at DESC,s.review_id),'[]')
-    FROM (
-        SELECT c.*,l.candidate_id,l.region,l.workflow,l.turnover,l.fitness,l.drawdown,l.coverage,
-               l.weight,l.local_corr,l.pairwise_max_abs,l.ra_fail_count,l.ppa_eligible,
-               l.recorded_candidate,l.recorded_preferred,l.policy_sha AS latest_policy_sha256,l.evidence_sha AS latest_evidence_sha256,r.task_id
-        FROM effective_assessments(a,p,policy,saved_review_checks(a,p)) c
-        JOIN alpha_latest l ON l.account_id=a AND l.project_id=p AND l.review_id=c.review_id
-        JOIN visible_run r ON r.account_id=a AND r.project_id=p AND r.research_id=l.research_id
-        ORDER BY c.reviewed_at DESC,c.review_id OFFSET skip_rows LIMIT least(take_rows,100)
-    ) s
-$$;
-
 CREATE FUNCTION ar.alpha_browser(a uuid,p uuid,policy text,tid text,opts jsonb) RETURNS jsonb
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,ar,pg_temp AS $$
     WITH current_pool AS (SELECT * FROM effective_assessments(a,p,policy,saved_review_checks(a,p))),

@@ -181,18 +181,6 @@ def raw_field(node, field_names):
 
 
 # ---------------------------------------------------------------- catalogs
-def extract_rows(data):
-    if isinstance(data, list):
-        return data
-    if isinstance(data, dict):
-        for key in ("result", "results"):
-            if key in data:
-                rows = extract_rows(data[key])
-                if rows:
-                    return rows
-    return []
-
-
 def field_catalog(rows):
     catalog = {}
     for row in rows:

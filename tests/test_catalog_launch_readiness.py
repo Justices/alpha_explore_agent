@@ -5,10 +5,7 @@ from unittest.mock import patch
 
 from alpha_research.domain.catalog_storage import CatalogStorageError
 from alpha_research.domain.platform_failures import PlatformError
-from alpha_research.integrations.brain.catalog_error_codes import (
-    catalog_failure_stage,
-    classify_catalog_failure,
-)
+from alpha_research.integrations.brain.catalog_error_codes import classify_catalog_failure
 from tests.catalog_case import DATASETS, FIELDS, OPERATORS, OWNER, CatalogCase
 from tests.test_postgresql_catalog import SETTINGS
 
@@ -71,7 +68,6 @@ class CatalogCampaignFailureTests(CatalogCase):
     def test_missing_catalog_pauses_after_first_attempt_with_actionable_safe_message(self):
         self.prepare(SETTINGS)
         error = self.fail_fetch(DATASETS)
-        self.assertEqual(catalog_failure_stage(error), "CATALOG_REMOTE_PAGINATION")
         self.assertEqual(classify_catalog_failure(error), "CATALOG_REQUEST_REJECTED")
         self.assertFalse(self.page(DATASETS)["complete"])
 

@@ -11,7 +11,6 @@ class CatalogQuery:
     rows_key: str
     expected: dict
     parameters: dict
-    label: str
     scope: dict | None = None
 
     @classmethod
@@ -21,7 +20,7 @@ class CatalogQuery:
                 raise PlatformError("only the complete theme catalog may be requested")
             return cls(
                 "/themes", "themes",
-                {"source": origin + "/themes"}, {}, "主题目录",
+                {"source": origin + "/themes"}, {},
             )
         if command == "get_operators":
             return cls(
@@ -29,17 +28,6 @@ class CatalogQuery:
                 "operators",
                 {"source": origin + "/operators"},
                 {},
-                "算子目录",
-            )
-        if command == "get_dataset_details":
-            dataset = path_component(params.get("dataset_id"), "Dataset ID")
-            endpoint = "/data-sets/" + dataset
-            return cls(
-                endpoint,
-                "rows",
-                {"source": origin + endpoint, "dataset": dataset},
-                {},
-                "数据集详情",
             )
         if command not in {"get_datasets", "get_datafields"}:
             raise PlatformError("unsupported catalog request")
@@ -64,6 +52,5 @@ class CatalogQuery:
             "fields" if dataset else "rows",
             expected,
             {**scope, "dataset.id": dataset} if dataset else scope,
-            f"字段目录 {dataset}" if dataset else "数据集目录",
             scope,
         )

@@ -26,8 +26,15 @@ def pre_registry():
 def refresh(roles, scripts):
     yield Statement("SET LOCAL search_path=ar,pg_catalog")
     yield Statement("REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA ar FROM PUBLIC," + ",".join(roles))
-    # CREATE OR REPLACE would leave the old overload installed on all three source releases.
-    yield Statement("DROP FUNCTION ar.reserve_model_decision(uuid,uuid,jsonb,bytea,bytea,text,text[],bytea)")
+    # An older registration may still contain retired overloads, views and grants.
+    yield Statement("""
+        DROP FUNCTION IF EXISTS ar.reserve_model_decision(uuid,uuid,jsonb,bytea,bytea,text,text[],bytea),
+            ar.consent_snapshot(uuid,uuid,text), ar.visible_assessments(uuid,uuid,text,bigint,integer),
+            ar.lookup_note(uuid,uuid,text,text), ar.rule_sources(uuid,uuid), ar.batch_session_ids(uuid,text),
+            ar.correct_usage(uuid,uuid,bytea);
+        DROP VIEW IF EXISTS ar.manual_case, ar.manual_alpha, ar.theme_recommendations,
+            ar.plan_progress, ar.dataset_work, ar.simulation_summary, ar.field_results;
+    """)
     # Keep tables and original receipts intact. Compare the catalog with a fresh installation.
     objects = re.compile(r"^CREATE (?:FUNCTION\b.*?\$\$;|VIEW\b.*?;)", re.M | re.S)
     for name, body in scripts:
@@ -36,7 +43,7 @@ def refresh(roles, scripts):
             if len(declarations) != len(re.findall(r"^CREATE (?:FUNCTION|VIEW)\b", body, re.M)):
                 raise ValueError("Unrecognized schema declaration")
             declarations.extend(re.findall(
-                r"^COMMENT ON COLUMN model_call\.(?:session_info|call_task) IS .*?;$", body, re.M
+                r"^COMMENT ON (?:TABLE project|COLUMN model_call\.(?:session_info|call_task)) IS .*?;$", body, re.M
             ))
             body = "\n".join(declarations)
         yield Statement(re.sub(r"^CREATE (FUNCTION|VIEW) ", r"CREATE OR REPLACE \1 ", body, flags=re.M))

@@ -118,7 +118,7 @@ class TestCanonicalAuditPolicy(unittest.TestCase):
             }
         )
         self.correlations = {"prod": 0.4, "self": 0.5, "pairwise": {}}
-        self.agent=SimpleNamespace(scope_resolver=RegularScopeResolver(gateway=None,config=self.config,decisions=None))
+        self.agent=SimpleNamespace(scope_resolver=RegularScopeResolver(config=self.config, decisions=None))
 
     def test_custom_gate_configuration_is_validated_without_forcing_defaults(self):
         self.agent.scope_resolver.validate_policy()

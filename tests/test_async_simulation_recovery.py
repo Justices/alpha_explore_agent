@@ -58,10 +58,9 @@ class AsyncSimulationRecoveryTests(SimulationCase):
             self.again()
         self.assertEqual(self.results(),0)
 
-    def test_async_resume_remains_forbidden_for_read_only_and_guarded_gateways(self):
+    def test_read_only_database_role_cannot_resume_simulation(self):
         from unittest.mock import patch
         from alpha_research.application.task_composition import open_database_simulations
-        from alpha_research.integrations.brain.guarded_protocol import guarded_request_allowed
 
         packet = self.submit()
         environment = {**self.env, "ALPHA_RESEARCH_DB_RUNTIME_DSN": self.dsn + " user=task_reader"}
@@ -73,8 +72,6 @@ class AsyncSimulationRecoveryTests(SimulationCase):
                     readonly.reconcile(self.grant.research_id, "one")
                 self.assertEqual(denied.exception.sqlstate, "42501")
                 network.assert_not_called()
-        self.assertFalse(guarded_request_allowed("enqueue_simulation_resume", {}))
-        self.assertFalse(guarded_request_allowed("get_alpha_details", {"allow": True}))
         self.assertEqual(self.current()["attempt_id"], packet["attempt_id"])
         self.assertEqual(self.attempts(), 1)
 

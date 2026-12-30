@@ -101,42 +101,6 @@ class ModelCase(DatabaseCase):
         with ThreadPoolExecutor(max_workers=count) as workers:
             return list(workers.map(run, range(count)))
 
-    def usage_proof(self, counts=((7, 2), (12, 4))):
-        self.route(codex=True)
-        for i, (token_in, token_out) in enumerate(counts):
-            ticket = self.reserve("field/" + str(i + 1))
-            self.model.settle(ticket, response=ProviderResponse.create(
-                {"n": i}, thread_id="thread-1", usage={"input_tokens": token_in, "output_tokens": token_out}))
-        rows = self.admin.execute("""
-            SELECT m.call_id,m.role_name,m.backend_sha,m.route_sha,a.canonical_sha,b.canonical_sha
-            FROM ar.model_call m
-            JOIN ar.research_evidence a ON a.account_id=m.account_id AND a.evidence_id=m.audit_id
-            JOIN ar.research_evidence b ON b.account_id=m.account_id AND b.evidence_id=m.response_id
-            WHERE m.account_id=%s AND m.research_id=%s ORDER BY m.reservation_no
-        """, (self.account, self.grant.research_id)).fetchall()
-        self.assertEqual(len(rows), len(counts))
-        return dict(kind="codex_cumulative_v1", research_id=self.grant.research_id, thread_id="thread-1",
-                    calls=[dict(call_id=row[0], role=row[1], backend_sha256=row[2], route_sha256=row[3],
-                                record_sha256=row[4], response_sha256=row[5], native_event_index=i)
-                           for i, row in enumerate(rows)],
-                    native_usage_events=[dict(input_tokens=a, output_tokens=b) for a, b in counts])
-
-    def reject_correction(self, proof):
-        before = self.totals()
-        with self.assertRaises(TaskStorageError):
-            self.model.correct_usage(proof)
-        self.assertEqual(self.totals(), before)
-
-    def corrected(self, proof):
-        result = self.model.correct_usage(proof)
-        self.assertEqual(self.reopen().correct_usage(proof), result)
-        self.assertEqual(result["last_reservation"], len(proof["calls"]))
-        totals = self.totals()
-        last = proof["native_usage_events"][-1]
-        self.assertEqual((totals["reported_input"], totals["reported_output"]),
-                         (last["input_tokens"], last["output_tokens"]))
-        return result
-
     def child_receipt(self, ticket):
         import subprocess
         import sys

@@ -13,7 +13,7 @@ GRANT EXECUTE ON FUNCTION ar.catalog_fresh_at(timestamptz,timestamptz,text),
 GRANT SELECT ON ar.platform_catalog, ar.current_scope_options, ar.current_dataset
     TO :"catalog_reader", :"catalog_writer";
 GRANT SELECT ON ar.platform_simulation_setting, ar.platform_field, ar.platform_operator,
-    ar.platform_theme, ar.theme_recommendations TO :"catalog_reader";
+    ar.platform_theme TO :"catalog_reader";
 
 -- 维护服务只能经发布函数更新当前值，只读服务在同一快照中读取当前原件。
 GRANT EXECUTE ON FUNCTION ar.publish_catalog(uuid,text,uuid,timestamptz,timestamptz,bytea,jsonb,integer,boolean)

@@ -96,10 +96,8 @@ class PlatformFailureBoundaryTests(unittest.TestCase):
         from alpha_research.integrations.brain import common, catalog_error_codes
         self.assertIs(common.PlatformError, contract.PlatformError)
         self.assertIs(common.NETWORK_FAILURE_MESSAGES, contract.NETWORK_FAILURE_MESSAGES)
-        self.assertIs(common.SIMULATION_FAILURE_MESSAGES, contract.SIMULATION_FAILURE_MESSAGES)
         limited = contract.CatalogRateLimitError(30)
         self.assertEqual(catalog_error_codes.classify_catalog_failure(limited), limited.code)
-        self.assertIn(limited.code, contract.CATALOG_FAILURE_CODES)
         failure = common.PlatformNetworkError("SIMULATION_OUTCOME_UNKNOWN")
         self.assertIsInstance(failure, contract.PlatformError)
         self.assertEqual(failure.recovery_code, "SIMULATION_OUTCOME_UNKNOWN")

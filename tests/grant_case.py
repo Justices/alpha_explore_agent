@@ -1,33 +1,23 @@
 """offline trust-boundary integration and negative-permission tests."""
 
 import json
+from functools import cached_property
 from uuid import uuid4
 from alpha_research.errors import ResearchControlError
 from alpha_research.orchestration.authority.grants import ReferenceExternalGrantLedger
 from alpha_research.orchestration.authority.spend import ReferenceExternalSpendLedger
 from alpha_research.orchestration.authority.canary import ReferenceResearchCanaryControl
-from alpha_research.orchestration.release.gate import inspect_production_release_gate
-from alpha_research.orchestration.release.research import inspect_research_release_gate
-from tests.postgresql_instance import isolated_authority, fixture_target
-from alpha_research.application.task_composition import open_database_supervisor
-from alpha_research.domain.task_execution import TaskRegistration
-from alpha_research.domain.research_contract import RESEARCH_CONTRACT_VERSION
+from tests.postgresql_instance import isolated_authority, regression_cluster
 
 import base64
-import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from alpha_research.agents.registry import bundled_registry_path
 from alpha_research.orchestration.authority.grants import consumption_claims
 from alpha_research.orchestration.admission.research import GRANT_CONTEXT
-from alpha_research.agents.readiness import registered_model_profile
-from alpha_research.agents.registry import load_registry
-from alpha_research.agents.governance import validate_policy
 from alpha_research.state.fingerprint import canonical_json_bytes, fingerprint_json
 
 
@@ -37,10 +27,6 @@ def _pub(private):
             serialization.Encoding.Raw, serialization.PublicFormat.Raw
         )
     ).decode()
-
-
-from functools import cached_property
-from tests.postgresql_instance import regression_cluster
 
 
 class GrantCase(unittest.TestCase):
@@ -53,30 +39,7 @@ class GrantCase(unittest.TestCase):
         return isolated_authority(self)
 
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name)
-        project, account = uuid4(), uuid4()
-        self.admin.execute("INSERT INTO ar.project(project_id,project_key) VALUES(%s,%s)", (project, project.hex))
-        self.admin.execute("""INSERT INTO ar.platform_account(account_id,origin,account_namespace,source_type,
-                              runtime_id,reconciled) VALUES(%s,'https://fixture.invalid',%s,'LIVE','test-runtime',true)""",
-                           (account, account.hex*2))
-        env = {"ALPHA_RESEARCH_DB_PROJECT": project.hex, "ALPHA_RESEARCH_DB_ACCOUNT_NAMESPACE": account.hex*2,
-               "ALPHA_RESEARCH_DB_TARGET": fixture_target(self.admin),
-               "ALPHA_RESEARCH_DB_ORIGIN": "https://fixture.invalid", "ALPHA_RESEARCH_DB_SOURCE": "LIVE",
-               "ALPHA_RESEARCH_DB_SUPERVISOR_DSN": self.dsn + " user=task_supervisor"}
-        self.runner = self.enterContext(open_database_supervisor(environment=env))
-        self.model = registered_model_profile(load_registry(bundled_registry_path()), "deepseek", "deepseek")
-        self.policy = validate_policy({"max_calls": 2, "max_reported_tokens": 6000, "failover": "manual"})
-        prepared = {"model": self.model, "model_governance": self.policy}
-        spec = dict(operation_id=uuid4().hex, workspace_id=str(uuid4()), layout="isolated", slots=1,
-                    contract_version=RESEARCH_CONTRACT_VERSION, business_research_id=uuid4().hex, region="USA")
-        request = dict(workflow="super", objective="offline final", region="USA", delay=1, universe="TOP3000",
-                       max_simulations=1, max_iterations=1)
-        task = self.runner.register(TaskRegistration(spec, request, prepared, self.policy))
-        self.spec, self.request, self.prepared = spec, request, prepared
-        self.task = task
-        self.task_id = task["task_id"]
+        self.task_id = uuid4().hex
         self.now = datetime.now(timezone.utc)
         self.operator_private = Ed25519PrivateKey.generate()
         self.operator_trust = {
@@ -179,12 +142,6 @@ class GrantCase(unittest.TestCase):
         control.initialize_schema()
         control.trigger_stop()
         return control
-
-    def release(self, **reports):
-        return inspect_research_release_gate(self.runner,self.task_id,**reports)
-
-    def production(self, **reports):
-        return inspect_production_release_gate(self.runner,self.task_id,self.model,self.policy,config_source="user_config",**reports)
 
     def consume_in_children(self, *, crash=False):
         import subprocess

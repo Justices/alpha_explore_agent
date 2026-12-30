@@ -56,7 +56,7 @@ def discover_schedule(research_id, request, catalog: ScopeCatalog):
         gateway, region=original.region,
         dataset_ids=list(original.dataset_ids) if original.dataset_ids else None,
         category=original.category, delay=original.delay, universe=original.universe,
-        options=json.loads(settings.raw), catalog_only=True,
+        options=json.loads(settings.raw),
     )
     issues = plan["unresolved"]
     verified_empty = (original.mode == "campaign" and original.dataset_ids is None

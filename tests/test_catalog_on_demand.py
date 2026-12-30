@@ -8,10 +8,7 @@ from alpha_research.application.database import database_scope
 from alpha_research.state.postgresql.catalog_evidence import CatalogInputReader
 from alpha_research.domain.catalog_storage import CatalogStorageError
 from alpha_research.domain.platform_failures import PlatformError
-from alpha_research.integrations.brain.catalog_error_codes import (
-    catalog_failure_stage,
-    classify_catalog_failure,
-)
+from alpha_research.integrations.brain.catalog_error_codes import classify_catalog_failure
 from tests.catalog_case import DATASETS, FIELDS, OPERATORS, OWNER, CatalogCase
 from tests.test_postgresql_catalog import SETTINGS
 
@@ -127,7 +124,15 @@ class CatalogOnDemandTests(CatalogCase):
                 self.prepare(SETTINGS)
         self.assertEqual(classify_catalog_failure(error.exception),"CATALOG_UNKNOWN")
 
-    def test_gateway_reports_field_and_operator_progress_and_safe_errors(self):
+    def test_rejected_field_and_operator_requests_leave_catalogs_incomplete(self):
         self.prepare(DATASETS)
-        for key,stage in ((FIELDS,"CATALOG_REMOTE_PAGINATION"),(OPERATORS,"CATALOG_REMOTE_OPERATORS")):
-            self.assertEqual(catalog_failure_stage(self.fail_fetch(key)),stage)
+        for key in (FIELDS, OPERATORS):
+            with self.subTest(key=key):
+                self.assertEqual(classify_catalog_failure(self.fail_fetch(key)), "CATALOG_REQUEST_REJECTED")
+                self.assertFalse(self.page(key)["complete"])
+
+    def test_operator_read_wraps_unexpected_transport_error(self):
+        with patch.object(self.client, "request", side_effect=TypeError("hidden")):
+            with self.assertRaises(PlatformError) as error:
+                self.refresh(OPERATORS)
+        self.assertNotIn("hidden", str(error.exception))
