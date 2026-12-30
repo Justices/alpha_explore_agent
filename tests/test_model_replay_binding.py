@@ -26,9 +26,9 @@ class ModelBindingTests(ModelCase):
         saved = self.replay(times=3)
         identity = self.request.identity
         for changes in (
-            {"context_json": '{"dataset_id":"demo","round_index":55}'},
+            {"context_json": '{"core_fields":["z"],"dataset_id":"demo"}'},
             {"context_json": '{"dataset_id":"demo","generation_policy":"different"}'},
-            {"task": "select_dataset"},
+            {"task": "select_scope"},
             {"task": "attribute_results"},
             {"identity": replace(identity, session_id="0" * 32)},
             {"identity": replace(identity, research_id="other")},

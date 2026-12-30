@@ -11,11 +11,11 @@ class ModelPromptCacheTests(unittest.TestCase):
         first = {"scope": {"region": "USA"}, "operator_catalog": [{"name": "rank"}],
                  "fields": [{"id": "a"}, {"id": "b"}], "feedback": {"z": 1, "a": 2}}
         second = {**first, "fields": [{"id": "c"}]}
-        left, right = (render_prompt("construct_field_expressions", value)
+        left, right = (render_prompt("construct_batch", value)
                        for value in (first, second))
         self.assertEqual(json.loads(left)["context"], first)
         self.assertEqual(left.split('"fields":', 1)[0], right.split('"fields":', 1)[0])
-        self.assertEqual(left, render_prompt("construct_field_expressions", dict(reversed(list(first.items())))))
+        self.assertEqual(left, render_prompt("construct_batch", dict(reversed(list(first.items())))))
         self.assertEqual(prompt_metadata(left)["prompt_bytes"], len(left.encode("utf-8")))
 
     def test_cache_metrics_reject_conflicting_counts(self):

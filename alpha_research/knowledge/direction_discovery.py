@@ -14,8 +14,7 @@ class ResearchDirectionDiscovery:
         context = sample_context(partition, maximum=maximum)
         if not context["members"]:
             raise ValueError("no platform fields available")
-        versioned = partition.get("cognition_schema_version") in (2, 3)
-        decision, lineage = discovery_result(self.decisions, "discover_research_directions_v2" if versioned else "discover_research_directions", context)
+        decision, lineage = discovery_result(self.decisions, "discover_research_directions_v2", context)
         if set(decision) != {"directions", "limitations"}:
             raise ValueError("invalid research discovery response")
         evidence_limitations(decision["limitations"])
@@ -37,6 +36,5 @@ class ResearchDirectionDiscovery:
                 "limitations": decision["limitations"], "sample_count": context["sample_count"],
                 "total_count": context["total_count"], "sample_complete": context["sample_complete"],
                 "catalog_sha256": context["catalog_sha256"]}
-        if versioned:
-            result["knowledge_hints"] = context["optional_knowledge"]
+        result["knowledge_hints"] = context["optional_knowledge"]
         return result

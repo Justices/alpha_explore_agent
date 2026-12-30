@@ -36,7 +36,7 @@ BEGIN
 END $$;
 
 CREATE FUNCTION ar.reserve_model_decision(a uuid,p uuid,worker jsonb,request_bytes bytea,
-    context_bytes bytea,dispatch text,live_ids text[],pack_bytes bytea DEFAULT NULL) RETURNS jsonb
+    context_bytes bytea,dispatch text,pack_bytes bytea DEFAULT NULL) RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,ar,pg_temp AS $$
 DECLARE doc jsonb:=convert_from(request_bytes,'UTF8')::jsonb;
         bid text:=doc->>'batch_id'; action text:=doc->>'call_task'; pos text:=doc->>'position_key';
@@ -66,7 +66,7 @@ BEGIN
         rb:=(ctx#>>'{part,readback_id}')::uuid;
         SELECT k.dataset_id INTO STRICT ds FROM research_batch b JOIN case_scope k USING(account_id,research_id,case_id)
             WHERE b.account_id=a AND b.research_id=r.research_id AND b.batch_id=bid;
-    ELSIF bid IS NULL AND action IN ('review_dataset_results','select_scope','select_dataset') THEN
+    ELSIF bid IS NULL AND action IN ('review_dataset_results','select_scope') THEN
         parent:=r.request_id;
         IF action='review_dataset_results' THEN
             SELECT d.dataset_id,e.evidence_id INTO STRICT ds,parent FROM dataset_subtask d JOIN research_evidence e
@@ -81,7 +81,7 @@ BEGIN
             LEFT JOIN case_scope k USING(account_id,research_id,case_id)
             WHERE ev.account_id=a AND ev.research_id=r.research_id AND ev.launch_id=worker->>'launch_id'
               AND ev.execution_id=worker->>'execution_id' AND ev.dispatch_id=dispatch AND b.batch_id=bid
-              AND (b.status='running' OR action IN ('review_candidate','diagnose_failures','decide_next'))
+              AND b.status='running'
               AND NOT EXISTS (SELECT FROM research_event newer
                   WHERE newer.account_id=a AND newer.batch_id=bid AND newer.dispatch_id IS NOT NULL AND newer.seq>ev.seq);
     END IF;
@@ -118,8 +118,7 @@ BEGIN
         invocation_sha,route_sha,backend_sha,context_id,status,session_info,reserved_at,call_task,dataset_id,
         backend,reservation_no,launch_id,readback_id,item_id)
     VALUES(a,id,r.research_id,bid,doc->>'session_id',doc->>'role',pos,1,inv,doc->>'route_sha',
-        doc->>'backend_sha',context_ref,'IN_FLIGHT',jsonb_build_object('live_call_ids',live_ids,
-        'dispatch_id',dispatch,'identity',doc,'pack_id',pack_id,
+        doc->>'backend_sha',context_ref,'IN_FLIGHT',jsonb_build_object('dispatch_id',dispatch,'identity',doc,'pack_id',pack_id,
         'delivery_sha',encode(sha256(convert_to(permit,'UTF8')),'hex')),clock_timestamp(),action,ds,doc->>'backend',next_no,
         worker->>'launch_id',rb,item.item_id) RETURNING * INTO c;
     -- The single-use capability never appears in lookup, replay or durable receipts.

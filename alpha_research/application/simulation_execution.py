@@ -1,5 +1,6 @@
 """Deliver explicitly authorized groups and collect existing receipts independently."""
 
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from time import monotonic, sleep
 from uuid import uuid4
 
@@ -13,6 +14,57 @@ class SimulationSubmission:
         self._groups = groups
         self._check_stop = check_stop
         self._collect = collect
+
+    def deliver_groups(self, grant, batch, planned, *, slots):
+        """Reconcile outstanding attempts before advancing the producer. Keep the plan order."""
+        original = {}
+        recovered = {}
+        for key in batch["groups"]:
+            self._check_stop()
+            packet = self._groups.read(grant.research_id, key)
+            if (packet["group_key"], packet["research_id"], packet["batch_id"]) != (
+                    key, grant.research_id, batch["batch_id"]):
+                raise TaskStorageError("GROUP_SCOPE_MISMATCH")
+            if packet.get("abandoned"):
+                raise TaskStorageError("BATCH_ABANDONED")
+            if packet["attempt_id"] is None:
+                original[key] = packet
+            else:
+                recovered[key] = self._collect(grant, key)
+
+        def deliver(settings, group, unsent):
+            key = group["key"]
+            if unsent is not None:
+                self.resume_unsent(grant, batch, unsent)
+                return self._collect(grant, key)
+            return self.simulate(grant, batch, settings, group["variants"], group_key=key)
+
+        packets, pending = {}, {}
+
+        def take_completed():
+            done, _ = wait(pending, return_when=FIRST_COMPLETED)
+            for job in done:
+                packets[pending.pop(job)] = job.result()
+
+        with ThreadPoolExecutor(max_workers=slots) as pool:
+            for settings, group in planned:
+                key = group["key"]
+                if key in packets:
+                    raise TaskStorageError("UNEXPECTED_GROUP")
+                packets[key] = recovered.pop(key, None)
+                if packets[key] is not None:
+                    continue
+                if len(pending) >= slots:
+                    take_completed()
+                pending[pool.submit(deliver, settings, group, original.pop(key, None))] = key
+            while pending:
+                take_completed()
+        if original or recovered:
+            raise TaskStorageError("UNEXPECTED_GROUP")
+        if any((packet["research_id"], packet["batch_id"], packet["group_key"]) !=
+               (grant.research_id, batch["batch_id"], key) for key, packet in packets.items()):
+            raise TaskStorageError("GROUP_SCOPE_MISMATCH")
+        return list(packets.values())
 
     def simulate(self, grant, batch, settings, variants, *, group_key=None, branch_id=None, diagnostic=False):
         key = group_key if group_key is not None else uuid4().hex

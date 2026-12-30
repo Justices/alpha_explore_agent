@@ -24,14 +24,22 @@ def _advisory(seed):
     return hints
 
 
+def _check_saved_groups(batch, groups):
+    keys = [group["key"] for group in groups]
+    if len(set(keys)) != len(keys) or not set(batch["groups"]).issubset(keys):
+        raise TaskStorageError("UNEXPECTED_GROUP")
+
+
 def sealed_groups(grant, batch, remaining, *, request, config, generation, checkpoint, context,
                   decisions_at, check_stop, history, knowledge):
     plan = generation(grant, batch)
     if plan:
+        _check_saved_groups(batch, plan["groups"])
         for group in plan["groups"]:
             yield plan["settings"], group
         return
     progress = checkpoint(grant, batch)
+    _check_saved_groups(batch, (group for part in progress["segments"] for group in part["groups"]))
     facts = context(grant, batch)
     seed = progress["input"]
     if seed is None:

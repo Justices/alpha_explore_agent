@@ -10,7 +10,7 @@ from alpha_research.agents.configuration import RoleRoutingConfig
 from alpha_research.agents.decisions import DecisionIdentity, DecisionRequest, DecisionResult
 from alpha_research.agents.invocation import model_route_digest, provider_usage
 from alpha_research.agents.model_contracts import ProviderReceipt, ProviderRequest, ProviderResponse
-from alpha_research.agents.parallel_calls import CampaignCalls, decision_lane
+from alpha_research.agents.parallel_calls import CampaignCalls
 from alpha_research.clock import utc_now_iso
 from alpha_research.domain.task_execution import TaskStorageError, required_id
 from alpha_research.domain.inline_secrets import refuse_inline_secrets
@@ -43,7 +43,7 @@ class ModelReader(Protocol):
 
 
 class ModelJournal(ModelReader, Protocol):
-    def reserve(self, grant, identity, context, dispatch_id, live_ids) -> dict: ...
+    def reserve(self, grant, identity, context, dispatch_id) -> dict: ...
     def settle(self, ticket, payload, audit) -> dict: ...
     def adopt(self, ticket) -> dict: ...
     def correct(self, usage) -> dict: ...
@@ -150,25 +150,24 @@ class RecordedDecisions:
 
     @contextmanager
     def _turn(self, grant, batch, request, position):
-        key = (grant.research_id, grant.launch_id, required_id(batch.get("batch_id") or position))
-        lane = decision_lane(request, batch_key=key)
-        with self._parallel.admit(grant.research_id, lane), self._lock:
-            live = self._parallel.live_fields(request, batch_key=key)
-            ticket, permit = self._reserve(grant, batch, request, position, sorted(live))
-            if ticket["new_reservation"]:
-                with self._parallel.provider_wait(self._lock, request, ticket["call_id"], batch_key=key):
+        dataset = request.identity.campaign_dataset_id
+        with self._parallel.admit(grant.research_id, dataset):
+            with self._lock:
+                ticket, permit = self._reserve(grant, batch, request, position)
+                if not dataset or not ticket["new_reservation"]:
                     yield ticket, permit
-            else:
-                yield ticket, None
+                    return
+            # Other Datasets can use the journal while the provider is busy.
+            yield ticket, permit
 
     def reserve(self, grant, batch, request: DecisionRequest, *, position):
-        """Serial reservation. No exemption from any unresolved field call."""
-        return self._reserve(grant, batch, request, position, [])[0]
+        """Reserve a position without returning the single-use delivery permit."""
+        return self._reserve(grant, batch, request, position)[0]
 
-    def _reserve(self, grant, batch, request, position, live_ids):
+    def _reserve(self, grant, batch, request, position):
         spec = self._identity(grant, batch, request, position)
         dispatch = required_id(batch["dispatch_id"]) if batch.get("batch_id") and not batch.get("item_id") else None
-        ticket = self._journal.reserve(grant, spec, request.context, dispatch, live_ids)
+        ticket = self._journal.reserve(grant, spec, request.context, dispatch)
         if (ticket.get("invocation_sha") != fingerprint_json(spec)
                 or type(ticket.get("new_reservation")) is not bool
                 or ticket.get("research_id") != grant.research_id or ticket.get("position_key") != position
@@ -191,7 +190,7 @@ class RecordedDecisions:
         if not isinstance(invoke, ModelDelivery):
             raise TaskStorageError("MODEL_DELIVERY_GUARD_REQUIRED")
         delivery = invoke
-        turn = (nullcontext(self._reserve(grant, item, request, position, []))
+        turn = (nullcontext(self._reserve(grant, item, request, position))
                 if item.get("item_id") else self._turn(grant, item, request, position))
         with turn as (ticket, permit):
             saved = None

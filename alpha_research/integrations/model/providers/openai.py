@@ -72,8 +72,6 @@ class OpenAIModelProvider:
             kwargs["response_format"] = {"type": "json_object"}
         elif response_format != "none":
             raise ModelError("unsupported OpenAI SDK response_format")
-        if task == "model_probe":
-            kwargs["max_tokens"] = 512
 
         try:
             # Lazy import allows model-free planning and offline diagnostics to run

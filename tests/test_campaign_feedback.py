@@ -80,6 +80,7 @@ class CampaignFeedbackTests(CampaignCase):
         self.assertEqual(calls[-1].context["eligible_sources"], ["AA", "BB"])
         first, second = self.reader.batches(tid)["rows"]
         self.assertEqual([first["attribution"], second["attribution"]], ["complete", "complete"])
+        self.assertEqual([first["dataset_ready"], second["dataset_ready"]], [False, True])
         context = calls[2].context
         self.assertEqual(context["objective"], request.objective)
         row, = context["observations"]

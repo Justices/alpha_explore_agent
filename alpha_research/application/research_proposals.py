@@ -6,7 +6,7 @@ from alpha_research.domain.simulation_limits import GROUP_SIZE
 from alpha_research.expressions.economic_review import component_inventory, validate_review
 from alpha_research.expressions.super_alpha import validate_super_expressions
 from alpha_research.expressions.validator import Parser, walk, expression_fields
-from alpha_research.knowledge.research_hint_projection import project_research_hints
+from alpha_research.knowledge.research_hint_projection import project_research_hints, valid_knowledge_refs
 from alpha_research.simulation.matching import SETTING_KEYS
 from alpha_research.workflows.native_review import construct_reviewed_native, review_native
 from alpha_research.workflows.regular.batch_feedback import packet_feedback, request_key
@@ -40,12 +40,28 @@ def regular_proposal(decisions, request, facts, settings, *, fields, evidence, r
     if not isinstance(rows, list) or (not rows and not proposal.get("reason")):
         raise ValueError("An explicit proposal or rejection reason is required")
     variants = [production_runner_variant(proposal, row, facts["dataset_id"], i) for i, row in enumerate(rows, 1)]
+    invalid_refs = set()
     for raw, candidate in zip(rows, variants, strict=True):
+        research = candidate["research"]
+        if "knowledge_refs" in raw or "knowledge_refs" in research:
+            refs = raw.get("knowledge_refs", research.get("knowledge_refs"))
+            if (refs != research.get("knowledge_refs", refs)
+                    or not valid_knowledge_refs(refs, context.get("research_knowledge"))):
+                invalid_refs.add(candidate["name"])
+            else:
+                candidate["research"] = {**research, "knowledge_refs": refs}
         if "comparison" in raw:
             candidate.update(comparison=raw["comparison"], field_id=raw.get("field_id"))
     rejected, approved = [], set()
-    families = (list(_novel_families(variants, settings, planned, rejected)) if prior is not None
-                else list(_selection_units(variants)))
+    families = []
+    for family in _selection_units(variants):
+        if any(row["name"] in invalid_refs for row in family):
+            rejected.append({"expressions": [row["expression"] for row in family],
+                             "reason": "knowledge_reference_mismatch"})
+        else:
+            families.append(family)
+    if prior is not None:
+        families = list(_novel_families(families, settings, planned, rejected))
     variants = [v for family in families for v in family]
     for index in range(0, len(variants), SIGNAL_REVIEW_PACKET_SIZE):
         candidates = variants[index:index + SIGNAL_REVIEW_PACKET_SIZE]
@@ -80,10 +96,10 @@ def regular_proposal(decisions, request, facts, settings, *, fields, evidence, r
     return groups, rejected
 
 
-def _novel_families(variants, settings, planned, rejected):
+def _novel_families(families, settings, planned, rejected):
     """Keep complete controls together and do not spend review calls on repeats."""
     seen = set(planned)
-    for family in _selection_units(variants):
+    for family in families:
         keys = [request_key(row["expression"], settings) for row in family]
         if len(set(keys)) != len(keys) or seen.intersection(keys):
             rejected.append({"expressions": [row["expression"] for row in family],

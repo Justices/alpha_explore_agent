@@ -73,7 +73,7 @@ class DatasetReviewTests(DatabaseCase):
         receipt = app.supervisor.wait(tid)
         self.assertEqual(receipt["status"], "completed", receipt)
         self.assertEqual(calls.count("review_dataset_results"), 1)
-        views = DatabaseViews(SimpleNamespace(reader=self.reader, cleanup_enabled=False))
+        views = DatabaseViews(SimpleNamespace(reader=self.reader))
         campaign, = views.history("/api/campaigns", {"task_id": tid})["items"]
         self.assertFalse(views.history("/api/campaigns", {"owner": "unassigned"})["items"])
         query = {"id": campaign["research_id"], "task_id": tid}
@@ -147,7 +147,7 @@ class AttributionQueryTests(DatabaseCase):
         from alpha_research.cli import main
 
         tid, bid = self.task["task_id"], self.batch["batch_id"]
-        views = DatabaseViews(SimpleNamespace(reader=self.reader, cleanup_enabled=False))
+        views = DatabaseViews(SimpleNamespace(reader=self.reader))
         with patch.dict("os.environ", self.env):
             for args in (["--task-id", tid, "--batches"], ["--report", "batches"]):
                 captured = StringIO()
@@ -219,7 +219,7 @@ class AttributionQueryTests(DatabaseCase):
 
 class AssessmentBrowserTests(AuditCase):
     def views(self):
-        return DatabaseViews(SimpleNamespace(reader=self.reader, cleanup_enabled=False))
+        return DatabaseViews(SimpleNamespace(reader=self.reader))
 
     def test_alpha_filter_and_comparison_use_the_full_database_inventory(self):
         self.children(first="COMPLETE", second="COMPLETE")
@@ -248,7 +248,23 @@ class AssessmentBrowserTests(AuditCase):
         self.assertEqual([r["alpha_id"] for r in first["items"] + second["items"]], ["A", "Z"])
         filtered = views.alpha_report({"page_size": 1, "minSharpe": "2"})
         self.assertEqual((filtered["total"], filtered["items"][0]["alpha_id"]), (1, "Z"))
-        self.assertEqual(filtered["options"]["regions"], ["USA"])
+        options = filtered["options"]
+        self.assertEqual(options["regions"], ["USA"])
+        self.assertEqual(options["workflows"], ["regular"])
+        self.assertEqual(options["metrics"], sorted(set(options["metrics"])))
+        self.assertIn("turnover", options["metrics"])
+        self.assertNotIn("drawdown", options["metrics"])
+        selected = views.alpha_report({
+            "region": "USA", "workflow": "regular", "q": "z",
+            "minFitness": "1.4", "maxTurnover": "0.25", "metric": "sharpe",
+            "minMetric": "2.1", "maxMetric": "2.1",
+        })
+        self.assertEqual([row["alpha_id"] for row in selected["items"]], ["Z"])
+        for filters in ({"maxTurnover": "0"}, {"maxDrawdown": "0.3"}, {"metric": "coverage", "minMetric": "0"}):
+            with self.subTest(filters=filters):
+                self.assertEqual(views.alpha_report(filters)["total"], 0)
+        with self.assertRaises(ValueError):
+            views.alpha_report({"metric": "coverage", "minMetric": "not-a-number"})
         self.assertEqual([r["alpha_id"] for r in views.alpha_report({}, ["A", "Z"])["items"]], ["A", "Z"])
 
     def test_browser_excludes_mock_sources_and_rejects_conflicting_review_identity(self):
@@ -273,7 +289,7 @@ class AssessmentBrowserTests(AuditCase):
             self.admin.execute("""INSERT INTO ar.platform_account(account_id,origin,account_namespace,source_type)
                 VALUES(%s,%s,%s,%s)""", (uuid4(), self.client.base_url, self.namespace, source))
             with open_database_tasks(environment=dict(self.env, ALPHA_RESEARCH_DB_SOURCE=source)) as reader:
-                isolated = DatabaseViews(SimpleNamespace(reader=reader, cleanup_enabled=False))
+                isolated = DatabaseViews(SimpleNamespace(reader=reader))
                 self.assertEqual(isolated.alpha_report({})["total"], 0)
                 self.assertEqual(isolated.alpha_report({"task_id": self.task["task_id"]}, ["AA"])["total"], 0)
                 with self.assertRaises(TaskStorageError):
@@ -357,7 +373,7 @@ class BatchPageTests(DatabaseCase):
         task, grant = self.start(self.register())
         self.schedule.freeze_scope(grant)
         other = self.register(resolved(SuperRequest("different task", "USA")))
-        view = DatabaseViews(SimpleNamespace(reader=self.reader, cleanup_enabled=False))
+        view = DatabaseViews(SimpleNamespace(reader=self.reader))
         rid = self.reader.inspect(task["task_id"])["research_id"]
         opts = dict(task_id=task["task_id"], page_size=100, direction="asc")
         previous = 0

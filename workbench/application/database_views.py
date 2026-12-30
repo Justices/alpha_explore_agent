@@ -75,6 +75,21 @@ def task_view(row, permits):
             "stop_reason": row["reason"], "storage": "postgresql"}
 
 
+def scope_stop_reason(issues):
+    reasons = {row["reason"] for row in issues}
+    if reasons <= {"NO_ELIGIBLE_DATASET", "no_eligible_dataset_confirmed"}:
+        return "目录中没有符合范围的 Dataset，未启动回测。"
+    missing = [row["dataset_id"] for row in issues if row["reason"] == "NO_VALID_COMBINATION"]
+    parts = []
+    if missing:
+        names = "、".join(missing[:5])
+        parts.append(f"{names}等 {len(missing)} 个 Dataset 无有效组合" if len(missing) > 5
+                     else f"{names} 无有效组合")
+    if reasons - {"NO_VALID_COMBINATION"}:
+        parts.append("平台目录证据不足，无法核实全部组合")
+    return "，".join(parts) + "。请核对研究范围后新建任务。"
+
+
 class DatabaseViews:
     def __init__(self, database, arguments=()):
         self.db = database
@@ -172,6 +187,10 @@ class DatabaseViews:
             snapshot = self.reader.inspect(task_id)
             if (snapshot["launch_id"], snapshot["revision"]) != (task["action_launch_id"], task["action_revision"]):
                 raise TaskStorageError("TASK_CHANGED")
+            if snapshot.get("scope_issues"):
+                task["scope_issues"] = snapshot["scope_issues"]
+                task["unexamined"] = snapshot["unexamined"]
+                task["stop_reason"] = scope_stop_reason(snapshot["scope_issues"])
             if snapshot.get("publication"):
                 task["publication"] = snapshot["publication"]
             if snapshot.get("closed_at") and (snapshot["status"] != "completed" or task["mode"] != "profile"):

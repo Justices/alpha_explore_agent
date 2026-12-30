@@ -180,7 +180,7 @@ class ProviderClientTests(TestCase):
         self.assertEqual(
             (
                 _provider_response := client.complete(
-                    ProviderRequest.create("select_dataset", {"region": "GLB"})
+                    ProviderRequest.create("select_scope", {"region": "GLB"})
                 )
             ).decision,
             {"dataset_id": "risk60"},
@@ -191,8 +191,9 @@ class ProviderClientTests(TestCase):
         self.assertEqual(opts["max_retries"], 0)
         self.assertEqual(request["model"], "research-model")
         self.assertEqual(request["response_format"], {"type": "json_object"})
-        self.assertIn("select_dataset", request["messages"][0]["content"])
+        self.assertIn("select_scope", request["messages"][0]["content"])
         self.assertNotIn("tools", request)
+        self.assertNotIn("max_tokens", request)
         self.assertEqual(
             _provider_response.receipt.usage,
             {"prompt_tokens": 31, "completion_tokens": 9},
@@ -225,7 +226,7 @@ class ProviderClientTests(TestCase):
                 "api_key_env": "TEST_MODEL_KEY",
             })
         with self.assertRaises(ModelError):
-            (_provider_response := client.complete(ProviderRequest.create("select_dataset", {}))).decision
+            (_provider_response := client.complete(ProviderRequest.create("select_scope", {}))).decision
 
     def test_old_raw_http_providers_are_rejected(self):
         for provider in ("openai_compatible", "anthropic_compatible", "json_http"):

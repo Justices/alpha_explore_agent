@@ -50,13 +50,10 @@ def sample_context(partition, *, maximum=100, member_ids=None):
         context["classification_constraints"] = (
             "Classify entire Datasets by economic object, source, information type or timing. "
             "Use only id, name or description rules. Never infer a field_family or measured results.")
+    hints = partition.get("knowledge_hints", {"status": "NOT_FOUND", "items": []})
+    context["optional_knowledge"] = hints
     if len(canonical_json_bytes(context)) > 60000:
-        raise ValueError("cognition sample exceeds evidence budget; choose a smaller sample")
-    if partition.get("cognition_schema_version") in (2, 3):
-        hints = partition.get("knowledge_hints", {"status": "NOT_FOUND", "items": []})
-        enriched = {**context, "optional_knowledge": hints}
-        context = enriched if len(canonical_json_bytes(enriched)) <= 60000 else {
-            **context, "optional_knowledge": {"status": "PARTIAL", "items": [], "reason": "CONTEXT_BYTE_LIMIT"}}
+        context["optional_knowledge"] = {"status": "PARTIAL", "items": [], "reason": "CONTEXT_BYTE_LIMIT"}
         if len(canonical_json_bytes(context)) > 60000:
             raise ValueError("cognition sample exceeds evidence budget; choose a smaller sample")
     return context

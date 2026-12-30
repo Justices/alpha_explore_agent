@@ -47,7 +47,7 @@ class CliProviderDiagnosticTests(unittest.TestCase):
                     return_value="offline"),
               patch("subprocess.run", side_effect=subprocess.TimeoutExpired("private", 240)),
               self.assertRaises(ModelError) as timeout):
-            provider.complete(ProviderRequest.create("analyze_field_semantics", {}))
+            provider.complete(ProviderRequest.create("discover_field_semantics_v2", {}))
         self.assertEqual(timeout.exception.reason, "TIMEOUT")
         self.assertNotIn("private", str(timeout.exception))
 
@@ -170,7 +170,7 @@ class CliProviderDiagnosticTests(unittest.TestCase):
                 with self.assertLogs("alpha_runtime.alpha_research.integrations.model.providers.cli",
                                      level="ERROR") as captured:
                     with self.assertRaisesRegex(ModelError, "invalid JSON decision") as failure:
-                        provider.complete(ProviderRequest.create("construct_field_expressions", {}))
+                        provider.complete(ProviderRequest.create("construct_batch", {}))
                 self.assertIn("reason=" + reason, captured.output[0])
                 self.assertNotIn("private-fixture", captured.output[0])
                 self.assertEqual(failure.exception.receipt.response_text, message)

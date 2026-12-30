@@ -12,7 +12,7 @@ def campaign_key(request):
 
 def campaign_work_items(plan):
     by_dataset = [
-        [{"dataset_id": dataset["dataset_id"], "category": dataset["category"],
+        [{"dataset_id": dataset["dataset_id"], "category": combo.get("category", dataset["category"]),
           "region": combo["region"], "delay": combo["delay"], "universe": combo["universe"]}
          for combo in dataset["combinations"]]
         for dataset in plan["datasets"]]

@@ -40,14 +40,20 @@ DECLARE r research_run:=authorized_run(a,p,worker,'batch');
         scope_id uuid; item jsonb; sub text; pos integer:=0; idx integer:=0;
 BEGIN
     IF r.mode NOT IN ('campaign','case','batch') OR jsonb_typeof(plan->'items') IS DISTINCT FROM 'array'
-       OR plan->>'research_id' IS DISTINCT FROM r.research_id OR plan->'unresolved' IS DISTINCT FROM '[]'::jsonb
+       OR plan->>'research_id' IS DISTINCT FROM r.research_id OR jsonb_typeof(plan->'unresolved') IS DISTINCT FROM 'array'
+       OR (plan->'unresolved'<>'[]'::jsonb AND plan->'items'<>'[]'::jsonb)
        OR NOT EXISTS (SELECT FROM research_evidence e WHERE e.account_id=a AND e.project_id=p
           AND e.evidence_id=(plan->>'settings_id')::uuid AND e.kind='settings' AND e.selection_mode='FULL'
           AND e.owner_kind='research' AND e.owner_id=r.research_id AND e.usage_key='scope-settings')
        OR EXISTS (SELECT FROM research_batch WHERE account_id=a AND research_id=r.research_id) THEN
         RAISE EXCEPTION 'Missing or invalid scope' USING ERRCODE='23514';
     END IF;
-    scope_id:=task_proof(a,p,'research',r.research_id,'scope','regular_scope',plan_bytes,r.request_id);
+    scope_id:=task_proof(a,p,'research',r.research_id,'scope','regular_scope',plan_bytes,r.request_id,
+        metadata=>jsonb_build_object('blocked',plan->'items'='[]'::jsonb));
+    IF plan->'unresolved'<>'[]'::jsonb THEN
+        -- Keep the catalog and gaps. Never admit a subset or create work from this snapshot.
+        RETURN plan;
+    END IF;
     IF jsonb_array_length(plan->'items')=0 THEN
         IF r.mode<>'campaign' OR req->>'dataset_ids' IS NOT NULL
            OR jsonb_array_length(plan->'catalogs') IS NOT DISTINCT FROM 0
@@ -122,7 +128,8 @@ LANGUAGE sql STABLE SET search_path=pg_catalog,ar,pg_temp AS $$
             THEN EXISTS (SELECT FROM research_run r WHERE r.account_id=b.account_id AND r.research_id=b.research_id
                 AND r.mode IN ('case','batch') AND b.attempt_no>=r.campaign_batch_limit) END,
         'dataset_ready',CASE WHEN b.status='completed' AND b.subtask_id IS NOT NULL
-            THEN dataset_positions_complete(b.account_id,b.research_id,b.subtask_id) END,
+            THEN b.round_no=dataset_expected_visits(b.account_id,b.research_id,b.subtask_id)
+                 AND dataset_positions_complete(b.account_id,b.research_id,b.subtask_id) END,
         'groups',ARRAY(SELECT i.group_key FROM simulation_intent i WHERE i.account_id=b.account_id
             AND i.research_id=b.research_id AND i.batch_id=b.batch_id ORDER BY i.group_key))
     FROM (SELECT 1) seed
@@ -228,7 +235,8 @@ BEGIN
     IF FOUND THEN RETURN batch_view(b); END IF;
     SELECT evidence_id INTO STRICT scope_id FROM research_evidence WHERE account_id=a AND project_id=p
         AND owner_kind='research' AND owner_id=r.research_id AND usage_key='scope' AND kind='regular_scope'
-        AND parent_id=r.request_id;
+        AND parent_id=r.request_id
+        AND provenance->'blocked' IS DISTINCT FROM 'true'::jsonb;
     SELECT coalesce(max(attempt_no),0)+1 INTO step_no FROM research_batch
         WHERE account_id=a AND research_id=r.research_id;
     IF r.mode='campaign' THEN

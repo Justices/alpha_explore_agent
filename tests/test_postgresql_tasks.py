@@ -16,7 +16,6 @@ from uuid import uuid4
 
 from alpha_research.agents.decisions import DecisionIdentity, DecisionRequest
 from alpha_research.agents.model_contracts import ProviderResponse
-from alpha_research.application.database_schedule import IncompleteScope
 from alpha_research.application.database_tasks import register_research
 from alpha_research.application.task_composition import (
     open_database_calls,
@@ -26,7 +25,7 @@ from alpha_research.application.task_composition import (
 from alpha_research.domain.catalog_storage import CatalogKey
 from alpha_research.domain.requests import RegularRequest, SuperRequest, OptimizationRequest
 from alpha_research.domain.research_contract import IncompatibleResearchTaskError
-from alpha_research.domain.task_execution import ExecutionGrant, TaskStorageError, current_revision
+from alpha_research.domain.task_execution import ExecutionGrant, IncompleteScope, TaskStorageError, current_revision
 from tests.postgresql_instance import temporary_postgres
 from tests.test_postgresql_catalog import _cli
 
@@ -219,7 +218,7 @@ class PostgreSQLTasks(DatabaseCase):
         self.assertEqual(self.writer.close(unknown, self.lease, receipt=fence)["launch_status"], "isolated")
         self.assertEqual(self.occupied(), 0)
 
-    def test_incomplete_catalog_fails_closed_verified_empty_can_complete(self):
+    def test_unverified_lease_cannot_freeze_and_verified_empty_cannot_complete(self):
         self.seed(())
         task, grant = self.start()
         before = self.sql("SELECT count(*) FROM ar.research_evidence WHERE account_id=%s")
@@ -230,24 +229,62 @@ class PostgreSQLTasks(DatabaseCase):
         self.assertTrue(task["unsettled"])
         plan = self.schedule.freeze_scope(grant)
         self.assertEqual(plan["items"], [])
-        self.assertFalse(self.reader.inspect(task["task_id"])["unsettled"])
-        closed = self.finish(task, "completed")
-        self.assertEqual(closed["status"], "completed")
+        self.assertTrue(self.reader.inspect(task["task_id"])["unsettled"])
+        draining = self.writer.drain(task, self.lease)
         with self.assertRaises(TaskStorageError):
-            self.writer.requeue(closed, action_id=uuid4().hex, command="resume")
-        explicit = resolved(RegularRequest("explicit", "USA", universe="TOP", dataset_ids=["absent"]))
-        _, grant = self.start(self.register(explicit))
+            self.writer.finish(draining, self.lease, status="completed", reason="empty", unresolved_refs=[])
+        ended = self.writer.finish(
+            draining, self.lease, status="unresolved", reason="REGULAR_SCOPE_UNRESOLVED", unresolved_refs=[]
+        )
+        closed = self.writer.close(ended, self.lease, receipt=self.receipt(ended))
+        self.assertEqual(closed["status"], "unresolved")
+        for command in ("resume", "continue"):
+            with self.assertRaises(TaskStorageError):
+                self.writer.requeue(closed, action_id=uuid4().hex, command=command)
+
+    def test_missing_requested_dataset_retains_scope_without_admitting_subset(self):
+        self.seed()
+        request = RegularRequest("explicit", "USA", universe="TOP", dataset_ids=["demo", "absent"])
+        task, grant = self.start(self.register(resolved(request)))
         with self.assertRaises(IncompleteScope) as error:
             self.schedule.freeze_scope(grant)
-        self.assertEqual(error.exception.unresolved[0]["dataset_id"], "absent")
+        issues = [{"dataset_id": "absent", "reason": "NO_VALID_COMBINATION"}]
+        self.assertEqual(error.exception.unresolved, issues)
         self.assertEqual(
             self.sql(
-                """SELECT count(*) FROM ar.research_evidence WHERE account_id=%s
-            AND owner_id=%s AND kind IN ('settings','datasets','empty_scope')""",
+                """SELECT count(DISTINCT kind) FROM ar.research_evidence WHERE account_id=%s
+                AND owner_id=%s AND kind IN ('settings','datasets','regular_scope')""",
                 grant.research_id,
             ),
-            0,
+            3,
         )
+        with self.assertRaises(TaskStorageError):
+            self.schedule.reserve(grant, batch_id="forbidden")
+        self.assertEqual(self.reader.batches(task["task_id"])["datasets"], [])
+        self.seed(("demo", "absent"))
+        with self.assertRaises(IncompleteScope) as frozen:
+            self.schedule.freeze_scope(grant)
+        self.assertEqual(frozen.exception.unresolved, issues)
+        draining = self.writer.drain(task, self.lease)
+        ended = self.writer.finish(
+            draining, self.lease, status="unresolved", reason=error.exception.code, unresolved_refs=[]
+        )
+        closed = self.writer.close(ended, self.lease, receipt=self.receipt(ended))
+        self.assertEqual(closed["scope_issues"], issues)
+        self.assertEqual([(r["dataset_id"], r["universe"]) for r in closed["unexamined"]], [("demo", "TOP")])
+
+    def test_requested_dataset_missing_only_in_one_complete_universe(self):
+        self.seed(universes=("TOP", "ALT"))
+        self.client.data["/data-sets"] = []
+        self.refresh(CatalogKey("datasets", "USA", 1, "ALT"))
+        request = RegularRequest("explicit", "USA", dataset_ids=["demo"])
+        _, grant = self.start(self.register(resolved(request)))
+        plan = self.schedule.freeze_scope(grant)
+        self.assertEqual(plan["unresolved"], [])
+        self.assertEqual({c["scope"]["universe"]: c["count"] for c in plan["catalogs"]}, {"TOP": 1, "ALT": 0})
+        row, = plan["items"]
+        self.assertEqual((row["dataset_id"], row["universe"], row["category"]), ("demo", "TOP", "analyst"))
+        self.assertEqual(self.schedule.reserve(grant, batch_id="B1")["universe"], "TOP")
 
     def test_schedule_order_budget_held_and_stale_revision(self):
         self.seed(("other", "demo"), universes=("TOP", "ALT"))
@@ -1339,7 +1376,7 @@ class PostgreSQLTasks(DatabaseCase):
                     inbox.save_review(digest, review)
             from workbench.application.database_views import DatabaseViews
 
-            views = DatabaseViews(SimpleNamespace(reader=self.reader, cleanup_enabled=False))
+            views = DatabaseViews(SimpleNamespace(reader=self.reader))
             query = dict(id=queued["research_id"], task_id=queued["task_id"])
             review_row, = views.query("/api/campaign-detail", dict(query, view="reviews"))["items"]
             self.assertEqual((review_row["selection"], review_row["branch"]), (None, "not_selected"))
@@ -1935,7 +1972,7 @@ class PostgreSQLTasks(DatabaseCase):
         self.assertEqual(model.lookup(grant.research_id, "field/1"), again)
         with self.assertRaises(TaskStorageError):
             model.reserve(
-                grant, batch, replace(request, context_json='{"round_index": 1}'), position="field/1"
+                grant, batch, replace(request, context_json='{"core_fields":["z"],"dataset_id":"demo"}'), position="field/1"
             )
         with self.assertRaises(TaskStorageError):
             model.reserve(grant, batch, request, position="field/2")
@@ -1965,12 +2002,12 @@ class PostgreSQLTasks(DatabaseCase):
             self.assertEqual(code, 0)
             self.assertEqual(json.loads(output), usage)
 
-    def test_parallel_field_wait_requires_the_same_process_ownership(self):
+    def test_same_dataset_calls_wait_locally_and_refuse_overlapping_reservations(self):
         from alpha_research.application.database_model import ModelDelivery
 
         model, request, task, grant, batch = self.model_session()
-        ready, finish = Event(), Event()
-        peer = replace(request, context_json='{"dataset_id":"demo","round_index":1}')
+        ready, finish, attempted = Event(), Event(), Event()
+        peer = replace(request, context_json='{"core_fields":["z"],"dataset_id":"demo"}')
 
         def first_call(request, call_id):
             ready.set()
@@ -1979,27 +2016,36 @@ class PostgreSQLTasks(DatabaseCase):
             return ProviderResponse.create({"result": 1})
 
         def second_call(request, call_id):
-            self.assertEqual(self.reader.model_totals(task["task_id"])["in_flight"], 2)
+            self.assertTrue(finish.is_set())
+            self.assertEqual(self.reader.model_totals(task["task_id"])["in_flight"], 1)
             return ProviderResponse.create({"result": 2})
 
+        def wait_for_turn():
+            attempted.set()
+            return model.evaluate(grant, batch, peer, position="proposal/2",
+                                  invoke=ModelDelivery(lambda: False, second_call))
+
         blocked = ModelDelivery(lambda: False, Mock(side_effect=AssertionError("unexpected delivery")))
-        with ThreadPoolExecutor(1) as executor:
-            future = executor.submit(model.evaluate, grant, batch, request, position="field/1",
+        with ThreadPoolExecutor(2) as executor:
+            future = executor.submit(model.evaluate, grant, batch, request, position="proposal/1",
                                      invoke=ModelDelivery(lambda: False, first_call))
             try:
                 self.assertTrue(ready.wait(10))
                 with open_database_calls(configuration=CONFIG, environment=self.env) as outsider:
                     with self.assertRaises(TaskStorageError):
-                        outsider.evaluate(grant, batch, peer, position="field/2", invoke=blocked)
-                model.evaluate(grant, batch, peer, position="field/2",
-                               invoke=ModelDelivery(lambda: False, second_call))
+                        outsider.evaluate(grant, batch, peer, position="proposal/2", invoke=blocked)
+                queued = executor.submit(wait_for_turn)
+                self.assertTrue(attempted.wait(10))
+                with self.assertRaises(TimeoutError):
+                    queued.result(timeout=0.25)
             finally:
                 finish.set()
             future.result()
+            queued.result(timeout=10)
         self.assertEqual(self.reader.model_totals(task["task_id"])["in_flight"], 0)
-        held = model.reserve(grant, batch, peer, position="field/3")
+        held = model.reserve(grant, batch, peer, position="proposal/3")
         with self.assertRaises(TaskStorageError):
-            model.evaluate(grant, batch, request, position="field/4", invoke=blocked)
+            model.evaluate(grant, batch, request, position="proposal/4", invoke=blocked)
         model.settle(held, response=ProviderResponse.create({"result": 3}))
 
     def test_model_unknown_is_not_a_retry_authorization(self):
@@ -2013,7 +2059,7 @@ class PostgreSQLTasks(DatabaseCase):
         model.settle(first, error_code="TIMEOUT")
         self.assertEqual(model.read(first)["response"]["error_code"], "TIMEOUT")
         second = model.reserve(
-            grant, batch, replace(request, context_json='{"round_index":1}'), position="field/2"
+            grant, batch, replace(request, context_json='{"core_fields":["z"],"dataset_id":"demo"}'), position="field/2"
         )
         self.assertEqual(second["reservation_no"], 2)
         model.confirm_unknown(second, reason="transport lost after provider acceptance")

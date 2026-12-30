@@ -15,12 +15,6 @@ class ScopeCatalog(Protocol):
     def consume(self, key: CatalogKey, usage: str) -> FrozenCatalog: ...
 
 
-class IncompleteScope(TaskStorageError):
-    def __init__(self, unresolved):
-        super().__init__("REGULAR_SCOPE_UNRESOLVED")
-        self.unresolved = unresolved
-
-
 class _FrozenDiscovery:
     """No details fallback. A platform row without exact scope evidence stays unresolved."""
 
@@ -68,13 +62,13 @@ def discover_schedule(research_id, request, catalog: ScopeCatalog):
     verified_empty = (original.mode == "campaign" and original.dataset_ids is None
                       and issues == [{"reason": "no_eligible_dataset_confirmed"}]
                       and plan["catalogs"] and all(row["count"] == 0 for row in plan["catalogs"]))
-    if issues and not verified_empty:
-        raise IncompleteScope(issues)
     items = campaign_work_items(plan)
     for item in items:
-        if not item["category"]:
-            raise IncompleteScope([{**item, "reason": "category_unverified"}])
         item["support_id"] = gateway.support[item["universe"]]
-    return {"research_id": research_id, "items": items, "settings_id": str(settings.evidence_id),
-            "catalogs": [{**row, "evidence_id": gateway.support[row["scope"]["universe"]]}
-                         for row in plan["catalogs"]], "unresolved": []}
+    schedule = {"research_id": research_id, "items": items, "settings_id": str(settings.evidence_id),
+                "catalogs": [{**row, "evidence_id": gateway.support[row["scope"]["universe"]]}
+                             for row in plan["catalogs"]], "unresolved": []}
+    if issues and not verified_empty:
+        # Do not quietly execute just the proven subset of a blocked request.
+        schedule.update(items=[], unresolved=issues, unexamined=items)
+    return schedule

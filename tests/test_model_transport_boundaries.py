@@ -101,7 +101,7 @@ class ModelTransportBoundaryTests(unittest.TestCase):
             self.assertEqual(
                 (
                     _provider_response := client.complete(
-                        ProviderRequest.create("select_dataset", {"region": "CHN"})
+                        ProviderRequest.create("select_scope", {"region": "CHN"})
                     )
                 ).decision,
                 {"ok": True},

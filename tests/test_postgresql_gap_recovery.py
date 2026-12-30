@@ -28,6 +28,7 @@ from alpha_research.state.postgresql.batches import ResearchBatchStore
 from alpha_research.state.postgresql.simulations import SimulationStore
 from alpha_research.workflows.regular.batch_feedback import request_key
 from tests.database_case import DatabaseCase, resolved
+from workbench.application.database_views import DatabaseViews
 
 
 class FieldPoolTests(TestCase):
@@ -51,7 +52,7 @@ class FieldPoolTests(TestCase):
 
 
 class ComparisonBudgetTests(TestCase):
-    def proposal(self, stages, budget, failed=None, planned=()):
+    def proposal(self, stages, budget, failed=None, planned=(), *, knowledge=None, refs=None):
         fields = [{"id": "z"}]
         rows = []
         for index, stage in enumerate(stages):
@@ -60,6 +61,9 @@ class ComparisonBudgetTests(TestCase):
                 comparison.update(signal_index=index + 1, signal_count=len(stages), parent_expression=None,
                                   structure_fingerprint=str(index) * 64)
             rows.append(dict(field_id="z", research={}, expression=("rank(z)", "z", "-z")[index], comparison=comparison))
+
+        if refs is not None:
+            rows[0]["knowledge_refs"] = refs
 
         def decide(task, context):
             if task == "construct_batch":
@@ -70,10 +74,29 @@ class ComparisonBudgetTests(TestCase):
                        for i, row in enumerate(context["variants"])]
             return SimpleNamespace(decision={"reviews": reviews}, call_id="test-review")
 
-        return regular_proposal(SimpleNamespace(decide=decide), {"objective": "synthetic"},
+        self.decide = Mock(side_effect=decide)
+        return regular_proposal(SimpleNamespace(decide=self.decide), {"objective": "synthetic"},
                                 {"dataset_id": "demo", "ppa": False, "operators": []}, {},
                                 fields=fields, evidence={}, remaining=budget, planned=planned,
-                                prior={"observations": []})
+                                prior={"observations": []}, knowledge=knowledge)
+
+    def test_adoption_requires_an_exact_reference_in_the_current_field_packet(self):
+        stages = ["baseline", "mechanism", "control"]
+        method = dict(kind="research_method", id="m", sha256="a" * 64)
+        other = dict(kind="signal_pattern", id="off-packet", sha256="b" * 64)
+        knowledge = {"items": [method, dict(other, field_ids=["out_of_scope"])]}
+        ref = dict(method, impact="Defined the baseline")
+        groups, _ = self.proposal(stages, 3, knowledge=knowledge, refs=[ref])
+        self.assertEqual(groups[0][0]["research"]["knowledge_refs"], [ref])
+        self.assertNotIn("knowledge_refs", groups[0][1]["research"])
+        for invalid in ([dict(ref, sha256="c" * 64)], [dict(other, impact="unavailable")],
+                        [ref, ref], [dict(ref, impact=" ")]):
+            with self.subTest(refs=invalid):
+                groups, rejected = self.proposal(stages, 3, knowledge=knowledge, refs=invalid)
+                self.assertEqual(groups, [])
+                self.assertEqual(rejected[0], {"reason": "knowledge_reference_mismatch",
+                                               "expressions": ["rank(z)", "z", "-z"]})
+                self.assertEqual([c.args[0] for c in self.decide.call_args_list], ["construct_batch"])
 
     def test_duplicate_control_rejects_the_whole_comparison_but_not_independent_signals(self):
         planned = [request_key("  z ", {})]
@@ -192,6 +215,13 @@ class GapRecoveryTests(DatabaseCase):
         app.supervisor.dispatch()
         self.assertEqual(app.supervisor.wait(tid)["status"], "unresolved")
         self.assertEqual(self.reader.batches(tid)["rows"], [])
+        snapshot = self.reader.inspect(tid)
+        self.assertEqual(snapshot["scope_issues"], [{"reason": "NO_ELIGIBLE_DATASET"}])
+        views = DatabaseViews(SimpleNamespace(reader=self.reader, permits=lambda role: True))
+        detail = views.detail(tid, "detail", {"view": "overview"})
+        self.assertEqual(detail["scope_issues"], snapshot["scope_issues"])
+        self.assertIn("没有符合范围的 Dataset", detail["stop_reason"])
+        self.assertFalse({"resume", "continue"}.intersection(detail["available_actions"]))
         self.assertEqual(self.sql("""
             SELECT ar.evidence_json(account_id,evidence_id)->>'reason' FROM ar.research_evidence
             WHERE account_id=%s AND kind='empty_scope' AND usage_key='no-dataset'"""), "NO_ELIGIBLE_DATASET")

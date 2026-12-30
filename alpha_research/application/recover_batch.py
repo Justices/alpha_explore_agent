@@ -102,25 +102,33 @@ def recover_remaining_results(grant, batch, *, read, complete_group, check_stop,
     raise TaskStorageError("BATCH_ABANDONED")
 
 
-def recover_batch(grant, batch, *, generation, redispatch, collect, assess, close):
+def recover_batch(grant, batch, *, generation, redispatch, collect):
     """Resume an existing formal generation. This path cannot construct new groups."""
     current = redispatch(grant, batch, dispatch_id=uuid4().hex)
     plan = generation(grant, current)
-    if not plan or set(current["groups"]) != {g["key"] for g in plan["groups"]}:
+    keys = [g["key"] for g in plan["groups"]] if plan else []
+    if (not keys or len(keys) != len(set(keys)) or len(keys) != len(current["groups"])
+            or set(current["groups"]) != set(keys)):
         raise TaskStorageError("INCOMPLETE_GENERATION")
-    packets = [collect(g["key"]) for g in plan["groups"]]
-    peers = [row["alpha_id"] for packet in packets for row in packet["results"]]
-    for packet in packets:
-        assess(packet, peers)
-    return close(current, len(peers))
+    packets = []
+    for key in keys:
+        packet = collect(grant, key)
+        if (packet["research_id"], packet["batch_id"], packet["group_key"]) != (
+                grant.research_id, current["batch_id"], key):
+            raise TaskStorageError("RECOVERY_TARGET_CHANGED")
+        packets.append(packet)
+    return current, packets
 
 
-def recover_intent(grant, batch, target, *, read, submit, reconcile, check_stop):
-    for key in batch["groups"]:
-        original = read(grant.research_id, key)
-        if target != str(original["intent_id"]):
-            continue
-        if original["attempt_status"] == "PROVEN_UNSENT":
-            check_stop()
-            submit(grant, original, retry_attempt=original["attempt_id"])
-        return reconcile(grant.research_id, key)
+def recover_intent(grant, batches, target, *, read, submit, reconcile, check_stop):
+    """Only the identified original attempt can receive a proven-unsent retry."""
+    for batch in batches:
+        for key in batch["groups"]:
+            original = read(grant.research_id, key)
+            if target != str(original["intent_id"]):
+                continue
+            if original["attempt_status"] == "PROVEN_UNSENT":
+                check_stop()
+                submit(grant, original, retry_attempt=original["attempt_id"])
+            return reconcile(grant.research_id, key)
+    raise TaskStorageError("RECOVERY_TARGET_CHANGED")

@@ -83,6 +83,15 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,ar,pg_temp AS $$
         'target_ref',coalesce(l.target_ref,evidence_json(a,l.manifest_id)->>'target'),
         'contract_version',t.contract_version,'closed_at',l.closed_at,
         'unsettled',task_has_unsettled(a,tid),'pending_groups',coalesce(o.pending_groups,0))
+        || CASE WHEN t.stop_reason='REGULAR_SCOPE_UNRESOLVED' THEN coalesce((
+            SELECT jsonb_build_object(
+                'scope_issues',CASE WHEN doc->'unresolved'<>'[]'::jsonb THEN doc->'unresolved'
+                    ELSE '[{"reason":"NO_ELIGIBLE_DATASET"}]'::jsonb END,
+                'unexamined',coalesce(doc->'unexamined','[]'::jsonb))
+            FROM research_evidence e CROSS JOIN LATERAL (SELECT evidence_json(a,e.evidence_id) doc) scope
+            WHERE e.account_id=a AND e.project_id=p AND e.owner_id=r.research_id AND e.owner_kind='research'
+              AND e.kind='regular_scope' AND e.usage_key='scope' AND e.parent_id=r.request_id
+              AND e.provenance->'blocked'='true'::jsonb),'{}'::jsonb) ELSE '{}'::jsonb END
         || CASE WHEN t.mode='profile' THEN jsonb_build_object('publication',profile_outcome(a,tid)) ELSE '{}'::jsonb END
     FROM task_summary s JOIN research_task t USING(account_id,project_id,task_id)
     JOIN research_run r USING(account_id,project_id,task_id)

@@ -4,7 +4,7 @@ from dataclasses import replace
 
 from alpha_research.domain.inline_secrets import refuse_inline_secrets
 from alpha_research.domain.catalog_storage import CatalogUse, EvidenceOwner
-from alpha_research.domain.task_execution import TaskStorageError, required_id
+from alpha_research.domain.task_execution import IncompleteScope, TaskStorageError, required_id
 from alpha_research.domain.optimization import source_properties_digest
 from alpha_research.state.fingerprint import canonical_json_bytes, canonical_json_text, fingerprint_json
 from alpha_research.state.postgresql.catalog import CatalogQueries
@@ -47,11 +47,14 @@ class ResearchBatchStore:
         worker = worker_identity(grant)
         with task_transaction(self._database) as session:
             source = result(session, sql.REGULAR_SCOPE_INPUT, worker)
-            if source["saved"] is not None:
-                return source["saved"]
-            plan = self._discover(grant.research_id, source["request"], _ScopeInputs(session, grant.research_id))
-            return result(session, sql.SAVE_REGULAR_SCOPE,
-                          worker, canonical_json_bytes(plan))
+            plan = source["saved"]
+            if plan is None:
+                plan = self._discover(grant.research_id, source["request"], _ScopeInputs(session, grant.research_id))
+                plan = result(session, sql.SAVE_REGULAR_SCOPE, worker, canonical_json_bytes(plan))
+        # Keep the original evidence even when no position can be authorized.
+        if plan["unresolved"]:
+            raise IncompleteScope(plan["unresolved"])
+        return plan
 
     def native_evidence(self, grant, position):
         bid, _ = _position(grant, position)

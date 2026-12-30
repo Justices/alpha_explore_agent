@@ -42,4 +42,25 @@ def project_research_hints(hints, allowed):
             continue
         selected.append(item)
     result["items"] = selected
+    if not selected:
+        result.pop("reference_format", None)
     return result
+
+
+def valid_knowledge_refs(refs, projected):
+    """Only explicit, versioned references in this field packet can claim adoption."""
+    if not isinstance(refs, list):
+        return False
+    identity = ("kind", "id", "sha256")
+    available = {tuple(item[k] for k in identity) for item in (projected or {}).get("items", [])
+                 if all(isinstance(item.get(k), str) and item[k] for k in identity)}
+    seen = set()
+    for ref in refs:
+        if (not isinstance(ref, dict) or set(ref) != {"kind", "id", "sha256", "impact"}
+                or not all(isinstance(value, str) and value.strip() for value in ref.values())):
+            return False
+        key = tuple(ref[k] for k in identity)
+        if key not in available or key in seen:
+            return False
+        seen.add(key)
+    return True

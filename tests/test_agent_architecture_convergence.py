@@ -11,6 +11,7 @@ from alpha_research.application.native_research_run import NativeResearchRun
 from alpha_research.application.prestudy_research_run import PrestudyResearchRun
 from alpha_research.application.regular_research_run import RegularResearchRun
 from alpha_research.application.research_knowledge import ResearchKnowledge
+from alpha_research.application.simulation_execution import SimulationSubmission
 from alpha_research.domain.task_execution import TaskStorageError
 from alpha_research.state.fingerprint import fingerprint_json
 
@@ -43,6 +44,7 @@ class KnowledgeCaptureTests(TestCase):
             scope=SCOPE, dataset_id="demo", fields=FIELDS[:1], profiles=PROFILES)
         self.assertEqual(result["status"], "PARTIAL")
         self.assertTrue(result["advisory_only"])
+        self.assertIn("knowledge_refs", result["reference_format"])
         self.assertEqual([x["kind"] for x in result["items"]], ["research_direction", "research_method"])
         self.assertEqual(result["items"][0]["field_roles"][0]["candidate_fields"], ["z"])
         repository.verified.assert_called_once_with(SOURCE)
@@ -89,6 +91,10 @@ class WorkflowTests(TestCase):
                                 delivery=lambda _: Mock())
         worker.run(SimpleNamespace(task_id="task", research_id="r"),
                    dict(command="intent", mode="campaign", workflow="regular", configuration={}, target="b"))
+        reader.batches.return_value = {"rows": []}
+        with self.assertRaisesRegex(TaskStorageError, "RECOVERY_TARGET_CHANGED"):
+            worker.run(SimpleNamespace(task_id="task", research_id="r"),
+                       dict(command="intent", mode="campaign", workflow="regular", configuration={}, target="missing"))
         groups.submit.assert_not_called()
         groups.reconcile.assert_called_once_with("r", "b")
         groups.publish.assert_not_called()
@@ -113,8 +119,9 @@ class WorkflowTests(TestCase):
                                  {"request": {"objective": "test"}, "business_research_id": "regular:test",
                                   "mode": "campaign", "command": "start", "slots": 1}, {},
                                  catalog=Mock(), schedule=Mock(), results=Mock(), assess=self.fail,
-                                 check_stop=lambda: False, knowledge=capture, evaluate=self.fail, submission=Mock())
-        run.close_regular = Mock()
+                                 check_stop=lambda: False, knowledge=capture, evaluate=self.fail,
+                                 submission=SimulationSubmission(Mock(), check_stop=lambda: False, collect=self.fail))
+        run.complete_batch = Mock()
         batch = {"batch_id": "b", "dataset_id": "demo", "case_id": "case", "pool_id": "p", "groups": [],
                  "research_id": "r", "combination_id": "one", **SCOPE}
         facts = {"pool_id": "p", "settings_id": "s", "operators_id": "o",
@@ -138,6 +145,7 @@ class WorkflowTests(TestCase):
         with patch("alpha_research.application.regular_generation.regular_settings", return_value={}), \
                 patch("alpha_research.application.regular_generation.regular_proposal", return_value=([], [])) as proposal:
             run.execute_plan(batch, 2)
+            run.complete_batch.assert_called_once_with(batch, [])
             self.assertEqual(seed["knowledge_contract"], "regular_advisory_v1")
             self.assertEqual(proposal.call_args.kwargs["knowledge"], capture.return_value)
             run.execute_plan(batch, 1)

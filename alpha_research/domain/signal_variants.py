@@ -1,4 +1,3 @@
-"""Frozen multi-implementation policy and the independent review packet limit."""
+"""Maximum size of an independent signal review packet."""
 
-STANDALONE_POLICY = "structural_variants_v1"
 MAX_REVIEW_VARIANTS = 6

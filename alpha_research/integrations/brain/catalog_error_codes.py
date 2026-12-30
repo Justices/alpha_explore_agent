@@ -134,8 +134,7 @@ def safe_catalog_error_source(exc):
         if (isinstance(name, str)
                 and (name.startswith("alpha_research.integrations.brain.")
                      or name in {"alpha_research.application.brain_driver",
-                                 "alpha_research.state.postgresql.catalog",
-                                 "alpha_research.progress"})):
+                                 "alpha_research.state.postgresql.catalog"})):
             # Modules and function names are from running project code, but
             # enforce a conservative character/length whitelist regardless.
             import re

@@ -533,7 +533,7 @@ class DeploymentTests(unittest.TestCase):
             spec["context_sha"] = sha256(context).hexdigest()
             raw = canonical_json_bytes(spec) + (b" " if bad_identity else b"")
             received = original.execute("""
-                SELECT ar.reserve_model_decision(%s,%s,%s::jsonb,%s,%s,%s,'{}'::text[],NULL)
+                SELECT ar.reserve_model_decision(%s,%s,%s::jsonb,%s,%s,%s,NULL)
             """, (sample.account, sample.project, worker_identity(sample.grant), raw, context,
                   sample.batch["dispatch_id"])).fetchone()[0]
             received.pop("delivery_permit")

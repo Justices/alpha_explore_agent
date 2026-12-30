@@ -1,7 +1,5 @@
 """Regular scope, generation, attribution and the selected independent branch."""
 
-from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
-from functools import partial
 from uuid import uuid4
 
 from alpha_research.agents.decisions import DecisionIdentity, DecisionRequest
@@ -46,9 +44,9 @@ class RegularResearchRun:
             if remaining is not None and remaining <= 0:
                 raise TaskStorageError("EXPRESSION_LIMIT_REACHED")
             batch = self.schedule.reserve(self.grant, batch_id=uuid4().hex)
-            self.regular(batch, scope, remaining)
+            self.dispatch_position(batch, scope, remaining)
 
-    def regular(self, position, scope, remaining):
+    def dispatch_position(self, position, scope, remaining):
         grant = self.grant
         self.catalog.prepare_catalogs()
         item = position if position["combination_id"] else scope["items"][(position["attempt_no"] - 1) % len(scope["items"])]
@@ -60,18 +58,6 @@ class RegularResearchRun:
         self.execute_plan(batch, remaining)
 
     def execute_plan(self, batch, remaining):
-        existing = set(batch["groups"])
-
-        def process(settings, group):
-            key = group["key"]
-            if key in existing:
-                packet = self.results.read(self.grant.research_id, key)
-                if packet.get("abandoned"):
-                    raise TaskStorageError("BATCH_ABANDONED")
-                self.submission.resume_unsent(self.grant, batch, packet)
-                return self.results.collect(self.grant, key)
-            return self.submission.simulate(self.grant, batch, settings, group["variants"], group_key=key)
-
         def decisions_at(position):
             return BatchDecisions(self.evaluate, self.grant, batch, self.business, position=position)
 
@@ -79,26 +65,18 @@ class RegularResearchRun:
                                 generation=self.schedule.generation, checkpoint=self.schedule.generation_progress,
                                 history=self.feedback.snapshot, knowledge=self.knowledge,
                                 context=self.results.context, decisions_at=decisions_at, check_stop=self.check_stop)
-        pending, order, results = set(), [], {}
-        with ThreadPoolExecutor(max_workers=self.inputs["slots"]) as pool:
-            for settings, group in planned:
-                if len(pending) >= self.inputs["slots"]:
-                    done, pending = wait(pending, return_when=FIRST_COMPLETED)
-                    for job in done:
-                        packet = job.result()
-                        results[packet["group_key"]] = packet
-                order.append(group["key"])
-                pending.add(pool.submit(process, settings, group))
-            for job in pending:
-                packet = job.result()
-                results[packet["group_key"]] = packet
-        if existing.difference(order):
-            raise TaskStorageError("UNEXPECTED_GROUP")
-        packets = [results[key] for key in order]
+        packets = self.submission.deliver_groups(self.grant, batch, planned, slots=self.inputs["slots"])
+        self.complete_batch(batch, packets)
+
+    def complete_batch(self, batch, packets):
+        """Use the complete plan as the peer set, including separately recovered groups."""
         peers = [row["alpha_id"] for packet in packets for row in packet["results"]]
         for packet in packets:
             self.assess(packet, peers)
-        self.close_regular(batch, len(peers), packets=packets)
+        report = {"generation_complete": True,
+                  "generation_outcome": "admitted_families" if peers else "no_selected_hypothesis"}
+        closed = self.schedule.complete(self.grant, batch, cursor=len(peers), report=report)
+        self.finish_regular(closed, packets=packets)
 
     def attribute(self, batch, *, packets=None):
         pending = self.schedule.attributions(self.grant, batch)
@@ -107,12 +85,6 @@ class RegularResearchRun:
         current = {**batch, "launch_id": self.grant.launch_id, "execution_id": self.grant.execution_id}
         for position, request in self.feedback.requests(current, pending, packets):
             self.evaluate(self.grant, current, request, position=position)
-
-    def close_regular(self, batch, count, *, packets=None):
-        report = {"generation_complete": True,
-                  "generation_outcome": "admitted_families" if count else "no_selected_hypothesis"}
-        closed = self.schedule.complete(self.grant, batch, cursor=count, report=report)
-        self.finish_regular(closed, packets=packets)
 
     def finish_regular(self, closed, *, packets=None):
         if self.inputs["command"] == "batch" and (self.inputs.get("scope") or {}).get("steps") != ["attribution", "settle"]:
@@ -170,14 +142,16 @@ class RegularResearchRun:
             if not child:
                 raise TaskStorageError("RECOVERY_TARGET_CHANGED")
             return self.finish_child(*child)
-        if scope["steps"] == ["attribution", "settle"] and batch["status"] == "completed":
+        if scope["steps"] == ["attribution", "settle"]:
+            if batch["status"] != "completed":
+                raise TaskStorageError("RECOVERY_TARGET_CHANGED")
             return self.finish_regular(batch)
         if batch["status"] not in {"running", "pending"}:
             raise TaskStorageError("RECOVERY_TARGET_CHANGED")
         self.finish_siblings(batch)
-        return recover_batch(self.grant, batch, generation=self.schedule.generation, redispatch=self.schedule.redispatch,
-                             collect=partial(self.results.collect, self.grant), assess=self.assess,
-                             close=self.close_regular)
+        current, packets = recover_batch(self.grant, batch, generation=self.schedule.generation,
+                                         redispatch=self.schedule.redispatch, collect=self.results.collect)
+        self.complete_batch(current, packets)
 
     def finish_siblings(self, batch):
         return recover_remaining_results(self.grant, batch, read=self.results.read,
@@ -192,12 +166,9 @@ class RegularResearchRun:
         limit = self.inputs["expression_limit"]
         if batch["status"] == "reserved":
             remaining = None if limit is None else max(0, limit - self.schedule.cursor(self.grant)["charged"])
-            return self.regular(batch, self.schedule.freeze_scope(self.grant), remaining)
+            return self.dispatch_position(batch, self.schedule.freeze_scope(self.grant), remaining)
         self.finish_siblings(batch)
         current = self.schedule.redispatch(self.grant, batch, dispatch_id=uuid4().hex)
-        for key in current["groups"]:
-            if self.results.read(self.grant.research_id, key)["attempt_id"] is not None:
-                self.results.collect(self.grant, key)
         remaining = None if limit is None else max(0, limit - self.schedule.cursor(self.grant)["charged"])
         return self.execute_plan(current, remaining)
 
@@ -208,7 +179,9 @@ class RegularResearchRun:
         if (batch["batch_id"] != self.inputs["target"] or len(batch["groups"]) != 1
                 or grant.research_id != item["research_id"]):
             raise TaskStorageError("NATIVE_READBACK_REQUIRED")
-        if batch["status"] == "completed":
+        if self.inputs["scope"]["steps"] == ["settle"]:
+            if batch["status"] != "completed":
+                raise TaskStorageError("RECOVERY_TARGET_CHANGED")
             return self.schedule.complete_scope(grant, batch)
         request = dict(source_alpha_id=item["source_alpha_id"], selection_reason="existing_branch")
         child = self._child_run(grant, request, item["business"])

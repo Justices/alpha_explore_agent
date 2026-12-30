@@ -1,5 +1,5 @@
 """Data cognition semantic rule discovery over the recorded decision port."""
-from alpha_research.knowledge.cognition_discovery import CognitionDecisionPort, sample_context, discovery_result, evidence_limitations
+from alpha_research.knowledge.cognition_discovery import CognitionDecisionPort, discovery_result, evidence_limitations
 from alpha_research.knowledge.intelligence_contracts import text_value
 from alpha_research.knowledge.taxonomy import Taxonomy
 from alpha_research.knowledge.semantic_claims import semantic_profile
@@ -9,12 +9,6 @@ class TaxonomyDiscovery:
     def __init__(self, decisions: CognitionDecisionPort):
         self.decisions = decisions
 
-    def discover(self, partition, *, maximum=100):
-        context = sample_context(partition, maximum=maximum)
-        result = self.propose_rules(partition, context)
-        taxonomy = Taxonomy(**result["specification"])
-        return {**result, "classification": taxonomy.classify(partition["rows"])}
-
     def propose_rules(self, partition, context):
         """Validate rules against the actual model sample before full classification."""
         if (context["kind"] != partition["evidence"]["kind"] or context["scope"] != partition["scope"]
@@ -23,12 +17,8 @@ class TaxonomyDiscovery:
             raise ValueError("rule discovery input differs from catalog")
         if not context["members"]:
             raise ValueError("no platform members available")
-        versioned = partition.get("cognition_schema_version") in (2, 3)
-        task = "discover_data_taxonomy_v2" if versioned else "discover_data_taxonomy"
-        decision, lineage = discovery_result(self.decisions, task, context)
-        expected = {"rules", "exclusive_axes", "rationale", "limitations"}
-        if versioned:
-            expected.add("semantic_profile")
+        decision, lineage = discovery_result(self.decisions, "discover_data_taxonomy_v2", context)
+        expected = {"rules", "exclusive_axes", "rationale", "limitations", "semantic_profile"}
         if set(decision) != expected:
             raise ValueError("invalid taxonomy discovery response")
         text_value(decision["rationale"], 4000)
@@ -58,7 +48,6 @@ class TaxonomyDiscovery:
                 "limitations": decision["limitations"], "sample_count": context["sample_count"],
                 "total_count": context["total_count"], "sample_complete": context["sample_complete"],
                 "catalog_sha256": context["catalog_sha256"]}
-        if versioned:
-            result["semantic_profile"] = semantic_profile(decision["semantic_profile"], {row["id"] for row in context["members"]})
-            result["knowledge_hints"] = context["optional_knowledge"]
+        result["semantic_profile"] = semantic_profile(decision["semantic_profile"], {row["id"] for row in context["members"]})
+        result["knowledge_hints"] = context["optional_knowledge"]
         return result

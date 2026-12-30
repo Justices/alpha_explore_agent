@@ -26,14 +26,18 @@ def pre_registry():
 def refresh(roles, scripts):
     yield Statement("SET LOCAL search_path=ar,pg_catalog")
     yield Statement("REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA ar FROM PUBLIC," + ",".join(roles))
-    # The schema contains tables and immutable historical data. Only refresh functions and
-    # views; compare the resulting catalog against a fresh reference before committing.
+    # CREATE OR REPLACE would leave the old overload installed on all three source releases.
+    yield Statement("DROP FUNCTION ar.reserve_model_decision(uuid,uuid,jsonb,bytea,bytea,text,text[],bytea)")
+    # Keep tables and original receipts intact. Compare the catalog with a fresh installation.
     objects = re.compile(r"^CREATE (?:FUNCTION\b.*?\$\$;|VIEW\b.*?;)", re.M | re.S)
     for name, body in scripts:
         if name == "research_schema":
             declarations = objects.findall(body)
             if len(declarations) != len(re.findall(r"^CREATE (?:FUNCTION|VIEW)\b", body, re.M)):
                 raise ValueError("Unrecognized schema declaration")
+            declarations.extend(re.findall(
+                r"^COMMENT ON COLUMN model_call\.(?:session_info|call_task) IS .*?;$", body, re.M
+            ))
             body = "\n".join(declarations)
         yield Statement(re.sub(r"^CREATE (FUNCTION|VIEW) ", r"CREATE OR REPLACE \1 ", body, flags=re.M))
     yield Statement("REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA ar FROM PUBLIC")

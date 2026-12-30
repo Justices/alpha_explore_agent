@@ -1559,11 +1559,11 @@ COMMENT ON COLUMN model_call.context_id IS '实际执行上下文的证据';
 COMMENT ON COLUMN model_call.response_id IS '原始响应证据';
 COMMENT ON COLUMN model_call.audit_id IS '模型调用审计原件';
 COMMENT ON COLUMN model_call.status IS '调用及用量结算状态，未结时保护原调用位置';
-COMMENT ON COLUMN model_call.session_info IS '模型会话参数。Campaign 并行字段分析用 live_call_ids 核本代实持的同批在途调用清单';
+COMMENT ON COLUMN model_call.session_info IS '模型会话参数，记录派发、请求身份、知识包与发送许可摘要';
 COMMENT ON COLUMN model_call.receipt IS '仅供应商附加元数据、缓存说明等。原响应独立封存，用量和错误分类单列。';
 COMMENT ON COLUMN model_call.reserved_at IS '预留费用或用量的时间';
 COMMENT ON COLUMN model_call.settled_at IS '有结算依据的终结时间';
-COMMENT ON COLUMN model_call.call_task IS '调用用途，区分同 Dataset 的并行字段分析';
+COMMENT ON COLUMN model_call.call_task IS '调用用途，由工作流、批次和回执限定可预约的操作';
 COMMENT ON COLUMN model_call.dataset_id IS '平台 Dataset 原标识，须结合账号和范围使用';
 COMMENT ON COLUMN model_call.thread_id IS '模型供应商的会话线程标识';
 COMMENT ON COLUMN model_call.backend IS '执行后端标识，不保存凭证';
@@ -3413,6 +3413,8 @@ BEGIN
                 WHERE child.account_id=p_account AND child.parent_research_id=p_research
                     AND research_work_outstanding(p_account,child.research_id)) THEN RETURN true; END IF;
             IF NOT EXISTS (SELECT FROM dataset_subtask d WHERE d.account_id=p_account AND d.research_id=p_research) THEN
+                -- Empty scope is evidence of an unresolved Campaign, never completed work.
+                IF r.contract_version>=5 THEN RETURN true; END IF;
                 SELECT e.evidence_id INTO empty_proof FROM research_evidence e WHERE e.account_id=p_account AND e.project_id=r.project_id
                     AND e.kind='empty_scope' AND e.contract='empty_scope_v1' AND e.owner_kind='research'
                     AND e.owner_id=p_research AND e.parent_id=r.request_id AND e.usage_key='no-dataset';
@@ -3647,6 +3649,12 @@ BEGIN
                    AND prior.task_id=l.task_id AND prior.research_id=l.research_id AND prior.generation<l.generation
                    AND prior.authorization_id IS NOT NULL AND (prior.session_status<>'prepared' OR prior.execution_id IS NULL)
                    AND prior.command_kind IN ('start','resume','continue'));
+            END IF;
+            IF r.mode='campaign' AND EXISTS (SELECT FROM research_evidence e
+                WHERE e.account_id=r.account_id AND e.project_id=r.project_id AND e.owner_kind='research'
+                  AND e.owner_id=r.research_id AND e.kind='regular_scope' AND e.usage_key='scope'
+                  AND e.parent_id=r.request_id AND e.provenance->'blocked'='true'::jsonb) THEN
+                RETURN false;
             END IF;
             IF l.command_kind='continue' THEN
                 RETURN r.mode='campaign' AND NOT campaign_is_continuous(r.account_id,r.research_id)
@@ -4806,7 +4814,7 @@ BEGIN
         ) THEN RAISE EXCEPTION 'Dataset review requires settled receipts' USING ERRCODE='23514'; END IF;
         PERFORM dataset_review_manifest(r.account_id,r.research_id,review_subtask);
     ELSIF NEW.batch_id IS NULL THEN
-        IF r.workflow<>'regular' OR NEW.call_task NOT IN ('select_scope','select_dataset') THEN
+        IF r.workflow<>'regular' OR NEW.call_task<>'select_scope' THEN
             RAISE EXCEPTION 'Missing batch for model action' USING ERRCODE='23514';
         END IF;
     ELSIF NOT EXISTS (
@@ -4841,34 +4849,17 @@ BEGIN
                 FROM model_call saved WHERE saved.account_id=b.account_id AND saved.research_id=b.research_id
                     AND saved.position_key=NEW.position_key
                 ORDER BY saved.attempt_no DESC LIMIT 1),true)
-            WHEN NEW.call_task='decide_next' THEN r.mode='case' AND b.status='completed'
-            WHEN NEW.call_task IN ('review_candidate','diagnose_failures') THEN b.status IN ('running','pending')
-              AND EXISTS (SELECT FROM simulation_intent i WHERE i.account_id=b.account_id AND i.research_id=b.research_id
-                  AND i.batch_id=b.batch_id AND i.kind='regular' AND i.status='READ_BACK')
-            ELSE b.status='running' AND NEW.call_task IN ('select_scope','select_dataset','plan_probes',
-              'construct_batch','analyze_dataset_semantics','analyze_field_semantics','build_field_relationship_graph',
-              'plan_dataset_structures','construct_field_expressions','review_signal_expressions') END
+            ELSE b.status='running' AND NEW.call_task IN ('select_scope','construct_batch','review_signal_expressions') END
     ) THEN RAISE EXCEPTION 'Model work outside active batch or Dataset' USING ERRCODE='23514'; END IF;
-    IF NEW.batch_id IS NOT NULL AND NEW.call_task NOT IN ('attribute_results','decide_next') THEN
+    IF NEW.batch_id IS NOT NULL AND NEW.call_task<>'attribute_results' THEN
         PERFORM require_batch_dispatch(NEW.account_id,NEW.research_id,NEW.batch_id,NEW.launch_id);
     END IF;
-    -- 仅同一 Campaign 代次中由同一批次持有的字段调用可在同一 Dataset 重叠。
-    -- 进程按持有的精确活跃集合签发 live_call_ids，不能使用旧代日志或同一 Dataset 代替。
+    -- 同代 Campaign 仅允许不同 Dataset 的调用并发。
     IF EXISTS (SELECT FROM model_call c WHERE c.account_id=NEW.account_id AND c.research_id=NEW.research_id
         AND (c.status='UNKNOWN' OR (c.role_name=NEW.role_name AND
                 (c.backend,c.backend_sha)<>(NEW.backend,NEW.backend_sha)) OR
             (c.status='IN_FLIGHT' AND (r.mode<>'campaign' OR c.launch_id<>NEW.launch_id
-                OR NEW.dataset_id IS NULL OR c.dataset_id IS NULL OR
-                (NEW.dataset_id=c.dataset_id AND NOT (NEW.call_task='analyze_field_semantics'
-                    AND c.call_task=NEW.call_task AND NEW.batch_id IS NOT NULL AND c.batch_id IS NOT DISTINCT FROM NEW.batch_id)))))) THEN
-        RAISE EXCEPTION 'Unresolved model call or backend mismatch' USING ERRCODE='23514';
-    END IF;
-    IF NEW.call_task='analyze_field_semantics' AND r.mode='campaign' AND
-       coalesce(NEW.session_info->'live_call_ids','[]'::jsonb) IS DISTINCT FROM
-          (SELECT coalesce(jsonb_agg(c.call_id ORDER BY c.call_id COLLATE "C"),'[]'::jsonb) FROM model_call c
-           WHERE c.account_id=NEW.account_id AND c.research_id=NEW.research_id AND c.launch_id=NEW.launch_id
-             AND c.status='IN_FLIGHT' AND c.call_task=NEW.call_task AND c.batch_id=NEW.batch_id
-             AND c.dataset_id=NEW.dataset_id) THEN
+                OR NEW.dataset_id IS NULL OR c.dataset_id IS NULL OR NEW.dataset_id=c.dataset_id)))) THEN
         RAISE EXCEPTION 'Unresolved model call or backend mismatch' USING ERRCODE='23514';
     END IF;
     RETURN NEW;

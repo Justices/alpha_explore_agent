@@ -36,11 +36,11 @@ class ModelDecisionStore:
     def __init__(self, database):
         self._database = database
 
-    def reserve(self, grant, identity, context, dispatch_id, live_ids):
+    def reserve(self, grant, identity, context, dispatch_id):
         with task_transaction(self._database) as session:
             return result(session, sql.RESERVE_MODEL_DECISION,
                           worker_identity(grant), canonical_json_bytes(identity), canonical_json_bytes(context),
-                          dispatch_id, live_ids, canonical_json_bytes(context["knowledge_pack"])
+                          dispatch_id, canonical_json_bytes(context["knowledge_pack"])
                           if context.get("knowledge_pack") is not None else None)
 
     def settle(self, ticket, payload, audit):

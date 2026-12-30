@@ -92,7 +92,7 @@ class CurrentReviewTests(AuditCase):
         from types import SimpleNamespace
         from workbench.application.database_views import DatabaseViews
 
-        views = DatabaseViews(SimpleNamespace(reader=self.reader, cleanup_enabled=False))
+        views = DatabaseViews(SimpleNamespace(reader=self.reader))
         self.assertEqual(views.alpha_report({"qualification": "candidate", "page_size": 1})["total"], 0)
 
     def test_synthetic_partial_coverage_conflicts_and_unknowns_deny_all_correlations(self):

@@ -1297,7 +1297,7 @@ BEGIN
                 INSERT INTO model_call(account_id,launch_id,call_id,research_id,batch_id,dataset_id,role_name,position_key,
                     attempt_no,invocation_sha,route_sha,backend_sha,context_id,status,session_info,reserved_at,call_task,backend,reservation_no)
                 VALUES(a,'pre-launch','pre-model','matched-pre','pre-batch','D1','lead','P',1,x,x,y,raw_id,
-                    'IN_FLIGHT','{}',now(),'plan_probes','local',1);
+                    'IN_FLIGHT','{}',now(),'construct_batch','local',1);
                 RAISE EXCEPTION 'Model call inside prestudy';
             EXCEPTION WHEN check_violation THEN NULL; END;
             SET CONSTRAINTS ALL DEFERRED;
@@ -1973,15 +1973,15 @@ BEGIN
         RAISE SQLSTATE 'PZ001';
     EXCEPTION WHEN SQLSTATE 'PZ001' THEN NULL; END;
     -- V08 无组不能把仍在生成的位置当成完成，亦不可省略批号绕过批内授权。
-    -- R01 候选复核只适用于本批次已经核实的读回。
+    -- R01 Dataset 总结必须已有结批且读回的正式结果。
     BEGIN
         INSERT INTO model_call(account_id,launch_id,call_id,research_id,batch_id,dataset_id,role_name,position_key,
             attempt_no,invocation_sha,route_sha,backend_sha,context_id,status,session_info,reserved_at,call_task,backend,reservation_no)
-        VALUES(a,'launch','no-result','r','b','D1','lead','before-results',1,x,x,y,raw_id,'IN_FLIGHT','{}',now(),
-            'review_candidate','local',1);
-        RAISE EXCEPTION 'Candidate review before readback';
+        VALUES(a,'launch','no-result','r',NULL,'D1','lead','before-results',1,x,x,y,raw_id,'IN_FLIGHT','{}',now(),
+            'review_dataset_results','local',1);
+        RAISE EXCEPTION 'Dataset review before readback';
     EXCEPTION WHEN check_violation THEN
-        IF SQLERRM<>'Model work outside active batch or Dataset' THEN RAISE; END IF;
+        IF SQLERRM<>'Dataset review requires settled receipts' THEN RAISE; END IF;
     END;
     BEGIN
         UPDATE research_task SET stop_requested_at=now() WHERE task_id='t';
@@ -2006,8 +2006,8 @@ BEGIN
         BEGIN
             INSERT INTO model_call(account_id,launch_id,call_id,research_id,dataset_id,role_name,position_key,
                 attempt_no,invocation_sha,route_sha,backend_sha,context_id,status,session_info,reserved_at,call_task,backend,reservation_no)
-            VALUES(a,'launch','without-batch','r','D1','lead','P',1,x,x,y,raw_id,'IN_FLIGHT','{}',now(),'analyze_field_semantics','local',1);
-            RAISE EXCEPTION 'Field analysis without a batch';
+            VALUES(a,'launch','without-batch','r','D1','lead','P',1,x,x,y,raw_id,'IN_FLIGHT','{}',now(),'construct_batch','local',1);
+            RAISE EXCEPTION 'Batch construction without a batch';
         EXCEPTION WHEN check_violation THEN NULL; END;
         RAISE SQLSTATE 'PZ001';
     EXCEPTION WHEN SQLSTATE 'PZ001' THEN NULL; END;
@@ -2089,14 +2089,14 @@ BEGIN
             INSERT INTO model_call(account_id,launch_id,call_id,research_id,batch_id,role_name,position_key,
                 attempt_no,invocation_sha,route_sha,backend_sha,context_id,status,session_info,reserved_at,call_task,backend,reservation_no)
             VALUES(a,'solo','serial-one','single','once','lead','single-1',1,x,x,y,raw_id,'IN_FLIGHT','{}',now(),
-                  'analyze_field_semantics','local',1);
+                  'construct_batch','local',1);
             ASSERT EXISTS (SELECT FROM model_call WHERE call_id='serial-one' AND dataset_id='D1');
             BEGIN
                 INSERT INTO model_call(account_id,launch_id,call_id,research_id,batch_id,dataset_id,role_name,position_key,
                     attempt_no,invocation_sha,route_sha,backend_sha,context_id,status,session_info,reserved_at,call_task,backend,reservation_no)
                 VALUES(a,'solo','serial-two','single','once','D1','lead','single-2',1,y,x,y,raw_id,'IN_FLIGHT',
-                    '{"live_call_ids":["serial-one"]}',now(),'analyze_field_semantics','local',2);
-                RAISE EXCEPTION 'Standalone Case used campaign overlap';
+                    '{}',now(),'construct_batch','local',2);
+                RAISE EXCEPTION 'Overlapping calls in standalone Case';
             EXCEPTION WHEN check_violation THEN
                 IF SQLERRM<>'Unresolved model call or backend mismatch' THEN RAISE; END IF;
             END;
@@ -2217,38 +2217,32 @@ BEGIN
             ASSERT (SELECT sum(effective_in)=54 AND sum(effective_out)=11 FROM model_usage WHERE research_id='r');
             RAISE SQLSTATE 'PZ001';
         EXCEPTION WHEN SQLSTATE 'PZ001' THEN NULL; END;
-        -- 进程批准的同批并行字段调用，其中一个确认未知，另一个可正常结算。回滚此分支。
+        -- 同一 Dataset 串行。正常结算后可复核，确认未知后不能再预约。
         BEGIN
-            FOR j IN 3..4 LOOP
+            INSERT INTO model_call(account_id,launch_id,call_id,research_id,batch_id,dataset_id,role_name,position_key,attempt_no,
+                invocation_sha,route_sha,backend_sha,context_id,status,session_info,reserved_at,call_task,backend,reservation_no)
+            VALUES(a,'launch','proposal','r','b','D1','lead','P3',1,x,x,y,raw_id,'IN_FLIGHT','{}',now(),'construct_batch','local',3);
+            BEGIN
                 INSERT INTO model_call(account_id,launch_id,call_id,research_id,batch_id,dataset_id,role_name,position_key,attempt_no,
                     invocation_sha,route_sha,backend_sha,context_id,status,session_info,reserved_at,call_task,backend,reservation_no)
-                VALUES(a,'launch','field'||j,'r','b','D1','lead','P'||j,1,x,x,y,raw_id,'IN_FLIGHT',
-                    CASE WHEN j=3 THEN '{}'::jsonb ELSE '{"live_call_ids":["field3"]}'::jsonb END,
-                    now(),'analyze_field_semantics','local',j);
-                IF j=3 THEN
-                    -- R03 同代也不能凭同一 Dataset 和批次号猜测进程还持有旧调用。
-                    BEGIN
-                        INSERT INTO model_call(account_id,launch_id,call_id,research_id,batch_id,dataset_id,role_name,
-                            position_key,attempt_no,invocation_sha,route_sha,backend_sha,context_id,status,session_info,
-                            reserved_at,call_task,backend,reservation_no)
-                        VALUES(a,'launch','field-invalid','r','b','D1','lead','missing-live',1,x,x,y,raw_id,
-                            'IN_FLIGHT','{}',now(),'analyze_field_semantics','local',4);
-                        RAISE EXCEPTION 'Unconfirmed parallel call';
-                    EXCEPTION WHEN check_violation THEN
-                        IF SQLERRM<>'Unresolved model call or backend mismatch' THEN RAISE; END IF;
-                    END;
-                END IF;
-            END LOOP;
-            UPDATE model_call SET status='UNKNOWN',unknown_reason='operator acknowledged' WHERE call_id='field3';
+                VALUES(a,'launch','overlap','r','b','D1','lead','P4',1,x,x,y,raw_id,'IN_FLIGHT','{}',now(),'review_signal_expressions','local',4);
+                RAISE EXCEPTION 'Overlapping model calls in the same Dataset';
+            EXCEPTION WHEN check_violation THEN
+                IF SQLERRM<>'Unresolved model call or backend mismatch' THEN RAISE; END IF;
+            END;
             BEGIN
-                UPDATE model_call SET status='OK',response_id=raw_id,settled_at=now() WHERE call_id='field4';
+                UPDATE model_call SET status='OK',response_id=raw_id,settled_at=now() WHERE call_id='proposal';
                 RAISE EXCEPTION 'Fields evidence treated as a model answer';
             EXCEPTION WHEN check_violation THEN NULL; END;
-            response:=pg_temp.fixture_evidence(a,proj,'model_response','model_call','field4',raw_id,'{}',NULL,x);
-            report:=pg_temp.fixture_evidence(a,proj,'model_audit','model_call','field4',response,'{}',NULL,y);
-            UPDATE model_call SET status='OK',response_id=response,audit_id=report,settled_at=now() WHERE call_id='field4';
+            response:=pg_temp.fixture_evidence(a,proj,'model_response','model_call','proposal',raw_id,'{}',NULL,x);
+            report:=pg_temp.fixture_evidence(a,proj,'model_audit','model_call','proposal',response,'{}',NULL,y);
+            UPDATE model_call SET status='OK',response_id=response,audit_id=report,settled_at=now() WHERE call_id='proposal';
+            INSERT INTO model_call(account_id,launch_id,call_id,research_id,batch_id,dataset_id,role_name,position_key,attempt_no,
+                invocation_sha,route_sha,backend_sha,context_id,status,session_info,reserved_at,call_task,backend,reservation_no)
+            VALUES(a,'launch','review','r','b','D1','lead','P4',1,x,x,y,raw_id,'IN_FLIGHT','{}',now(),'review_signal_expressions','local',4);
+            UPDATE model_call SET status='UNKNOWN',unknown_reason='operator acknowledged' WHERE call_id='review';
             BEGIN
-                UPDATE model_call SET status='OK',response_id=raw_id,settled_at=now(),unknown_reason=NULL WHERE call_id='field3';
+                UPDATE model_call SET status='OK',response_id=raw_id,settled_at=now(),unknown_reason=NULL WHERE call_id='review';
                 RAISE EXCEPTION 'Operator acknowledgement overwritten';
             EXCEPTION WHEN check_violation THEN NULL; END;
             BEGIN
@@ -2327,12 +2321,12 @@ BEGIN
     END LOOP;
         IF n=1 THEN
             -- V09 旧代次失效。即使相同操作已在新代次恢复，也须显式关联新派发。
-            -- R03 即使新代已合法派发、旧调用号也在提交清单里，旧代未结仍须先补原回执。
+            -- R03 即使新代已合法派发，旧代未结仍须先补原回执。
             BEGIN
                 INSERT INTO model_call(account_id,launch_id,call_id,research_id,batch_id,dataset_id,role_name,position_key,
                     attempt_no,invocation_sha,route_sha,backend_sha,context_id,status,session_info,reserved_at,call_task,backend,reservation_no)
-                SELECT a,'launch','prior-field','r','b','D1','lead','prior-pos',1,x,x,y,raw_id,'IN_FLIGHT','{}',now(),
-                    'analyze_field_semantics','local',1+coalesce(max(reservation_no),0) FROM model_call WHERE research_id='r';
+                SELECT a,'launch','prior-call','r','b','D1','lead','prior-pos',1,x,x,y,raw_id,'IN_FLIGHT','{}',now(),
+                    'construct_batch','local',1+coalesce(max(reservation_no),0) FROM model_call WHERE research_id='r';
                 UPDATE task_execution SET status='exited',closed_at=now(),exited_at=now(),
                     exit_receipt_id=(SELECT evidence_id FROM research_evidence WHERE usage_key='exit-launch') WHERE launch_id='launch';
                 INSERT INTO task_execution(account_id,launch_id,task_id,generation,status,manifest_id,created_at,runtime_id,runtime_epoch,reserved_slots,started_at)
@@ -2342,8 +2336,8 @@ BEGIN
                 BEGIN
                     INSERT INTO model_call(account_id,launch_id,call_id,research_id,batch_id,dataset_id,role_name,position_key,
                         attempt_no,invocation_sha,route_sha,backend_sha,context_id,status,session_info,reserved_at,call_task,backend,reservation_no)
-                    SELECT a,'other-gen','later-field','r','b','D1','lead','next-pos',1,y,x,y,raw_id,'IN_FLIGHT',
-                        '{"live_call_ids":["prior-field"]}',now(),'analyze_field_semantics','local',1+coalesce(max(reservation_no),0)
+                    SELECT a,'other-gen','later-call','r','b','D1','lead','next-pos',1,y,x,y,raw_id,'IN_FLIGHT',
+                        '{}',now(),'construct_batch','local',1+coalesce(max(reservation_no),0)
                         FROM model_call WHERE research_id='r';
                     RAISE EXCEPTION 'Two generations overlapped';
                 EXCEPTION WHEN check_violation THEN
@@ -2367,8 +2361,8 @@ BEGIN
                 BEGIN
                     INSERT INTO model_call(account_id,launch_id,call_id,research_id,batch_id,dataset_id,role_name,position_key,
                         attempt_no,invocation_sha,route_sha,backend_sha,context_id,status,session_info,reserved_at,call_task,backend,reservation_no)
-                    SELECT a,'resume-t','no-dispatch','r','b','D1','lead','next-field',1,x,x,y,raw_id,'IN_FLIGHT','{}',now(),
-                        'construct_field_expressions','local',1+coalesce(max(reservation_no),0) FROM model_call WHERE research_id='r';
+                    SELECT a,'resume-t','no-dispatch','r','b','D1','lead','next-proposal',1,x,x,y,raw_id,'IN_FLIGHT','{}',now(),
+                        'construct_batch','local',1+coalesce(max(reservation_no),0) FROM model_call WHERE research_id='r';
                     RAISE EXCEPTION 'Construction without current dispatch';
                 EXCEPTION WHEN check_violation THEN
                     IF SQLERRM<>'Missing current batch dispatch' THEN RAISE; END IF;

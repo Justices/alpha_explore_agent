@@ -224,7 +224,7 @@ class DatabaseCase(unittest.TestCase):
         model = self.enterContext(open_database_calls(configuration=config, environment=self.env))
         identity = DecisionIdentity.for_research(task["business_research_id"], dataset_id="demo")
         request = DecisionRequest.create(
-            "analyze_field_semantics", {"dataset_id": "demo", "round_index": 0}, identity=identity
+            "construct_batch", {"dataset_id": "demo", "core_fields": ["a"]}, identity=identity
         )
         return model, request, task, grant, batch
 

@@ -3,6 +3,7 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 from alpha_research.agents.model_contracts import ProviderResponse
+from alpha_research.application.profile_items import rule_input
 from alpha_research.domain.task_execution import ExecutionGrant
 from alpha_research.knowledge.direction_discovery import ResearchDirectionDiscovery
 from alpha_research.knowledge.research_pattern_discovery import ResearchPatternDiscovery
@@ -20,7 +21,8 @@ class CognitionDiscoveryTests(ProfileCase):
                           "evidence": {"kind": "field_catalog", "dataset_id": "d1"}}
         self.answer = {"rules": [{"id": "r", "axis": "information", "label": "Revision",
                                   "attribute": "id", "matcher": "token", "value": "revision"}],
-                       "exclusive_axes": [], "rationale": "revision naming", "limitations": []}
+                       "exclusive_axes": [], "rationale": "revision naming", "limitations": [],
+            "semantic_profile": {"claims": [], "relations": []}}
         self.calls = []
 
     def invoke(self, request):
@@ -38,17 +40,17 @@ class CognitionDiscoveryTests(ProfileCase):
         return self.repo
 
     def test_taxonomy_discovery_binds_actual_call_and_sample(self):
-        result = TaxonomyDiscovery(self.port()).discover(self.partition, maximum=2)
-        self.assertEqual(result["classification"]["classified_count"], 2)
+        result = TaxonomyDiscovery(self.port()).propose_rules(self.partition, rule_input(self.partition, 2))
+        self.assertEqual((result["sample_count"], result["total_count"]), (2, 3))
         self.assertFalse(result["sample_complete"])
         self.assertEqual(result["specification"]["rules"][0]["source_ref"], "model-call:" + "b" * 32)
-        self.assertEqual(self.calls[0].task, "discover_data_taxonomy")
+        self.assertEqual(self.calls[0].task, "discover_data_taxonomy_v2")
         self.assertEqual(result["status"], "PROPOSED")
 
     def test_unsupported_rule_rejected(self):
         self.answer["rules"][0]["value"] = "invented"
         with self.assertRaises(ValueError):
-            TaxonomyDiscovery(self.port()).discover(self.partition)
+            TaxonomyDiscovery(self.port()).propose_rules(self.partition, rule_input(self.partition, 100))
 
     def test_independent_direction_and_hallucinated_fields(self):
         self.answer = {"directions": [{"id": "revision", "name": "Revision",
@@ -71,13 +73,13 @@ class CognitionDiscoveryTests(ProfileCase):
             "relations": [{"source": "eps_revision", "target": "revenue_revision",
                            "type": "COMPLEMENTS", "mechanism": "Different forecast objects",
                            "limitations": "No joint observations", "verification_question": "Do revisions align?"}]}
-        result = TaxonomyDiscovery(self.port()).discover(self.partition)
+        result = TaxonomyDiscovery(self.port()).propose_rules(self.partition, rule_input(self.partition, 100))
         self.assertEqual(self.calls[-1].task, "discover_data_taxonomy_v2")
         self.assertEqual(result["semantic_profile"]["observations_status"], "UNKNOWN")
         self.assertEqual(result["semantic_profile"]["relations"][0]["status"], "PROPOSED")
         self.answer["semantic_profile"]["relations"][0]["target"] = "invented"
         with self.assertRaises(ValueError):
-            TaxonomyDiscovery(self.port()).discover(self.partition)
+            TaxonomyDiscovery(self.port()).propose_rules(self.partition, rule_input(self.partition, 100))
 
     def test_field_semantics_publish_exact_field_and_leave_missing_description_unknown(self):
         from alpha_research.knowledge.intelligence_contracts import KnowledgeKey
@@ -92,15 +94,12 @@ class CognitionDiscoveryTests(ProfileCase):
         self.partition["evidence"].update(account_namespace="b" * 64, origin="https://example.invalid",
             scope=self.partition["scope"], sha256=self.partition["snapshot_sha256"],
             observed_at="2026-01-01T00:00:00+00:00", retained=True)
-        answers = {
-            "discover_data_taxonomy_v2": {**self.answer, "semantic_profile": {"claims": [], "relations": []}},
-            "discover_field_semantics_v1": {"claims": [{"axis": "economic_domain",
-                "statement": "Analyst expectations", "limitations": "Description-based interpretation"}],
-                "limitations": ["Raw values and timing have not been measured"]},
+        repository = self.bind_fields()
+        response = {
+            "claims": [{"axis": "economic_object", "statement": "Analyst expectations",
+                        "support_member_ids": ["eps_revision"], "limitations": "Description-based interpretation"}],
+            "limitations": ["Raw values and timing have not been measured"],
         }
-        repository=self.bind_fields()
-        response=answers["discover_field_semantics_v1"]
-        response["claims"][0].update(axis="economic_object",support_member_ids=["eps_revision"])
         self.preview(seed=False)
         self.activate()
         report=self.build(invoke=lambda req,cid:ProviderResponse.create(response,usage={"input_tokens":50,"output_tokens":30}))

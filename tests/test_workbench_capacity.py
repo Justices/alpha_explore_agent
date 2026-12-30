@@ -152,7 +152,7 @@ class WorkbenchCapacityTests(DatabaseCase):
             return response
 
         self.client.request = network
-        views = DatabaseViews(SimpleNamespace(reader=self.reader, cleanup_enabled=False, permits=lambda role: True))
+        views = DatabaseViews(SimpleNamespace(reader=self.reader, permits=lambda role: True))
         with database_application(environment=self.env, runtime=runtime, model_factory=Mock(side_effect=AssertionError)) as app:
             commands = WorkbenchCommands(SimpleNamespace(open=lambda credentials: app))
             request = dict(region="USA", delay=1, universe="TOP", operation_id=uuid4().hex,

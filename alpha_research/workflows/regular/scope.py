@@ -124,9 +124,7 @@ def discover_regular_scope(gateway, *, region, dataset_ids=None, category=None,
         for dataset_id in selected_ids:
             catalog_row = by_id.get(dataset_id)
             if catalog_row is None:
-                if dataset_ids is not None:
-                    unresolved.append({"dataset_id": dataset_id, "scope": scope,
-                                       "reason": "not_in_exact_scope_catalog"})
+                # An exact, complete catalog excludes only this Universe.
                 continue
             category_value = catalog_row.get("category")
             actual_category = dataset_category(category_value)
@@ -154,7 +152,7 @@ def discover_regular_scope(gateway, *, region, dataset_ids=None, category=None,
                         evidence = next((item for item in data
                                          if exact_catalog_scope(item, scope)), None)
                     source = "dataset_detail"
-            if category is not None and actual_category is None:
+            if actual_category is None and (category is not None or catalog_only):
                 unresolved.append({"dataset_id": dataset_id, "scope": scope,
                                    "reason": "category_unverified"})
                 continue
@@ -168,10 +166,15 @@ def discover_regular_scope(gateway, *, region, dataset_ids=None, category=None,
                 "dataset_id": dataset_id, "category": actual_category,
                 "combinations": []})["combinations"].append({
                     "region": region, "delay": current_delay,
-                    "universe": current_universe, "detail_scope": evidence,
+                    "universe": current_universe, "category": actual_category, "detail_scope": evidence,
                     "scope_evidence_source": source,
                     "dataset_description": catalog_row.get("description") or
                                            (detail or {}).get("description")})
+    if dataset_ids and len(catalogs) == len(settings):
+        uncertain = {issue.get("dataset_id") for issue in unresolved}
+        for dataset_id in dataset_ids:
+            if dataset_id not in discovered and dataset_id not in uncertain:
+                unresolved.append({"dataset_id": dataset_id, "reason": "NO_VALID_COMBINATION"})
     if not discovered and not unresolved:
         unresolved.append({"reason": "no_eligible_dataset_confirmed"})
     return {"region": region, "requested": {

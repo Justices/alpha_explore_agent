@@ -29,6 +29,12 @@ class TaskStorageError(RuntimeError):
         return {}
 
 
+class IncompleteScope(TaskStorageError):
+    def __init__(self, unresolved):
+        super().__init__("REGULAR_SCOPE_UNRESOLVED")
+        self.unresolved = unresolved
+
+
 class DuplicateResearch(TaskStorageError):
     """A rejected new operation, never an acceptance receipt for the existing task."""
 

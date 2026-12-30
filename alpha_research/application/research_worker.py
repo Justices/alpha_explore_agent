@@ -33,8 +33,13 @@ class ResearchWorker:
 
     def run(self, grant, inputs):
         command = inputs["command"]
-        if command == "reconcile" or (inputs["mode"] == "profile" and command not in ("start", "resume")):
+        mode = inputs["mode"]
+        if command == "reconcile" or (mode == "profile" and command not in ("start", "resume")):
             raise TaskStorageError("OBSERVATION_ONLY")
+        if (command in ("resume", "continue", "attribution") and mode not in ("campaign", "profile")
+                or command == "batch" and mode == "field_prestudy"
+                or command == "prestudy" and mode != "field_prestudy"):
+            raise TaskStorageError("RECOVERY_AUTHORIZATION_REQUIRED")
         config = inputs["configuration"]
         if inputs["workflow"] == "optimization":
             config = config["configuration"]
@@ -49,7 +54,7 @@ class ResearchWorker:
                 raise TaskStorageError("TASK_STOPPED")
             return False
 
-        if inputs["mode"] == "profile":
+        if mode == "profile":
             invoke = model_delivery(self.model_factory, config, check_stop, delivery.handoff)
             with self.profiles() as service:
                 return service.run(grant, inputs["request"]["plan_sha256"], self.configuration.snapshot(None),
@@ -61,10 +66,9 @@ class ResearchWorker:
                 action = {"tag": groups.verify_tags} if scope["steps"] == ["tag"] else {"assess": assess}
                 return recover_member(grant, scope, read=groups.read, check_stop=check_stop, **action)
             if command == "intent":
-                for batch in original_batches(grant.task_id, self.reader.batches, None):
-                    recover_intent(grant, batch, inputs["target"], read=groups.read, submit=groups.submit,
-                                   reconcile=groups.reconcile, check_stop=check_stop)
-                return
+                batches = original_batches(grant.task_id, self.reader.batches, None)
+                return recover_intent(grant, batches, inputs["target"], read=groups.read, submit=groups.submit,
+                                      reconcile=groups.reconcile, check_stop=check_stop)
 
             full = command in FULL_RESEARCH_COMMANDS
             steps = scope["steps"] if scope else ()
@@ -75,7 +79,7 @@ class ResearchWorker:
                 verify_tags=groups.verify_tags if full or "tag" in steps else None,
                 check_stop=check_stop, wait_seconds=config["exec"]["multisim_wait_threshold_s"] if can_collect else None)
             submission = SimulationSubmission(groups, check_stop=check_stop, collect=results.collect) if full else None
-            run_type = research_run_type(inputs["mode"])
+            run_type = research_run_type(mode)
             if run_type is PrestudyResearchRun:
                 run = run_type(grant, inputs, config, schedule=schedule, check_stop=check_stop,
                                prepare_catalogs=self.catalog.prepare_catalogs, context=results.context,

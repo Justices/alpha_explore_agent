@@ -40,15 +40,15 @@ class PromptBoundaryTests(unittest.TestCase):
     def test_every_canonical_task_has_an_instruction(self):
         profile = json.loads(bundled_profile_path().read_text(encoding="utf-8"))
         self.assertFalse(set(profile["task_roles"]) - set(TASK_INSTRUCTIONS))
-        self.assertIn("model_probe", TASK_INSTRUCTIONS)
-        probe_instruction = instruction_for("plan_probes")
-        self.assertIn(
-            "do not output required_dimensions or requirement_reason", probe_instruction
-        )
-        self.assertNotIn(
-            "Return {core_fields, required_dimensions, requirement_reason",
-            probe_instruction,
-        )
+
+    def test_oversize_attribution_context_is_rejected(self):
+        from alpha_research.agents.decisions import DecisionIdentity, DecisionRequest
+
+        with self.assertRaisesRegex(ValueError, "context.*limit"):
+            DecisionRequest.create(
+                "attribute_results", {"data": "中" * 100000},
+                identity=DecisionIdentity.for_research("test"),
+            )
 
     def test_task_and_knowledge_rules_are_single_sourced(self):
         prompt = instruction_for("construct_batch")

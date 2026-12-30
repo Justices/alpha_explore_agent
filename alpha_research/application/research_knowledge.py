@@ -103,6 +103,11 @@ class ResearchKnowledge:
                 "catalog_sha256": evidence["sha256"], "source_sha256": fingerprint_json(evidence),
                 "sources": statuses,
             }, allowed)
+            if result["items"]:
+                result["reference_format"] = (
+                    "Only for knowledge used by a variant, supply knowledge_refs on that variant. "
+                    "Each entry needs the supplied kind, id and sha256 and a short impact explaining "
+                    "which hypothesis, control or setting it informed.")
             if not result["items"] and result["status"] == "AVAILABLE":
                 result["status"] = "NOT_FOUND"
             if len(canonical_json_bytes(result)) > 12000:
