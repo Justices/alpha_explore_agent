@@ -519,6 +519,21 @@ KNOWLEDGE_POLICY = (
 def task_instruction(task, context=None):
     """Select the same frozen instruction for rendering, auditing and replay."""
     instruction = TASK_INSTRUCTIONS.get(task, "Return one JSON object only.")
+    if task == "attribute_results" and context and "observations" in context and "part" in context:
+        instruction += (
+            " Use only the supplied IS observations for this part. Return exactly one finding per alpha_id. "
+            "Use classification support, refutation or insufficient_evidence. Missing measurements, omitted "
+            "criteria or unsettled checks cannot refute a hypothesis. Treat the objective as the research "
+            "question. Do not infer eligibility, causal effects, or out-of-sample performance."
+        )
+    if task == "construct_batch" and context and "prior_campaign_findings" in context:
+        instruction += (
+            " Compare the objective with prior_campaign_findings for this field packet. Model interpretations "
+            "are advisory. Address research_focus in each variant reason, cite the observed alpha_id and "
+            "explain the distinct test and its failure criterion. Separate any settings changes. Do not repeat "
+            "an identical request or chase an in-sample score. When no distinct test is justified, return "
+            "an empty variants list and a nonempty reason."
+        )
     if task in _SINGLE_SIGNAL_RULES and context is not None:
         if "standalone_policy" not in context:
             current, previous = _SINGLE_SIGNAL_RULES[task]

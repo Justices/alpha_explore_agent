@@ -8,6 +8,7 @@ from alpha_research.expressions.economic_review import component_inventory, vali
 from alpha_research.expressions.super_alpha import validate_super_expressions
 from alpha_research.simulation.matching import SETTING_KEYS
 from alpha_research.workflows.native_review import construct_reviewed_native, review_native
+from alpha_research.workflows.regular.batch_feedback import packet_feedback, request_key
 from alpha_research.workflows.regular.contracts import platform_settings, production_runner_variant
 from alpha_research.workflows.regular.field_pipeline.common import pack_signal_families
 from alpha_research.workflows.regular.scope_resolver import RegularScopeResolver
@@ -49,12 +50,19 @@ def regular_settings(config, objective, decisions, batch, facts, *, diagnostic=F
     return platform_settings(effective, probe=diagnostic)
 
 
-def regular_proposal(decisions, request, facts, settings, *, fields, evidence, remaining):
+def regular_proposal(decisions, request, facts, settings, *, fields, evidence, remaining,
+                     prior=None, planned=()):
+    core = [row["id"] for row in fields]
+    # Already frozen calls without a history section retain their exact input.
+    if prior is not None:
+        evidence = {key: evidence[key] for key in core if key in evidence}
     context = {"objective": request["objective"], "scope": settings,
                "research_type": "PPA" if facts["ppa"] else "REGULAR", "dataset_id": facts["dataset_id"],
-               "core_fields": [row["id"] for row in fields], "fields": fields, "operator_catalog": facts["operators"],
+               "core_fields": core, "fields": fields, "operator_catalog": facts["operators"],
                "probe_results": evidence, "remaining_simulations": remaining}
-    proposal = decisions.decide("construct_batch", context).decision
+    history = packet_feedback(prior, core, settings) if prior else None
+    proposal = decisions.decide("construct_batch", {**context, "prior_campaign_findings": history}
+                                if history else context).decision
     rows = proposal["variants"]
     if not isinstance(rows, list) or (not rows and not proposal.get("reason")):
         raise ValueError("An explicit proposal or rejection reason is required")
@@ -63,6 +71,8 @@ def regular_proposal(decisions, request, facts, settings, *, fields, evidence, r
         if "comparison" in raw:
             candidate.update(comparison=raw["comparison"], field_id=raw.get("field_id"))
     rejected, approved = [], set()
+    families = list(_novel_families(variants, settings, planned, rejected))
+    variants = [v for family in families for v in family]
     for index in range(0, len(variants), SIGNAL_REVIEW_PACKET_SIZE):
         candidates = variants[index:index + SIGNAL_REVIEW_PACKET_SIZE]
         inputs = [{**v, "components": component_inventory(v["expression"])} for v in candidates]
@@ -75,7 +85,7 @@ def regular_proposal(decisions, request, facts, settings, *, fields, evidence, r
             else:
                 rejected.append({"expression": candidate["expression"], "reason": validated["reason"]})
     groups, used = [], set()
-    for family in _selection_units(variants):
+    for family in families:
         passed = all(row["name"] in approved for row in family)
         if not passed or (remaining is not None and remaining < len(family)):
             rejected.append({"expressions": [row["expression"] for row in family],
@@ -91,6 +101,19 @@ def regular_proposal(decisions, request, facts, settings, *, fields, evidence, r
     rejected.extend({"field_id": row["id"], "reason": proposal.get("reason") or "no_admitted_expression"}
                     for row in fields if row["id"] not in used)
     return groups, rejected
+
+
+def _novel_families(variants, settings, planned, rejected):
+    """Keep complete controls together and do not spend review calls on repeats."""
+    seen = set(planned)
+    for family in _selection_units(variants):
+        keys = [request_key(row["expression"], settings) for row in family]
+        if len(set(keys)) != len(keys) or seen.intersection(keys):
+            rejected.append({"expressions": [row["expression"] for row in family],
+                             "reason": "duplicate_request", "request_keys": keys})
+            continue
+        seen.update(keys)
+        yield family
 
 
 def _selection_units(variants):
