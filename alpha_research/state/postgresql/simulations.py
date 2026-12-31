@@ -92,6 +92,12 @@ class SimulationStore:
             return self._commit(recovery.observe_original, _identity(ref), "attach", None)
         return self._commit(simulations.accept_group_receipt, _identity(ref), unknown)
 
+    def retain_diagnostic(self, ref, diagnostic):
+        raw = encode(diagnostic)
+        if ref.get("observation_scope"):
+            return self._commit(recovery.observe_original, _identity(ref), "diagnostic", raw)
+        return self._commit(simulations.retain_group_diagnostic, _identity(ref), raw)
+
     def settle(self, ref, terminal):
         if ref.get("observation_scope"):
             return self._commit(recovery.observe_original, _identity(ref), "terminal", encode(terminal))

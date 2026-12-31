@@ -21,7 +21,7 @@ const fields = {
   attempt_no:'尝试', kind:'类型', generation_cursor:'生成进度', attribution:'归因', reason:'原因',
   stage:'阶段', seq:'序号', members:'成员', group_key:'表达式组', status:'处理状态', attempt_status:'最近提交状态', location:'确认地址',
   session_status:'会话', tagged:'标签已核验', preferred:'优选记录', review_no:'审核轮次', publication_no:'发布序号',
-  input:'输入 token',output:'输出 token',duration_ms:'耗时（毫秒）',corrected_at:'用量核正时间',
+  input:'输入 token',output:'输出 token',duration_ms:'耗时（毫秒）',
   sharpe:'Sharpe',fitness:'Fitness',turnover:'换手率',prod_corr:'生产相关',self_corr:'自相关',
   dimension:'诊断维度',long_count:'多头数',short_count:'空头数',ttl_days:'有效天数',expires_at:'有效期至',
   position:'位置',target_count:'目标数',simulation_limit:'回测上限',name:'名称',category:'分类',
@@ -39,8 +39,17 @@ const store = useWorkbenchStore()
 const area = ref('tasks'), task = ref(''), taskName = ref(''), offset = ref(0)
 const data = ref(null), busy = ref(false), error = ref(''), message = ref(''), actionError = ref('')
 const selected = ref(null), deleting = ref(false), cancel = ref(null)
+const areaGroups = [
+  { label: '执行与任务', keys: ['tasks','pending','batches','cases','events','usage'] },
+  { label: '结果与审核', keys: ['simulations','reviews','latest','plans'] },
+  { label: '数据与目录', keys: ['diagnostics','profiles','scopes','datasets','fields','themes','operators'] }
+]
 const taskAreas = ['pending','batches','cases','events','usage','simulations','reviews','latest','diagnostics']
-const tabs = computed(()=>Object.keys(areas).filter(key=>!task.value || taskAreas.includes(key)))
+const groupedTabs = computed(() =>
+  areaGroups
+    .map(group => ({ label: group.label, keys: group.keys.filter(key => !task.value || taskAreas.includes(key)) }))
+    .filter(group => group.keys.length)
+)
 let controller
 function show(value) {
   if(Array.isArray(value))return value.map(show).join('、') || '无'
@@ -116,9 +125,14 @@ async function remove(){
         <ElButton link @click="download('manual')">导出人工记录</ElButton>
       </div>
     </div>
-    <nav aria-label="研究库分类" class="choices">
-      <ElButton v-for="key in tabs" :key="key" :aria-pressed="area===key" :type="area===key?'primary':'default'"
-                size="small" @click="jump(key)">{{areas[key]}}</ElButton>
+    <nav aria-label="研究库分类" class="grouped-choices">
+      <div v-for="group in groupedTabs" :key="group.label" class="choice-group">
+        <span class="choice-group-label">{{group.label}}</span>
+        <div class="choices">
+          <ElButton v-for="key in group.keys" :key="key" :aria-pressed="area===key" :type="area===key?'primary':'default'"
+                    size="small" @click="jump(key)">{{areas[key]}}</ElButton>
+        </div>
+      </div>
     </nav>
     <p v-if="area==='latest'||area==='reviews'">此处保留审核时的结论。当前资格还需核对最新规则和平台证据。</p>
     <p v-if="area==='themes'">推荐清单按平台原件展示，可能包含当前目录以外的数据集。</p>
@@ -173,7 +187,10 @@ async function remove(){
 
 <style scoped>
 .filters{display:grid;gap:12px}
-.choices,.actions,.summary{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.grouped-choices{display:grid;gap:8px;padding:0 17px 12px}
+.choice-group{display:grid;grid-template-columns:84px minmax(0,1fr);gap:8px;align-items:center}
+.choice-group-label{font-size:12px;color:var(--text-secondary);font-weight:600}
+.choices,.actions,.summary{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px}
 .choices .el-button,.actions .el-button{margin:0}
 .summary{max-width:340px;white-space:normal;overflow-wrap:anywhere}
 .summary span,dt,.filters p{font-size:13px;color:var(--muted)}
@@ -182,5 +199,5 @@ details{white-space:normal;overflow-wrap:anywhere}
 summary{cursor:pointer;color:var(--teal)}
 dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,215px),1fr));gap:12px}
 dd{margin:0}
-@media(max-width:680px){.actions{gap:4px}.panel-head{align-items:flex-start;flex-wrap:wrap;gap:10px}.summary{display:grid}}
+@media(max-width:680px){.grouped-choices{padding:0 12px 10px}.choice-group{grid-template-columns:minmax(0,1fr);gap:4px}.actions{gap:4px}.panel-head{align-items:flex-start;flex-wrap:wrap;gap:10px}.summary{display:grid}}
 </style>

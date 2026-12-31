@@ -41,7 +41,7 @@ watch([policyOpen,()=>store.refreshVersion],async ([open],_,onCleanup)=>{
     <template v-else-if="policy">
       <StructuredDetail
         :items="[
-          {label:'策略版本',value:policy.version||'未标注',mono:true},
+          {label:'当前版本',value:policy.version||'未标注',mono:true},
           {label:'状态',value:policy.status||'available'}
         ]"
         :raw="policy"

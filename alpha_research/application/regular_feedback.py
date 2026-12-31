@@ -25,7 +25,8 @@ class RegularFeedback:
             packet = self._read_group(self._grant.research_id, key)
             if packet["group_key"] != key:
                 raise TaskStorageError("GROUP_SCOPE_MISMATCH")
-            yield packet
+            if not packet.get("history_rejection_id"):
+                yield packet
 
     def requests(self, batch, pending, packets):
         sources = self._groups(batch) if packets is None else packets

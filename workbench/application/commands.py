@@ -77,7 +77,7 @@ class WorkbenchCommands:
 
     def feedback(self, request):
         action = request.get("action")
-        if action not in ("inbox", "preview", "disposition", "accept"):
+        if action not in ("inbox", "preview", "disposition", "accept", "publish"):
             raise ValueError("未知反馈操作")
         with self.workspace.database.feedback() as review:
             if action == "inbox":
@@ -86,7 +86,7 @@ class WorkbenchCommands:
                 return 200, review.inbox(request.get("cursor"), request.get("limit", 10))
             if action == "preview":
                 return 200, review.preview(request)
-            if action == "accept":
+            if action in ("accept", "publish"):
                 return 200, review.accept(request)
             return 200, review.disposition(request)
 

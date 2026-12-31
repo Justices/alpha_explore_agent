@@ -4,6 +4,7 @@ import json
 from uuid import uuid4
 
 from .catalog import project_freshness
+from .task_facts import visible_run, visible_runs
 from .common import Facts, Records, digest, encoded, require
 
 _SCOPE = ("region", "delay", "universe")
@@ -12,12 +13,11 @@ _MANUAL = ("category_taxonomy", "scope_dataset_taxonomy", "dataset_taxonomy", "r
 
 
 def _visible(db, profile):
-    return db.exists("research_evidence", evidence_id=profile["body_id"], project_id=db.project_id)
+    return db.evidence.exists(evidence_id=profile["body_id"], project_id=db.project_id)
 
 
 def visible_versions(db: Facts, profiles):
-    bodies = {row["evidence_id"] for row in db.rows(
-        "research_evidence", project_id=db.project_id, evidence_id={p["body_id"] for p in profiles},
+    bodies = {row["evidence_id"] for row in db.evidence.find(project_id=db.project_id, evidence_id={p["body_id"] for p in profiles},
         kind="profile_body", columns=("evidence_id",))}
     return {p["profile_id"]: p for p in profiles if p["body_id"] in bodies}
 
@@ -27,10 +27,10 @@ def _latest(events):
 
 
 def publication_basis(db: Facts, key_sha):
-    latest = _latest(db.rows("profile_publication", key_sha=key_sha))
+    latest = _latest(db.publications.find(key_sha=key_sha))
     if not latest:
         return {"status": "EMPTY"}
-    current = db.require("data_profile", key_sha=key_sha, profile_id=latest["profile_id"])
+    current = db.profiles.require(key_sha=key_sha, profile_id=latest["profile_id"])
     if not _visible(db, current):
         return {"status": "RESTRICTED"}
     return dict(status="AVAILABLE", sha256=current["profile_sha"], profile_id=current["profile_id"],
@@ -44,9 +44,9 @@ def profile_record(db: Facts, key_sha, version):
                   current_publication_no=current)
     if basis["status"] == "RESTRICTED":
         result["reason"] = "LATEST_PUBLICATION_RESTRICTED"
-    events = db.rows("profile_publication", key_sha=key_sha, decision="PUBLISHED")
+    events = db.publications.find(key_sha=key_sha, decision="PUBLISHED")
     for event in sorted(events, key=lambda v: v["publication_no"], reverse=True):
-        profile = db.require("data_profile", profile_id=event["profile_id"])
+        profile = db.profiles.require(profile_id=event["profile_id"])
         if version is not None and profile["profile_sha"] != version:
             continue
         if _visible(db, profile):
@@ -57,19 +57,19 @@ def profile_record(db: Facts, key_sha, version):
 
 
 def plan_catalog(db: Facts, sha):
-    rows = db.rows("research_evidence", project_id=db.project_id, owner_kind="plan", selection_mode="FULL",
+    rows = db.evidence.find(project_id=db.project_id, owner_kind="plan", selection_mode="FULL",
                    bytes_sha=sha, kind=("datasets", "fields"), columns=("evidence_id",))
     return db.doc(rows[0]["evidence_id"]) if rows else None
 
 
 def _require_identity(db, key, key_sha, source):
     require(digest(encoded(key)) == key_sha and source["project_id"] == db.project_id)
-    require(db.exists("platform_account", origin=key["origin"], account_namespace=key["account_namespace"]))
+    require(db.accounts.exists(origin=key["origin"], account_namespace=key["account_namespace"]))
     require(source["instrument_type"] == "EQUITY" and all(source[k] == key[k] for k in _SCOPE))
     identity = {k: key.get(k) for k in _IDENTITY}
-    for row in db.rows("data_profile", key_sha=key_sha, columns=_IDENTITY):
+    for row in db.profiles.find(key_sha=key_sha, columns=_IDENTITY):
         require(all(row[k] == value for k, value in identity.items()))
-    require(all(row["key_sha"] == key_sha for row in db.rows("data_profile", columns=("key_sha",), **identity)))
+    require(all(row["key_sha"] == key_sha for row in db.profiles.find(columns=("key_sha",), **identity)))
     return identity
 
 
@@ -80,11 +80,11 @@ def _definition(db, key, source):
     elif kind in ("scope_dataset_taxonomy", "category_taxonomy"):
         require(source["kind"] == "datasets")
     elif kind == "dataset_semantics" and source["kind"] == "datasets":
-        require(entity == dataset and db.exists("evidence_member", evidence_id=source["evidence_id"], member_key=dataset))
+        require(entity == dataset and db.members.exists(evidence_id=source["evidence_id"], member_key=dataset))
     else:
         require(source["kind"] == "fields" and source["dataset_id"] == dataset)
         if kind == "field_semantics":
-            return db.require("evidence_member", evidence_id=source["evidence_id"], member_key=entity)["definition_sha"]
+            return db.members.require(evidence_id=source["evidence_id"], member_key=entity)["definition_sha"]
     return None
 
 
@@ -109,16 +109,16 @@ def _seal_relations(db, profile, source, item_id):
                               relation="family_member", member_source_id=profile["source_id"], member_id=member,
                               family_id=family["family_id"], representative=member in representatives))
     if links:
-        db.insert_many("profile_relation", links)
+        db.relations.add_many(links)
     if not item_id:
         return
-    for link in db.rows("item_dependency", item_id=item_id):
-        dep = db.require("research_item", item_id=link["depends_on"])
-        target = db.require("data_profile", key_sha=dep["profile_key_sha"], profile_sha=dep["proposal_sha"])
-        require(db.exists("profile_publication", profile_id=target["profile_id"], decision="PUBLISHED")
+    for link in db.dependencies.find(item_id=item_id):
+        dep = db.items.require(item_id=link["depends_on"])
+        target = db.profiles.require(key_sha=dep["profile_key_sha"], profile_sha=dep["proposal_sha"])
+        require(db.publications.exists(profile_id=target["profile_id"], decision="PUBLISHED")
                 and all(profile[k] == target[k] for k in _SCOPE)
                 and (not profile["dataset_id"] or not target["dataset_id"] or profile["dataset_id"] == target["dataset_id"]))
-        db.insert("profile_relation", relation_id=str(uuid4()), profile_id=profile["profile_id"],
+        db.relations.add(relation_id=str(uuid4()), profile_id=profile["profile_id"],
                   relation="depends_on", target_profile_id=target["profile_id"])
 
 
@@ -126,7 +126,7 @@ def store_profile(db: Records, key_sha, raw, source, input_sha, contract, *, sta
                   call_id=None, item_id=None, rebound_from=None, reuse=False):
     """Insert content and its edges together, before its first publication decision."""
     sha = digest(raw)
-    prior = db.one("data_profile", key_sha=key_sha, profile_sha=sha)
+    prior = db.profiles.get(key_sha=key_sha, profile_sha=sha)
     if prior:
         require(_visible(db, prior))
         return prior
@@ -136,11 +136,11 @@ def store_profile(db: Records, key_sha, raw, source, input_sha, contract, *, sta
     identity = _require_identity(db, key, key_sha, source)
     definition = _definition(db, key, source)
     if rebound_from:
-        require(db.exists("data_profile", key_sha=key_sha, profile_id=rebound_from, input_sha=input_sha, contract=contract)
-                and db.exists("profile_publication", profile_id=rebound_from, decision="PUBLISHED"))
+        require(db.profiles.exists(key_sha=key_sha, profile_id=rebound_from, input_sha=input_sha, contract=contract)
+                and db.publications.exists(profile_id=rebound_from, decision="PUBLISHED"))
     profile_id = str(uuid4())
     proof = db.proof("profile", profile_id, "body", "profile_body", raw, source["evidence_id"], input_sha, sha)
-    profile = db.insert("data_profile", **identity, profile_id=profile_id, key_sha=key_sha, profile_sha=sha,
+    profile = db.profiles.add(**identity, profile_id=profile_id, key_sha=key_sha, profile_sha=sha,
                         rebound_from=rebound_from, scope_sha=source["query_sha"], definition_sha=definition,
                         input_sha=input_sha, contract=contract, source_id=source["evidence_id"], body_id=proof,
                         call_id=call_id, status=status, content=record["body"], created_at=db.now())
@@ -152,36 +152,36 @@ def publish_profile(db: Records, profile, expected, mode="AUTO", proof=None):
     """Return decision and exact receipt number, retaining conflicts in account order."""
     pid, key_sha = profile["profile_id"], profile["key_sha"]
     if mode in ("MANUAL", "REPAIR"):
-        approval = db.require("research_evidence", project_id=db.project_id, evidence_id=proof,
+        approval = db.evidence.require(project_id=db.project_id, evidence_id=proof,
                               kind="profile_approval", owner_kind="profile", owner_id=pid)["provenance"]
         require(approval["mode"] == mode and approval.get("expected_sha") == expected)
     else:
         require(mode == "AUTO" and proof is None)
-    events = db.rows("profile_publication", key_sha=key_sha)
+    events = db.publications.find(key_sha=key_sha)
     latest = _latest(events)
     previous = latest["profile_id"] if latest else None
-    current = db.require("data_profile", profile_id=previous)["profile_sha"] if previous else None
+    current = db.profiles.require(profile_id=previous)["profile_sha"] if previous else None
     if previous == pid:
-        require(current == expected, "40001")
+        require(current == expected, "CATALOG_CHANGED")
         return "UNCHANGED", latest["publication_no"]
     number = max((v["publication_no"] for v in events), default=0) + 1
     decision = "PUBLISHED" if current == expected else "CONFLICT"
-    db.insert("profile_publication", key_sha=key_sha, profile_id=pid, expected_sha=expected, previous_id=previous,
+    db.publications.add(key_sha=key_sha, profile_id=pid, expected_sha=expected, previous_id=previous,
               publication_no=number, decision=decision, mode=mode, proof_id=proof, recorded_at=db.now())
     return decision, number
 
 
 def require_predecessor(db, key_sha, expected):
-    prior = db.one("data_profile", key_sha=key_sha, profile_sha=expected)
+    prior = db.profiles.get(key_sha=key_sha, profile_sha=expected)
     if prior:
-        require(len(db.rows("profile_publication", key_sha=key_sha, profile_id=prior["profile_id"],
-                            decision="PUBLISHED")) <= 1, "40001")
+        require(len(db.publications.find(key_sha=key_sha, profile_id=prior["profile_id"],
+                            decision="PUBLISHED")) <= 1, "CATALOG_CHANGED")
 
 
 def publish_knowledge(db: Records, source, key_sha, raw, expected):
     record, sha = json.loads(raw), digest(raw)
     key = record["key"]
-    src = db.require("research_evidence", evidence_id=source, project_id=db.project_id, selection_mode="FULL",
+    src = db.evidence.require(evidence_id=source, project_id=db.project_id, selection_mode="FULL",
                      owner_kind="plan", bytes_sha=record["evidence"]["sha256"], kind=("datasets", "fields"))
     require(key["kind"] in _MANUAL and record["status"] == "PROPOSED" and isinstance(record["body"], dict)
             and all(src[k] == key.get(k) for k in (*_SCOPE, "dataset_id")))
@@ -210,10 +210,10 @@ def publish_knowledge(db: Records, source, key_sha, raw, expected):
 
 def knowledge_history(db: Facts, key_sha, conflicts, start_at, size):
     require(start_at >= 0 and size >= 0)
-    profiles = db.rows("data_profile", key_sha=key_sha, columns=("profile_id", "profile_sha", "body_id"))
+    profiles = db.profiles.find(key_sha=key_sha, columns=("profile_id", "profile_sha", "body_id"))
     visible = visible_versions(db, profiles)
     digests = {p["profile_sha"] for p in visible.values()}
-    events = db.rows("profile_publication", key_sha=key_sha)
+    events = db.publications.find(key_sha=key_sha)
     seen, entries = set(), []
     for event in sorted(events, key=lambda v: v["publication_no"], reverse=True):
         pid = event["profile_id"]
@@ -235,25 +235,54 @@ def knowledge_history(db: Facts, key_sha, conflicts, start_at, size):
                 items=items)
 
 
+def _visible_feedback(db, choices, events):
+    """A hidden task or ancestor withdraws its advisory from future research."""
+    approvals = db.evidence.find(project_id=db.project_id, kind="profile_approval", owner_kind="profile",
+                        evidence_id={e["proof_id"] for e in events if e["mode"] == "MANUAL"},
+                        columns=("evidence_id", "owner_id", "parent_id"))
+    decisions = {a["parent_id"]: a["owner_id"] for a in approvals}
+    items = db.items.find(kind="feedback", status="PUBLISHED", output_id=list(decisions),
+                    columns=("research_id", "batch_id", "position_key", "output_id"))
+    visible = {r["research_id"] for r in visible_runs(db, project_id=db.project_id, workflow="regular",
+               research_id={i["research_id"] for i in items}, columns=("research_id",))}
+    pools = {b["batch_id"]: b["pool_id"] for b in db.batches.find(research_id=visible, batch_id={i["batch_id"] for i in items}, columns=("batch_id", "pool_id"))}
+    eligible = set()
+    for item in items:
+        pid = decisions[item["output_id"]]
+        profile = choices.get(pid)
+        if (profile and item["research_id"] in visible and item["position_key"] == profile["entity_id"]
+                and pools.get(item["batch_id"]) == profile["source_id"]):
+            eligible.add(pid)
+    return [e for e in events if e["mode"] == "MANUAL" and e["profile_id"] in eligible]
+
+
 def knowledge_scan(db: Facts, params, after_id, size):
     require(size >= 0)
     filters = {k: params.get(k) for k in (*_SCOPE, "kind", "dataset_id")}
-    profiles = db.rows("data_profile", **filters, columns=("key_sha", "entity_id", "profile_id", "source_id", "profile_sha"))
+    feedback = filters["kind"] in ("research_feedback", "data_feedback")
+    if feedback:
+        filters.update(status="HISTORICAL", contract="regular_feedback_v1")
+    profiles = db.profiles.find(**filters, columns=("key_sha", "entity_id", "profile_id", "source_id", "profile_sha"))
     choices = {p["profile_id"]: p for p in profiles if after_id is None or p["key_sha"] > after_id}
-    sources = db.rows("research_evidence", project_id=db.project_id, evidence_id={p["source_id"] for p in choices.values()},
-                      columns=("evidence_id", "bytes_sha"))
-    sources = {e["evidence_id"]: e["bytes_sha"] for e in sources}
-    events = db.rows("profile_publication", decision="PUBLISHED", profile_id=list(choices))
+    if not choices:
+        return []
+    # A research pool stores a selection. The comparison catalog is its complete parent.
+    checksum = "source_sha" if feedback else "bytes_sha"
+    sources = db.evidence.find(project_id=db.project_id, evidence_id={p["source_id"] for p in choices.values()},
+                      columns=("evidence_id", checksum))
+    sources = {e["evidence_id"]: e[checksum] for e in sources}
+    events = db.publications.find(decision="PUBLISHED", profile_id=list(choices))
+    if feedback:
+        events = _visible_feedback(db, choices, events)
     latest = {}
     for event in sorted(events, key=lambda e: e["publication_no"]):
         profile = choices[event["profile_id"]]
         if profile["source_id"] in sources:
             latest[profile["key_sha"]] = profile
     page = [latest[key] for key in sorted(latest)[:min(size, 51)]]
-    contents = {p["profile_id"]: p["content"] for p in db.rows(
-        "data_profile", profile_id=[p["profile_id"] for p in page], columns=("profile_id", "content"))}
+    contents = {p["profile_id"]: p["content"] for p in db.profiles.find(profile_id=[p["profile_id"] for p in page], columns=("profile_id", "content"))}
     return [dict(key_sha=p["key_sha"], entity_id=p["entity_id"], profile_sha=p["profile_sha"],
-                 content=contents[p["profile_id"]], bytes_sha=sources[p["source_id"]]) for p in page]
+                 content=contents[p["profile_id"]], catalog_sha=sources[p["source_id"]]) for p in page]
 
 
 def profile_scope_matches(db: Facts, profile, source, workflow):
@@ -278,7 +307,7 @@ def profile_scope_matches(db: Facts, profile, source, workflow):
 
 def _latest_publications(db, index, **filters):
     latest = {}
-    for event in db.rows("profile_publication", decision="PUBLISHED", **filters,
+    for event in db.publications.find(decision="PUBLISHED", **filters,
                          columns=("profile_id", "publication_no", "key_sha")):
         key = event[index]
         if key not in latest or latest[key]["publication_no"] < event["publication_no"]:
@@ -293,15 +322,14 @@ def consume_profiles(db: Records, run, batch, profiles, source):
     rid = run["research_id"]
     require(batch["research_id"] == rid and batch["status"] == "running" and source["project_id"] == db.project_id
             and source["evidence_id"] == (batch["pool_id"] or batch["inputs_id"])
-            and db.exists("visible_run", project_id=db.project_id, research_id=rid))
+            and visible_run(db, project_id=db.project_id, research_id=rid))
     fields = profiles[0]["kind"] == "field_semantics"
     if fields:
         require(source["kind"] == "fields")
         events = _latest_publications(db, "key_sha", key_sha={p["key_sha"] for p in profiles})
-        sources = {s["evidence_id"] for s in db.rows("research_evidence", columns=("evidence_id",),
+        sources = {s["evidence_id"] for s in db.evidence.find(columns=("evidence_id",),
                    evidence_id={p["source_id"] for p in profiles}, source_sha=source["source_sha"])}
-        members = {m["member_key"]: m["definition_sha"] for m in db.rows(
-            "evidence_member", evidence_id=source["evidence_id"], columns=("member_key", "definition_sha"))}
+        members = {m["member_key"]: m["definition_sha"] for m in db.members.find(evidence_id=source["evidence_id"], columns=("member_key", "definition_sha"))}
     else:
         events = _latest_publications(db, "profile_id", profile_id=[p["profile_id"] for p in profiles], mode="MANUAL")
     refs, relations = [], []
@@ -324,7 +352,7 @@ def consume_profiles(db: Records, run, batch, profiles, source):
                               research_id=rid, batch_id=batch["batch_id"], consumption_input_id=source["evidence_id"]))
         refs.append(dict(profile_id=pid, profile_sha=profile["profile_sha"], key_sha=profile["key_sha"],
                          publication_no=event["publication_no"]))
-    db.insert_many("profile_relation", relations)
+    db.relations.add_many(relations)
     return refs
 
 
@@ -338,22 +366,21 @@ def _field_heads(db, fields):
     if not matching:
         return {}
     columns = ("key_sha", "profile_id", "source_id", "definition_sha", "status", *_SCOPE, "dataset_id", "entity_id")
-    candidates = db.rows("data_profile", kind="field_semantics", columns=columns,
+    candidates = db.profiles.find(kind="field_semantics", columns=columns,
                          dataset_id={key[3] for key in matching})
     profiles = [p for p in candidates if _field_key(p, "entity_id") in matching]
     latest = _latest_publications(db, "key_sha", key_sha={p["key_sha"] for p in profiles})
     heads = [p for p in profiles if latest.get(p["key_sha"], {}).get("profile_id") == p["profile_id"]]
-    sources = {e["evidence_id"]: e["source_sha"] for e in db.rows(
-        "research_evidence", evidence_id={p["source_id"] for p in heads}, columns=("evidence_id", "source_sha"))}
+    sources = {e["evidence_id"]: e["source_sha"] for e in db.evidence.find(evidence_id={p["source_id"] for p in heads}, columns=("evidence_id", "source_sha"))}
     return {_field_key(p, "entity_id"): dict(p, source_sha=sources[p["source_id"]]) for p in heads}
 
 
 def current_field_profiles(db: Facts, *, diagnostics=False, **filters):
-    fields = db.rows("current_field", **filters)
+    fields = db.field_catalog.find(**filters)
     heads = _field_heads(db, fields)
     observations = {}
     if diagnostics:
-        for obs in db.rows("field_observation", status=("OBSERVED", "VERIFIED", "PARTIAL")):
+        for obs in db.diagnostics.find(status=("OBSERVED", "VERIFIED", "PARTIAL")):
             key = (obs["instrument_type"], _field_key(obs, "field_id"), obs["definition_sha"])
             prior = observations.get(key)
             if not prior or obs["observed_at"] > prior:
@@ -373,7 +400,7 @@ def field_profile_sources(db: Facts, keys):
     if not keys:
         return {}
     latest = _latest_publications(db, "key_sha", key_sha=keys)
-    versions = db.rows("data_profile", profile_id=[e["profile_id"] for e in latest.values()],
+    versions = db.profiles.find(profile_id=[e["profile_id"] for e in latest.values()],
                        columns=("profile_id", "key_sha", "body_id"))
     visible = visible_versions(db, versions)
     db.prefetch(p["body_id"] for p in visible.values())

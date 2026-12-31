@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from alpha_research.application.simulation_execution import deliver_in_slots
 from alpha_research.workflows.regular.scope_resolver import diagnostic_settings
 from alpha_research.domain.field_probe_policy import DEFAULT_DIAGNOSTIC_POLICY
+from alpha_research.domain.platform_failures import SIMULATION_PLATFORM_FAILED, SIMULATION_RESOURCE_LIMIT
 from alpha_research.domain.task_execution import TaskStorageError
 from alpha_research.workflows.regular.field_probe_plan import candidates, fill_selection
 
@@ -63,7 +64,8 @@ def execute_probes(grant, batch, *, facts, config, plan, limit, namespace, claim
                 packet = collect(claim["group_key"])
             except TaskStorageError as error:
                 if error.code not in {"PLATFORM_ACK_REQUIRED", "ORIGINAL_SENDER_PROOF_REQUIRED",
-                                      "SIMULATION_RECONCILIATION_REQUIRED"}:
+                                      "SIMULATION_RECONCILIATION_REQUIRED", SIMULATION_PLATFORM_FAILED,
+                                      SIMULATION_RESOURCE_LIMIT}:
                     raise
                 return None
             member = packet["group"]["members"][claim["member_no"] - 1]["variant"]

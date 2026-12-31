@@ -8,6 +8,7 @@ from uuid import uuid4
 
 from alpha_research.application.database import ResearchDatabases
 from alpha_research.domain.catalog_storage import CatalogBinding, CatalogStorageError
+from alpha_research.domain.task_execution import TaskStorageError
 from alpha_research.integrations.brain.client import BrainHttpClient
 from alpha_research.integrations.brain.common import PlatformError
 from alpha_research.integrations.brain.runtime.database_account import DatabaseAccount
@@ -90,6 +91,14 @@ class AccountWorkspaceTests(TestCase):
         self.assertEqual(services[0].binding, services[1].binding)
         self.assertNotEqual(services[0].binding.project_key, services[2].binding.project_key)
         self.assertNotEqual(services[0].binding.project_key, self.base)
+        bound, foreign = services[0].binding, services[2].binding
+        for forged in (foreign.project_key, bound.project_key + "/brain/" + bound.account_namespace,
+                       "/brain/" + bound.account_namespace):
+            with self.subTest(project=forged), self.assertRaisesRegex(TaskStorageError, "^CATALOG_BINDING_NOT_FOUND$"):
+                with closing(ResearchDatabases(dict(
+                        self.env, ALPHA_RESEARCH_DB_PROJECT=forged, ALPHA_RESEARCH_DB_SOURCE="LIVE",
+                        ALPHA_RESEARCH_DB_ACCOUNT_NAMESPACE=bound.account_namespace))) as impersonated:
+                    DatabaseWorkbench(databases=impersonated).read()
         a, b, c = [DatabaseWorkbench(databases=db) for db in services]
         empty, revision = a.read()
         self.assertEqual(b.read(), (empty, revision))

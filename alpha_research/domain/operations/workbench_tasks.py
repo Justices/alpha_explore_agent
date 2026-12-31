@@ -6,6 +6,7 @@ from alpha_research.domain.research_contract import RESEARCH_CONTRACT_VERSION
 
 from .access import execution_scope_permitted
 from .batch_facts import charged_by_task
+from .task_facts import latest_launch, pending_groups, visible_runs
 from .common import Facts
 from .obligations import task_ids_with_unsettled_external
 from .tasks import queue_eligible
@@ -17,7 +18,7 @@ TASK_AREAS = ("tasks", "campaigns", "runtime")
 
 def latest_attempts(db, unit_ids):
     latest = {}
-    attempts = db.rows("submission_attempt", unit_id=unit_ids,
+    attempts = db.attempts.find(unit_id=unit_ids,
                        columns=("attempt_id", "unit_id", "attempt_no", "status", "location_path", "settled_at"))
     for attempt in attempts:
         uid = attempt["unit_id"]
@@ -28,7 +29,7 @@ def latest_attempts(db, unit_ids):
 
 def _count(counter, unit, attempt, reviewed):
     count, state = unit["member_count"], unit["status"]
-    waiting = state in ("PUBLISHED", "PREPARED") or attempt == "PROVEN_UNSENT"
+    waiting = state in ("PUBLISHED", "PREPARED") or (attempt == "PROVEN_UNSENT" and state == "OUTCOME_UNKNOWN")
     skipped = state in ("BUDGET_EXHAUSTED", "BUDGET_SKIPPED")
     stopped = state in ("CANCELLED_UNSENT", "STOPPED_BEFORE_SUBMISSION") or attempt == "TERMINAL_FAILURE"
     finished = state == "READ_BACK"
@@ -49,13 +50,12 @@ def task_progress(db: Facts, modes):
     """Count each intent once even if it has multiple attempts, results or reviews."""
     if not modes:
         return {}
-    tasks = {r["research_id"]: r["task_id"] for r in db.rows(
-        "visible_run", project_id=db.project_id, task_id=list(modes), columns=("research_id", "task_id"))}
-    units = db.rows("simulation_intent", research_id=list(tasks),
+    tasks = {r["research_id"]: r["task_id"] for r in visible_runs(db, project_id=db.project_id, task_id=list(modes), columns=("research_id", "task_id"))}
+    units = db.intents.find(research_id=list(tasks),
                     columns=("research_id", "unit_id", "kind", "status", "member_count"))
     attempts = latest_attempts(db, [u["unit_id"] for u in units])
     regular = [u["unit_id"] for u in units if u["kind"] == "regular" and u["status"] == "READ_BACK"]
-    results = db.rows("alpha_result", project_id=db.project_id, unit_id=regular, columns=("result_id", "unit_id"))
+    results = db.results.find(project_id=db.project_id, unit_id=regular, columns=("result_id", "unit_id"))
     reviews = latest_reviews(db, results)
     reviewed = Counter(x["unit_id"] for x in results if x["result_id"] in reviews
                        and reviews[x["result_id"]]["candidate_status"] != "EVALUATION_PENDING")
@@ -117,22 +117,22 @@ def _totals(db, runs):
     totals = {rid: dict(has_summary=False, subtasks_count=0, batches_attempted=0, batches_completed=0,
                         coverage=dict(eligible_combinations=0, completed_combinations=0)) for rid in ids}
     subtasks = {}
-    for sub in db.rows("dataset_subtask", research_id=ids, columns=("research_id", "subtask_id")):
+    for sub in db.subtasks.find(research_id=ids, columns=("research_id", "subtask_id")):
         subtasks[sub["subtask_id"]] = sub["research_id"]
         totals[sub["research_id"]]["subtasks_count"] += 1
     if subtasks:
-        summaries = db.rows("research_evidence", project_id=db.project_id, owner_kind="subtask", owner_id=list(subtasks),
+        summaries = db.evidence.find(project_id=db.project_id, owner_kind="subtask", owner_id=list(subtasks),
                             kind="dataset_selection", columns=("owner_id",))
         for proof in summaries:
             totals[subtasks[proof["owner_id"]]]["has_summary"] = True
     completed = set()
-    for b in db.rows("research_batch", research_id=ids, columns=("research_id", "status", "combination_id")):
+    for b in db.batches.find(research_id=ids, columns=("research_id", "status", "combination_id")):
         data = totals[b["research_id"]]
         data["batches_attempted"] += 1
         if b["status"] == "completed":
             data["batches_completed"] += 1
             completed.add((b["research_id"], b["combination_id"]))
-    for c in db.rows("research_combination", research_id=ids, columns=("research_id", "combination_id")):
+    for c in db.combinations.find(research_id=ids, columns=("research_id", "combination_id")):
         coverage = totals[c["research_id"]]["coverage"]
         coverage["eligible_combinations"] += 1
         coverage["completed_combinations"] += (c["research_id"], c["combination_id"]) in completed
@@ -142,16 +142,16 @@ def _totals(db, runs):
 def task_rows(db: Facts, area, tid, opts, *, report=False):
     if opts.get("owner") == "unassigned":
         return
-    visible = db.rows("visible_run", project_id=db.project_id, **({"task_id": tid} if tid is not None else {}))
+    visible = visible_runs(db, project_id=db.project_id, **({"task_id": tid} if tid is not None else {}))
     runs = [r for r in visible if _included(r, area, opts.get("kind"))]
     if not runs:
         return
     tids = list({r["task_id"] for r in runs})
-    tasks = {t["task_id"]: t for t in db.rows("research_task", project_id=db.project_id, task_id=tids, deleted_at=None)}
+    tasks = {t["task_id"]: t for t in db.tasks.find(project_id=db.project_id, task_id=tids, deleted_at=None)}
     launches = defaultdict(list)
-    for launch in db.rows("task_execution", task_id=tids):
+    for launch in db.launches.find(task_id=tids):
         launches[launch["task_id"]].append(launch)
-    pending = {p["task_id"]: p["pending_groups"] for p in db.rows("pending_capacity", task_id=tids)}
+    pending = pending_groups(db, tids)
     unsettled = task_ids_with_unsettled_external(db, tids)
     totals = {} if report else _totals(db, runs)
     charged = {} if report else charged_by_task(db, tids)
@@ -161,7 +161,7 @@ def task_rows(db: Facts, area, tid, opts, *, report=False):
         task, history = tasks[task_id], launches[task_id]
         if not history:
             continue
-        launch = max(history, key=lambda l: l["generation"])
+        launch = latest_launch(history)
         doc = workbench_task_facts(db, task, run, launch, history)
         doc.update(
             id=task_id, task_id=task_id, generation=launch["generation"], session_status=launch["session_status"],

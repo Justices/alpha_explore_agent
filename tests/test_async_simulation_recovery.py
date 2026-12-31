@@ -1,5 +1,9 @@
 """Regression contracts for async simulation recovery."""
 
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from alpha_research.application.simulation_execution import SimulationResults
 from alpha_research.domain.task_execution import TaskStorageError
 from alpha_research.integrations.brain.common import PlatformError
 from tests.simulation_case import SimulationCase
@@ -51,6 +55,48 @@ class AsyncSimulationRecoveryTests(SimulationCase):
         self.assertEqual(self.again()["attempt_status"], "SUBMITTED")
         self.assertEqual(self.results(), 0)
 
+    def test_empty_poll_and_retry_advice_wait_on_the_original_location_until_timeout(self):
+        original = self.submit()
+        elapsed, reads = 0.0, []
+
+        def pause(seconds):
+            nonlocal elapsed
+            elapsed += seconds
+
+        def empty():
+            raise ValueError("Empty status body")
+
+        responses = iter([
+            SimpleNamespace(status_code=202, headers={}, json=empty),
+            SimpleNamespace(status_code=204, headers={"Retry-After": "0.5"}, content=b""),
+            SimpleNamespace(status_code=200, headers={"Retry-After": "0.75"}, json=empty),
+            SimpleNamespace(status_code=429, headers={"Retry-After": "3"}),
+            SimpleNamespace(status_code=503, headers={"Retry-After": "10"}),
+        ])
+
+        def poll(method, path, **kwargs):
+            self.assertEqual((method, path), ("GET", original["location"]))
+            reads.append(elapsed)
+            return next(responses)
+
+        worker = SimulationResults(read=self.groups.read, context=self.groups.context, reconcile=self.groups.reconcile,
+                                   verify_tags=None, check_stop=lambda: None, wait_seconds=8)
+        with (patch.object(self.client, "request", side_effect=poll),
+              patch("alpha_research.application.simulation_execution.monotonic", lambda: elapsed),
+              patch("alpha_research.application.simulation_execution.sleep", pause),
+              self.assertRaisesRegex(TaskStorageError, "SIMULATION_RECONCILIATION_REQUIRED")):
+            worker.collect(self.grant, "one")
+        self.assertEqual(reads, [0, 2, 2.5, 3.25, 6.25])
+        self.assertEqual(elapsed, 8)
+        self.assertEqual(self.current()["attempt_status"], "SUBMITTED")
+        self.assertEqual(self.queue()["submitted"], 1)
+        self.assertEqual(self.results(), 0)
+        self.complete()
+        result = self.again()
+        self.assertEqual(result["status"], "READ_BACK")
+        self.assertEqual(result["attempt_id"], original["attempt_id"])
+        self.assertEqual(len(self.posts), 1)
+
     def test_async_resume_rejects_native_super_request(self):
         self.submit()
         self.complete(type="SUPER")
@@ -59,7 +105,6 @@ class AsyncSimulationRecoveryTests(SimulationCase):
         self.assertEqual(self.results(),0)
 
     def test_read_only_database_role_cannot_resume_simulation(self):
-        from unittest.mock import patch
         from alpha_research.application.task_composition import open_database_simulations
 
         packet = self.submit()

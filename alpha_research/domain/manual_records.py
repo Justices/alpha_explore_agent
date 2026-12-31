@@ -4,6 +4,10 @@ import math
 from datetime import datetime
 
 
+def empty_workbench_records():
+    return {"version": 1, "cases": [], "alphas": []}
+
+
 def validate_workbench_records(payload):
     if (not isinstance(payload, dict) or set(payload) != {"version", "cases", "alphas"}
             or type(payload.get("version")) is not int or payload.get("version") != 1

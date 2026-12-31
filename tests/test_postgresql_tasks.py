@@ -26,7 +26,7 @@ from alpha_research.domain.catalog_storage import CatalogKey
 from alpha_research.domain.requests import RegularRequest, SuperRequest, OptimizationRequest
 from alpha_research.domain.research_contract import IncompatibleResearchTaskError
 from alpha_research.domain.task_execution import ExecutionGrant, IncompleteScope, TaskStorageError, current_revision
-from tests.postgresql_instance import temporary_postgres
+from tests.postgresql_instance import fixture_project, temporary_postgres
 from tests.test_postgresql_catalog import _cli
 
 
@@ -85,6 +85,20 @@ class PostgreSQLTasks(DatabaseCase):
         self.assertEqual(functions, [
             ("immutable_record", True), ("verify_member_count", True), ("verify_owner", True),
         ])
+        views = dict(self.admin.execute(
+            "SELECT viewname, definition FROM pg_views WHERE schemaname='ar'"
+        ).fetchall())
+        self.assertEqual(set(views), {
+            "assessment_history", "current_dataset", "current_field", "current_scope_options",
+            "evidence_payload", "field_observation", "plan_target_link",
+        })
+        for name, definition in views.items():
+            with self.subTest(view=name):
+                self.assertNotRegex(definition, r"(?i)\b(WHERE|WITH|CASE|DISTINCT|ORDER|GROUP|LIMIT|LATERAL|UNION|OVER)\b")
+        self.assertEqual(self.admin.execute(
+            "SELECT attgenerated FROM pg_attribute WHERE attrelid='ar.simulation_intent'::regclass "
+            "AND attname='effective_type'"
+        ).fetchone()[0], "")
         task = self.register()
         with self.assertRaisesRegex(psycopg.errors.CheckViolation, "Append-only record"):
             self.admin.execute(
@@ -92,7 +106,7 @@ class PostgreSQLTasks(DatabaseCase):
             )
 
         other = uuid4()
-        self.admin.execute("INSERT INTO ar.project(project_id,project_key) VALUES(%s,%s)", (other, other.hex))
+        fixture_project(self.admin, other, other.hex)
         with self.admin.transaction():
             foreign = fixture_records(self.admin, self.account, other).proof(
                 "task", task["task_id"], "foreign", "manifest", {"task_id": task["task_id"]}
@@ -157,10 +171,7 @@ class PostgreSQLTasks(DatabaseCase):
         with self.assertRaises(TaskStorageError):
             self.claim(other)
         second_project = uuid4()
-        self.admin.execute(
-            "INSERT INTO ar.project(project_id,project_key) VALUES(%s,%s)",
-            (second_project, second_project.hex),
-        )
+        fixture_project(self.admin, second_project, second_project.hex)
         foreign = {**self.env, "ALPHA_RESEARCH_DB_PROJECT": second_project.hex}
         with (
             open_database_tasks(environment=foreign) as reads,
@@ -1792,6 +1803,8 @@ class PostgreSQLTasks(DatabaseCase):
             self.assertEqual(self.reader.model_totals(queued["task_id"])["calls"], 3)
 
     def test_database_driver_profile(self):
+        from contextlib import nullcontext
+
         from alpha_research.application.task_composition import database_application
         from tests.profile_request_fixture import payload
 
@@ -1823,9 +1836,23 @@ class PostgreSQLTasks(DatabaseCase):
                 "alpha_research.agents.readiness.check_registered_roles",
                 return_value={"status": "READY_LOCAL"},
             ),
+            patch("alpha_research.application.cli.database_application", return_value=nullcontext(app)) as opened,
         ):
             req = payload(universe="TOP", stages=["field_semantics"])
-            plan = app.preview(req)
+            command = ("cognition-profile-plan", "--request")
+            request_file = self.root / "profile-request.json"
+            request_file.write_text(json.dumps(req), encoding="utf-8")
+            self.assertEqual(_cli(self.root, "--lead", "other", *command, str(request_file))[0], 2)
+            opened.assert_not_called()
+            missing = payload(universe="ALT", stages=["field_semantics"])
+            code, output, error = _cli(self.root, *command, json.dumps(missing))
+            self.assertEqual(code, 2, error)
+            self.assertEqual(json.loads(output)["status"], "UNRESOLVED")
+            code, output, error = _cli(self.root, "--lead", "codex", *command, str(request_file))
+            self.assertEqual(code, 0, error)
+            plan = json.loads(output)
+            self.assertEqual(plan["status"], "READY")
+            self.assertEqual(plan["plan_sha256"], app.preview(req)["plan_sha256"])
             auth = dict(
                 profile_plan_id=req["operation_id"],
                 operation_id=req["operation_id"],
@@ -1836,8 +1863,15 @@ class PostgreSQLTasks(DatabaseCase):
                 executor="codex",
                 plan_sha256=plan["plan_sha256"],
             )
-            task = app.accept(auth)
-            receipt = app.supervisor.wait(task["task_id"])
+            execute = ("cognition-profile-run", "--authorization")
+            opened.reset_mock()
+            self.assertEqual(_cli(self.root, "--executor", "other", *execute, json.dumps(auth))[0], 2)
+            wrong = dict(auth, workflow="research_cognition")
+            self.assertEqual(_cli(self.root, *execute, json.dumps(wrong))[0], 2)
+            opened.assert_not_called()
+            code, output, error = _cli(self.root, *execute, json.dumps(auth))
+            self.assertEqual(code, 0, error)
+            receipt = json.loads(output)
             self.assertEqual(receipt["status"], "completed", receipt)
             self.assertTrue(self.reader.report("profiles")["rows"])
             self.assertEqual(len(self.posts), 0)
@@ -2097,6 +2131,13 @@ class PostgreSQLTasks(DatabaseCase):
             self.assertEqual(code, 0, err)
             data = json.loads(out)
             self.assertEqual((data["unknown"], data["attempts"], data["blocked"]), (1, 1, True))
+            self.assertEqual(data["unknown_call_ids"], [ticket["call_id"]])
+            self.assertEqual(data["unresolved_call_ids"], [])
+            self.assertIsNone(data["reported_tokens"])
+            row, = self.reader.report("usage", task_id=task["task_id"])["rows"]
+            self.assertEqual((row["identity"], row["state"]), (ticket["call_id"], "UNKNOWN"))
+            self.assertIsNone(row["attrs"]["input"])
+            self.assertIsNone(row["attrs"]["output"])
 
     def test_database_research_cognition(self):
         from alpha_research.application.task_composition import database_application
@@ -2179,7 +2220,9 @@ class PostgreSQLTasks(DatabaseCase):
             model.reserve(grant, batch, request, position="field/2")
         with self.assertRaises(TaskStorageError):
             self.schedule.change(grant, batch, status="failed", reason="inflight")
-        self.assertEqual(self.reader.model_totals(task["task_id"])["in_flight"], 1)
+        pending = self.reader.model_totals(task["task_id"])
+        self.assertEqual(pending["in_flight"], 1)
+        self.assertEqual(pending["unresolved_call_ids"], [ticket["call_id"]])
         stop = self.writer.stop(task, reason="stop")
         self.finish(stop, "stopped")
         with self.assertRaises(TaskStorageError):
@@ -2198,6 +2241,10 @@ class PostgreSQLTasks(DatabaseCase):
         usage = self.reader.model_totals(task["task_id"])
         self.assertEqual((usage["calls"], usage["reported_input"], usage["reported_output"]), (1, 0, 5))
         self.assertEqual(usage["incomplete_usage"], 0)
+        row, = self.reader.report("usage", task_id=task["task_id"])["rows"]
+        self.assertEqual((row["identity"], row["state"]), (ticket["call_id"], "OK"))
+        self.assertEqual((row["attrs"]["input"], row["attrs"]["output"]), (0, 5))
+        self.assertNotIn("corrected_at", row["attrs"])
         with patch.dict(os.environ, self.env):
             code, output, _ = _cli(self.root, "db-task", "--task-id", task["task_id"], "--model-usage")
             self.assertEqual(code, 0)

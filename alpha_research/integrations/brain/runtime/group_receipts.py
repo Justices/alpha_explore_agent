@@ -4,6 +4,7 @@ import re
 
 from alpha_research.domain.simulation_limits import SIMULATION_TERMINAL_FAILURES
 from alpha_research.integrations.brain.common import PlatformError
+from alpha_research.integrations.brain.retry import retry_seconds
 from alpha_research.integrations.brain.runtime.evidence import simulation_path
 from alpha_research.simulation.tags import research_tags
 from alpha_research.simulation.members import member_payload, readback_metrics, verify_definition
@@ -24,34 +25,129 @@ def _read(transport, path):
     return row
 
 
-def observation(transport, packet):
-    location = simulation_path(packet["location"])
-    parent = _read(transport, location)
-    status = parent.get("status")
-    terminal = SIMULATION_TERMINAL_FAILURES | {"COMPLETE"}
-    if status not in terminal:
-        return None
-    children = parent.get("children", [])
-    count = packet["member_count"]
-    if not isinstance(children, list) or len(children) != (0 if count == 1 else count):
-        return None
-    paths = [_path(child) for child in children]
-    if len(set(paths)) != len(paths) or location in paths:
+def _poll(transport, path):
+    """Only simulation status reads may return an empty body or a retry hint."""
+    response = transport.read(path, retry_advice=True)
+    advice = getattr(response, "headers", {}).get("Retry-After")
+    delay = retry_seconds(advice, default=2.0)
+    wait = max(0.1, delay)
+    empty_allowed = response.status_code in (202, 204) or advice is not None
+    if response.status_code in (429, 503) or (empty_allowed and getattr(response, "content", None) == b""):
+        return None, wait
+    try:
+        row = transport.json(response)
+    except PlatformError:
+        if empty_allowed:
+            return None, wait
+        raise
+    if row is None and empty_allowed:
+        return None, wait
+    if not isinstance(row, dict):
+        raise PlatformError("Missing simulation status object")
+    status = row.get("status")
+    if status is not None and not isinstance(status, str):
+        raise PlatformError("Malformed simulation status")
+    terminal = status == "COMPLETE" or status in SIMULATION_TERMINAL_FAILURES
+    return row, None if terminal and (advice is None or delay <= 0) else wait
+
+
+def _child_paths(children, location, failed):
+    paths = []
+    for child in children:
+        try:
+            paths.append(_path(child))
+        except (ValueError, PlatformError):
+            paths.append(None)
+    invalid = {location, None} | {path for path in paths if paths.count(path) > 1}
+    if not failed and invalid.intersection(paths):
         raise PlatformError("Invalid child paths")
-    rows = [_read(transport, path) for path in paths] or [parent]
-    if any(row.get("status") not in terminal for row in rows):
-        return None
+    return [None if path in invalid else path for path in paths]
+
+
+def _children(transport, packet, parent, location, retain, wait):
+    """Checkpoint a failed parent before another read can interrupt the diagnosis."""
+    expected = packet["group"]["members"]
+    entries = [dict(member_no=n, key_sha=m["key_sha"], location=None, response=None, read_error="NOT_READ")
+               for n, m in enumerate(expected, 1)]
+    failed = parent["status"] in SIMULATION_TERMINAL_FAILURES
+    previous = packet.get("pending_diagnostic")
+
+    def checkpoint():
+        if not failed:
+            return
+        # An identical prefix of a repeated poll adds no information. Keep the
+        # previous child observations until a change is actually observed.
+        if previous and previous["parent_response"] == parent and all(
+            entry["read_error"] == "NOT_READ" or entry == prior
+            for entry, prior in zip(entries, previous["children"], strict=True)
+        ):
+            return
+        missing = [e["member_no"] for e in entries if e["read_error"]]
+        if missing:
+            retain(dict(location=location, parent_response=parent, children=[dict(e) for e in entries],
+                        missing_members=missing))
+
+    checkpoint()
+    if wait is not None:
+        return [], wait
+    children = parent.get("children")
+    if not isinstance(children, list) or len(children) != len(entries):
+        return [], 2.0
+    paths = _child_paths(children, location, failed)
+    delays = []
+    for entry, path in zip(entries, paths, strict=True):
+        if path is None:
+            entry["read_error"] = "INVALID_SIMULATION_LOCATION"
+            delays.append(2.0)
+            checkpoint()
+            continue
+        entry["location"] = path
+        try:
+            row, wait = _poll(transport, path)
+        except PlatformError:
+            if not failed:
+                raise
+            entry["read_error"] = "SIMULATION_DIAGNOSTIC_UNAVAILABLE"
+            delays.append(2.0)
+        else:
+            entry.update(response=row, read_error="PENDING" if wait is not None else None)
+            if wait is not None:
+                delays.append(wait)
+            if row and row.get("status") in SIMULATION_TERMINAL_FAILURES:
+                failed = True
+        checkpoint()
+    return entries, max(delays, default=None)
+
+
+def observation(transport, packet, *, retain):
+    location = simulation_path(packet["location"])
+    parent, wait = _poll(transport, location)
+    count = packet["member_count"]
+    if wait is not None and (count == 1 or not parent or parent.get("status") not in SIMULATION_TERMINAL_FAILURES):
+        return None, wait
+    status = parent["status"]
+    if count == 1:
+        if parent.get("children", []) != []:
+            return None, 2.0
+        paths, rows = [], [parent]
+    else:
+        children, wait = _children(transport, packet, parent, location, retain, wait)
+        if wait is not None:
+            return None, wait
+        paths = [child["location"] for child in children]
+        rows = [child["response"] for child in children]
     failed = status != "COMPLETE" or any(row["status"] != "COMPLETE" for row in rows)
     ids = [row.get("alpha") for row in rows]
     if not failed and (not all(_valid_id(item) for item in ids) or len(set(ids)) != count):
-        return None
+        return None, 2.0
     members = [{"member_no": i, "key_sha": member["key_sha"], "location": path,
                 "status": row["status"], "read_error": False}
                for i, (member, path, row) in enumerate(zip(
                    packet["group"]["members"], paths or [location], rows, strict=True), 1)]
-    return {"outcome": "TERMINAL_FAILURE" if failed else "COMPLETE", "location": location,
-            "parent_status": status, "children": paths, "members": members, "alpha_ids": ids,
-            "parent_response": parent, "member_responses": rows}
+    terminal = {"outcome": "TERMINAL_FAILURE" if failed else "COMPLETE", "location": location,
+                "parent_status": status, "children": paths, "members": members, "alpha_ids": ids,
+                "parent_response": parent, "member_responses": rows}
+    return terminal, None
 
 
 def _valid_id(value):

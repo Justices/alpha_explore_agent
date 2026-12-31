@@ -7,6 +7,7 @@ from uuid import uuid4
 from alpha_research.application.task_composition import database_application
 from alpha_research.domain.task_execution import TaskStorageError
 from alpha_research.state.fingerprint import canonical_json_bytes, fingerprint_json
+from tests.postgresql_instance import fixture_project
 from tests.database_case import DatabaseCase, occupancy_snapshot
 from workbench.application.commands import WorkbenchCommands
 from workbench.application.database_views import DatabaseViews
@@ -192,7 +193,7 @@ class WorkbenchCapacityTests(DatabaseCase):
         second = publish(self.project, "2026-12-28T01:02:00Z", 2)
         publish(self.project, "2026-12-28T01:01:00Z", 1)
         other = uuid4()
-        self.admin.execute("INSERT INTO ar.project(project_id,project_key) VALUES(%s,%s)", (other, other.hex))
+        fixture_project(self.admin, other, other.hex)
         publish(other, "2026-12-28T01:03:00Z", 3)
         slots = self.views.slots()
         self.assertEqual(slots.get("last_capacity_check"), second)

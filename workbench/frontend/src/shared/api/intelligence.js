@@ -53,8 +53,10 @@ function validFeedbackSource(source){
 }
 export async function feedbackDecision({source,item,decision,reviewNote}) {
   if(!validFeedbackSource(source)||!item?.sha256||!reviewNote?.trim())throw new Error('反馈来源、提议或复核依据缺失')
-  if(!['accept','REJECTED','NEEDS_EVIDENCE'].includes(decision))throw new Error('未知反馈复核操作')
-  const action=decision==='accept'?'accept':'disposition'
+  if(!['accept','publish','REJECTED','NEEDS_EVIDENCE'].includes(decision))throw new Error('未知反馈复核操作')
+  if(decision==='publish' && (source.source!=='regular' || item.publication?.can_publish!==true))
+    throw new Error('此反馈当前不可发布')
+  const action=['accept','publish'].includes(decision)?decision:'disposition'
   return (await postJson('/api/intelligence/feedback',{
     action,source:source.source,task_id:source.task_id,batch_ref:source.batch_ref,sha256:item.sha256,
     ...(source.result_id ? {result_id:source.result_id} : {}),

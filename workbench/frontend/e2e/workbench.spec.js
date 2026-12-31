@@ -139,15 +139,15 @@ async function mockWorkbenchApi(page,{feedbackEnabled=false,cognitionEnabled=fal
       const payload=request.postDataJSON()
       if(payload.action==='inbox')return route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({
         items:[{source:'regular',workflow:'regular',task_id:'task-feedback-1',batch_ref:'batch-feedback-1',
-          items:[{sha256:'a'.repeat(64),proposal:{kind:'research_direction',alpha_id:'ALPHA-FB-1',
+          items:[{sha256:'a'.repeat(64),proposal:{kind:'research_feedback',alpha_id:'ALPHA-FB-1',
             field_ids:['analyst_revision_ratio'],hypothesis:'analyst revisions predict future returns'},
-            publication:{status:'PENDING_REVIEW',review_note:''}}]}],
+            publication:{status:'PENDING_REVIEW',review_note:'',can_publish:true}}]}],
         next_cursor:null,scanned:1,unavailable_records:0,tasks_scanned:1,sources_scanned:1,unavailable_sources:0,
         consistency:'LIVE_SCAN'
       })})
       writes.push({path,method:'POST',payload})
       return route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({
-        status:'REVIEW_RECORDED'
+        status:payload.action==='publish'?'PUBLISHED':'REVIEW_RECORDED'
       })})
     }
     if(request.method()==='POST'&&path==='/api/workbench-records'){
@@ -183,7 +183,7 @@ test('all migrated routes render without issuing platform writes',async({page})=
     ['研究成果','回测成果','项目回测成果'],
     ['系统管理','系统管理','系统配置与运行']
   ]
-  await expect(page.locator('aside nav a')).toHaveCount(6)
+  await expect(page.locator('aside nav > a.domain-link')).toHaveCount(6)
   for(const [domain,label,title] of routes){
     await page.locator('aside nav').getByRole('link',{name:domain,exact:true}).click()
     await expect(page.locator('main h1')).toHaveText(title)
@@ -659,6 +659,28 @@ test('feedback review requires a note and explicit confirmation, then locks writ
     action:'accept',task_id:'task-feedback-1',batch_ref:'batch-feedback-1',
     sha256:'a'.repeat(64),review_note:'已核对原任务冻结证据；仅作为建议性知识，不代表预测效应。'
   }})
+})
+
+test('regular feedback publication requires a separate confirmation and the original identity', async({page})=>{
+  const writes=await mockWorkbenchApi(page,{feedbackEnabled:true})
+  await page.goto('/#/feedback')
+  await page.getByRole('button',{name:'从首页重新扫描'}).click()
+  await page.locator('.feedback-proposal > summary').click()
+  const publish=page.getByRole('button',{name:'采纳并发布为研究建议'})
+  await page.getByLabel('复核依据（必填）').fill('原始字段和回测回执均已核对')
+  await publish.click()
+  await expect(page.getByText(/后续同范围研究可引用这条建议/)).toBeVisible()
+  await confirmModal(page,{accept:false})
+  expect(writes).toHaveLength(0)
+  await publish.click()
+  await confirmModal(page)
+  await expect(page.locator('p.notice[role="status"]')).toContainText('PUBLISHED')
+  expect(writes).toHaveLength(1)
+  expect(writes[0].payload).toMatchObject({
+    action:'publish',source:'regular',task_id:'task-feedback-1',batch_ref:'batch-feedback-1',sha256:'a'.repeat(64)
+  })
+  await expect(publish).toBeDisabled()
+  await expect(page.getByRole('button',{name:'接受本条反馈'})).toBeDisabled()
 })
 
 test('feedback reread never exposes a retired generation retry',async({page})=>{

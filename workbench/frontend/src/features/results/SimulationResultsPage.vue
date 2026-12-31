@@ -15,6 +15,7 @@ import DataTable from '../../shared/ui/DataTable.vue'
 import FilterBar from '../../shared/ui/FilterBar.vue'
 import PaginationControls from '../../shared/ui/PaginationControls.vue'
 import BulkSelection from '../../shared/ui/BulkSelection.vue'
+import StickyActionBar from '../../shared/ui/StickyActionBar.vue'
 import {mergeSelection,removeSelectionKeys} from '../../shared/ui/bulk-selection.js'
 const route=useRoute()
 const taskId=typeof route.query.task_id==='string'?route.query.task_id:undefined
@@ -33,7 +34,7 @@ const columns=[
   {key:'identity',label:'Alpha / 批次',required:true},
   {key:'status',label:'回测状态',required:true},
   {key:'scope',label:'研究范围'},
-  {key:'sharpe',label:'Sharpe'}, {key:'fitness',label:'Fitness'}, {key:'turnover',label:'Turnover'},
+  {key:'sharpe',label:'Sharpe',class:'metric-cell'}, {key:'fitness',label:'Fitness',class:'metric-cell'}, {key:'turnover',label:'Turnover',class:'metric-cell'},
   {key:'owner',label:'来源'}, {key:'updated_at',label:'本地时间'}
 ]
 const evidenceLabels = {
@@ -82,11 +83,22 @@ const evidenceLabels = {
       <template #cell-updated_at="{row}"><span :title="row.updated_at">{{localTime(row.updated_at)}}</span></template>
     </DataTable>
     <PaginationControls :result="result" :page-size="pageSize" :busy="loading" @page="go" @size="resize"/>
+    <StickyActionBar v-if="selection.length" label="回测对比操作栏">
+      <template #summary>
+        <span>已选择 <strong>{{selection.length}}/4</strong> 条已核验回测</span>
+        <ElTag v-for="id in selection" :key="id" closable size="small" round @close="selection=selection.filter(item=>item!==id)">
+          {{items.find(row=>row.id===id)?.alpha_id || id.slice(0,8)}}
+        </ElTag>
+      </template>
+      <ElButton @click="selection=[]">清空</ElButton>
+      <ElButton :tag="RouterLink" type="primary" :to="{name:'compare',query:{simulation:selection}}">进入对比</ElButton>
+    </StickyActionBar>
   </StatePanel>
 </template>
 <style scoped>
 .batch{margin:0}
-.batch :deep(summary){color:var(--teal);font-weight:600}
+.batch :deep(summary){color:var(--color-primary);font-weight:600}
 .batch p{white-space:normal;overflow-wrap:anywhere;max-width:210px;font-size:12px}
 .muted{font-size:12px;margin-top:2px}
+:deep(.metric-cell){text-align:right;font-family:var(--font-mono);font-variant-numeric:tabular-nums}
 </style>

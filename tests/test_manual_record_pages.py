@@ -4,7 +4,7 @@ import unittest
 from contextlib import closing
 from uuid import uuid4
 
-from tests.postgresql_instance import fixture_target, temporary_postgres
+from tests.postgresql_instance import fixture_project, fixture_target, temporary_postgres
 from workbench.application.database import DatabaseWorkbench
 from workbench.application.record_queries import record_page
 from workbench.persistence.records import WorkbenchRecordConflict
@@ -15,7 +15,7 @@ class ManualRecordPageTests(unittest.TestCase):
     def test_page_is_read_only_and_bound_to_complete_revision(self):
         with temporary_postgres(task_services=True) as (dsn, admin):
             project, account = uuid4(), uuid4()
-            admin.execute("INSERT INTO ar.project(project_id,project_key) VALUES(%s,%s)", (project, project.hex))
+            fixture_project(admin, project, project.hex)
             admin.execute("""INSERT INTO ar.platform_account(account_id,origin,account_namespace,source_type)
                              VALUES(%s,'https://fixture.invalid',%s,'SYNTHETIC')""", (account, account.hex*2))
             db = DatabaseWorkbench({"ALPHA_RESEARCH_DB_PROJECT": project.hex,

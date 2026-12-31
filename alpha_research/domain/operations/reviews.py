@@ -8,6 +8,7 @@ from operator import itemgetter
 from alpha_research.domain.research_contract import RESEARCH_CONTRACT_VERSION
 
 from .access import recovery_step_permitted
+from .task_facts import visible_run, visible_runs
 from .common import Facts, Records, digest, encoded, instant, require
 from .simulation_facts import case_results, unit_group
 
@@ -31,23 +32,20 @@ def _case_basis(db, scopes):
 
 def review_cases(db: Facts, result_ids):
     """Map a case result to the full Alpha set (including itself) and its evidence version."""
-    results = {r["result_id"]: r["unit_id"] for r in db.rows(
-        "alpha_result", result_id=list(result_ids), project_id=db.project_id, columns=("result_id", "unit_id"),
+    results = {r["result_id"]: r["unit_id"] for r in db.results.find(result_id=list(result_ids), project_id=db.project_id, columns=("result_id", "unit_id"),
     )}
-    units = {r["unit_id"]: r["batch_id"] for r in db.rows(
-        "simulation_intent", unit_id=list(results.values()), columns=("unit_id", "batch_id"),
+    units = {r["unit_id"]: r["batch_id"] for r in db.intents.find(unit_id=list(results.values()), columns=("unit_id", "batch_id"),
     )}
-    scopes = {r["batch_id"]: (r["research_id"], r["case_id"]) for r in db.rows(
-        "research_batch", batch_id=set(units.values()), columns=("batch_id", "research_id", "case_id"),
+    scopes = {r["batch_id"]: (r["research_id"], r["case_id"]) for r in db.batches.find(batch_id=set(units.values()), columns=("batch_id", "research_id", "case_id"),
     ) if r["case_id"]}
     cases = _case_basis(db, set(scopes.values()))
     return {target: cases[scopes[units[unit]]] for target, unit in results.items() if units[unit] in scopes}
 
 
 def _current_review(db, alpha):
-    ids = [r["result_id"] for r in db.rows("alpha_result", project_id=db.project_id,
+    ids = [r["result_id"] for r in db.results.find(project_id=db.project_id,
                                           alpha_id=alpha, columns=("result_id",))]
-    reviews = db.rows("alpha_review", project_id=db.project_id, result_id=ids,
+    reviews = db.reviews.find(project_id=db.project_id, result_id=ids,
                       columns=("review_id", "reviewed_at", "candidate_id", "review_no"))
     key = itemgetter("reviewed_at", "candidate_id", "review_no")
     latest = max(reviews, key=key, default=None)
@@ -55,16 +53,16 @@ def _current_review(db, alpha):
 
 
 def review_expectation(db: Facts, target):
-    result = db.one("alpha_result", result_id=target, project_id=db.project_id)
+    result = db.results.get(result_id=target, project_id=db.project_id)
     if not result:
         return None
-    run = db.one("visible_run", research_id=result["research_id"], project_id=db.project_id)
-    unit = db.require("simulation_intent", unit_id=result["unit_id"])
+    run = visible_run(db, research_id=result["research_id"], project_id=db.project_id)
+    unit = db.intents.require(unit_id=result["unit_id"])
     if (not run or unit["kind"] == "diagnostic" or unit["status"] != "READ_BACK"
             or (unit["effective_type"] == "REGULAR" and not result["tag_receipt_id"])):
         return None
-    task = db.require("research_task", task_id=run["task_id"], project_id=db.project_id)
-    launch = db.one("task_execution", task_id=task["task_id"], closed_at=None)
+    task = db.tasks.require(task_id=run["task_id"], project_id=db.project_id)
+    launch = db.launches.get(task_id=task["task_id"], closed_at=None)
     if launch and (launch["status"] != "running" or launch["session_status"] != "running"
                    or launch["session_stop_at"] or task["stop_requested_at"]
                    or not recovery_step_permitted(db, launch, run["research_id"], "review",
@@ -72,14 +70,14 @@ def review_expectation(db: Facts, target):
         return None
     after = None
     if run["workflow"] == "optimization":
-        branch = db.one("optimization_branch", batch_id=unit["batch_id"], branch_id=unit["branch_id"])
+        branch = db.branches.get(batch_id=unit["batch_id"], branch_id=unit["branch_id"])
         if not branch or not branch["aftercheck_id"]:
             return None
         after = branch["aftercheck_id"]
-    previous = max(db.rows("alpha_review", result_id=target, columns=("review_no", "review_id")),
+    previous = max(db.reviews.find(result_id=target, columns=("review_no", "review_id")),
                    key=lambda h: h["review_no"], default={})
     peers = version = None
-    case = db.require("research_batch", batch_id=unit["batch_id"], columns=("case_id",))["case_id"]
+    case = db.batches.require(batch_id=unit["batch_id"], columns=("case_id",))["case_id"]
     if case:
         scope = (unit["research_id"], case)
         identities, version = _case_basis(db, [scope])[scope]
@@ -120,46 +118,46 @@ def _verify_collection(db, doc, result, identity, account, now):
     assessment = doc["assessment"]
     evidence = doc["evidence"]
     refs = evidence["evidence_refs"]
-    require(basis and dict(basis, policy_sha=assessment["policy_sha"]) == doc["basis"], "P0409")
-    require(assessment["candidate_ref"] == target and assessment["source_ref"] == result["readback_id"], "P0409")
+    require(basis and dict(basis, policy_sha=assessment["policy_sha"]) == doc["basis"], "OPERATION_CONFLICT")
+    require(assessment["candidate_ref"] == target and assessment["source_ref"] == result["readback_id"], "OPERATION_CONFLICT")
     keys = dict(result_id=target, readback_id=result["readback_id"], review_id=identity,
                 workflow=doc["workflow"], account_namespace=account["account_namespace"])
-    require(all(refs.get(k) == v for k, v in keys.items()), "P0409")
-    require(basis["ppa"] is (evidence.get("ppa") or {}).get("enabled", False), "P0409")
-    require(refs.get("started_at"), "P0409")
+    require(all(refs.get(k) == v for k, v in keys.items()), "OPERATION_CONFLICT")
+    require(basis["ppa"] is (evidence.get("ppa") or {}).get("enabled", False), "OPERATION_CONFLICT")
+    require(refs.get("started_at"), "OPERATION_CONFLICT")
     started = instant(refs["started_at"])
     checked = instant(refs["checked_at"]) if refs.get("checked_at") is not None else None
     expiry = instant(doc["valid_until"]) if doc.get("valid_until") is not None else None
     require(result["verified_at"] <= started <= now and (checked is None or started <= checked <= now)
-            and (expiry is None or (checked and expiry > now)), "P0409")
+            and (expiry is None or (checked and expiry > now)), "OPERATION_CONFLICT")
     if checked or assessment["candidate_status"] == "CANDIDATE":
         details, snapshots = evidence.get("details"), refs.get("snapshots")
         require(details and details.get("id") == result["alpha_id"] and snapshots
-                and snapshots[0].get("details") == details, "P0409")
+                and snapshots[0].get("details") == details, "OPERATION_CONFLICT")
         if result["tag_receipt_id"]:
             tags = details.get("tags")
-            require(isinstance(tags, list) and set(tags).issuperset(db.doc(result["tag_receipt_id"])["requested"]), "P0409")
+            require(isinstance(tags, list) and set(tags).issuperset(db.doc(result["tag_receipt_id"])["requested"]), "OPERATION_CONFLICT")
     if basis["previous"] and basis["launch_id"]:
-        require(not db.exists("task_execution", launch_id=basis["launch_id"], command_kind=("batch", "prestudy")), "P0409")
+        require(not db.launches.exists(launch_id=basis["launch_id"], command_kind=("batch", "prestudy")), "OPERATION_CONFLICT")
     if basis["current"]:
-        current = db.require("alpha_review", review_id=basis["current"], columns=("reviewed_at",))
-        require(current["reviewed_at"] <= started, "P0409")
+        current = db.reviews.require(review_id=basis["current"], columns=("reviewed_at",))
+        require(current["reviewed_at"] <= started, "OPERATION_CONFLICT")
     return basis
 
 
 def _review_origin(db, unit, result, assessment, basis, now):
     if basis["source_after"]:
-        branch = db.require("optimization_branch", branch_id=unit["branch_id"], batch_id=unit["batch_id"])
-        after = db.require("research_evidence", evidence_id=basis["source_after"], project_id=db.project_id,
+        branch = db.branches.require(branch_id=unit["branch_id"], batch_id=unit["batch_id"])
+        after = db.evidence.require(evidence_id=basis["source_after"], project_id=db.project_id,
                            kind="source_after", owner_kind="branch", owner_id=unit["branch_id"],
                            parent_id=unit["readback_id"], source_sha=branch["candidate_sha"])
         require(after["observed_at"] <= now)
     if assessment.get("review_batch_id"):
-        batch = db.require("research_batch", batch_id=assessment["review_batch_id"])
-        require(db.exists("visible_run", research_id=batch["research_id"], project_id=db.project_id))
+        batch = db.batches.require(batch_id=assessment["review_batch_id"])
+        require(visible_run(db, research_id=batch["research_id"], project_id=db.project_id))
     if not basis["previous"]:
         return 1
-    previous = db.require("alpha_review", result_id=result["result_id"], review_id=basis["previous"])
+    previous = db.reviews.require(result_id=result["result_id"], review_id=basis["previous"])
     require(previous["reviewed_at"] < now and all(
         previous[k] == assessment[k] for k in ("candidate_id", "source_ref", "candidate_ref")
     ))
@@ -187,7 +185,7 @@ def _validate_assessment(db, row, peers, alpha):
     for peer in peers:
         require(peer["peer_alpha_id"] != alpha and (status != "CANDIDATE" or peer["status"] != "PENDING"))
         if peer["decision_id"] is not None:
-            require(db.exists("research_evidence", project_id=db.project_id, evidence_id=peer["decision_id"],
+            require(db.evidence.exists(project_id=db.project_id, evidence_id=peer["decision_id"],
                               kind="pairwise_decision", owner_id=row["review_id"]))
 
 
@@ -198,12 +196,12 @@ def _public(row):
 def save_review(db: Records, target, identity, raw):
     doc = json.loads(raw)
     peers = canonical_review_peers(doc["peers"])
-    result = db.require("alpha_result", result_id=target, project_id=db.project_id, alpha_id=doc["alpha_id"])
-    account = db.require("platform_account", source_type="LIVE", columns=("account_namespace",))
-    require(db.exists("visible_run", research_id=result["research_id"], project_id=db.project_id, workflow=doc["workflow"]))
-    unit = db.require("simulation_intent", unit_id=result["unit_id"])
+    result = db.results.require(result_id=target, project_id=db.project_id, alpha_id=doc["alpha_id"])
+    account = db.accounts.require(source_type="LIVE", columns=("account_namespace",))
+    require(visible_run(db, research_id=result["research_id"], project_id=db.project_id, workflow=doc["workflow"]))
+    unit = db.intents.require(unit_id=result["unit_id"])
     require(unit["kind"] != "diagnostic" and (unit["effective_type"] != "REGULAR" or result["tag_receipt_id"]))
-    original = db.one("alpha_review", review_id=identity)
+    original = db.reviews.get(review_id=identity)
     if original:
         require(original["result_id"] == target and db.doc(original["audit_id"])["request"] == doc)
         return _public(original)
@@ -221,9 +219,9 @@ def save_review(db: Records, target, identity, raw):
                  assessment=dict(row, account_id=db.account_id), peers=peers)
     audit = db.proof("review", identity, "assessment", "qualification", proof, result["readback_id"],
                      row["policy_sha"], row["evidence_sha"])
-    saved = db.insert("alpha_review", **row, audit_id=audit, reviewed_at=now)
+    saved = db.reviews.add(**row, audit_id=audit, reviewed_at=now)
     for peer in peers:
-        db.insert("review_peer", review_id=identity, **peer)
+        db.peers.add(review_id=identity, **peer)
     if (doc.get("valid_until") and row["candidate_status"] != "EVALUATION_PENDING"
             and (doc["workflow"] != "regular" or basis["peers"] == [peer["peer_alpha_id"] for peer in peers])):
         db.proof("review", identity, "verified", "qualification_check",
@@ -236,7 +234,7 @@ def _review_checks(db, judged, latest):
     by_id = {h["review_id"]: h for h in latest}
     if not by_id:
         return []
-    proofs = db.rows("research_evidence", project_id=db.project_id, owner_kind="review", owner_id=list(by_id),
+    proofs = db.evidence.find(project_id=db.project_id, owner_kind="review", owner_id=list(by_id),
                      usage_key="verified", kind="qualification_check")
     db.prefetch(e["evidence_id"] for e in proofs)
     pending, checks = [], []
@@ -265,19 +263,44 @@ def _review_checks(db, judged, latest):
     return checks
 
 
-def assessments(db: Facts, *, latest=False, **filters):
-    """Restrict review evidence to verified live research, after selecting each head."""
-    return db.rows("alpha_latest" if latest else "assessment_history", project_id=db.project_id,
+def _head_review_ids(db: Facts):
+    """Rank the whole project before visibility or caller filters can revive an older review."""
+    rank = itemgetter("reviewed_at", "candidate_id", "review_no")
+    heads = {}
+    for row in db.review_history.find(project_id=db.project_id, columns=(
+            "alpha_id", "review_id", "reviewed_at", "candidate_id", "review_no")):
+        head = heads.get(row["alpha_id"])
+        if (not head or rank(row) > rank(head)
+                or (rank(row) == rank(head) and row["review_id"] < head["review_id"])):
+            heads[row["alpha_id"]] = row
+    return {r["review_id"] for r in heads.values()}
+
+
+def assessments(db: Facts, *, latest=False, columns=None, **filters):
+    """Return only live, read-back research in the current project's visible runs."""
+    if latest:
+        heads = _head_review_ids(db)
+        if "review_id" in filters:
+            selected = filters.pop("review_id")
+            heads.intersection_update([selected] if isinstance(selected, str) else selected)
+        if not heads:
+            return []
+        filters["review_id"] = heads
+    fields = tuple(dict.fromkeys(("research_id", *columns))) if columns else None
+    rows = db.review_history.find(project_id=db.project_id, columns=fields,
                    source_type="LIVE", intent_status="READ_BACK", intent_kind=("regular", "super", "optimization"),
                    **filters)
+    if not rows:
+        return []
+    runs = {r["research_id"] for r in visible_runs(
+        db, project_id=db.project_id, research_id={r["research_id"] for r in rows}, columns=("research_id",))}
+    return [{k: r[k] for k in columns} if columns else r for r in rows if r["research_id"] in runs]
 
 
-def review_checks_at(db: Facts, judged_at):
-    return _review_checks(db, instant(judged_at), assessments(db, latest=True))
-
-
-def saved_review_checks(db: Facts):
-    return review_checks_at(db, db.now())
+def review_checks_at(db: Facts, judged_at, *, latest=None):
+    if latest is None:
+        latest = assessments(db, latest=True)
+    return _review_checks(db, instant(judged_at), latest)
 
 
 def review_policy(policy, workflow):
@@ -305,8 +328,8 @@ def _effective(latest, policy, checks):
         elif check.get("evidence_sha") != row["evidence_sha"]:
             status = "EVIDENCE_PENDING"
         else:
-            status = row["recorded_candidate"]
-        preferred = row["recorded_preferred"] if status in ("CANDIDATE", "EVALUATION_PENDING") else "NOT_CANDIDATE"
+            status = row["candidate_status"]
+        preferred = row["preferred_status"] if status in ("CANDIDATE", "EVALUATION_PENDING") else "NOT_CANDIDATE"
         result.append({
             **{k: row[k] for k in ("alpha_id", "result_id", "review_id", "reviewed_at", "sharpe", "prod_corr", "self_corr")},
             "candidate_status": status, "preferred_status": preferred,
@@ -314,14 +337,16 @@ def _effective(latest, policy, checks):
     return result
 
 
-def effective_assessments(db: Facts, policy, checks):
-    return _effective(assessments(db, latest=True), policy, _valid_checks(checks, db.now()))
+def effective_assessments(db: Facts, policy):
+    latest = assessments(db, latest=True)
+    now = db.now()
+    return _effective(latest, policy, _valid_checks(_review_checks(db, now, latest), now))
 
 
 def review_basis(db: Facts, target, identity, policy):
     expected = review_expectation(db, target)
     require(expected)
-    original = db.one("alpha_review", project_id=db.project_id, result_id=target, review_id=identity)
+    original = db.reviews.get(project_id=db.project_id, result_id=target, review_id=identity)
     effective = None
     if original:
         latest = assessments(db, latest=True, review_id=identity)
@@ -335,7 +360,7 @@ def review_basis(db: Facts, target, identity, policy):
 
 def current_assessments(db: Facts, policy, checks, pool, skip_rows, take_rows):
     require(skip_rows >= 0 and 1 <= take_rows <= 100 and pool in ("all", "candidate", "preferred")
-            and (checks is None or isinstance(checks, list)), "22023")
+            and (checks is None or isinstance(checks, list)), "CATALOG_REJECTED")
     now = db.now()
     latest = assessments(db, latest=True)
     verified = _valid_checks(_review_checks(db, now, latest), now)
@@ -354,16 +379,16 @@ def current_assessments(db: Facts, policy, checks, pool, skip_rows, take_rows):
 
 
 def _formal_results(db, tid, root, goal):
-    runs = {r["research_id"]: r for r in db.rows("research_run", project_id=db.project_id, task_id=tid)
+    runs = {r["research_id"]: r for r in db.runs.find(project_id=db.project_id, task_id=tid)
             if r["research_id"] == root or (goal.get("include_optimizations") is True
                                             and r["parent_research_id"] == root and r["workflow"] == "optimization")}
-    units = {u["unit_id"]: u for u in db.rows("simulation_intent", research_id=list(runs), status="READ_BACK")
+    units = {u["unit_id"]: u for u in db.intents.find(research_id=list(runs), status="READ_BACK")
              if u["kind"] in ("regular", "super", "optimization") and u["kind"] == runs[u["research_id"]]["workflow"]}
     if not units:
         return {}
-    checked = {b["branch_id"] for b in db.rows("optimization_branch", research_id=list(runs)) if b["aftercheck_id"]}
+    checked = {b["branch_id"] for b in db.branches.find(research_id=list(runs)) if b["aftercheck_id"]}
     latest = {}
-    for row in db.rows("alpha_result", project_id=db.project_id, unit_id=list(units)):
+    for row in db.results.find(project_id=db.project_id, unit_id=list(units)):
         run, unit = runs[row["research_id"]], units[row["unit_id"]]
         alpha = row["alpha_id"]
         if alpha == run["source_alpha_id"] or row["readback_id"] != unit["readback_id"]:
@@ -382,16 +407,16 @@ def _formal_results(db, tid, root, goal):
 
 def task_goal_facts(db: Facts, tid):
     """Only the latest formal result per Alpha can contribute to the task's goal."""
-    task = db.one("research_task", task_id=tid, project_id=db.project_id, deleted_at=None,
+    task = db.tasks.get(task_id=tid, project_id=db.project_id, deleted_at=None,
                   contract_version=RESEARCH_CONTRACT_VERSION)
     if not task:
         return None
-    root = db.one("research_run", task_id=tid, project_id=db.project_id, parent_research_id=None,
+    root = db.runs.get(task_id=tid, project_id=db.project_id, parent_research_id=None,
                   request_id=task["request_id"])
     goal = db.doc(task["request_id"]).get("goal_criteria")
     if root is None or goal is None:
         return None
-    request = db.require("research_evidence", project_id=db.project_id, evidence_id=task["request_id"])
+    request = db.evidence.require(project_id=db.project_id, evidence_id=task["request_id"])
     policies = request["provenance"].get("goal_policies")
     require(policies)
     now = db.now()

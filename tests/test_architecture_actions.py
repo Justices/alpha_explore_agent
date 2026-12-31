@@ -16,6 +16,7 @@ from alpha_research.application.task_composition import database_application
 from alpha_research.domain.task_execution import TaskStorageError
 from alpha_research.state.fingerprint import canonical_json_bytes
 from alpha_research.state.postgresql.tasks import TaskSupervisorStore
+from tests.postgresql_instance import fixture_project
 from tests.database_case import DatabaseCase
 from workbench.api.requests import launch_request
 
@@ -45,7 +46,7 @@ class ActionContracts(DatabaseCase):
             register(self.writer)
         self.assertEqual(blocked.exception.existing_task_id, first["task_id"])
         project = uuid4()
-        self.admin.execute("INSERT INTO ar.project(project_id,project_key) VALUES(%s,%s)", (project, project.hex))
+        fixture_project(self.admin, project, project.hex)
         with open_database_supervisor(environment=dict(self.env, ALPHA_RESEARCH_DB_PROJECT=project.hex)) as writer:
             self.assertTrue(register(writer)["new_admission"])
         env = dict(self.env, ALPHA_RESEARCH_DB_CLEANUP_DSN=self.dsn + " user=task_cleanup")

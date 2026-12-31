@@ -9,8 +9,8 @@ import re
 import stat
 from pathlib import Path
 
-from .canary import is_armed, is_stopped
-from .postgresql import authority_dsn, authority_transaction
+from alpha_research.domain.authority_control import is_armed, is_stopped
+from .storage import authority_dsn, authority_transaction
 from alpha_research.errors import ResearchControlError
 from alpha_research.orchestration.authority.mtls import make_authority_mtls_server_context
 

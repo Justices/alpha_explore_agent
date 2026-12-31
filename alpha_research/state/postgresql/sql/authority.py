@@ -38,15 +38,15 @@ TOTALS = Statement("""
 COMMITTED = Statement("SELECT COALESCE(SUM(reserved_usd_micros), 0) FROM research_model_spend")
 RESERVE = Statement("""
     INSERT INTO research_model_spend (grant_id, task_id, attempt_id, reserved_usd_micros, status)
-    VALUES (%s, %s, %s, %s, 'RESERVED')
+    VALUES (%s, %s, %s, %s, %s)
 """)
-QUARANTINE = Statement("""
-    UPDATE research_model_spend SET status='UNKNOWN'
-    WHERE grant_id=%s AND attempt_id=%s AND status='RESERVED'
+CHANGE_STATUS = Statement("""
+    UPDATE research_model_spend SET status=%s
+    WHERE grant_id=%s AND attempt_id=%s AND status=%s
 """)
-QUARANTINE_TASK = Statement("""
-    UPDATE research_model_spend SET status='UNKNOWN'
-    WHERE grant_id=%s AND task_id=%s AND attempt_id=%s AND status='RESERVED'
+CHANGE_TASK_STATUS = Statement("""
+    UPDATE research_model_spend SET status=%s
+    WHERE grant_id=%s AND task_id=%s AND attempt_id=%s AND status=%s
 """)
 ATTEMPT = Statement("""
     SELECT reserved_usd_micros, status FROM research_model_spend
@@ -84,21 +84,14 @@ APPEND_OBSERVATION = Statement("""
 
 
 # Emergency stop and telemetry
-CONTROL = Statement("""
-    SELECT c.state, c.event_id, c.stopped_at FROM research_canary_control c
-    WHERE c.scope_id='GLOBAL' AND (SELECT count(*) FROM research_canary_control)=1
-      AND ((c.state='ARMED' AND NOT EXISTS (SELECT FROM research_canary_stop_events))
-        OR (c.state='STOPPED' AND (SELECT count(*) FROM research_canary_stop_events)=1
-            AND EXISTS (SELECT FROM research_canary_stop_events e WHERE e.scope_id=c.scope_id
-                        AND e.event_id=c.event_id AND e.stopped_at=c.stopped_at)))
-""")
+CONTROL = Statement("SELECT scope_id, state, event_id, stopped_at FROM research_canary_control LIMIT 2")
+STOP_EVENTS = Statement("SELECT scope_id, event_id, stopped_at FROM research_canary_stop_events LIMIT 2")
 STOP = Statement("""
-    UPDATE research_canary_control SET state='STOPPED', event_id=%s, stopped_at=%s
-    WHERE scope_id='GLOBAL' AND state='ARMED' AND event_id IS NULL AND stopped_at IS NULL
-        AND NOT EXISTS (SELECT FROM research_canary_stop_events)
+    UPDATE research_canary_control SET state=%s, event_id=%s, stopped_at=%s
+    WHERE scope_id=%s AND state=%s AND event_id IS NULL AND stopped_at IS NULL
 """)
 RECORD_STOP = Statement("""
-    INSERT INTO research_canary_stop_events (event_id, scope_id, stopped_at) VALUES (%s, 'GLOBAL', %s)
+    INSERT INTO research_canary_stop_events (event_id, scope_id, stopped_at) VALUES (%s, %s, %s)
 """)
 SPEND_INSTALLED = Statement("SELECT 1 WHERE to_regclass('research_authority.research_model_spend') IS NOT NULL")
 GLOBAL_SPEND = Statement("""
@@ -108,5 +101,5 @@ GLOBAL_SPEND = Statement("""
 CONSUMPTIONS = Statement("SELECT COUNT(*) FROM research_grant_consumptions")
 REVOCATIONS = Statement("SELECT COUNT(*) FROM research_grant_revocations")
 RECOVERIES = Statement("SELECT COUNT(*) FROM research_model_recovery_observations")
-GLOBAL_LIMIT = Statement("SELECT max_usd_micros FROM research_model_spend_limits WHERE scope_id='GLOBAL'")
+GLOBAL_LIMIT = Statement("SELECT max_usd_micros FROM research_model_spend_limits WHERE scope_id=%s")
 TABLES = Statement("SELECT tablename FROM pg_catalog.pg_tables WHERE schemaname='research_authority'")

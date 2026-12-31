@@ -44,16 +44,20 @@ async function refresh(nextCursor=null,number=0){
 }
 async function decide(source,item,decision){
   if(!available.value || submitting.value || unknown.value)return
-  if(!['accept','REJECTED','NEEDS_EVIDENCE'].includes(decision))return
+  if(!['accept','publish','REJECTED','NEEDS_EVIDENCE'].includes(decision))return
   const note=(notes[key(source,item)]||'').trim()
   if(!note){error.value='复核依据不能为空';return}
   if(note.length>1200){error.value='复核依据不能超过 1200 字符';return}
-  const decisionLabel={accept:'接受',REJECTED:'拒绝',NEEDS_EVIDENCE:'待补证据'}[decision]||decision
+  const decisionLabel={accept:'接受',publish:'采纳并发布',REJECTED:'拒绝',NEEDS_EVIDENCE:'待补证据'}[decision]||decision
   const ok=await confirmAction({
     title:'确认反馈复核决定',
-    message:'确认对已核验来源的反馈作出 '+decision+'（'+decisionLabel+'）决定？',
+    message:decision==='publish'
+      ?'发布后，后续同范围研究可引用这条建议。它不会改变 Alpha 资格。'
+      :'确认对已核验来源的反馈作出“'+decisionLabel+'”决定？',
     details:[
       {label:'来源任务',value:source.task_id,mono:true},
+      {label:'原批次',value:source.batch_ref,mono:true},
+      {label:'提案摘要',value:item.sha256,mono:true},
       {label:'决定',value:decisionLabel},
       {label:'复核依据',value:note.length>120?note.slice(0,120)+'…':note}
     ],
@@ -65,7 +69,7 @@ async function decide(source,item,decision){
   try{
     const result=await feedbackDecision({source,item,decision,reviewNote:note})
     unknown.value=true
-    message.value='服务端反馈回执 '+(result.status||'状态未知')+'；需重新读取原提议后才能继续操作。'
+    message.value='服务端反馈回执 '+(result.status||'状态未知')+'。请重新读取原提案后再操作。'
   }catch(e){unknown.value=true;error.value=e.message+'。操作结果可能不确定，请重新核对原反馈来源，避免重复提交。'}
   finally{submitting.value=false}
 }
@@ -74,7 +78,7 @@ onUnmounted(()=>{request++})
 </script>
 <template>
   <StatePanel title="认知反馈待办与人工复核" :error="''" :empty="false">
-    <p>Regular 反馈按原批次复核。Super 与 Optimization 反馈按原结果复核，接受后可作为后续研究建议。</p>
+    <p>Regular 反馈按原批次复核。接受仅存档，选择发布后才可供后续研究参考。Super 与 Optimization 反馈按原结果复核。</p>
     <p v-if="!available" class="notice warn-text">需先配置本地 BRAIN 凭证才能读取核验账号来源的反馈。</p>
     <div class="form-row">
       <ElButton :disabled="!available || loading || submitting" @click="refresh()">从首页重新扫描</ElButton>
@@ -107,6 +111,7 @@ onUnmounted(()=>{request++})
           </label>
           <div class="form-row">
             <ElButton :disabled="submitting || unknown || !available || !actionableStatuses.has(item.publication.status)" @click="decide(source,item,'accept')">{{ source.source==='regular' ? '接受本条反馈' : '接受为建议性知识' }}</ElButton>
+            <ElButton v-if="item.publication.can_publish" :disabled="submitting || unknown || !available" @click="decide(source,item,'publish')">采纳并发布为研究建议</ElButton>
             <ElButton :disabled="submitting || unknown || !available || !actionableStatuses.has(item.publication.status)" @click="decide(source,item,'REJECTED')">拒绝</ElButton>
             <ElButton :disabled="submitting || unknown || !available || !actionableStatuses.has(item.publication.status)" @click="decide(source,item,'NEEDS_EVIDENCE')">待补证据</ElButton>
           </div>

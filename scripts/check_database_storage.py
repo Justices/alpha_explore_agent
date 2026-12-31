@@ -9,6 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 # Explicit inputs are read-only. Certificates and credentials remain outside the database.
 INPUTS = {
     "alpha_research/config.py": {"read_text"},
+    "alpha_research/application/cli.py": {"read_text"},  # explicit profile --target / --request JSON
     "alpha_research/agents/registry.py": {"read_text"},
     "alpha_research/integrations/brain/client.py": {"read_text"},
     "alpha_research/integrations/model/providers/cli_environment.py": {"open"},

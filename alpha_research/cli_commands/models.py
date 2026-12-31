@@ -26,8 +26,9 @@ def run_models_command(args, arguments):
     if action == "budget":
         with open_database_tasks() as reader:
             row = reader.model_totals(task_id)
+        reported = [n for n in (row["reported_input"], row["reported_output"]) if n is not None]
         return dict(row, attempts=row["calls"], blocked=bool(row["in_flight"] or row["unknown"]),
-                    reported_tokens=(row["reported_input"] or 0) + (row["reported_output"] or 0))
+                    reported_tokens=sum(reported) if reported or not row["calls"] else None)
     reason = required_id(args.reason) if action == "acknowledge-unknown" else None
     refuse_inline_secrets(reason)
     return model_receipt(task_id, required_id(args.call_id), reason)

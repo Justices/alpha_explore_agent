@@ -7,6 +7,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from alpha_research.application.database import database_scope
 from alpha_research.application.history import synchronize_account_history
+from alpha_research.application.simulation_execution import SimulationResults, SimulationSubmission
 from alpha_research.domain.task_execution import TaskStorageError
 from alpha_research.integrations.brain.runtime import history
 from alpha_research.simulation.settings import simulation_payload
@@ -38,14 +39,26 @@ class AccountHistoryTests(DatabaseCase):
     def regular(self, alpha="A"):
         return dict(simulation_payload("REGULAR", self.settings, self.variant()), id=alpha)
 
+    def deliver(self, grant):
+        batch, = self.reader.batches(grant.task_id)["rows"]
+        plan = self.schedule.generation(grant, batch)
+        results = SimulationResults(read=self.groups.read, context=self.groups.context,
+                                    reconcile=self.groups.reconcile, verify_tags=self.groups.verify_tags,
+                                    check_stop=lambda: False, wait_seconds=0)
+        worker = SimulationSubmission(self.groups, check_stop=lambda: False, collect=results.collect)
+        planned = [(plan["settings"], group) for group in plan["groups"]]
+        return batch, worker.deliver_groups(grant, batch, planned, slots=1)
+
     def test_completed_regular_only_replay_and_precharge_deduplication(self):
         self.setup_groups()
         version = self.seed()
-        _, grant = self.start()
+        _, grant = self.start(self.register(slots=1))
         self.schedule.freeze_scope(grant)
         batch = self.dispatch(grant, self.schedule.reserve(grant, batch_id="history"), version)
-        self.seal_transport_plan(grant, batch, self.settings, "one", [self.variant()])
-        packet = self.groups.publish(grant, batch, group_key="one", settings=self.settings, variants=[self.variant()])
+        self.additional_groups = {"other": "z"}
+        variants = [self.variant("rank(rank(z))"), self.variant()]
+        self.seal_transport_plan(grant, batch, self.settings, "one", variants)
+        packet = self.groups.publish(grant, batch, group_key="one", settings=self.settings, variants=variants)
         prepared = self.groups.prepare(grant, batch, packet)
         rows = {"IS": [{"id": "A"}, {"id": "B", "type": "SUPER"}], "OS": [self.regular()]}
         detail = {"/alphas/A": self.regular()}
@@ -63,6 +76,29 @@ class AccountHistoryTests(DatabaseCase):
         self.assertIsNone(self.groups.read(grant.research_id, "one")["charged_at"])
         self.assertFalse(db.exists("submission_attempt"))
 
+        self.client.request = self.network
+        self.reads["/simulations/one"] = {"status": "COMPLETE", "alpha": "Z"}
+        payload = simulation_payload("REGULAR", self.settings, self.variant("z"))
+        self.alphas["/alphas/Z"] = dict(payload, id="Z", tags=[])
+        batch, (result,) = self.deliver(grant)
+        self.assertEqual((result["group_key"], result["case_peers"]), ("other", ["Z"]))
+        self.assertIsNotNone(result["results"][0]["tag_receipt_id"])
+        rejected = self.groups.read(grant.research_id, "one")
+        self.assertEqual((rejected["status"], rejected["charged_at"], rejected["attempt_id"]),
+                         ("CANCELLED_UNSENT", None, None))
+        self.assertEqual(rejected["group_sha"], packet["group_sha"])
+        hit, = db.doc(rejected["history_rejection_id"])["matches"]
+        self.assertEqual((hit["member_no"], hit["source_id"]), (2, proof["evidence_id"]))
+        self.assertEqual(self.deliver(grant)[1][0]["readback_id"], result["readback_id"])
+        self.assertEqual(self.posts, [payload])
+        self.assertEqual(self.schedule.cursor(grant)["charged"], 1)
+        closed = self.schedule.complete(grant, batch, cursor=1, report={
+            "generation_complete": True, "generation_outcome": "admitted_families"})
+        part, = self.schedule.attributions(grant, closed)
+        self.assertEqual(part["manifest"]["readback_id"], result["readback_id"])
+        self.assertEqual(self.proof_body("generation_complete")["history_rejections"],
+                         {"one": rejected["history_rejection_id"]})
+
     def test_intervening_sync_blocks_original_sender_without_marking_or_freeing_its_slot(self):
         grant, charged = self.charged()
         mark = SimulationStore.mark
@@ -77,6 +113,30 @@ class AccountHistoryTests(DatabaseCase):
         self.assertIsNone(result["marker_id"])
         self.assertEqual((result["attempt_status"], result["charged_at"]), ("PROVEN_UNSENT", charged["charged_at"]))
         self.assertEqual(self.reader.inspect(self.task["task_id"])["pending_groups"], 0)
+        self.assertEqual(self.posts, [])
+        batch, receipts = self.deliver(grant)
+        self.assertEqual(receipts, [])
+        rejected = self.groups.read(grant.research_id, "one")
+        self.assertEqual((rejected["status"], rejected["charged_at"]), ("CANCELLED_UNSENT", charged["charged_at"]))
+        self.assertTrue(rejected["history_rejection_id"])
+        self.assertEqual(self.schedule.cursor(grant)["charged"], 1)
+        self.assertEqual(self.task_progress(self.task)["expression_queue"]["waiting"], 0)
+        closed = self.schedule.complete(grant, batch, cursor=0, report={
+            "generation_complete": True, "generation_outcome": "no_selected_hypothesis"})
+        self.assertIsNone(closed["attribution"])
+        self.assertEqual(self.schedule.attributions(grant, closed), [])
+        self.assertEqual(self.posts, [])
+
+    def test_manual_cancellation_cannot_claim_a_history_rejection(self):
+        grant, charged = self.charged()
+        self.sync({"IS": [self.regular()], "OS": []})
+        with database_scope(self.env) as db:
+            SimulationStore(db.role("RUNTIME")).change(grant, charged, self.batch["dispatch_id"],
+                                                       "cancel", "history_rejection_v1")
+        self.assertIsNone(self.groups.read(grant.research_id, "one")["history_rejection_id"])
+        with self.assertRaises(TaskStorageError):
+            self.schedule.complete(grant, self.batch, cursor=0, report={
+                "generation_complete": True, "generation_outcome": "no_selected_hypothesis"})
         self.assertEqual(self.posts, [])
 
     def test_missing_page_rejects_entire_scan_and_incomplete_definition_stays_unresolved(self):

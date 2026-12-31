@@ -193,13 +193,23 @@ class DatasetReviewTests(DatabaseCase):
         self.assertEqual({row["source"] for row in rows}, {"regular", "native"})
         self.assertEqual(len({row["items"][0]["sha256"] for row in rows}), len(rows))
         from contextlib import closing
+        from alpha_research.application.database import database_scope
+        from alpha_research.application.research_knowledge import ResearchKnowledge
+        from alpha_research.domain.task_execution import current_revision
+        from alpha_research.knowledge.feedback_hints import FeedbackHints
+        from alpha_research.state.postgresql.knowledge import KnowledgeStore
+        from alpha_research.state.postgresql.profiles import ProfileStore
         from workbench.application.database import DatabaseWorkbench
 
+        self.env.update(ALPHA_RESEARCH_DB_CLEANUP_DSN=self.dsn + " user=task_cleanup")
         database = self.enterContext(closing(DatabaseWorkbench(self.env)))
         commands = WorkbenchCommands(SimpleNamespace(arguments=[], database=database))
+        regular = {r["items"][0]["proposal"]["kind"]: r for r in rows if r["source"] == "regular"}
+        self.assertEqual(set(regular), {"research_feedback", "data_feedback"})
+        self.assertEqual(len([r for r in rows if r["source"] == "regular"]), 2)
         with patch.dict("os.environ", self.env):
-            for source in ("native", "regular"):
-                row = next(record for record in rows if record["source"] == source)
+            for row in (next(r for r in rows if r["source"] == "native"), regular["data_feedback"]):
+                source = row["source"]
                 item = row["items"][0]
                 args = dict(source=source, result_id=row["result_id"], batch_ref=row["batch_ref"],
                             task_id=tid, sha256=item["sha256"], review_note="Synthetic original reviewed.")
@@ -209,6 +219,53 @@ class DatasetReviewTests(DatabaseCase):
                 self.assertEqual(commands.feedback(dict(args, action="accept")), commands.feedback(dict(args, action="accept")))
                 with self.assertRaises((TaskStorageError, ValueError)):
                     commands.feedback(dict(args, action="disposition", decision="REJECTED"))
+                with self.assertRaises((TaskStorageError, ValueError)):
+                    commands.feedback(dict(args, action="publish"))
+            row = regular["research_feedback"]
+            item = row["items"][0]
+            original = item["proposal"]
+            self.assertTrue(item["publication"]["can_publish"])
+            self.assertEqual(original["field_ids"], ["z"])
+            self.assertTrue(original["source"]["review_id"])
+            self.assertEqual(original["observation"]["qualification"], "evaluated_snapshot")
+            args = dict(source="regular", task_id=tid, batch_ref=row["batch_ref"],
+                        sha256=item["sha256"], review_note="Original IS evidence checked.")
+            commands.feedback(dict(args, action="disposition", decision="NEEDS_EVIDENCE"))
+            self.assertEqual(self.sql("SELECT count(*) FROM ar.data_profile WHERE account_id=%s "
+                                      "AND kind IN ('data_feedback','research_feedback')"), 0)
+            published = commands.feedback(dict(args, action="publish"))
+            self.assertEqual(published[1]["status"], "PUBLISHED")
+            self.assertEqual(commands.feedback(dict(args, action="publish")), published)
+            with self.assertRaises((TaskStorageError, ValueError)):
+                commands.feedback(dict(args, action="publish", review_note="Changed approval"))
+        self.assertEqual(self.sql("SELECT count(*) FROM ar.data_profile p JOIN ar.profile_publication a "
+                                  "USING(account_id,profile_id) WHERE p.account_id=%s AND p.entity_id=%s "
+                                  "AND a.mode='MANUAL' AND a.decision='PUBLISHED'", item["sha256"]), 1)
+        with database_scope(self.env) as db:
+            with ProfileStore(db.role("PROFILE"), db.binding).planning(uuid4().hex) as planning:
+                partition = planning.fields(original["scope"], original["dataset_id"])
+            store = KnowledgeStore(db.role("TASK_READ"), db.binding)
+            projection = ResearchKnowledge(store).capture_profiles(
+                scope=original["scope"], dataset_id=original["dataset_id"], fields=partition["rows"],
+                profiles={"z": {"evidence": dict(partition["evidence"], retained=True)}})
+            self.assertEqual(projection["sources"]["feedback"], "AVAILABLE", projection)
+            hint, = projection["items"]
+            self.assertEqual(hint["id"], item["sha256"])
+            self.assertNotEqual(hint["sha256"], hint["id"])
+            self.assertEqual(hint["metrics"], original["observation"]["metrics"])
+            self.assertEqual(hint["qualification_status_at_record"], "EVALUATION_PENDING")
+            self.assertFalse(hint["qualification_authority"])
+            self.assertFalse(hint["causal_effect_proven"])
+            hints = FeedbackHints(store)
+            self.assertFalse(hints.read(partition, "research_feedback", field_ids={"a"})["items"])
+            changed = dict(partition, rows=[{"id": "z", "type": "VECTOR"}])
+            self.assertFalse(hints.read(changed, "research_feedback")["items"])
+            stale = dict(partition, snapshot_sha256="0" * 64)
+            self.assertEqual(store.feedback(stale, "research_feedback")["items"][0]["status"], "STALE")
+            self.assertFalse(hints.read(stale, "research_feedback")["items"])
+            revision = current_revision(self.reader.inspect(tid))
+            database.remove({k: v for k, v in revision.items() if k != "session_revision"} | {"confirm": True})
+            self.assertFalse(store.feedback(partition, "research_feedback")["items"])
 
 
 class AttributionQueryTests(DatabaseCase):
@@ -427,6 +484,14 @@ class AssessmentBrowserTests(AuditCase):
         self.assertEqual(historical["candidate_status"], "SUPERSEDED")
         self.assertEqual(historical["current_review_id"], latest["review_id"])
         self.assertNotEqual(first["review_id"], latest["review_id"])
+        self.assertEqual(views.alpha_report({"task_id": original, "qualification": "candidate"})["total"], 0)
+        # Keep the newest review as the head even after its own research becomes hidden.
+        self.admin.execute(
+            "UPDATE ar.research_run SET deleted_at=now(), deleted_revision=revision, deletion_reason='user_confirmed' "
+            "WHERE account_id=%s AND task_id<>%s AND parent_research_id IS NULL",
+            (self.account, original),
+        )
+        self.assertEqual(self.open_review().current(), [])
         self.assertEqual(views.alpha_report({"task_id": original, "qualification": "candidate"})["total"], 0)
 
     def test_review_order_including_ties_zero_and_missing_correlations(self):

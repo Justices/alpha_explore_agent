@@ -4,6 +4,7 @@ from collections import Counter, defaultdict
 import json
 from operator import itemgetter
 
+from alpha_research.domain.catalog import catalog_member_key
 from alpha_research.domain.catalog_storage import CatalogStorageError
 from alpha_research.domain.operations.batch_facts import charged_by_task
 from alpha_research.domain.operations.catalog import SCOPE
@@ -13,8 +14,7 @@ from alpha_research.domain.operations.simulation_attempts import LOCATION
 from alpha_research.domain.operations.simulation_facts import post_binding, submission_manifest, valid_send_marker
 from alpha_research.state.fingerprint import canonical_json_bytes, fingerprint_json
 from .records import ResearchRecords
-from .sql import migration_evidence as sql
-from .sql import migration_views as views
+from .sql import migration as sql
 
 
 _CHECKS = (
@@ -51,7 +51,7 @@ def _catalog_failure(kind, mode, count, checksum, payload, original, members):
         if position != expected or not 1 <= ordinal <= count or (mode == "FULL" and position != ordinal):
             return "catalog_member"
         row = items[ordinal - 1]
-        identity = row["name"] + "#" + definition if kind == "operators" else row["id"]
+        identity = catalog_member_key(kind, row["name" if kind == "operators" else "id"], definition)
         if identity != name or fingerprint_json(row) != definition:
             return "catalog_member"
         chosen.append(row)
@@ -66,13 +66,14 @@ def _originals(queries, size, at, failures):
         for rows in queries.batches(statement, size=min(size, 4)):
             for checksum, *counts, data in rows:
                 failures[key] += digest(data) != checksum or bool(counts and counts[0] != len(data))
-    for batch in queries.batches(sql.MISSING_ORIGINALS, size=size):
-        failures["missing_original"] += len(batch)
+    for batch in queries.batches(sql.EVIDENCE_REFERENCES, size=size):
+        failures["missing_original"] += sum(
+            body is None or parent != linked for body, parent, linked in batch)
     # Original catalog responses can be much larger than a normal row.
-    for batch in queries.batches(sql.CATALOGS, size=min(size, 4)):
+    for batch in queries.batches(sql.CATALOGS, ("SELECTED", ["SELECTED", "FULL"]), size=min(size, 4)):
         for account, proof, *data in batch:
             db = ResearchRecords(queries, account, None, readonly=True, at=at)
-            rows = db.rows("evidence_member", evidence_id=proof)
+            rows = db.members.find(evidence_id=proof)
             members = [(m["member_key"], m["member_pos"], m["source_ordinal"], m["definition_sha"])
                        for m in sorted(rows, key=itemgetter("member_pos"))]
             try:
@@ -84,8 +85,8 @@ def _originals(queries, size, at, failures):
 
 
 def _proofs(db, failures):
-    counts = Counter(r["evidence_id"] for r in db.rows("evidence_member", columns=("evidence_id",)))
-    for proof in db.rows("research_evidence"):
+    counts = Counter(r["evidence_id"] for r in db.members.find(columns=("evidence_id",)))
+    for proof in db.evidence.find():
         ref = proof["evidence_id"]
         if proof["member_count"] is not None:
             failures["member_count"] += proof["member_count"] != counts[ref]
@@ -97,7 +98,7 @@ def _proofs(db, failures):
         if mode == "MEMBERS" and proof["kind"] == "knowledge_pack":
             try:
                 pack = db.doc(ref)
-                for member in db.rows("evidence_member", evidence_id=ref):
+                for member in db.members.find(evidence_id=ref):
                     failures["knowledge_member"] += member["definition_sha"] != fingerprint_json(pack[member["member_key"]])
             except _INVALID:
                 failures["knowledge_member"] += 1
@@ -115,8 +116,8 @@ def _model_failure(db, run, call):
         return "model_invocation"
     try:
         match_model_call(db, call_ticket(call))
-        context = db.require("research_evidence", evidence_id=call["context_id"])
-        pack = db.one("research_evidence", evidence_id=info.get("pack_id"))
+        context = db.evidence.require(evidence_id=call["context_id"])
+        pack = db.evidence.get(evidence_id=info.get("pack_id"))
         if info.get("pack_id"):
             require(pack and pack["project_id"] == db.project_id and pack["kind"] == "knowledge_pack"
                     and pack["owner_kind"] == "knowledge_pack" and pack["owner_id"] == pack["bytes_sha"])
@@ -126,12 +127,12 @@ def _model_failure(db, run, call):
                         context_sha=context["bytes_sha"], knowledge_pack_ref=pack["bytes_sha"] if pack else None,
                         campaign_dataset_id=call["dataset_id"] if run["mode"] == "campaign" else None)
         require(all(k in identity and identity[k] == v for k, v in expected.items()))
-        task = db.require("research_task", task_id=run["task_id"], project_id=db.project_id)
+        task = db.tasks.require(task_id=run["task_id"], project_id=db.project_id)
         config = identity["configuration_sha"]
         require(config == task["configuration_sha"] or (task["workflow"] == "optimization"
                 and db.doc(task["configuration_id"]).get("configuration_sha") == config))
         if call["item_id"]:
-            item = db.require("research_item", research_id=call["research_id"], item_id=call["item_id"],
+            item = db.items.require(research_id=call["research_id"], item_id=call["item_id"],
                               position_key=call["position_key"])
             require(context["parent_id"] == item["input_id"] and context["source_sha"] == item["item_sha"]
                     and context["canonical_sha"] == item["input_sha"] == context["bytes_sha"])
@@ -162,7 +163,7 @@ def _model_receipt(db, call):
 
 def _models(queries, db, runs, failures):
     counts = Counter()
-    for call in sorted(db.rows("model_call"), key=itemgetter("research_id", "reservation_no")):
+    for call in sorted(db.model_calls.find(), key=itemgetter("research_id", "reservation_no")):
         run = runs[call["research_id"]]
         # A fresh reader bounds the lifetime of provider response and knowledge-pack bytes.
         project = ResearchRecords(queries, db.account_id, run["project_id"], readonly=True, at=db.now())
@@ -186,7 +187,7 @@ def _event_digest(db, event):
     kind = event["stream_kind"]
     if kind == "execution" and event["dispatch_id"]:
         return digest(encoded(event["details"]))
-    proof = db.require("research_evidence", evidence_id=event["proof_id"])
+    proof = db.evidence.require(evidence_id=event["proof_id"])
     if kind in ("offline_cycle", "remedy", "feedback", "operator_note", "field_note", "evidence_validity"):
         return digest((event["previous_sha"] or "").encode() + db.raw(event["proof_id"]))
     if kind in ("attribution", "task_cleanup"):
@@ -197,7 +198,7 @@ def _event_digest(db, event):
 
 def _events(db, failures):
     positions, prior = Counter(), {}
-    for event in sorted(db.rows("research_event"), key=itemgetter("seq")):
+    for event in sorted(db.events.find(), key=itemgetter("seq")):
         stream = event["stream_kind"], event["stream_id"]
         positions[stream] += 1
         linked = event["stream_kind"] not in ("task_cleanup", "artifact_purge")
@@ -217,31 +218,29 @@ def _verify_attempt(db, run, unit, attempt, number, prior, manifest):
             and attempt["intent_id"] == unit["intent_id"])
     ref = attempt["platform_request_id"]
     identity = dict(project_id=run["project_id"], source_sha=unit["request_sha"], canonical_sha=manifest)
-    require(db.exists("research_evidence", **identity, evidence_id=ref, kind="platform_request",
+    require(db.evidence.exists(**identity, evidence_id=ref, kind="platform_request",
                       owner_kind="intent", owner_id=attempt["intent_id"], parent_id=unit["request_id"]))
     post_binding(db, ref)
     if prior:
         require(prior["status"] == "PROVEN_UNSENT" and ref == prior["platform_request_id"])
     identity.update(owner_kind="submission_attempt", owner_id=attempt["attempt_id"])
-    require(db.exists("research_evidence", **identity, evidence_id=attempt["admission_id"],
+    require(db.evidence.exists(**identity, evidence_id=attempt["admission_id"],
                       kind="recovery_authorization" if prior else "submission_admission",
                       usage_key=attempt["launch_id"], parent_id=prior["settlement_id"] if prior else ref))
     if attempt["marker_id"]:
-        proof = db.require("research_evidence", **identity, evidence_id=attempt["marker_id"],
+        proof = db.evidence.require(**identity, evidence_id=attempt["marker_id"],
                            kind="post_started", usage_key="post:" + attempt["launch_id"], parent_id=ref)
         require(valid_send_marker(db, attempt, proof))
 
 
 def _submissions(db, runs, units, attempts, failures):
-    history = {(h["domain_key"], h["fingerprint"]) for h in db.rows(
-        "backtest_fingerprint", contract="backtest_v2", columns=("domain_key", "fingerprint"))}
+    history = {(h["domain_key"], h["fingerprint"]) for h in db.fingerprints.find(contract="backtest_v2", columns=("domain_key", "fingerprint"))}
     groups = defaultdict(list)
     for attempt in attempts.values():
         groups[attempt["unit_id"]].append(attempt)
-    results = Counter((x["unit_id"], x["readback_id"]) for x in db.rows(
-        "alpha_result", columns=("unit_id", "readback_id")))
+    results = Counter((x["unit_id"], x["readback_id"]) for x in db.results.find(columns=("unit_id", "readback_id")))
     expressions = defaultdict(list)
-    for expression in db.rows("research_expression", columns=(
+    for expression in db.expressions.find(columns=(
             "unit_id", "key_held", "history_fingerprint", "local_fingerprint")):
         expressions[expression["unit_id"]].append(expression)
     for uid, unit in units.items():
@@ -276,8 +275,8 @@ def _verify_ack(db, ack, proof, attempt, unit, run):
             and proof["owner_kind"] == "submission_attempt" and proof["contract"] == "transport_ack_v1")
     require(proof["project_id"] == run["project_id"] and proof["parent_id"] == attempt["marker_id"]
             and proof["source_sha"] == unit["request_sha"])
-    marker = db.require("research_evidence", evidence_id=attempt["marker_id"])
-    launch = db.require("task_execution", launch_id=attempt["launch_id"], task_id=attempt["task_id"])
+    marker = db.evidence.require(evidence_id=attempt["marker_id"])
+    launch = db.launches.require(launch_id=attempt["launch_id"], task_id=attempt["task_id"])
     require(launch["execution_id"] and proof["observed_at"] >= marker["observed_at"])
     if "binding" in marker["provenance"]:
         binding = marker["provenance"]["binding"]
@@ -287,17 +286,17 @@ def _verify_ack(db, ack, proof, attempt, unit, run):
     if attempt["location_path"] is not None:
         require(attempt["location_path"] == ack["location"] and attempt["receipt"] == ack
                 and attempt["ack_at"] >= proof["observed_at"])
-    require(not db.exists("research_evidence", owner_kind="submission_attempt", owner_id=attempt["attempt_id"],
+    require(not db.evidence.exists(owner_kind="submission_attempt", owner_id=attempt["attempt_id"],
                           kind=("proven_unsent", "transport_observation")))
 
 
 def _acknowledgements(db, runs, units, attempts, failures):
     addresses = defaultdict(set)
     saved, retained = set(), set()
-    for proof in db.rows("research_evidence", owner_kind="submission_attempt", columns=("kind",)):
-        failures["transport_conflict"] += proof["kind"] == "transport_conflict"
-    acknowledgements = {r["evidence_id"]: r for r in db.rows("research_evidence", kind="transport_ack")}
-    for proof in db.rows("research_evidence", owner_kind="submission_attempt", usage_key="ack"):
+    failures["transport_conflict"] += len(db.evidence.find(kind="transport_conflict",
+                                                  columns=("evidence_id",)))
+    acknowledgements = {r["evidence_id"]: r for r in db.evidence.find(kind="transport_ack")}
+    for proof in db.evidence.find(owner_kind="submission_attempt", usage_key="ack"):
         acknowledgements[proof["evidence_id"]] = proof
     for proof in acknowledgements.values():
         aid = proof["owner_id"]
@@ -322,7 +321,7 @@ def _acknowledgements(db, runs, units, attempts, failures):
 
 
 def _approval(db, record, previous_no):
-    proof = db.require("research_evidence", evidence_id=record["proof_id"], kind="profile_approval",
+    proof = db.evidence.require(evidence_id=record["proof_id"], kind="profile_approval",
                        owner_kind="profile", owner_id=record["profile_id"])
     labels = proof["provenance"]
     require(labels["mode"] == record["mode"] and labels.get("expected_sha") == record["expected_sha"])
@@ -331,9 +330,9 @@ def _approval(db, record, previous_no):
 
 
 def _publications(db, failures):
-    profiles = {r["profile_id"]: r["profile_sha"] for r in db.rows("data_profile", columns=("profile_id", "profile_sha"))}
+    profiles = {r["profile_id"]: r["profile_sha"] for r in db.profiles.find(columns=("profile_id", "profile_sha"))}
     versions, counts = {}, Counter()
-    for publication in sorted(db.rows("profile_publication"), key=itemgetter("publication_no")):
+    for publication in sorted(db.publications.find(), key=itemgetter("publication_no")):
         key = publication["key_sha"]
         prior = versions.get(key)
         pid = prior["profile_id"] if prior else None
@@ -353,35 +352,35 @@ def _verify_frozen(db, proof):
     doc = db.doc(proof["evidence_id"])
     bid = proof["owner_id"]
     native = proof["usage_key"] == "native-generation"
-    batch = db.require("research_batch", batch_id=bid)
-    run = db.require("research_run", research_id=batch["research_id"], project_id=proof["project_id"])
+    batch = db.batches.require(batch_id=bid)
+    run = db.runs.require(research_id=batch["research_id"], project_id=proof["project_id"])
     require(proof["contract"] == proof["kind"] + "_v1")
     require(proof["parent_id"] and proof["parent_id"] == (batch["inputs_id"] if native else batch["pool_id"]))
     owner = dict(project_id=proof["project_id"], owner_kind="batch", owner_id=bid)
     members = {}
     if native:
         require(proof["kind"] == "native_generation_input")
-        require(db.exists("research_evidence", **owner, evidence_id=batch["inputs_id"], kind="native_inputs"))
+        require(db.evidence.exists(**owner, evidence_id=batch["inputs_id"], kind="native_inputs"))
     else:
         require(proof["kind"] == "generation_input" and doc["pool_id"] == batch["pool_id"]
                 and doc["policy"] == "field_packets_10_v1")
         for kind in ("operators", "settings"):
-            require(db.exists("research_evidence", **owner, kind=kind, usage_key=kind, evidence_id=doc[kind + "_id"]))
-        members = {m["member_key"]: m for m in db.rows("evidence_member", evidence_id=batch["pool_id"])}
+            require(db.evidence.exists(**owner, kind=kind, usage_key=kind, evidence_id=doc[kind + "_id"]))
+        members = {m["member_key"]: m for m in db.members.find(evidence_id=batch["pool_id"])}
     refs = doc["knowledge_sources"]
     require(isinstance(refs, list))
     sources = {r["profile_id"]: r for r in refs}
-    relations = db.rows("profile_relation", batch_id=bid, relation="consumed_by")
+    relations = db.relations.find(batch_id=bid, relation="consumed_by")
     require(len(relations) == len(refs) == len(sources) == len({t["profile_id"] for t in relations}))
     order, fields = [], {}
     for relation in relations:
         pid = relation["profile_id"]
         require(relation["research_id"] == batch["research_id"]
                 and relation["consumption_input_id"] == (batch["pool_id"] or batch["inputs_id"]))
-        profile = db.require("data_profile", profile_id=pid)
-        body = db.require("research_evidence", evidence_id=profile["body_id"], project_id=proof["project_id"],
+        profile = db.profiles.require(profile_id=pid)
+        body = db.evidence.require(evidence_id=profile["body_id"], project_id=proof["project_id"],
                           bytes_sha=profile["profile_sha"])
-        event = db.require("profile_publication", key_sha=profile["key_sha"], profile_id=pid,
+        event = db.publications.require(key_sha=profile["key_sha"], profile_id=pid,
                            publication_no=sources[pid]["publication_no"], decision="PUBLISHED")
         require(event["recorded_at"] <= proof["observed_at"])
         ref = dict(profile_id=pid, key_sha=profile["key_sha"], profile_sha=profile["profile_sha"],
@@ -414,23 +413,23 @@ def integrity_checks(queries, *, size, at):
     """Return independent invariant violations and counts of outstanding but legitimate work."""
     failures = dict.fromkeys(_CHECKS, 0)
     _originals(queries, size, at, failures)
-    for account in queries.named(views.ACCOUNTS):
+    for account in queries.named(sql.ACCOUNTS):
         db = ResearchRecords(queries, account["account_id"], None, readonly=True, at=at)
-        runs = {r["research_id"]: r for r in db.rows("research_run")}
-        tasks = db.rows("research_task")
+        runs = {r["research_id"]: r for r in db.runs.find()}
+        tasks = db.tasks.find()
         used = charged_by_task(db, [t["task_id"] for t in tasks])
         failures["task_budget"] += sum(t["expression_limit"] is not None and t["expression_limit"] < used[t["task_id"]]
                                        for t in tasks)
         failures["deleted_task"] += sum(t["deleted_at"] is not None for t in tasks)
-        failures["unclosed_probe"] += sum(p["claimed_at"] is not None for p in db.rows("probe_observation", closed_at=None))
+        failures["unclosed_probe"] += sum(p["claimed_at"] is not None for p in db.observations.find(closed_at=None))
         failures["unclosed_launch"] += sum(l["reserved_slots"] is not None or l["status"] != "queued"
-                                           for l in db.rows("task_execution", closed_at=None))
+                                           for l in db.launches.find(closed_at=None))
         _proofs(db, failures)
         _events(db, failures)
         _models(queries, db, runs, failures)
         _publications(db, failures)
-        units = {u["unit_id"]: u for u in db.rows("simulation_intent")}
-        attempts = {t["attempt_id"]: t for t in db.rows("submission_attempt")}
+        units = {u["unit_id"]: u for u in db.intents.find()}
+        attempts = {t["attempt_id"]: t for t in db.attempts.find()}
         _submissions(db, runs, units, attempts, failures)
         _acknowledgements(db, runs, units, attempts, failures)
     return failures

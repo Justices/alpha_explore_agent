@@ -6,9 +6,9 @@ from threading import Lock
 from uuid import UUID, uuid4
 import re
 
-from alpha_research.domain.operations.common import require
-
-from alpha_research.domain.catalog_storage import CatalogStorageError
+from alpha_research.domain.manual_records import empty_workbench_records
+from alpha_research.domain.operations.common import encoded, require
+from alpha_research.domain.catalog_storage import BRAIN_ORIGIN, CatalogStorageError
 from .pool import DatabaseError, Queries, ServicePool, role_probe, transaction
 from .roles import LOGINS
 from .records import ResearchRecords
@@ -16,7 +16,7 @@ from .sql import records
 from .sql import session as sql
 from .sql.inventory import REGISTRY_TRUSTED
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 
 @dataclass(frozen=True)
@@ -62,6 +62,7 @@ class BoundSession:
 def _bind(queries, binding, target, *, readonly=True):
     queries.run(sql.UTC)
     target.verify(queries)
+    binding.validate_workspace()
     identity = queries.one(sql.BINDING, (
         binding.project_key, binding.origin, binding.account_namespace, binding.source_type,
     ))
@@ -111,7 +112,7 @@ def open_brain_workspace(dsn, base, namespace, *, target):
     require(target.login == LOGINS["SUPERVISOR"], "42501")
     require(base and "/brain/" not in base and re.fullmatch("[0-9a-f]{64}", namespace or ""))
     key = base + "/brain/" + namespace
-    origin = "https://api.worldquantbrain.com"
+    origin = BRAIN_ORIGIN
     try:
         with role_probe(dsn, readonly=False) as queries:
             target.verify(queries)
@@ -130,10 +131,13 @@ def open_brain_workspace(dsn, base, namespace, *, target):
             if not account:
                 db.insert("platform_account", origin=origin, account_namespace=namespace, source_type="LIVE",
                           reconciled=False)
-            db.insert("project", project_key=key)
+            db.insert("project", project_key=key, manual_bytes=encoded(empty_workbench_records()))
             rules = {}
-            for rule in queries.all(sql.RULES, (source["project_id"],)):
-                rules.setdefault(rule["owner_id"], rule)
+            for rule in queries.all(sql.RULES, (source["project_id"], "project_rule", "project_rule")):
+                current = rules.get(rule["owner_id"])
+                if (not current or rule["saved_at"] > current["saved_at"] or
+                        (rule["saved_at"] == current["saved_at"] and rule["evidence_id"] < current["evidence_id"])):
+                    rules[rule["owner_id"]] = rule
             for role in ("canonical", "scope"):
                 require(role in rules)
                 db.proof("project_rule", role, rules[role]["usage_key"], "project_rule", rules[role]["body"])

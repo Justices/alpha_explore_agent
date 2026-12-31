@@ -49,48 +49,36 @@ MEMBERSHIP = Statement("""
     UNION SELECT account_id, project_id FROM ar.research_evidence
     UNION SELECT account_id, project_id FROM ar.research_run
 """)
-
-PROBES = Statement("""
-    SELECT o.observation_id,o.reused_id,o.plan_id,o.pool_id,o.proof_id,e.project_id
-    FROM ar.probe_observation o JOIN ar.research_evidence e
-        ON e.account_id=o.account_id AND e.evidence_id=o.plan_id
-    WHERE o.account_id=%s
+ACCOUNTS = Statement("SELECT account_id, reconciled, stop_requested FROM ar.platform_account ORDER BY account_id")
+PARENTS = Statement("""
+    SELECT dataset_key,name,category_id,category_name,subcategory_id,subcategory_name,fields_parent_sha
+    FROM ar.platform_dataset
 """)
-PROFILES = Statement("""
-    SELECT d.profile_id,d.key_sha,d.rebound_from,d.source_id,d.body_id,e.project_id
-    FROM ar.data_profile d JOIN ar.research_evidence e
-        ON e.account_id=d.account_id AND e.evidence_id=d.body_id
-    WHERE d.account_id=%s
-""")
-CONSUMPTION = Statement("""
-    SELECT r.project_id,t.relation_id,t.profile_id,t.consumption_input_id
-    FROM ar.profile_relation t JOIN ar.research_run r USING(account_id,research_id)
-    WHERE t.account_id=%s AND t.relation='consumed_by'
-""")
-OPEN_LAUNCHES = Statement("""
-    SELECT t.project_id,l.launch_id,l.manifest_id
+LAUNCHES_BY_STATUS = Statement("""
+    SELECT l.account_id,t.project_id,l.task_id,l.launch_id
     FROM ar.task_execution l JOIN ar.research_task t USING(account_id,task_id)
-    WHERE l.account_id=%s AND l.closed_at IS NULL
+    WHERE l.status=%s ORDER BY l.account_id,l.created_at,l.task_id COLLATE "C"
 """)
-OPEN_CALLS = Statement("""
-    SELECT r.project_id,c.call_id,c.context_id,c.audit_id
-    FROM ar.model_call c JOIN ar.research_run r USING(account_id,research_id)
-    WHERE c.account_id=%s AND c.settled_at IS NULL
+
+# Scan ownership links independently of the original bytes so a missing blob cannot drop a row.
+EVIDENCE_REFERENCES = Statement("""
+    SELECT b.bytes_sha, e.parent_id, p.evidence_id
+    FROM ar.research_evidence e
+    LEFT JOIN ar.evidence_blob b USING(account_id,retention_key,bytes_sha)
+    LEFT JOIN ar.research_evidence p ON p.account_id=e.account_id AND p.project_id=e.project_id
+        AND p.evidence_id=e.parent_id
 """)
-OPEN_ATTEMPTS = Statement("""
-    SELECT t.project_id,p.attempt_id,p.platform_request_id,p.admission_id,p.marker_id
-    FROM ar.submission_attempt p JOIN ar.research_task t USING(account_id,task_id)
-    WHERE p.account_id=%s AND p.settled_at IS NULL
-""")
-HELD_KEYS = Statement("""
-    SELECT r.project_id,x.key_sha,i.inputs_id
-    FROM ar.research_expression x JOIN ar.simulation_intent i USING(account_id,unit_id,research_id)
-    JOIN ar.research_run r USING(account_id,research_id)
-    WHERE x.account_id=%s AND x.key_held
-""")
-HISTORY = Statement("""
-    SELECT e.project_id,h.domain_key,h.contract,h.fingerprint,h.source_id
-    FROM ar.backtest_fingerprint h JOIN ar.research_evidence e
-        ON e.account_id=h.account_id AND e.evidence_id=h.source_id
-    WHERE h.account_id=%s
+BLOBS = Statement("SELECT bytes_sha, byte_count, body FROM ar.evidence_blob")
+MANUALS = Statement("SELECT manual_etag, manual_bytes FROM ar.project")
+FIELD_RAW = Statement("SELECT fields_sha, fields_bytes FROM ar.platform_dataset WHERE fields_bytes IS NOT NULL")
+
+# Fetch a second body only for selection modes requiring separate source bytes.
+CATALOGS = Statement("""
+    SELECT e.account_id,e.evidence_id,e.kind,e.selection_mode,e.source_count,e.source_sha,b.body,src.body
+    FROM ar.research_evidence e
+    JOIN ar.evidence_blob b USING(account_id,retention_key,bytes_sha)
+    LEFT JOIN ar.evidence_blob src ON src.account_id=e.account_id AND src.retention_key=e.retention_key
+        AND src.bytes_sha=e.source_sha AND e.selection_mode=%s
+    WHERE e.selection_mode=ANY(%s)
+    ORDER BY e.account_id,e.evidence_id
 """)

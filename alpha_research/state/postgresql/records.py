@@ -53,12 +53,7 @@ class ResearchRecords:
         if self._login == "task_reader" and relation == "research_evidence" and columns is None:
             columns = sql.EVIDENCE_FIELDS
         statement, params = sql.select(relation, self._scope(relation, keys), columns)
-        rows = [_record(r) for r in self._queries.named(statement, params)]
-        if relation in ("current_dataset", "current_scope_options") and columns is None:
-            from alpha_research.domain.operations.catalog import project_freshness
-            for row in rows:
-                project_freshness(row, self.now())
-        return rows
+        return [_record(r) for r in self._queries.named(statement, params)]
 
     def one(self, relation, /, *, columns=None, **keys):
         rows = self.rows(relation, columns=columns, **keys)
@@ -110,7 +105,7 @@ class ResearchRecords:
 
     def remove_all(self, relation, **keys):
         self._mutable(relation)
-        require(relation in ("platform_simulation_setting", "platform_field", "platform_theme", "platform_operator"))
+        require(relation in ("platform_field", "platform_theme", "platform_operator"))
         require(relation != "platform_field" or keys.get("dataset_key"))
         self._queries.run(*sql.delete(relation, self._scope(relation, keys)))
 

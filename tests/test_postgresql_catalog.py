@@ -26,7 +26,7 @@ from alpha_research.domain.catalog_storage import (
     CatalogKey, CatalogStorageError, CatalogUse, CatalogVersion, EvidenceOwner,
 )
 from alpha_research.domain.platform_failures import PlatformError
-from tests.postgresql_instance import fixture_runtime, fixture_target
+from tests.postgresql_instance import fixture_project, fixture_runtime, fixture_target
 from alpha_research.integrations.brain.runtime.catalog_document import complete_document
 from alpha_research.integrations.brain.runtime.catalog_fetch import operator_rows
 from alpha_research.state.fingerprint import fingerprint_json
@@ -209,8 +209,7 @@ class PostgreSQLCatalogTests(unittest.TestCase):
         self.runtime = self.enterContext(closing(fixture_runtime(self.client)))
         self.namespace = self.runtime.account_namespace()
         self.project, self.account = uuid4(), uuid4()
-        self.admin.execute("INSERT INTO ar.project(project_id,project_key) VALUES(%s,%s)",
-                           (self.project, self.project.hex))
+        fixture_project(self.admin, self.project, self.project.hex)
         self.admin.execute("""INSERT INTO ar.platform_account(account_id,origin,account_namespace,source_type)
                               VALUES(%s,%s,%s,'LIVE')""", (self.account, self.client.base_url, self.namespace))
         self.env = {
@@ -261,6 +260,9 @@ class PostgreSQLCatalogTests(unittest.TestCase):
         self.refresh(SETTINGS)
         self.assertEqual(len(self.client.calls), 1)
         self.assertEqual(self.page(SETTINGS)["total"], 2)
+        settings = "SELECT setting_key,setting_id FROM ar.platform_simulation_setting WHERE account_id=%s"
+        original = dict(self.admin.execute(settings, (self.account,)).fetchall())
+        self.assertEqual(set(original), {"decay", "neutralization"})
         self.refresh(DATASETS)
         fields = self.refresh(FIELDS)
         first, second = self.page(FIELDS)["rows"]
@@ -277,6 +279,7 @@ class PostgreSQLCatalogTests(unittest.TestCase):
         self.client.neutral = ["NONE"]
         self.refresh(SETTINGS)
         self.assertEqual(self.page(SETTINGS)["rows"][0]["neutralizations"], ["NONE"])
+        self.assertEqual(dict(self.admin.execute(settings, (self.account,)).fetchall()), original)
         self.assertEqual(self.page(FIELDS)["version"], fields)
         self.assertTrue(self.page(FIELDS)["catalog_fresh"])
         self.assertFalse(self.page(replace(DATASETS, universe="ALT"))["complete"])
@@ -459,3 +462,40 @@ class PostgreSQLCatalogTests(unittest.TestCase):
                 code, output, error = _cli(self.root, "db-catalog", "operators")
                 self.assertEqual((code, output), (2, ""))
                 self.assertNotIn("private", error)
+
+    def test_cli_profile_target_reads_only_the_bound_snapshot(self):
+        self.refresh(SETTINGS)
+        self.refresh(DATASETS)
+        with open_catalog_queries(environment=self.env) as reader:
+            _, document = reader.document(DATASETS)
+        digest = fingerprint_json(document)
+        command = ("cognition-profile-prepare", "--region", "USA", "--delay", "1", "--universe", "TOP")
+        target = json.dumps({"kind": "datasets", "dataset_ids": ["demo"]})
+        path = self.root / "target.json"
+        path.write_text(target, encoding="utf-8-sig")
+        read_env = {k: v for k, v in self.env.items() if not k.endswith("_DSN") or k.endswith("_READ_DSN")}
+        with (patch.dict(os.environ, read_env, clear=True),
+              patch("alpha_research.application.cli.database_application") as application,
+              patch("alpha_research.application.database_catalog.DatabaseCatalog.refresh") as refresh):
+            code, output, error = _cli(self.root, *command)
+            self.assertEqual(code, 0, error)
+            self.assertEqual(json.loads(output), document["metadata"])
+            code, output, error = _cli(self.root, *command, "--target", target)
+            self.assertEqual(code, 2, error)
+            self.assertEqual(json.loads(output)["status"], "PARTIAL")
+            self.assertEqual(json.loads(output)["missing_partitions"], ["demo"])
+            self.refresh(FIELDS)
+            with open_catalog_queries(environment=self.env) as reader:
+                _, fields = reader.document(FIELDS)
+            code, output, error = _cli(self.root, *command, "--snapshot-sha256", digest, "--target", str(path))
+            self.assertEqual(code, 0, error)
+            report = json.loads(output)
+            self.assertEqual((report["status"], report["catalog_sha256"]), ("RETAINED", digest))
+            self.assertEqual(report["field_partitions"], {"demo": fingerprint_json(fields)})
+            self.assertFalse(report["missing_partitions"])
+            code, output, error = _cli(self.root, *command, "--snapshot-sha256", "0" * 64)
+            self.assertEqual((code, output), (2, ""))
+            self.assertIn("CatalogVersionChanged", error)
+            self.assertEqual(_cli(self.root, "--lead", "codex", *command)[0], 2)
+            application.assert_not_called()
+            refresh.assert_not_called()

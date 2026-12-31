@@ -23,9 +23,14 @@ class FeedbackReview:
             digest = fingerprint_json(value)
             if row["source"] == "regular" and row["digest"] != digest:
                 raise ValueError("Feedback digest changed")
+            publication = dict(status=row["status"], review_note=row["review_note"])
+            if row["source"] == "regular":
+                publication["can_publish"] = bool(
+                    row["status"] in ("PENDING_REVIEW", "NEEDS_EVIDENCE")
+                    and value.get("kind") in ("research_feedback", "data_feedback") and value.get("field_ids"))
             items.append(dict(source=row["source"], task_id=row["task_id"], workflow=row["workflow"], batch_ref=row["batch_id"],
                               result_id=row["id"] if row["source"] == "native" else None,
-                              items=[dict(sha256=digest, proposal=value, publication=dict(status=row["status"], review_note=row["review_note"]))]))
+                              items=[dict(sha256=digest, proposal=value, publication=publication)]))
         next_page = None
         if len(rows) > limit:
             last = rows[limit-1]
@@ -76,6 +81,10 @@ class FeedbackReview:
     def accept(self, request):
         """Record explicit historical feedback. Never grant qualification or execution."""
         draft = self.preview(request)
+        if request.get("action") == "publish":
+            if request.get("source") != "regular" or not draft["observation"].get("field_ids"):
+                raise ValueError("发布需要原 Regular 批次与已核实的字段")
+            return self._regular_decision(request, "PUBLISHED")
         if request.get("source") == "regular":
             return self._regular_decision(request, "ACCEPTED")
         review_note = request.get("review_note")

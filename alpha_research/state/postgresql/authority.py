@@ -4,6 +4,7 @@ from contextlib import contextmanager
 import os
 import re
 
+from alpha_research.domain.authority_control import ARMED, GLOBAL_SCOPE
 from alpha_research.errors import ResearchControlError
 from .authority_records import CanaryRecords, DeploymentRecords, GrantRecords, RecoveryRecords, SpendRecords
 from .pool import DatabaseError, ServicePool, transaction
@@ -54,7 +55,7 @@ def _prepare(queries, *, target, write, initialize):
             queries.run(schema.CREATE_SCHEMA)
             queries.run(schema.SEARCH_PATH)
             queries.run(schema.CANARY.ddl)
-            queries.run(schema.FIRST_CONTROL)
+            queries.run(schema.FIRST_CONTROL, (GLOBAL_SCOPE, ARMED))
     queries.run(schema.SEARCH_PATH)
     if queries.one(schema.CURRENT_SCHEMA)[0] != "research_authority":
         raise ResearchControlError("authority schema missing")

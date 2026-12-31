@@ -17,6 +17,7 @@ import {usePagedQuery} from '../../shared/state/usePagedQuery.js'
 import {recallQuery,rememberQuery} from '../../shared/state/query-memory.js'
 import PaginationControls from '../../shared/ui/PaginationControls.vue'
 import BulkSelection from '../../shared/ui/BulkSelection.vue'
+import StickyActionBar from '../../shared/ui/StickyActionBar.vue'
 import {mergeSelection,removeSelectionKeys} from '../../shared/ui/bulk-selection.js'
 import './candidates.css'
 
@@ -137,6 +138,16 @@ const agentColumns=[{"key":"c0","label":"Alpha ID","required":true,"class":"mono
       </OnDemandDetails></template>
     </DataTable>
     <PaginationControls :result="agentAvailable?agentPage:null" :page-size="agentSize" :busy="agentLoading" @page="goAgent" @size="resizeAgent" />
+    <StickyActionBar v-if="selected.length" label="候选对比操作栏">
+      <template #summary>
+        <span>已选择 <strong>{{selected.length}}/4</strong> 条 Alpha</span>
+        <ElTag v-for="key in selected" :key="key" closable size="small" round @close="removeSelection(key)">
+          {{key.slice(key.indexOf(':')+1)}}
+        </ElTag>
+      </template>
+      <ElButton @click="selected=[]">清空</ElButton>
+      <ElButton type="primary" @click="compareSelected">进入对比</ElButton>
+    </StickyActionBar>
   </StatePanel>
 
 </template>

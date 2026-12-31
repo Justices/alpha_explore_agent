@@ -6,19 +6,9 @@ exposes no keys, prompts, receipts or provider content. No real dispatch.
 import secrets
 from datetime import datetime, timezone
 
+from alpha_research.domain.authority_control import is_armed, is_stopped
 from alpha_research.errors import ResearchControlError
-from alpha_research.orchestration.authority.postgresql import authority_store
-
-
-def is_armed(control):
-    return (control is not None and control.state == "ARMED"
-            and control.event_id is None and control.stopped_at is None)
-
-
-def is_stopped(control):
-    return (control is not None and control.state == "STOPPED"
-            and isinstance(control.event_id, str) and bool(control.event_id)
-            and isinstance(control.stopped_at, str) and bool(control.stopped_at))
+from alpha_research.orchestration.authority.storage import authority_store
 
 
 def assert_research_canary_not_stopped(db):

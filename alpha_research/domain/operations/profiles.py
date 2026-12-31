@@ -8,6 +8,7 @@ from alpha_research.domain.profile_build import FAILURES, RECEIPT_STATES, STAGE_
 
 from .access import authorized_run
 from .batch_facts import require_batch_dispatch
+from .task_facts import visible_run
 from .common import Facts, Records, digest, encoded, require
 from .discovery import discovery_proposal, freeze_discovery_report, publish_research_objects
 from .profile_state import (
@@ -32,23 +33,23 @@ def _view(item):
 
 
 def profile_progress(db: Facts, tid, pos):
-    run = db.one("visible_run", project_id=db.project_id, task_id=tid, mode="profile")
+    run = visible_run(db, project_id=db.project_id, task_id=tid, mode="profile")
     if not run:
         return {}
     if pos is None:
         return profile_outcome(db, tid)
-    item = db.one("research_item", research_id=run["research_id"], position_key=pos, kind="profile")
+    item = db.items.get(research_id=run["research_id"], position_key=pos, kind="profile")
     if not item:
         return {}
     proposal = None
     if item["status"] == "PROPOSAL_READY" and item["stage"] in DISCOVERY_STAGES:
         proposal = db.raw(discovery_proposal(db, item)["evidence_id"]).decode("utf-8")
-    return dict(_view(item), has_call=db.exists("model_call", item_id=item["item_id"]), proposal=proposal)
+    return dict(_view(item), has_call=db.model_calls.exists(item_id=item["item_id"]), proposal=proposal)
 
 
 def reusable_profile_input(db, profile, spec):
-    original = db.require("research_evidence", evidence_id=profile["source_id"], columns=_INPUT_FIELDS)
-    frozen = db.require("research_evidence", evidence_id=spec["input_id"], columns=_INPUT_FIELDS)
+    original = db.evidence.require(evidence_id=profile["source_id"], columns=_INPUT_FIELDS)
+    frozen = db.evidence.require(evidence_id=spec["input_id"], columns=_INPUT_FIELDS)
     if original["kind"] not in ("fields", "datasets") or original != frozen:
         return False
     if spec["stage"] not in ("dataset_taxonomy", "field_taxonomy"):
@@ -60,7 +61,7 @@ def reusable_profile_input(db, profile, spec):
         return True
 
     def members(ref):
-        rows = db.rows("evidence_member", evidence_id=ref, columns=_MEMBER_FIELDS)
+        rows = db.members.find(evidence_id=ref, columns=_MEMBER_FIELDS)
         return sorted(rows, key=lambda m: m["member_pos"])
 
     return members(profile["source_id"]) == members(spec["input_id"])
@@ -72,8 +73,8 @@ def _find_spec(db, run, plan, pos):
     if matches:
         require(len(matches) == 1)
         return matches[0], None, None
-    parents = db.rows("research_item", research_id=run["research_id"], kind="profile", stage=EXPANDABLE_STAGES)
-    expansions = db.rows("research_evidence", project_id=db.project_id, kind="profile_expansion", owner_kind="item",
+    parents = db.items.find(research_id=run["research_id"], kind="profile", stage=EXPANDABLE_STAGES)
+    expansions = db.evidence.find(project_id=db.project_id, kind="profile_expansion", owner_kind="item",
                          owner_id=[p["item_id"] for p in parents])
     for evidence in expansions:
         for spec in db.doc(evidence["evidence_id"])["items"]:
@@ -94,23 +95,23 @@ def _create_item(db, run, plan, pos):
     stage, rid = spec["stage"], run["research_id"]
     require(run["mode"] == "profile" and (run["workflow"] == "research_cognition") == (stage in DISCOVERY_STAGES)
             and (stage != "research_patterns" or expansion) and (stage != "research_directions" or not expansion)
-            and db.exists("plan_target", project_id=db.project_id, plan_id=run["plan_id"],
+            and db.targets.exists(project_id=db.project_id, plan_id=run["plan_id"],
                           target_id=spec["target_id"], input_id=spec["input_id"]))
     if spec["action"] in ("REUSE", "REBIND", "RECLASSIFY"):
-        prior = db.require("data_profile", key_sha=spec["profile_key_sha"], profile_sha=spec["expected_sha"])
-        require(db.exists("profile_publication", profile_id=prior["profile_id"], decision="PUBLISHED")
-                and db.exists("research_evidence", project_id=db.project_id, evidence_id=prior["body_id"]))
+        prior = db.profiles.require(key_sha=spec["profile_key_sha"], profile_sha=spec["expected_sha"])
+        require(db.publications.exists(profile_id=prior["profile_id"], decision="PUBLISHED")
+                and db.evidence.exists(project_id=db.project_id, evidence_id=prior["body_id"]))
         if spec["action"] == "REUSE":
             require(reusable_profile_input(db, prior, spec))
     # Only link to existing positions in this run. New edges can never point back to this new item.
     deps = spec.get("depends_on", [])
     require(isinstance(deps, list) and len(deps) == len(set(deps)) and pos not in deps)
-    existing = db.rows("research_item", research_id=rid, kind="profile", position_key=deps) if deps else []
-    item = db.insert("research_item", item_id=str(uuid4()), research_id=rid, kind="profile", status="PENDING",
+    existing = db.items.find(research_id=rid, kind="profile", position_key=deps) if deps else []
+    item = db.items.add(item_id=str(uuid4()), research_id=rid, kind="profile", status="PENDING",
                      revision=1, details={}, updated_at=db.now(), parent_id=parent, expansion_id=expansion,
                      plan_sha=plan["plan_sha"], **{k: spec[k] for k in _SPEC_FIELDS})
     for dep in existing:
-        db.insert("item_dependency", research_id=rid, item_id=item["item_id"], depends_on=dep["item_id"])
+        db.dependencies.add(research_id=rid, item_id=item["item_id"], depends_on=dep["item_id"])
     return item
 
 
@@ -124,8 +125,8 @@ def _frozen_spec(db, plan, item):
 
 def _require_dependencies(db, plan, item, target):
     expected = _frozen_spec(db, plan, item).get("depends_on", [])
-    links = db.rows("item_dependency", item_id=item["item_id"])
-    deps = db.rows("research_item", research_id=item["research_id"], kind="profile",
+    links = db.dependencies.find(item_id=item["item_id"])
+    deps = db.items.find(research_id=item["research_id"], kind="profile",
                    item_id=[link["depends_on"] for link in links]) if links else []
     require(len(expected) == len(links) and sorted(expected) == sorted(d["position_key"] for d in deps))
     if target == "BLOCKED":
@@ -139,7 +140,7 @@ def _transition(db, plan, item, target):
     calls = dict(research_id=item["research_id"], item_id=item["item_id"])
     if target == "FAILED":
         require(current in ("PENDING", "BUDGET_PENDING", "INPUT_FROZEN", "DECISION_RECORDED", "PROPOSAL_READY")
-                and not db.exists("model_call", status=UNSETTLED_CALLS, **calls))
+                and not db.model_calls.exists(status=UNSETTLED_CALLS, **calls))
     elif current == "PENDING":
         if target == "UNAVAILABLE":
             require(action == "UNAVAILABLE")
@@ -149,7 +150,7 @@ def _transition(db, plan, item, target):
             _require_dependencies(db, plan, item, target)
     elif current == "INPUT_FROZEN" and action == "BUILD":
         require(target == "DECISION_RECORDED" and any(c["response_id"] and c["audit_id"]
-                for c in db.rows("model_call", status="OK", **calls)))
+                for c in db.model_calls.find(status="OK", **calls)))
     else:
         require(target == "PROPOSAL_READY" and (current == "DECISION_RECORDED"
                                                or current == "INPUT_FROZEN" and action != "BUILD"))
@@ -157,13 +158,13 @@ def _transition(db, plan, item, target):
 
 def profile_step(db: Records, worker, pos, doc):
     run = authorized_run(db, worker, "model")
-    plan = db.require("research_plan", project_id=db.project_id, plan_id=run["plan_id"], profile_task_id=run["task_id"])
-    item = db.one("research_item", research_id=run["research_id"], position_key=pos, kind="profile")
+    plan = db.plans.require(project_id=db.project_id, plan_id=run["plan_id"], profile_task_id=run["task_id"])
+    item = db.items.get(research_id=run["research_id"], position_key=pos, kind="profile")
     if not item:
         item = _create_item(db, run, plan, pos)
     if doc is None:
         return _view(item)
-    require(doc["previous"] == item["status"] and doc["revision"] == item["revision"], "40001")
+    require(doc["previous"] == item["status"] and doc["revision"] == item["revision"], "CATALOG_CHANGED")
     target, change = doc["state"], dict(doc["values"])
     require(not {"receipt", "expected_publication"}.intersection(change))
     _transition(db, plan, item, target)
@@ -178,20 +179,20 @@ def profile_step(db: Records, worker, pos, doc):
     require("proposal" not in change)
     if target in FAILURES or target == "BUDGET_PENDING":
         require(isinstance(change.get("reason"), str) and change["reason"].strip())
-    updated = db.update("research_item", item, status=target, revision=item["revision"] + 1, proposal_sha=sha,
+    updated = db.items.update(item, status=target, revision=item["revision"] + 1, proposal_sha=sha,
                         reason_code=change.get("reason"), details={**item["details"], **change}, updated_at=db.now())
     return _view(updated)
 
 
 def profile_expand(db: Records, worker, pos, doc):
     run = authorized_run(db, worker, "model")
-    item = db.require("research_item", research_id=run["research_id"], kind="profile", position_key=pos)
+    item = db.items.require(research_id=run["research_id"], kind="profile", position_key=pos)
     if doc is not None:
         require(profile_dependency_ready(db, item))
     saved = expansion_for(db, db.project_id, item)
     if saved or doc is None:
         return db.doc(saved["evidence_id"]) if saved else {}
-    plan = db.require("research_plan", project_id=db.project_id, plan_id=run["plan_id"],
+    plan = db.plans.require(project_id=db.project_id, plan_id=run["plan_id"],
                       profile_task_id=run["task_id"], plan_sha=item["plan_sha"])
     require(item["stage"] in EXPANDABLE_STAGES and isinstance(doc["items"], list)
             and any(s["depends_on"] == pos and s["target_id"] == item["target_id"]
@@ -208,10 +209,10 @@ def profile_expand(db: Records, worker, pos, doc):
 def _check_predecessor(db, item, spec):
     key_sha, expected = item["profile_key_sha"], item["expected_sha"]
     basis = publication_basis(db, key_sha)
-    require(basis["status"] != "RESTRICTED", "40001")
+    require(basis["status"] != "RESTRICTED", "CATALOG_CHANGED")
     if expected is not None and basis.get("sha256") == expected:
         if "expected_publication" in spec:
-            require(spec["expected_publication"] == basis["publication_no"], "40001")
+            require(spec["expected_publication"] == basis["publication_no"], "CATALOG_CHANGED")
         else:
             require_predecessor(db, key_sha, expected)
 
@@ -221,11 +222,11 @@ def _publish_version(db, item, source, key, raw, body):
     if item["action"] == "BUILD":
         lineage = body.get("lineage") or body["discovery"]["lineage"]
         call_id = lineage["call_id"]
-        call = db.require("model_call", research_id=item["research_id"], item_id=item["item_id"],
+        call = db.model_calls.require(research_id=item["research_id"], item_id=item["item_id"],
                           status="OK", call_id=call_id)
         require(call["response_id"] and call["audit_id"])
     if item["action"] == "REBIND":
-        prior = db.require("data_profile", key_sha=item["profile_key_sha"], profile_sha=item["expected_sha"])
+        prior = db.profiles.require(key_sha=item["profile_key_sha"], profile_sha=item["expected_sha"])
         rebound = prior["profile_id"]
     stage = item["stage"]
     require(key["kind"] in STAGE_KINDS.get(stage, (stage,)) and digest(encoded(key)) == item["profile_key_sha"])
@@ -239,14 +240,14 @@ def _publish_version(db, item, source, key, raw, body):
 def profile_publish(db: Records, worker, key_sha, raw):
     run = authorized_run(db, worker, "model")
     sha, record = digest(raw), json.loads(raw)
-    item = db.require("research_item", research_id=run["research_id"], kind="profile",
+    item = db.items.require(research_id=run["research_id"], kind="profile",
                       profile_key_sha=key_sha, proposal_sha=sha)
     if item["output_id"]:
         return db.doc(item["output_id"])
     require(item["status"] == "PROPOSAL_READY")
-    plan = db.require("research_plan", project_id=db.project_id, plan_id=run["plan_id"], profile_task_id=run["task_id"])
+    plan = db.plans.require(project_id=db.project_id, plan_id=run["plan_id"], profile_task_id=run["task_id"])
     spec = _frozen_spec(db, plan, item)
-    source = db.require("research_evidence", project_id=db.project_id, evidence_id=item["input_id"],
+    source = db.evidence.require(project_id=db.project_id, evidence_id=item["input_id"],
                         source_sha=record["evidence"]["sha256"])
     _check_predecessor(db, item, spec)
     body, key = record["body"], record["key"]
@@ -261,16 +262,16 @@ def profile_publish(db: Records, worker, key_sha, raw):
     proof = db.proof("item", item["item_id"], "receipt", "profile_receipt", receipt, item["input_id"], item["item_sha"])
     state = "UNKNOWN" if unknown and verdict != "CONFLICT" else RECEIPT_STATES[verdict]
     details = dict(item["details"], receipt=receipt, coverage=body.get("classified_profiles", {}).get("coverage"))
-    db.update("research_item", item, status=state, revision=item["revision"] + 1, updated_at=db.now(),
+    db.items.update(item, status=state, revision=item["revision"] + 1, updated_at=db.now(),
               output_id=proof, publication_no=seq, details=details)
     return receipt
 
 
 def profile_usage(db: Facts, worker):
     run = authorized_run(db, worker, "model")
-    usage = db.rows("model_usage", research_id=run["research_id"])
-    reported = [r["effective_in"] + r["effective_out"] for r in usage
-                if r["effective_in"] is not None and r["effective_out"] is not None]
+    usage = db.model_calls.find(research_id=run["research_id"], columns=("token_in", "token_out", "status"))
+    reported = [r["token_in"] + r["token_out"] for r in usage
+                if r["token_in"] is not None and r["token_out"] is not None]
     return dict(attempts=len(usage), reported_tokens=sum(reported), blocked=any(r["status"] in UNSETTLED_CALLS for r in usage),
                 unknown_usage_attempts=len(usage) - len(reported))
 
@@ -278,17 +279,17 @@ def profile_usage(db: Facts, worker):
 def consume_fields(db: Records, worker, bid):
     run = authorized_run(db, worker, "model", bid)
     require_batch_dispatch(db, run["research_id"], bid, worker["launch_id"])
-    batch = db.require("research_batch", research_id=run["research_id"], batch_id=bid)
+    batch = db.batches.require(research_id=run["research_id"], batch_id=bid)
     accepted, refs = {}, []
     if batch["status"] != "running" or not batch["pool_id"]:
         return dict(evidence=accepted, knowledge_sources=refs)
-    pool = db.require("research_evidence", project_id=db.project_id, evidence_id=batch["pool_id"])
-    members = db.rows("evidence_member", evidence_id=pool["evidence_id"])
+    pool = db.evidence.require(project_id=db.project_id, evidence_id=batch["pool_id"])
+    members = db.members.find(evidence_id=pool["evidence_id"])
     current = current_field_profiles(db, dataset_id=pool["dataset_id"], delay=pool["delay"], region=pool["region"],
                       universe=pool["universe"], field_id=[m["member_key"] for m in members])
     matches = {(c["field_id"], c["definition_sha"]): c["profile_id"] for c in current
                if c["catalog_fresh"] and c["profile_state"] == "PROPOSED" and c["source_sha"] == pool["source_sha"]}
-    visible = visible_versions(db, db.rows("data_profile", profile_id=set(matches.values())))
+    visible = visible_versions(db, db.profiles.find(profile_id=set(matches.values())))
     selected = [visible[pid] for member in sorted(members, key=lambda m: m["member_pos"])
                 if (pid := matches.get((member["member_key"], member["definition_sha"]))) in visible]
     db.prefetch(p["body_id"] for p in selected)

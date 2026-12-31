@@ -4,6 +4,7 @@ from datetime import datetime
 import json
 from zoneinfo import ZoneInfo
 
+from alpha_research.domain.catalog import catalog_member_key
 from alpha_research.domain.field_filters import field_catalog_metadata
 from .catalog import SCOPE, SOURCES, catalog_source, dataset_parent_sha
 from .common import digest, encoded, instant, require
@@ -32,9 +33,9 @@ def _settings(db, rows, schema):
             key = inst, region, delay, universe
             require(key not in scopes)
             scopes[key] = dict(zip(SCOPE, key))
-    parameters = []
+    parameters = {}
     for key, spec in schema.items():
-        require(_string(key) and isinstance(spec, dict))
+        require(_string(key) and key != "scope" and isinstance(spec, dict))
         choices = spec.get("choices")
         require(_string(spec.get("type")) or choices)
         if "choices" in spec:
@@ -44,25 +45,33 @@ def _settings(db, rows, schema):
             values = [_text(c.get("value")) for c in choices]
             require(all(map(_string, values)))
         if key not in ("instrumentType", "region", "delay", "universe", "neutralization"):
-            parameters.append(_parameter(key, None, None, values, spec))
+            parameters[key, None, None] = _parameter(values, spec)
     for (inst, region), choices in regional.items():
-        parameters.append(_parameter("neutralization", inst, region, choices, schema.get("neutralization", {})))
-    for old in db.rows("platform_scope", columns=("scope_id", *SCOPE)):
+        parameters["neutralization", inst, region] = _parameter(choices, schema.get("neutralization", {}))
+    for old in db.scopes.find(columns=("scope_id", *SCOPE)):
         if not scopes.pop(tuple(old[k] for k in SCOPE), None):
-            db.delete("platform_scope", old)
-    db.insert_many("platform_scope", list(scopes.values()))
-    db.remove_all("platform_simulation_setting")
-    db.insert_many("platform_simulation_setting", parameters)
+            db.scopes.delete(old)
+    db.scopes.add_many(list(scopes.values()))
+    for old in db.settings.find():
+        identity = old["setting_key"], old["instrument_type"], old["region"]
+        replacement = parameters.pop(identity, None)
+        if replacement is None:
+            db.settings.delete(old)
+        elif any(old[k] != value for k, value in replacement.items()):
+            db.settings.update(old, **replacement)
+    db.settings.add_many([
+        dict(setting_key=key, instrument_type=inst, region=region, **values)
+        for (key, inst, region), values in parameters.items()])
 
 
-def _parameter(key, inst, region, choices, spec):
+def _parameter(choices, spec):
     def bound(name):
         raw = spec.get(name)
         if type(raw) in (float, int) or spec.get("type") in ("integer", "float", "number"):
             return float(raw) if raw is not None else None
         return None
 
-    return dict(setting_key=key, instrument_type=inst, region=region, choices=choices, value_type=spec.get("type"),
+    return dict(choices=choices, value_type=spec.get("type"),
                 min_value=bound("minValue"), max_value=bound("maxValue"), default_value=_text(spec.get("default")))
 
 
@@ -133,13 +142,14 @@ def _operator(row):
 
 
 def _members(db, kind, source, scope, items, metadata):
-    require(len(items) == len(metadata))
+    require(isinstance(metadata, list) and len(items) == len(metadata))
     incoming, ids = [], set()
     for n, (row, meta) in enumerate(zip(items, metadata), 1):
         key = row["name" if kind == "operators" else "id"]
         sha = digest(encoded(row))
-        identity = (key, sha) if kind == "operators" else key
-        require(_string(key) and identity not in ids and meta["definition_sha"] == sha
+        require(_string(key))
+        identity = catalog_member_key(kind, key, sha)
+        require(identity not in ids and meta["definition_sha"] == sha
                 and meta["canonical_json"].encode() == encoded(row))
         ids.add(identity)
         if scope:
@@ -155,36 +165,39 @@ def _members(db, kind, source, scope, items, metadata):
         incoming.append(dict(data, ordinal=n, definition_sha=sha))
     if kind == "datasets":
         remaining = {r["dataset_id"]: r for r in incoming}
-        for old in db.rows("platform_dataset", scope_id=source["scope_id"], columns=("dataset_key", "dataset_id")):
+        for old in db.datasets.find(scope_id=source["scope_id"], columns=("dataset_key", "dataset_id")):
             replacement = remaining.pop(old["dataset_id"], None)
             if replacement:
-                db.update("platform_dataset", old, **replacement)
+                db.datasets.update(old, **replacement)
             else:
-                db.delete("platform_dataset", old)
-        db.insert_many("platform_dataset", list(remaining.values()))
+                db.datasets.delete(old)
+        db.datasets.add_many(list(remaining.values()))
     else:
-        table = {"fields": "platform_field", "operators": "platform_operator", "themes": "platform_theme"}[kind]
-        db.remove_all(table, **({"dataset_key": source["dataset_key"]} if kind == "fields" else {}))
-        db.insert_many(table, incoming)
+        collection = {"fields": db.fields, "operators": db.operators, "themes": db.themes}[kind]
+        collection.clear(**({"dataset_key": source["dataset_key"]} if kind == "fields" else {}))
+        collection.add_many(incoming)
 
 
 def publish_catalog(db, version, document):
     kind = version.key.kind
-    table, source, scope = catalog_source(db, kind, version.catalog_id)
+    collection, source, scope = catalog_source(db, kind, version.catalog_id)
     current = source[kind + "_at"]
     observed = document.observed_at
     require(observed and observed <= db.now())
-    require(current == version.observed_at and (current is None or current < observed), "40001")
-    account = db.require("platform_account", columns=("origin", "account_namespace"))
+    require(current == version.observed_at and (current is None or current < observed), "CATALOG_CHANGED")
+    account = db.accounts.require(columns=("origin", "account_namespace"))
     doc = json.loads(document.raw)
     rows, header = doc[version.key.rows_key], doc["metadata"]
     require(header.get("source") == account["origin"] + SOURCES[kind]
             and header.get("account_namespace") == account["account_namespace"] and header.get("complete") is True
             and instant(header["fetched_at"]) == observed and isinstance(rows, list)
-            and type(header["count"]) is int and header["count"] == document.count == len(rows)
+            and type(header["count"]) is int and type(document.count) is int
+            and header["count"] == document.count == len(rows)
             and (rows or kind not in ("settings", "operators")))
     if scope:
-        require(all(header[k] == scope[k] for k in SCOPE) and header.get("dataset") == source.get("dataset_id"))
+        require(version.key.scope() == {k: scope[k] for k in SCOPE}
+                and all(type(header[k]) is type(scope[k]) and header[k] == scope[k] for k in SCOPE)
+                and header.get("dataset") == source.get("dataset_id") == version.key.dataset_id)
         _scope(scope, doc.get("scope") or {})
     if kind == "settings":
         _settings(db, rows, doc["simulation_settings_schema"])
@@ -193,5 +206,5 @@ def publish_catalog(db, version, document):
     values = {kind + "_at": observed, kind + "_bytes": document.raw}
     if kind == "fields":
         values.update(fields_sha=digest(document.raw), fields_parent_sha=dataset_parent_sha(source))
-    db.update(table, source, **values)
+    collection.update(source, **values)
     return observed

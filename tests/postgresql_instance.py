@@ -13,6 +13,14 @@ from alpha_research.state.paths import expand_path
 from scripts.install_postgresql import CATALOG_ROLES, TASK_ROLES, install
 
 
+def fixture_project(admin, project, key):
+    from alpha_research.domain.manual_records import empty_workbench_records
+    from alpha_research.state.fingerprint import canonical_json_bytes
+
+    admin.execute("INSERT INTO ar.project(project_id,project_key,manual_bytes) VALUES(%s,%s,%s)",
+                  (project, key, canonical_json_bytes(empty_workbench_records())))
+
+
 def fixture_records(admin, account, project):
     """Use the same transaction-bound record adapter with a disposable database owner."""
     from alpha_research.state.postgresql.pool import Queries
@@ -126,7 +134,7 @@ def offline_checkpoints(dsn, admin):
 
     project, account = uuid4(), uuid4()
     namespace = account.hex * 2
-    admin.execute("INSERT INTO ar.project(project_id,project_key) VALUES(%s,%s)", (project, project.hex))
+    fixture_project(admin, project, project.hex)
     admin.execute("""INSERT INTO ar.platform_account(account_id,origin,account_namespace,source_type)
                      VALUES(%s,'https://fixture.invalid',%s,'SYNTHETIC')""", (account, namespace))
     env = {"ALPHA_RESEARCH_DB_OFFLINE_DSN": dsn + " user=task_offline",

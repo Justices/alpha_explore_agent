@@ -4,9 +4,10 @@ from uuid import uuid4
 
 from alpha_research.domain.simulation_limits import GROUP_SIZE
 from alpha_research.simulation.platform_cache import member_fingerprints, submission_key
-from alpha_research.simulation.settings import simulation_payload
+from alpha_research.simulation.settings import simulation_family, simulation_payload
 
 from .batch_facts import dataset_review_manifest
+from .task_facts import visible_run
 from .common import Facts, Records, digest, encoded, require
 from .probes import attach_probe
 
@@ -27,14 +28,14 @@ def verify_embedded_settings(db: Facts, run, batch, unit):
     parent = run["parent_research_id"]
     if unit["kind"] != "optimization" or parent is None:
         return
-    result = db.require("alpha_result", result_id=run["source_result_id"], alpha_id=run["source_alpha_id"])
-    source = db.require("simulation_intent", unit_id=result["unit_id"], research_id=parent,
+    result = db.results.require(result_id=run["source_result_id"], alpha_id=run["source_alpha_id"])
+    source = db.intents.require(unit_id=result["unit_id"], research_id=parent,
                         status="READ_BACK", kind="regular")
-    sub = db.require("dataset_subtask", subtask_id=run["parent_subtask_id"], research_id=parent)
+    sub = db.subtasks.require(subtask_id=run["parent_subtask_id"], research_id=parent)
     require(batch["pool_id"] == unit["inputs_id"])
-    pool = db.require("research_evidence", evidence_id=unit["inputs_id"], kind="fields",
+    pool = db.evidence.require(evidence_id=unit["inputs_id"], kind="fields",
                       dataset_id=sub["dataset_id"], project_id=db.project_id)
-    snapshot = db.require("research_evidence", evidence_id=batch["source_snapshot_id"],
+    snapshot = db.evidence.require(evidence_id=batch["source_snapshot_id"],
                           parent_id=result["readback_id"], source_sha=source["settings_sha"],
                           dataset_id=sub["dataset_id"], project_id=db.project_id)
     require(1 <= pool["member_count"] <= 100 and _same(source, pool, _SCOPE) and _same(source, snapshot, _SCOPE))
@@ -42,9 +43,9 @@ def verify_embedded_settings(db: Facts, run, batch, unit):
     require(db.doc(run["plan_evidence_id"]) == dataset_review_manifest(db, parent, sub["subtask_id"]))
 
 
-def _in_sealed_plan(db: Facts, batch, group):
+def in_sealed_plan(db: Facts, batch, group):
     variants = [m["variant"] for m in group["members"]]
-    for evidence in db.rows("research_evidence", project_id=db.project_id, owner_kind="batch",
+    for evidence in db.evidence.find(project_id=db.project_id, owner_kind="batch",
                             owner_id=batch["batch_id"], parent_id=batch["pool_id"],
                             kind=("generation_segment", "generation_plan"), columns=("evidence_id",)):
         plan = db.doc(evidence["evidence_id"])
@@ -58,7 +59,7 @@ def _in_sealed_plan(db: Facts, batch, group):
 def validate_inputs(db: Facts, run, batch, group):
     kind, members, settings = group["kind"], group["members"], group["settings"]
     require(run["status"] in ("running", "recovering") and run["stop_code"] is None)
-    require(db.exists("visible_run", project_id=db.project_id, research_id=run["research_id"]))
+    require(visible_run(db, project_id=db.project_id, research_id=run["research_id"]))
     require(isinstance(members, list) and 1 <= len(members) <= GROUP_SIZE)
     require(group["ppa"] is (kind == "regular" and bool(run["ppa"])))
     require(group["settings_sha"] == digest(encoded(settings)))
@@ -74,36 +75,37 @@ def validate_inputs(db: Facts, run, batch, group):
     native = batch["native_run_id"] is not None
     require(group["pool_id"] == (batch["context_id"] if native else batch["pool_id"]))
     for catalog in ("settings", "operators"):
-        require(db.exists("research_evidence", project_id=db.project_id, owner_kind="batch",
+        require(db.evidence.exists(project_id=db.project_id, owner_kind="batch",
                           owner_id=batch["batch_id"], kind=catalog, evidence_id=group[catalog + "_id"]))
     if native:
-        inputs = db.require("research_evidence", evidence_id=batch["inputs_id"], project_id=db.project_id)
+        inputs = db.evidence.require(evidence_id=batch["inputs_id"], project_id=db.project_id)
         require(inputs["universe"] is None or _same(inputs, settings, _SCOPE))
     first = members[0]["payload"]
     if kind in ("super", "optimization"):
         require(native and run["workflow"] == kind and batch["region"] == settings["region"])
         if kind == "optimization":
-            require((run["source_type"] == "SUPER") == (first.get("selection") is not None))
-            branch = db.require("optimization_branch", research_id=run["research_id"],
+            branch = db.branches.require(research_id=run["research_id"],
                                 batch_id=batch["batch_id"], branch_id=group["branch_id"])
             require(branch["precheck_id"] and branch["candidate_sha"])
             require(all(m["payload_sha"] == branch["candidate_sha"] for m in members))
     else:
         require(run["workflow"] == "regular" and kind in ("regular", "diagnostic"))
         if kind == "regular":
-            require(run["mode"] != "field_prestudy" and batch["case_id"] and _in_sealed_plan(db, batch, group))
-        pool = db.require("research_evidence", project_id=db.project_id, kind="fields", evidence_id=batch["pool_id"])
+            require(run["mode"] != "field_prestudy" and batch["case_id"] and in_sealed_plan(db, batch, group))
+        pool = db.evidence.require(project_id=db.project_id, kind="fields", evidence_id=batch["pool_id"])
         require(_same(settings, pool, _SCOPE) and group["dataset_id"] == pool["dataset_id"])
+    family = simulation_family(kind, run["source_type"])
     for member in members:
         payload = member["payload"]
-        require(payload == simulation_payload(payload["type"], settings, member["variant"]))
+        require(payload["type"] == family and payload == simulation_payload(family, settings, member["variant"]))
         history, local = member_fingerprints(
             payload, dataset_id=group.get("dataset_id"), settings=settings if kind in ("regular", "diagnostic") else None,
         )
         require((member.get("history"), member.get("local")) == (history, local))
     return {
         **{k: settings.get(k) for k in _SETTINGS},
-        "settings_sha": group["settings_sha"], "selection": first.get("selection"), "combo": first.get("combo"),
+        "effective_type": family, "settings_sha": group["settings_sha"],
+        "selection": first.get("selection"), "combo": first.get("combo"),
         "selection_handling": settings.get("selectionHandling"), "selection_limit": settings.get("selectionLimit"),
         "component_activation": settings.get("componentActivation"), "branch_id": group.get("branch_id"),
     }
@@ -113,9 +115,9 @@ def record_expressions(db: Records, run, batch, unit, members, proof):
     pool_id = batch["pool_id"]
     fields = {}
     if pool_id:
-        require(db.exists("research_evidence", project_id=db.project_id, kind="fields", evidence_id=pool_id))
+        require(db.evidence.exists(project_id=db.project_id, kind="fields", evidence_id=pool_id))
         fields = {m["member_key"]: m["definition_sha"] for m in
-                  db.rows("evidence_member", evidence_id=pool_id, columns=("member_key", "definition_sha"))}
+                  db.members.find(evidence_id=pool_id, columns=("member_key", "definition_sha"))}
     local = unit["kind"] in ("regular", "diagnostic")
     regular = unit["effective_type"] == "REGULAR"
     for i, member in enumerate(members, 1):
@@ -131,15 +133,15 @@ def record_expressions(db: Records, run, batch, unit, members, proof):
         if local or run["parent_research_id"]:
             require(keys)
         xid = str(uuid4())
-        db.insert("research_expression", expression_id=xid, research_id=run["research_id"],
+        db.expressions.add(expression_id=xid, research_id=run["research_id"],
                   batch_id=batch["batch_id"], unit_id=unit["unit_id"], member_count=len(members), member_no=i,
                   expression=expression, payload_sha=member["payload_sha"], key_sha=member["key_sha"],
                   history_fingerprint=member.get("history"), local_fingerprint=member.get("local"),
                   validation_status="PASS", declaration=member["variant"], evidence_id=proof, field_count=len(keys))
         for pos, key in enumerate(keys, 1):
-            db.insert("expression_field", expression_id=xid, batch_id=batch["batch_id"], pool_id=pool_id,
+            db.expression_fields.add(expression_id=xid, batch_id=batch["batch_id"], pool_id=pool_id,
                       field_id=key, definition_sha=fields[key], field_count=len(keys), member_pos=pos, field_role="input")
         if unit["kind"] == "diagnostic":
-            observation = db.require("probe_observation", batch_id=batch["batch_id"], status="IN_FLIGHT",
+            observation = db.observations.require(batch_id=batch["batch_id"], status="IN_FLIGHT",
                                      observation_id=member["variant"]["observation_id"], unit_id=None)
             attach_probe(db, observation, unit["unit_id"], i)

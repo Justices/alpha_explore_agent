@@ -3,6 +3,7 @@
 from dataclasses import replace
 from uuid import uuid4
 
+from alpha_research.domain.platform_failures import simulation_failure_code
 from alpha_research.domain.task_execution import TaskStorageError
 from alpha_research.simulation.members import verified_readback
 from alpha_research.workflows.optimization.source import require_source_unchanged
@@ -117,7 +118,8 @@ def recover_batch(grant, batch, *, generation, redispatch, collect):
         if (packet["research_id"], packet["batch_id"], packet["group_key"]) != (
                 grant.research_id, current["batch_id"], key):
             raise TaskStorageError("RECOVERY_TARGET_CHANGED")
-        packets.append(packet)
+        if not packet.get("history_rejection_id"):
+            packets.append(packet)
     return current, packets
 
 
@@ -128,7 +130,7 @@ def recover_intent(grant, batches, target, *, read, submit, reconcile, check_sto
             original = read(grant.research_id, key)
             if target != str(original["intent_id"]):
                 continue
-            if original["attempt_status"] == "PROVEN_UNSENT":
+            if original["attempt_status"] == "PROVEN_UNSENT" and not original.get("history_rejection_id"):
                 check_stop()
                 if (original["research_id"], original["batch_id"], original["group_key"]) != (
                         grant.research_id, batch["batch_id"], key):
@@ -140,5 +142,8 @@ def recover_intent(grant, batches, target, *, read, submit, reconcile, check_sto
                     require_source_unchanged(source, batch["source_properties_sha"])
                     check_stop()
                 submit(grant, original, retry_attempt=original["attempt_id"])
-            return reconcile(grant.research_id, key)
+            packet = reconcile(grant.research_id, key)
+            if failure := simulation_failure_code(packet):
+                raise TaskStorageError(failure)
+            return packet
     raise TaskStorageError("RECOVERY_TARGET_CHANGED")

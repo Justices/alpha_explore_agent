@@ -6,6 +6,7 @@ import sys
 
 from alpha_research.application.cli import run_application
 from alpha_research.application.task_supervisor import failure_code
+from alpha_research.cli_commands import command_exit_code
 from alpha_research.cli_commands.database_catalog import run_catalog_command
 from alpha_research.cli_commands.database_tasks import run_task_query
 from alpha_research.cli_commands.models import run_models_command
@@ -25,9 +26,7 @@ def main(argv=None):
             return run_task_query(args)
         data = (run_models_command if args.command == "models" else run_application)(args, arguments)
         print(json.dumps(data, ensure_ascii=False, default=str, allow_nan=False))
-        if args.command == "models" and args.models_action == "doctor":
-            return 0 if data["status"] == "READY_LOCAL" else 2
-        return 2 if data.get("status") in ("failed", "blocked", "unresolved", "PARTIAL") else 0
+        return command_exit_code(args, data)
     except Exception as exc:
         error = {"error": failure_code(exc)}
         if isinstance(exc, TaskStorageError):

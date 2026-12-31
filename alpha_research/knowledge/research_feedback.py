@@ -8,6 +8,28 @@ from alpha_research.knowledge.intelligence_contracts import digest_value
 from alpha_research.state.fingerprint import fingerprint_json
 
 
+def reviewed_proposals(*, account_namespace, research_id, result_id, review_id, group, member_no,
+                       receipt_sha256, request_sha256, readback, assessment):
+    """Use the original validated member and its first qualification, including pending checks."""
+    member = group["members"][member_no - 1]
+    receipt = readback["members"][member_no - 1]
+    gate = assessment["audit"]["gate"]
+    observation = {
+        "alpha_id": receipt["alpha_id"], "expression": member["payload"]["regular"],
+        "field_ids": member["fields"], "metrics": receipt["metrics"], "sample": "IS",
+        "qualification": "evaluated_snapshot", "qualification_status_at_record": assessment["candidate_status"],
+        "qualification_evidence_sha256": assessment["evidence_sha"],
+        "qualification_failures": gate["failures"], "qualification_pending": gate["pending"],
+        "ra_fail_count": assessment.get("ra_fail_count"),
+    }
+    return proposals(
+        account_namespace=account_namespace, research_id=research_id, dataset_id=group["dataset_id"],
+        scope={k: group["settings"][k] for k in ("region", "delay", "universe")},
+        source=dict(result_id=result_id, review_id=str(review_id), receipt_sha256=receipt_sha256,
+                    request_sha256=request_sha256),
+        observations=[observation], variants=[member["variant"]])
+
+
 def proposals(*, account_namespace, dataset_id, scope, research_id, source, observations, variants):
     digest_value(account_namespace)
     digest_value(source["receipt_sha256"])
@@ -17,7 +39,7 @@ def proposals(*, account_namespace, dataset_id, scope, research_id, source, obse
     for row in observations:
         variant = by_expression[row["expression"]]
         relation = (variant.get("research") or {}).get("relationship_evidence") or {}
-        fields = relation.get("field_ids")
+        fields = row.get("field_ids", relation.get("field_ids"))
         if not isinstance(fields, list) or not fields or any(not isinstance(value, str) or not value for value in fields):
             fields = []
         identity = {"account_namespace": account_namespace, "dataset_id": dataset_id,

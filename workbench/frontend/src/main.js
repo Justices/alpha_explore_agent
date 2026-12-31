@@ -12,5 +12,7 @@ import './styles/tokens.css'
 import './styles/base.css'
 import './styles/forms.css'
 import './styles/element.css'
+import { initTheme } from './shared/state/theme.js'
 
+initTheme()
 createApp(App).use(createPinia()).use(createWorkbenchRouter()).mount('#app')

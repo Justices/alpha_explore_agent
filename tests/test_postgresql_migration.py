@@ -23,6 +23,7 @@ from alpha_research.domain.operations.profiles import reusable_profile_input
 from alpha_research.domain.operations.publications import profile_record, publish_profile
 from alpha_research.domain.operations.simulation_attempts import members_available
 from alpha_research.domain.operations.simulations import admit_group
+from alpha_research.domain.task_execution import TaskStorageError
 from alpha_research.state.fingerprint import canonical_json_bytes, fingerprint_json
 from alpha_research.state.postgresql.deployment import inspect_schema, install_schema
 from alpha_research.state.postgresql.migration import compare, dependency_plan, discrepancies, snapshot
@@ -33,7 +34,7 @@ from alpha_research.state.postgresql.roles import LOGINS
 from alpha_research.state.postgresql.sql.records import LOCK_ACCOUNT
 from alpha_research.state.sealed import seal_state
 from scripts.install_postgresql import install, release_scripts
-from tests.postgresql_instance import fixture_records, fixture_runtime, fixture_target, temporary_postgres
+from tests.postgresql_instance import fixture_project, fixture_records, fixture_runtime, fixture_target, temporary_postgres
 from tests.test_postgresql_catalog import DATASETS, FIELDS, SETTINGS, SyntheticClient
 
 
@@ -68,7 +69,7 @@ def trial_role(address, role):
 
 def project(admin, name, *, origin="https://fixture.invalid", namespace=None):
     p, a = uuid4(), uuid4()
-    admin.execute("INSERT INTO ar.project(project_id,project_key) VALUES(%s,%s)", (p, name))
+    fixture_project(admin, p, name)
     admin.execute("""INSERT INTO ar.platform_account(account_id,origin,account_namespace,source_type)
                      VALUES(%s,%s,%s,%s)""", (a, origin, namespace or a.hex * 2, "LIVE" if namespace else "SYNTHETIC"))
     return p, a
@@ -203,7 +204,7 @@ class DeploymentTests(unittest.TestCase):
         key = uuid4().hex
         project_id, account = project(admin, key)
         peer = self.target[1]
-        peer.execute("INSERT INTO ar.project(project_id,project_key) VALUES(%s,%s)", (project_id, key))
+        fixture_project(peer, project_id, key)
         peer.execute("""INSERT INTO ar.platform_account(account_id,origin,account_namespace,source_type)
                 VALUES(%s,'https://fixture.invalid',%s,'SYNTHETIC')""", (account, account.hex * 2))
         for name, login in LOGINS.items():
@@ -251,7 +252,7 @@ class DeploymentTests(unittest.TestCase):
             old = CatalogEvidence(session).freeze_catalog_input(EvidenceOwner("plan", "legacy", "fixture"),
                                              CatalogUse(fields, "selection", selection))
         peer = uuid4()
-        original.execute("INSERT INTO ar.project(project_id,project_key) VALUES(%s,%s)", (peer, peer.hex))
+        fixture_project(original, peer, peer.hex)
         with original.transaction():
             other_input = freeze_catalog_input(fixture_records(original, a, peer), "fields", fields.catalog_id,
                                               fields.observed_at, "plan", "peer", "selection", "private", selection)
@@ -411,9 +412,10 @@ class DeploymentTests(unittest.TestCase):
                 run = records.require("research_run", research_id=reference["research_id"])
                 unit = records.require("simulation_intent", unit_id=reference["unit_id"])
                 self.assertFalse(members_available(records, run, unit, held=False))
-                with self.assertRaises(CatalogStorageError) as failure:
+                with self.assertRaises(TaskStorageError) as failure:
                     admit_group(records, wire(worker), wire(reference), None)
-                self.assertEqual(failure.exception.sqlstate, "23514")
+                self.assertEqual(failure.exception.code, "HISTORY_DUPLICATE")
+                self.assertIsNone(failure.exception.sqlstate)
             self.assertEqual(trial.execute("SELECT count(*) FROM ar.submission_attempt").fetchone(), (0,))
             self.assertTrue(compare(original, trial)["verified"])
         self.assertEqual(sample.posts, [])
@@ -634,7 +636,7 @@ class DeploymentTests(unittest.TestCase):
         judgement = datetime.now(timezone.utc)
         before = snapshot(original, as_of=judgement)["data"]["projections"]
         peer = uuid4()
-        original.execute("INSERT INTO ar.project(project_id,project_key) VALUES(%s,%s)", (peer, peer.hex))
+        fixture_project(original, peer, peer.hex)
         with original.transaction():
             records = fixture_records(original, a, peer)
             old = records.require("research_evidence", evidence_id=pool)
@@ -662,7 +664,6 @@ class DeploymentTests(unittest.TestCase):
             self.assertEqual((profile["sha256"], profile["write_basis"]), (digest, writable))
 
     def test_restore_keeps_terminal_and_unknown_intents_unattached_ack_and_queue(self):
-        from alpha_research.domain.task_execution import TaskStorageError
         from alpha_research.state.postgresql.simulations import SimulationStore
         from tests.audit_case import AuditCase
         from tests.migration_case import queued_history, reviewed_signal, shared_observation, tombstone

@@ -8,12 +8,13 @@ from uuid import uuid4
 from .access import authorized_run
 from .batch_facts import Schedule, batch_view, batch_views, charged_expressions
 from .boundaries import research_boundary
+from .task_facts import visible_run
 from .common import Facts, Records, require, wire
 from .obligations import research_stop
 
 
 def _scope(db, run):
-    return db.one("research_evidence", project_id=db.project_id, owner_kind="research",
+    return db.evidence.get(project_id=db.project_id, owner_kind="research",
                   owner_id=run["research_id"], usage_key="scope", kind="regular_scope",
                   parent_id=run["request_id"])
 
@@ -27,7 +28,7 @@ def regular_scope_input(db: Records, worker):
 
 def _verify_items(db, run, request, plan):
     rid = run["research_id"]
-    catalogs = db.rows("research_evidence", project_id=db.project_id, owner_kind="research",
+    catalogs = db.evidence.find(project_id=db.project_id, owner_kind="research",
                        owner_id=rid, kind="datasets", selection_mode="FULL")
     if not plan["items"]:
         require(run["mode"] == "campaign" and request.get("dataset_ids") is None and plan.get("catalogs"))
@@ -37,8 +38,7 @@ def _verify_items(db, run, request, plan):
         return
     supports = {c["evidence_id"]: c for c in catalogs}
     require(supports)
-    members = {(m["evidence_id"], m["member_key"]) for m in db.rows(
-        "evidence_member", evidence_id=list(supports), columns=("evidence_id", "member_key"))}
+    members = {(m["evidence_id"], m["member_key"]) for m in db.members.find(evidence_id=list(supports), columns=("evidence_id", "member_key"))}
     for item in plan["items"]:
         support = supports.get(item["support_id"])
         require(support and (item["support_id"], item["dataset_id"]) in members)
@@ -58,10 +58,10 @@ def save_regular_scope(db: Records, worker, plan_bytes):
     require(isinstance(plan, dict) and plan.get("research_id") == rid)
     require(isinstance(plan.get("items"), list) and isinstance(plan.get("unresolved"), list))
     require(not (plan["items"] and plan["unresolved"]))
-    require(db.exists("research_evidence", project_id=db.project_id, evidence_id=plan["settings_id"],
+    require(db.evidence.exists(project_id=db.project_id, evidence_id=plan["settings_id"],
                       kind="settings", selection_mode="FULL", owner_kind="research", owner_id=rid,
                       usage_key="scope-settings"))
-    require(not db.exists("research_batch", research_id=rid))
+    require(not db.batches.exists(research_id=rid))
     proof = db.proof("research", rid, "scope", "regular_scope", plan_bytes, run["request_id"],
                      metadata={"blocked": not plan["items"]})
     if plan["unresolved"]:
@@ -73,11 +73,11 @@ def save_regular_scope(db: Records, worker, plan_bytes):
             dataset = item["dataset_id"]
             if dataset not in subtasks:
                 sub = str(uuid4())
-                db.insert("dataset_subtask", subtask_id=sub, research_id=rid, dataset_id=dataset,
+                db.subtasks.add(subtask_id=sub, research_id=rid, dataset_id=dataset,
                           position=len(subtasks), status="active", attempt_limit=request.get("max_batches"),
                           admission_id=proof, revision=1)
                 subtasks[dataset] = sub
-            db.insert("research_combination", research_id=rid, subtask_id=subtasks[dataset],
+            db.combinations.add(research_id=rid, subtask_id=subtasks[dataset],
                       dataset_id=dataset, combination_id=str(uuid4()), item_index=index,
                       instrument_type="EQUITY", region=run["request_region"], delay=1,
                       universe=item["universe"], category_id=item["category"], support_id=item["support_id"])
@@ -85,7 +85,7 @@ def save_regular_scope(db: Records, worker, plan_bytes):
 
 
 def task_batches(db: Facts, tid, page_offset, page_limit):
-    run = db.one("visible_run", project_id=db.project_id, task_id=tid, parent_research_id=None)
+    run = visible_run(db, project_id=db.project_id, task_id=tid, parent_research_id=None)
     if not run:
         return None
     require(page_offset >= 0 and page_limit >= 0)
@@ -103,11 +103,10 @@ def effective_continuation(db: Facts, schedule):
         return False
     if research_stop(db, run["task_id"]) is not None:
         return False
-    task = db.one("research_task", task_id=run["task_id"], status=("running", "recovering"),
+    task = db.tasks.get(task_id=run["task_id"], status=("running", "recovering"),
                   stop_requested_at=None)
-    account = db.one("platform_account", reconciled=True, stop_requested=False, columns=("runtime_id", "runtime_epoch"))
-    return bool(task and account and account["runtime_id"]) and db.exists(
-        "task_execution", task_id=run["task_id"], research_id=run["research_id"],
+    account = db.accounts.get(reconciled=True, stop_requested=False, columns=("runtime_id", "runtime_epoch"))
+    return bool(task and account and account["runtime_id"]) and db.launches.exists(task_id=run["task_id"], research_id=run["research_id"],
         command_kind=("start", "resume", "continue"), status="running", session_status="running",
         session_stop_at=None, runtime_id=account["runtime_id"], runtime_epoch=account["runtime_epoch"],
         reserved_slots=task["slots"])
@@ -139,9 +138,9 @@ def _next(schedule, number, per_dataset, continuing):
 
 
 def _isolated(db, rid, launch):
-    calls = db.rows("model_call", research_id=rid, status=("UNKNOWN", "IN_FLIGHT"),
+    calls = db.model_calls.find(research_id=rid, status=("UNKNOWN", "IN_FLIGHT"),
                     columns=("dataset_id", "launch_id"))
-    closed = {l["launch_id"] for l in db.rows("task_execution", columns=("launch_id", "closed_at"))
+    closed = {l["launch_id"] for l in db.launches.find(columns=("launch_id", "closed_at"))
               if l["closed_at"] and l["launch_id"] != launch}
     return sorted({c["dataset_id"] for c in calls if c["dataset_id"] and c["launch_id"] in closed})
 
@@ -151,7 +150,7 @@ def _continuation_window(db, schedule, launch):
     prior = len(schedule.positions)
     coverage = len(schedule.combinations)
     width = len(schedule.active)
-    units = db.rows("simulation_intent", research_id=rid, kind="regular", status="READ_BACK",
+    units = db.intents.find(research_id=rid, kind="regular", status="READ_BACK",
                     batch_id=[b["batch_id"] for b in schedule.positions[-coverage:]],
                     columns=("batch_id", "readback_id", "group_key"))
     proofs = defaultdict(list)
@@ -171,9 +170,9 @@ def _continuation_window(db, schedule, launch):
                 for b in blocked)
         and any(b["status"] == "completed" for b in schedule.positions)
         and all(b["settled_at"] is not None for b in schedule.positions)
-        and db.exists("research_evidence", owner_kind="research", owner_id=rid,
+        and db.evidence.exists(owner_kind="research", owner_id=rid,
                       kind="continuation_checkpoint", usage_key=str(prior - width))
-        and not any(e["dispatch_id"] for e in db.rows("research_event", research_id=rid, launch_id=launch,
+        and not any(e["dispatch_id"] for e in db.events.find(research_id=rid, launch_id=launch,
                                                       columns=("dispatch_id",)))
     )
     return wire({
@@ -215,7 +214,7 @@ def reserve_regular(db: Records, worker, bid, hold, checkpoint):
     run = authorized_run(db, worker, "batch", bid)
     rid = run["research_id"]
     require(bid and bid.strip() and run["mode"] in ("case", "batch", "campaign"))
-    previous = db.one("research_batch", research_id=rid, batch_id=bid)
+    previous = db.batches.get(research_id=rid, batch_id=bid)
     if previous:
         return batch_view(db, previous)
     stop = research_boundary(db, run, worker["launch_id"], "reserve:" + bid)
@@ -244,7 +243,7 @@ def reserve_regular(db: Records, worker, bid, hold, checkpoint):
     else:
         require(not hold)
     now = db.now()
-    batch = db.insert("research_batch", batch_id=bid, research_id=rid, subtask_id=sub,
+    batch = db.batches.add(batch_id=bid, research_id=rid, subtask_id=sub,
                       combination_id=combination, round_no=visit, attempt_no=number,
                       status="held" if hold else "reserved", revision=1,
                       created_at=now, updated_at=now, context_id=scope["evidence_id"])

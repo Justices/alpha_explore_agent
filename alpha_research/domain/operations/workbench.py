@@ -3,14 +3,16 @@
 from collections import Counter, defaultdict
 import json
 
+from alpha_research.domain.catalog import catalog_member_key
 from alpha_research.domain.pagination import page_rows, validate_page, validate_search
 from alpha_research.domain.task_execution import DATABASE_REPORTS
 
 from .batch_facts import effective_attributions
-from .catalog import catalog_fresh_at
+from .catalog import catalog_fresh_at, project_freshness, scope_options
 from .profile_state import admitted_targets
 from .publications import current_field_profiles
 from .reviews import assessments
+from .task_facts import case_scopes, visible_runs
 from .common import Facts, digest, encoded, require, wire
 from .workbench_campaigns import CAMPAIGN_AREAS, campaign_rows
 from .workbench_reviews import evaluation_rows
@@ -31,32 +33,30 @@ def _record(task, stamp, identity, label, state, attrs, proof=None):
 
 def _runs(db, tid):
     filters = {"task_id": tid} if tid is not None else {}
-    return {r["research_id"]: r for r in db.rows("visible_run", project_id=db.project_id, **filters)}
+    return {r["research_id"]: r for r in visible_runs(db, project_id=db.project_id, **filters)}
 
 
 def _events(db, runs):
-    for row in db.rows("research_event", research_id=list(runs)):
+    for row in db.events.find(research_id=list(runs)):
         attrs = dict(**_pick(row, "seq", "stage", "batch_id"), reason=row["reason_code"])
         yield _record(runs[row["research_id"]]["task_id"], row["occurred_at"], row["event_id"], row["kind"],
                       row["status"] or row["stream_kind"], attrs, row["proof_id"])
 
 
 def _usage(db, runs):
-    usage = {u["call_id"]: u for u in db.rows("model_usage", research_id=list(runs))}
-    calls = db.rows("model_call", research_id=list(runs), call_id=list(usage),
-                    columns=("research_id", "reserved_at", "call_id", "call_task", "status", "duration_ms", "error_code"))
+    calls = db.model_calls.find(research_id=list(runs), columns=(
+        "research_id", "reserved_at", "call_id", "call_task", "status", "duration_ms",
+        "error_code", "token_in", "token_out", "dataset_id", "batch_id"))
     for call in calls:
-        row = usage[call["call_id"]]
-        attrs = dict(input=row["effective_in"], output=row["effective_out"], corrected_at=row["applied_at"],
-                     dataset_id=row["dataset_id"], batch_id=row["batch_id"], duration_ms=call["duration_ms"],
-                     reason=call["error_code"])
+        attrs = dict(input=call["token_in"], output=call["token_out"], dataset_id=call["dataset_id"],
+                     batch_id=call["batch_id"], duration_ms=call["duration_ms"], reason=call["error_code"])
         yield _record(runs[call["research_id"]]["task_id"], call["reserved_at"], call["call_id"],
                       call["call_task"], call["status"], attrs)
 
 
 def _case_records(db, runs, area):
-    cases = {c["case_id"]: c for c in db.rows("case_scope", research_id=list(runs))}
-    batches = db.rows("research_batch", research_id=list(runs))
+    cases = case_scopes(db, list(runs))
+    batches = db.batches.find(research_id=list(runs))
     if area == "cases":
         last = {}
         for b in sorted(batches, key=lambda b: b["attempt_no"]):
@@ -88,14 +88,14 @@ def _pending(unit, attempt):
 
 
 def _simulations(db, runs, area):
-    units = db.rows("simulation_intent", research_id=list(runs), columns=(
+    units = db.intents.find(research_id=list(runs), columns=(
         "research_id", "unit_id", "kind", "status", "intent_id", "batch_id", "group_key", "member_count",
         "region", "universe", "reason", "readback_id", "updated_at"))
     if area != "pending":
         units = [u for u in units if u["kind"] != "diagnostic"]
     attempts = latest_attempts(db, [u["unit_id"] for u in units])
     results = defaultdict(list)
-    for row in db.rows("alpha_result", project_id=db.project_id,
+    for row in db.results.find(project_id=db.project_id,
                        unit_id=[u["unit_id"] for u in units if u["status"] == "READ_BACK"],
                        columns=("unit_id", "result_id", "alpha_id", "sharpe", "fitness", "turnover", "tag_receipt_id")):
         results[row["unit_id"]].append(row)
@@ -114,11 +114,9 @@ def _simulations(db, runs, area):
 
 
 def _diagnostics(db, runs):
-    tasks = {b["batch_id"]: runs[b["research_id"]]["task_id"] for b in db.rows(
-        "research_batch", research_id=list(runs), columns=("batch_id", "research_id"))}
-    observations = db.rows("probe_observation", batch_id=list(tasks))
-    results = {x["result_id"]: x for x in db.rows(
-        "alpha_result", project_id=db.project_id, result_id=[o["result_id"] for o in observations if o["result_id"]],
+    tasks = {b["batch_id"]: runs[b["research_id"]]["task_id"] for b in db.batches.find(research_id=list(runs), columns=("batch_id", "research_id"))}
+    observations = db.observations.find(batch_id=list(tasks))
+    results = {x["result_id"]: x for x in db.results.find(project_id=db.project_id, result_id=[o["result_id"] for o in observations if o["result_id"]],
         columns=("result_id", "long_count", "short_count"))}
     for obs in observations:
         counts = _pick(results.get(obs["result_id"], {}), "long_count", "short_count")
@@ -128,10 +126,7 @@ def _diagnostics(db, runs):
 
 
 def _reviews(db, runs, latest):
-    opts = {}
-    if latest:
-        opts["review_id"] = [r["review_id"] for r in assessments(db, latest=True, columns=("review_id",))]
-    for row in assessments(db, research_id=list(runs), **opts):
+    for row in assessments(db, latest=latest, research_id=list(runs)):
         attrs = dict(**_pick(row, "review_no", "region", "workflow", "sharpe", "fitness", "prod_corr", "self_corr"),
                      preferred=row["preferred_status"])
         yield _record(runs[row["research_id"]]["task_id"], row["reviewed_at"], row["review_id"], row["alpha_id"],
@@ -139,11 +134,10 @@ def _reviews(db, runs, latest):
 
 
 def _profiles(db):
-    bodies = db.rows("research_evidence", kind="profile_body", project_id=db.project_id, columns=("evidence_id",))
-    profiles = {p["profile_id"]: p for p in db.rows(
-        "data_profile", body_id=[e["evidence_id"] for e in bodies],
+    bodies = db.evidence.find(kind="profile_body", project_id=db.project_id, columns=("evidence_id",))
+    profiles = {p["profile_id"]: p for p in db.profiles.find(body_id=[e["evidence_id"] for e in bodies],
         columns=("profile_id", "body_id", "status", "entity_id", "dataset_id", "kind", "profile_sha", *_SCOPE))}
-    for event in db.rows("profile_publication", profile_id=list(profiles)):
+    for event in db.publications.find(profile_id=list(profiles)):
         profile = profiles[event["profile_id"]]
         seq = event["publication_no"]
         status = "CONFLICT" if event["decision"] == "CONFLICT" else profile["status"]
@@ -156,7 +150,7 @@ def _plans(db, tid):
     targets = defaultdict(list)
     for target in admitted_targets(db):
         targets[target["plan_id"]].append(target)
-    for plan in db.rows("research_plan", project_id=db.project_id):
+    for plan in db.plans.find(project_id=db.project_id):
         for target in targets[plan["plan_id"]] or [{}]:
             task = None if target.get("task_deleted") else target.get("task_id")
             if tid is not None and task != tid:
@@ -174,10 +168,12 @@ def _datasets(db, scope, ref, cached_only):
     filters = _pick(scope, *_SCOPE) if scope is not None else {}
     if ref:
         filters["dataset_id"] = ref
-    datasets = db.rows("current_dataset", **filters)
+    datasets = db.dataset_catalog.find(**filters)
     cached = [d["dataset_key"] for d in datasets if d["fields_at"]]
-    counts = Counter(f["dataset_key"] for f in db.rows("platform_field", dataset_key=cached, columns=("dataset_key",)))
+    counts = Counter(f["dataset_key"] for f in db.field_catalog.find(dataset_key=cached, columns=("dataset_key",)))
+    now = db.now()
     for dataset in datasets:
+        project_freshness(dataset, now)
         field_status = None
         if dataset["fields_at"]:
             field_status = "CACHED" if dataset["fields_fresh"] and dataset["source_consistent"] else "EXPIRED"
@@ -193,7 +189,9 @@ def _datasets(db, scope, ref, cached_only):
 
 def _catalog(db, area):
     if area == "scopes":
-        for scope in db.rows("current_scope_options"):
+        now = db.now()
+        for scope in scope_options(db):
+            project_freshness(scope, now)
             attrs = _pick(scope, "instrument_type", *_SCOPE, "neutralizations", "expires_at")
             yield _record(None, scope["observed_at"], scope["scope_id"], scope["region"] + " · " + scope["universe"],
                           "current" if scope["scope_fresh"] else "expired", attrs)
@@ -207,18 +205,19 @@ def _catalog(db, area):
                           field["profile_state"] if field["catalog_fresh"] else "expired", attrs)
     else:
         key = area + "_at"
-        stamp = db.require("platform_account", columns=(key,))[key]
+        stamp = db.accounts.require(columns=(key,))[key]
         state = "current" if catalog_fresh_at(stamp, db.now(), "choice") else "expired"
         if area == "themes":
-            for theme in db.rows("platform_theme"):
+            for theme in db.themes.find():
                 attrs = dict(**_pick(theme, "multiplier", "power_pool", "start_date", "end_date", "requirements"),
                              description=theme["multiplier_description"], recommendations=theme["recommended_datasets"])
                 yield _record(None, stamp, theme["theme_id"], theme["name"], state, attrs)
         else:
-            for operator in db.rows("platform_operator"):
+            for operator in db.operators.find():
                 name = operator["operator_name"]
                 attrs = _pick(operator, "category", "scopes", "definition", "description")
-                yield _record(None, stamp, name + "#" + operator["definition_sha"], name, state, attrs)
+                identity = catalog_member_key("operators", name, operator["definition_sha"])
+                yield _record(None, stamp, identity, name, state, attrs)
 
 
 def _records(db, area, tid):
@@ -261,7 +260,7 @@ def _rank(records, key, descending):
 
 
 def workbench_page(db: Facts, area, tid, skip_rows, take_rows):
-    require(area in DATABASE_REPORTS and skip_rows >= 0 and 1 <= take_rows <= 100, "22023")
+    require(area in DATABASE_REPORTS and skip_rows >= 0 and 1 <= take_rows <= 100, "CATALOG_REJECTED")
     ranked = _rank(((r["identity"], r) for r in _records(db, area, tid)), "stamp", True)
     rows = [entry for _, entry in ranked[skip_rows:skip_rows + take_rows]]
     if area == "tasks":
@@ -310,10 +309,10 @@ def _browser_rows(db, area, tid, ref, opts):
     elif area in _SHARED:
         yield from _shared_rows(db, area, tid, ref, opts)
     else:
-        require(area in CAMPAIGN_AREAS and ref, "22023")
+        require(area in CAMPAIGN_AREAS and ref, "CATALOG_REJECTED")
         roots = [r for r in _runs(db, tid).values() if not r["parent_research_id"]
                  and ref in (r["campaign_id"], r["research_id"])]
-        require(len(roots) == 1, "P0002")
+        require(len(roots) == 1, "RECORD_NOT_FOUND")
         yield from campaign_rows(db, roots[0], area)
 
 
@@ -324,7 +323,7 @@ def browser_page(db: Facts, area, tid, ref, opts):
     rows = list(_browser_rows(db, area, tid, ref, opts))
     extra = {}
     if area == "events":
-        extra["task_missing"] = not db.exists("research_task", task_id=tid, project_id=db.project_id, deleted_at=None)
+        extra["task_missing"] = not db.tasks.exists(task_id=tid, project_id=db.project_id, deleted_at=None)
     elif area == "scopes":
         extra["scopes"] = [_pick(doc, *_SCOPE) for _, doc in _rank(rows, "updated_at", True)]
     if needle:

@@ -6,13 +6,15 @@ from dataclasses import dataclass
 from alpha_research.domain.research_contract import RESEARCH_CONTRACT_VERSION
 
 from .batch_facts import batch_attribution_outstanding
+from .task_facts import visible_run, visible_runs
 from .common import Facts, encoded
+from .simulation_attempts import history_rejection_id
 from .simulation_facts import member_digest
 
 
 def _selection(db, sub):
     if sub:
-        return db.one("research_evidence", project_id=db.project_id, owner_kind="subtask", owner_id=sub,
+        return db.evidence.get(project_id=db.project_id, owner_kind="subtask", owner_id=sub,
                       kind="dataset_selection", usage_key="selection")
     return None
 
@@ -20,21 +22,21 @@ def _selection(db, sub):
 def authorized_child_target(db: Facts, launch):
     if launch["command_kind"] != "batch":
         return None
-    root = db.one("visible_run", project_id=db.project_id, task_id=launch["task_id"],
+    root = visible_run(db, project_id=db.project_id, task_id=launch["task_id"],
                   research_id=launch["research_id"], parent_research_id=None, mode="campaign")
     if not root:
         return None
-    batch = db.one("research_batch", batch_id=launch["target_ref"])
+    batch = db.batches.get(batch_id=launch["target_ref"])
     if not batch:
         return None
     rid = batch["research_id"]
-    child = db.one("visible_run", research_id=rid, project_id=db.project_id, task_id=root["task_id"],
+    child = visible_run(db, research_id=rid, project_id=db.project_id, task_id=root["task_id"],
                    parent_research_id=root["research_id"], workflow="optimization",
                    contract_version=root["contract_version"])
-    if not child or not db.exists("dataset_subtask", research_id=root["research_id"],
+    if not child or not db.subtasks.exists(research_id=root["research_id"],
                                   subtask_id=child["parent_subtask_id"], status="completed"):
         return None
-    if not db.exists("alpha_result", research_id=root["research_id"], result_id=child["source_result_id"],
+    if not db.results.exists(research_id=root["research_id"], result_id=child["source_result_id"],
                      alpha_id=child["source_alpha_id"]):
         return None
     evidence = _selection(db, child["parent_subtask_id"])
@@ -42,8 +44,8 @@ def authorized_child_target(db: Facts, launch):
     if doc.get("branch") != "authorized" or (doc.get("selection") or {}).get("result_id") != child["source_result_id"]:
         return None
     key = dict(research_id=rid, batch_id=batch["batch_id"])
-    branches = {b["branch_id"] for b in db.rows("optimization_branch", **key) if b["precheck_id"]}
-    if branches and db.exists("simulation_intent", **key, kind="optimization", status="READ_BACK", branch_id=branches):
+    branches = {b["branch_id"] for b in db.branches.find(**key) if b["precheck_id"]}
+    if branches and db.intents.exists(**key, kind="optimization", status="READ_BACK", branch_id=branches):
         return rid
     return None
 
@@ -51,23 +53,23 @@ def authorized_child_target(db: Facts, launch):
 def disposed_positions(db: Facts, tid):
     """Revalidate each decision against its frozen group or closed probe before counting it."""
     positions = []
-    for receipt in db.rows("research_evidence", project_id=db.project_id, owner_kind="disposition", owner_id=tid,
+    for receipt in db.evidence.find(project_id=db.project_id, owner_kind="disposition", owner_id=tid,
                            kind="group_disposition", contract="group_disposition_v1"):
         doc = db.doc(receipt["evidence_id"])
         request, decision = doc["input"], doc["decision"]
         if request["task_id"] != tid or request["operation_id"] != receipt["usage_key"]:
             continue
         rid, bid = request["research_id"], request["batch_id"]
-        run = db.one("research_run", research_id=rid, project_id=db.project_id, task_id=tid)
-        if not run or not db.exists("research_batch", research_id=rid, batch_id=bid):
+        run = db.runs.get(research_id=rid, project_id=db.project_id, task_id=tid)
+        if not run or not db.batches.exists(research_id=rid, batch_id=bid):
             continue
-        unit = db.one("simulation_intent", research_id=rid, batch_id=bid, unit_id=decision.get("unit_id"),
+        unit = db.intents.get(research_id=rid, batch_id=bid, unit_id=decision.get("unit_id"),
                       group_sha=request.get("group_sha")) or {}
         closed = (unit.get("status") in ("BLOCKED", "CANCELLED_UNSENT") and decision.get("status") == unit["status"]
                   and request.get("confirm_abandon") is True and unit["close_id"] == receipt["parent_id"]
                   and unit["revision"] == decision.get("unit_revision"))
         if not closed and run["mode"] == "field_prestudy" and request["action"] == "settle_probe":
-            probe = db.one("probe_observation", batch_id=bid, observation_id=request["observation_id"],
+            probe = db.observations.get(batch_id=bid, observation_id=request["observation_id"],
                            status="FAILED", unit_id=unit.get("unit_id"))
             closed = probe and probe["proof_id"]
         if closed:
@@ -108,9 +110,9 @@ class RecoveryGroup:
         }
 
 
-def _by_unit(db, table, ids):
+def _by_unit(collection, ids):
     grouped = defaultdict(list)
-    for row in db.rows(table, unit_id=ids):
+    for row in collection.find(unit_id=ids):
         grouped[row["unit_id"]].append(row)
     return grouped
 
@@ -118,30 +120,29 @@ def _by_unit(db, table, ids):
 def recovery_groups(db: Facts, batch_ids):
     """Load group members and attempts together so every projection uses the same facts."""
     groups = {bid: [] for bid in batch_ids}
-    units = sorted(db.rows("simulation_intent", batch_id=batch_ids), key=lambda u: u["unit_id"])
+    units = sorted(db.intents.find(batch_id=batch_ids), key=lambda u: u["unit_id"])
     if not units:
         return groups
     ids = [u["unit_id"] for u in units]
-    inputs = {e["owner_id"]: e for e in db.rows("research_evidence", project_id=db.project_id,
+    inputs = {e["owner_id"]: e for e in db.evidence.find(project_id=db.project_id,
                                                 owner_kind="unit", owner_id=ids, kind="simulation_inputs",
                                                 usage_key="group", columns=("owner_id", "bytes_sha", "evidence_id"))}
-    launches = {(e["batch_id"], e["dispatch_id"]): e["launch_id"] for e in db.rows(
-        "research_event", batch_id=batch_ids, stream_kind="execution", columns=("batch_id", "dispatch_id", "launch_id"),
+    launches = {(e["batch_id"], e["dispatch_id"]): e["launch_id"] for e in db.events.find(batch_id=batch_ids, stream_kind="execution", columns=("batch_id", "dispatch_id", "launch_id"),
     ) if e["dispatch_id"]}
-    branches = {b["branch_id"]: b for b in db.rows("optimization_branch", batch_id=batch_ids)}
-    probes = _by_unit(db, "probe_observation", ids)
-    expressions = _by_unit(db, "research_expression", ids)
-    attempts = _by_unit(db, "submission_attempt", ids)
+    branches = {b["branch_id"]: b for b in db.branches.find(batch_id=batch_ids)}
+    probes = _by_unit(db.observations, ids)
+    expressions = _by_unit(db.expressions, ids)
+    attempts = _by_unit(db.attempts, ids)
     attempt_ids = [t["attempt_id"] for posts in attempts.values() for t in posts]
     conflicts = defaultdict(list)
     if attempt_ids:
-        for proof in db.rows("research_evidence", owner_kind="submission_attempt", owner_id=attempt_ids,
+        for proof in db.evidence.find(owner_kind="submission_attempt", owner_id=attempt_ids,
                              kind="transport_conflict", columns=("owner_id", "evidence_id")):
             conflicts[proof["owner_id"]].append(proof["evidence_id"])
-    results = db.rows("alpha_result", unit_id=ids, project_id=db.project_id)
+    results = db.results.find(unit_id=ids, project_id=db.project_id)
     reviews = {}
     if results:
-        for review in db.rows("alpha_review", result_id=[r["result_id"] for r in results],
+        for review in db.reviews.find(result_id=[r["result_id"] for r in results],
                               columns=("result_id", "review_no", "review_id")):
             key = review["result_id"]
             if key not in reviews or reviews[key]["review_no"] < review["review_no"]:
@@ -193,7 +194,7 @@ def _plans(db, run, batch, groups, abandoned):
     base = {k: run[k] for k in ("research_id", "parent_research_id", "parent_subtask_id", "source_result_id")}
     base.update(selection_id=selection.get("evidence_id"), batch_id=batch["batch_id"], batch_revision=batch["revision"])
     ready = {g.unit["unit_id"] for g in chosen if g.unit["status"] in ("READ_BACK", "RESPONSE_RECEIVED")
-             or g.last.get("status") == "SUBMITTED"}
+             or g.last.get("status") == "SUBMITTED" or history_rejection_id(db, g.unit)}
     if ready and all(g.valid and (g.unit["unit_id"] in ready or g.unit["unit_id"] in abandoned) for g in chosen):
         steps = _whole_batch_steps(db, run, batch)
         if steps:
@@ -216,11 +217,11 @@ def recovery_authorizations(db: Facts, tid, groups_by_batch=None):
     groups_by_batch = groups_by_batch or {}
     abandoned = {p["unit_id"] for p in disposed_positions(db, tid)}
     actions = []
-    for run in db.rows("visible_run", task_id=tid, project_id=db.project_id, contract_version=RESEARCH_CONTRACT_VERSION):
+    for run in visible_runs(db, task_id=tid, project_id=db.project_id, contract_version=RESEARCH_CONTRACT_VERSION):
         if run["status"] == "completed":
             continue
         rid = run["research_id"]
-        batches = db.rows("research_batch", research_id=rid, status=("pending", "running", "completed"))
+        batches = db.batches.find(research_id=rid, status=("pending", "running", "completed"))
         missing = [b["batch_id"] for b in batches if b["batch_id"] not in groups_by_batch]
         if missing:
             groups_by_batch.update(recovery_groups(db, missing))

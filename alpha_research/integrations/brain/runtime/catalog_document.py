@@ -3,6 +3,7 @@
 from datetime import datetime, timezone
 from hashlib import sha256
 
+from alpha_research.domain.catalog import catalog_member_key
 from alpha_research.domain.catalog_storage import CatalogDocument
 from alpha_research.domain.field_filters import field_catalog_metadata
 from alpha_research.integrations.brain.common import PlatformError
@@ -54,7 +55,7 @@ def _members(key, rows):
                     raise PlatformError("catalog row scope mismatch")
         canonical = canonical_json_bytes(row)
         digest = sha256(canonical).hexdigest()
-        member_key = (identity, digest) if key.kind == "operators" else identity
+        member_key = catalog_member_key(key.kind, identity, digest)
         if member_key in seen:
             raise PlatformError("duplicate catalog entry")
         seen.add(member_key)

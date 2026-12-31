@@ -1,7 +1,7 @@
 """Advisory feedback projections; no qualification or field-observation authority."""
 from typing import Protocol
 from alpha_research.knowledge.intelligence_contracts import digest_value
-from alpha_research.state.fingerprint import canonical_json_bytes
+from alpha_research.state.fingerprint import canonical_json_bytes, fingerprint_json
 
 
 class FeedbackReader(Protocol):
@@ -16,6 +16,9 @@ class FeedbackHints:
     def read(self, partition, kind, *, field_ids=None):
         try:
             result = self.reader.feedback(partition, kind, limit=8)
+            evidence = partition["evidence"]
+            definitions = {field["id"]: fingerprint_json(field) for field in partition["rows"]
+                           if field_ids is None or field["id"] in field_ids} if result["items"] else {}
             items = []
             rejected = False
             for row in result["items"]:
@@ -31,8 +34,16 @@ class FeedbackHints:
                 ids = value["field_ids"]
                 if field_ids is not None and (not ids or not set(ids) <= field_ids):
                     continue
-                item = {"kind": kind, "sha256": digest_value(row["sha256"]),
-                        "proposal_sha256": digest_value(body["review"]["proposal_sha256"]),
+                identity = digest_value(body["review"]["proposal_sha256"])
+                if (row["entity_id"] != identity or value["kind"] != kind or not ids
+                        or value["account_namespace"] != evidence["account_namespace"]
+                        or value["dataset_id"] != evidence["dataset_id"] or value["scope"] != evidence["scope"]
+                        or not set(ids) <= definitions.keys()
+                        or body["field_definition_sha256"] != {key: definitions[key] for key in ids}):
+                    rejected = True
+                    continue
+                item = {"kind": kind, "id": identity, "sha256": digest_value(row["sha256"]),
+                        "proposal_sha256": identity,
                         "evidence_kind": value["evidence_kind"], "field_ids": ids,
                         "qualification_authority": False, "causal_effect_proven": False}
                 if kind == "data_feedback":

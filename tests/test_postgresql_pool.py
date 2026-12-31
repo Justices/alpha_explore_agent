@@ -15,7 +15,7 @@ from alpha_research.state.postgresql.authority import AuthorityDatabase
 from alpha_research.state.postgresql.pool import DatabaseError, ServicePool
 from alpha_research.state.postgresql.sql import Statement
 from alpha_research.state.postgresql.transactions import RoleTarget, Transactions
-from tests.postgresql_instance import fixture_target, isolated_authority, regression_cluster
+from tests.postgresql_instance import fixture_project, fixture_target, isolated_authority, regression_cluster
 from workbench.application.database import DatabaseWorkbench
 
 
@@ -182,8 +182,7 @@ class PoolContracts(unittest.TestCase):
     def setUp(self):
         self.project, self.account = uuid4(), uuid4()
         self.binding = CatalogBinding(self.project.hex, "https://pool.invalid", self.account.hex * 2, "SYNTHETIC")
-        self.admin.execute("INSERT INTO ar.project(project_id,project_key) VALUES(%s,%s)",
-                           (self.project, self.project.hex))
+        fixture_project(self.admin, self.project, self.project.hex)
         self.admin.execute("""INSERT INTO ar.platform_account(account_id,origin,account_namespace,source_type)
                               VALUES(%s,%s,%s,%s)""",
                            (self.account, self.binding.origin, self.binding.account_namespace, self.binding.source_type))

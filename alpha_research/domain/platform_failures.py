@@ -4,6 +4,27 @@ These safe messages are persisted recovery diagnostics. Codes do not authorize
 retry, release capacity, or establish simulation outcomes.
 """
 
+from .simulation_limits import SIMULATION_TERMINAL_FAILURES
+
+
+SIMULATION_RESOURCE_LIMIT = "SIMULATION_RESOURCE_LIMIT"
+SIMULATION_PLATFORM_FAILED = "SIMULATION_PLATFORM_FAILED"
+
+
+def simulation_failure_code(packet):
+    """Classify only the settled observation. Never expose the platform's free text."""
+    observation = packet.get("observation")
+    if (packet.get("attempt_status") != "TERMINAL_FAILURE" or not observation
+            or observation.get("outcome") != "TERMINAL_FAILURE"):
+        return None
+    for row in (observation["parent_response"], *observation["member_responses"]):
+        message = row.get("message")
+        if (row.get("status") in SIMULATION_TERMINAL_FAILURES and isinstance(message, str)
+                and message.strip().casefold() == "your simulation probably took too much resource."):
+            return SIMULATION_RESOURCE_LIMIT
+    return SIMULATION_PLATFORM_FAILED
+
+
 class PlatformError(RuntimeError):
     pass
 

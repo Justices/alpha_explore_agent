@@ -6,6 +6,7 @@ from alpha_research.domain.research_contract import RESEARCH_CONTRACT_VERSION
 
 from .access import check_operation, checked_task
 from .batch_facts import require_settle_ready
+from .task_facts import visible_runs
 from .common import Facts, Records, digest, encoded, reject, require
 from .obligations import task_has_unsettled, task_has_unsettled_external
 from .probes import close_probe
@@ -15,7 +16,7 @@ from .simulation_attempts import UNSUBMITTED, cancel_unsubmitted, verified_unsen
 from .simulation_facts import (
     latest_attempt, original_attempt, owned_unit, packet_from_attempt, unit_group,
 )
-from .simulations import accept_group_receipt, block_unit, commit_group_results, settle_group
+from .simulations import accept_group_receipt, block_unit, commit_group_results, retain_group_diagnostic, settle_group
 from .tasks import task_snapshot
 
 
@@ -25,9 +26,9 @@ _OPEN = ("running", "pending")
 def _blocked(db, snapshot):
     if snapshot["contract_version"] != RESEARCH_CONTRACT_VERSION:
         return "CONTRACT_MISMATCH"
-    if not snapshot["closed_at"] or db.exists("task_execution", task_id=snapshot["task_id"], closed_at=None):
+    if not snapshot["closed_at"] or db.launches.exists(task_id=snapshot["task_id"], closed_at=None):
         return "OWNER_EXIT_REQUIRED"
-    if not db.exists("platform_account", reconciled=True):
+    if not db.accounts.exists(reconciled=True):
         return "ACCOUNT_NOT_RECONCILED"
     return None
 
@@ -46,8 +47,8 @@ def _eligible(db, runs, run, group, disposition):
         return True
     return bool(parent in runs and not runs[parent]["parent_research_id"] and run["workflow"] == "optimization"
                 and group.branch.get("precheck_id")
-                and db.exists("dataset_subtask", research_id=parent, subtask_id=run["parent_subtask_id"])
-                and db.exists("alpha_result", research_id=parent, result_id=run["source_result_id"],
+                and db.subtasks.exists(research_id=parent, subtask_id=run["parent_subtask_id"])
+                and db.results.exists(research_id=parent, result_id=run["source_result_id"],
                               alpha_id=run["source_alpha_id"]))
 
 
@@ -123,24 +124,24 @@ def _before_group(probe, batch, blocked):
 def recovery_targets(db: Facts, expected):
     tid = expected["task_id"]
     snapshot = task_snapshot(db, tid)
-    require(snapshot and all(snapshot[k] == expected.get(k) for k in ("launch_id", "revision")), "P0409")
+    require(snapshot and all(snapshot[k] == expected.get(k) for k in ("launch_id", "revision")), "OPERATION_CONFLICT")
     blocked = _blocked(db, snapshot)
-    runs = {r["research_id"]: r for r in db.rows("visible_run", project_id=db.project_id, task_id=tid)}
+    runs = {r["research_id"]: r for r in visible_runs(db, project_id=db.project_id, task_id=tid)}
     targets = []
-    batches = {b["batch_id"]: b for b in db.rows("research_batch", research_id=list(runs))}
+    batches = {b["batch_id"]: b for b in db.batches.find(research_id=list(runs))}
     groups = recovery_groups(db, list(batches))
     for bid, batch in batches.items():
         for group in groups[bid]:
             item = _group_target(db, runs, runs[batch["research_id"]], batch, group, blocked)
             if item:
                 targets.append(item)
-    probes = db.rows("probe_observation", batch_id=list(batches), status="IN_FLIGHT", unit_id=None)
+    probes = db.observations.find(batch_id=list(batches), status="IN_FLIGHT", unit_id=None)
     targets.extend(_before_group(p, batches[p["batch_id"]], blocked) for p in probes)
     targets.sort(key=lambda t: (t["research_id"], t["batch_id"], t["unit_id"] is None,
                                 t["unit_id"] or "", t["observation_id"] or ""))
     decisions = []
     for row in disposed_positions(db, tid):
-        batch = batches.get(row["batch_id"]) or db.require("research_batch", batch_id=row["batch_id"])
+        batch = batches.get(row["batch_id"]) or db.batches.require(batch_id=row["batch_id"])
         decisions.append(dict(row, batch_status=batch["status"], batch_revision=batch["revision"],
                               settlement_id=(batch["outcome"] or {}).get("settlement_id")))
     return {
@@ -162,14 +163,16 @@ def observe_original(db: Records, ref, step, raw):
     scope = ref["observation_scope"]
     checked_task(db, scope)
     require(any(t["unit_id"] == unit["unit_id"] and t["attempt_id"] == attempt["attempt_id"]
-                and "reconcile" in t["allowed_actions"] for t in recovery_targets(db, scope)["targets"]), "P0409")
+                and "reconcile" in t["allowed_actions"] for t in recovery_targets(db, scope)["targets"]), "OPERATION_CONFLICT")
     if step == "attach" and raw is None:
         return accept_group_receipt(db, ref, False)
+    if step == "diagnostic":
+        return retain_group_diagnostic(db, ref, raw)
     if step == "terminal":
         return settle_group(db, ref, raw)
     if step == "readback":
         return commit_group_results(db, ref, raw)
-    reject("42501")
+    reject("DATABASE_ACCESS_DENIED")
 
 
 def settlement_blockers(db: Facts, batch, work):
@@ -177,7 +180,7 @@ def settlement_blockers(db: Facts, batch, work):
     blockers = [work["blocked_reason"]] if work["blocked_reason"] else []
     if batch["status"] not in _OPEN or batch["generation_id"] is not None:
         blockers.append("BATCH_STATE_CHANGED")
-    if db.exists("model_call", batch_id=bid, status=("IN_FLIGHT", "UNKNOWN")):
+    if db.model_calls.exists(batch_id=bid, status=("IN_FLIGHT", "UNKNOWN")):
         blockers.append("UNSETTLED_MODEL")
     if probe_claim_open(db, bid):
         blockers.append("OPEN_PROBE")
@@ -196,7 +199,7 @@ def _current_batch(batch):
 
 
 def disposition_receipt(db: Facts, tid, op):
-    evidence = db.one("research_evidence", project_id=db.project_id, owner_kind="disposition", owner_id=tid,
+    evidence = db.evidence.get(project_id=db.project_id, owner_kind="disposition", owner_id=tid,
                       kind="group_disposition", usage_key=op)
     if not evidence:
         return None
@@ -204,9 +207,9 @@ def disposition_receipt(db: Facts, tid, op):
     request = doc["input"]
     if request["task_id"] != tid:
         return None
-    if not db.exists("research_task", task_id=tid, project_id=db.project_id, deleted_at=None):
+    if not db.tasks.exists(task_id=tid, project_id=db.project_id, deleted_at=None):
         return dict(operation_id=op, status="DELETED")
-    batch = db.one("research_batch", research_id=request["research_id"], batch_id=request["batch_id"])
+    batch = db.batches.get(research_id=request["research_id"], batch_id=request["batch_id"])
     reason = None
     if not batch:
         reason = "EVIDENCE_UNAVAILABLE"
@@ -227,7 +230,7 @@ def _disposition_target(db, request):
             and (action != "settle_probe" or request.get("observation_id"))
             and (action != "abandon_group" or request["unit_id"])
             and (request["unit_id"] is None or (request.get("group_sha") and request["unit_revision"] is not None)),
-            "P0428")
+            "PRECONDITION_REQUIRED")
     check_operation(db, op)
     require(request.keys() <= allowed and action in ("settle_probe", "abandon_group")
             and (action != "abandon_group" or request.get("observation_id") is None))
@@ -236,14 +239,14 @@ def _disposition_target(db, request):
         if (all(target[k] == request[k] for k in ("research_id", "batch_id", "unit_id"))
                 and action in target["allowed_actions"]
                 and (action != "settle_probe" or request["observation_id"] in target["observation_ids"])):
-            require(all(target.get(k) == request.get(k) for k in ("batch_revision", "unit_revision", "group_sha")), "P0409")
+            require(all(target.get(k) == request.get(k) for k in ("batch_revision", "unit_revision", "group_sha")), "OPERATION_CONFLICT")
             return target
-    reject("P0409")
+    reject("OPERATION_CONFLICT")
 
 
 def _abandon(db, request, target, unit, reason):
-    require(request.get("confirm_abandon") is True and reason and request.get("member_digest"), "P0428")
-    require(target["member_digest"] == request["member_digest"], "P0409")
+    require(request.get("confirm_abandon") is True and reason and request.get("member_digest"), "PRECONDITION_REQUIRED")
+    require(target["member_digest"] == request["member_digest"], "OPERATION_CONFLICT")
     if unit["status"] == "PUBLISHED":
         require(not unit["intent_id"] and not unit["charged_at"] and not latest_attempt(db, unit))
         return block_unit(db, unit, reason)
@@ -254,7 +257,7 @@ def _close_claims(db, request, unit, reason, abandon):
     key = dict(batch_id=request["batch_id"], unit_id=unit.get("unit_id"), status="IN_FLIGHT")
     if not abandon:
         key["observation_id"] = request["observation_id"]
-    probes = db.rows("probe_observation", **key)
+    probes = db.observations.find(**key)
     require(len(probes) == (unit["member_count"] if abandon else 1))
     claims = []
     group = unit_group(db, unit) if unit else None
@@ -268,15 +271,16 @@ def _close_claims(db, request, unit, reason, abandon):
 
 
 def dispose_group(db: Records, request):
-    require(isinstance(request, dict), "P0428")
+    require(isinstance(request, dict), "PRECONDITION_REQUIRED")
     op = request.get("operation_id")
-    prior = db.one("research_evidence", project_id=db.project_id, kind="group_disposition", usage_key=op)
+    prior = db.evidence.get(project_id=db.project_id, kind="group_disposition", usage_key=op)
     if prior:
         original = db.doc(prior["evidence_id"])
-        if not db.exists("task_summary", project_id=db.project_id, task_id=original["input"]["task_id"]):
+        if not db.tasks.exists(project_id=db.project_id, deleted_at=None,
+                         task_id=original["input"]["task_id"]):
             return dict(operation_id=op, status="DELETED", replayed=True, new_disposition=False)
-        require(encoded(original["input"]) == encoded(request), "P0409")
-        batch = db.one("research_batch", research_id=request["research_id"], batch_id=request["batch_id"])
+        require(encoded(original["input"]) == encoded(request), "OPERATION_CONFLICT")
+        batch = db.batches.get(research_id=request["research_id"], batch_id=request["batch_id"])
         return dict(original["decision"], replayed=True, new_disposition=False,
                     current_batch=_current_batch(batch) if batch else None)
     target = _disposition_target(db, request)
@@ -286,7 +290,7 @@ def dispose_group(db: Records, request):
     if abandon:
         unit = _abandon(db, request, target, unit, reason)
     claims = _close_claims(db, request, unit, reason, abandon) if request["action"] == "settle_probe" else []
-    batch = db.require("research_batch", batch_id=request["batch_id"])
+    batch = db.batches.require(batch_id=request["batch_id"])
     decision = dict(operation_id=op, action=request["action"], task_id=request["task_id"], unit_id=unit.get("unit_id"),
                     status=unit.get("status", "BEFORE_GROUP"), charged_at=unit.get("charged_at"), claims=claims,
                     batch_id=batch["batch_id"], unit_revision=unit.get("revision"), batch_status=batch["status"],
@@ -301,7 +305,7 @@ def _settle_batch(db, run, batch, owner, launch_id, positions, retained):
     require_settle_ready(db, batch["batch_id"])
     stopped = False
     if owner["stop_requested_at"]:
-        launch = db.require("task_execution", launch_id=launch_id, task_id=owner["task_id"])
+        launch = db.launches.require(launch_id=launch_id, task_id=owner["task_id"])
         stopped = launch["session_stop_at"] is not None or launch["status"] == owner["status"] == "cancelled"
     status = "stopped" if stopped else "failed"
     reason = "USER_STOP" if stopped else ("DIAGNOSTIC_INCOMPLETE" if run["mode"] == "field_prestudy" else "GROUP_ABANDONED")
@@ -313,19 +317,19 @@ def _settle_batch(db, run, batch, owner, launch_id, positions, retained):
     outcome = dict(batch["outcome"] or {}, settlement_id=proof, dispositions=positions,
                    retained_results=retained, coverage_complete=False)
     now = db.now()
-    return db.update("research_batch", batch, status=status, reason_code=reason, settled_at=now, outcome=outcome,
+    return db.batches.update(batch, status=status, reason_code=reason, settled_at=now, outcome=outcome,
                      revision=batch["revision"] + 1, updated_at=now), proof
 
 
 def _batch_decision(db, run, batch, owner, launch_id, positions, work):
     bid, revision = batch["batch_id"], batch["revision"]
     proof, blockers = None, []
-    units = {u["unit_id"]: u["readback_id"] for u in db.rows("simulation_intent", batch_id=bid)}
-    results = db.rows("alpha_result", research_id=run["research_id"], unit_id=list(units)) if units else []
+    units = {u["unit_id"]: u["readback_id"] for u in db.intents.find(batch_id=bid)}
+    results = db.results.find(research_id=run["research_id"], unit_id=list(units)) if units else []
     retained = [r["result_id"] for r in sorted(results, key=lambda x: (x["unit_id"], x["member_no"]))
                 if r["readback_id"] == units[r["unit_id"]]]
     if batch["settled_at"]:
-        original = db.one("research_evidence", project_id=db.project_id, owner_kind="batch", owner_id=bid,
+        original = db.evidence.get(project_id=db.project_id, owner_kind="batch", owner_id=bid,
                           kind="batch_settlement", usage_key=f"settle:{revision - 1}", parent_id=run["request_id"])
         if original:
             proof = original["evidence_id"]
@@ -342,8 +346,8 @@ def _batch_decision(db, run, batch, owner, launch_id, positions, work):
 def settle_disposed_batches(db: Records, expected):
     owner = checked_task(db, expected)
     tid = owner["task_id"]
-    require(owner["contract_version"] == RESEARCH_CONTRACT_VERSION and db.exists("platform_account", reconciled=True)
-            and not db.exists("task_execution", task_id=tid, closed_at=None), "P0409")
+    require(owner["contract_version"] == RESEARCH_CONTRACT_VERSION and db.accounts.exists(reconciled=True)
+            and not db.launches.exists(task_id=tid, closed_at=None), "OPERATION_CONFLICT")
     abandoned = disposed_positions(db, tid)
     if not abandoned:
         return dict(task_id=tid, batches=[])
@@ -352,10 +356,10 @@ def settle_disposed_batches(db: Records, expected):
                 if "operation_id" not in expected or d["operation_id"] == expected["operation_id"]}
     decisions = []
     for rid, bid in sorted(affected):
-        run = db.one("research_run", project_id=db.project_id, task_id=tid, deleted_at=None, research_id=rid)
+        run = db.runs.get(project_id=db.project_id, task_id=tid, deleted_at=None, research_id=rid)
         if not run:
             continue
-        batch = db.require("research_batch", research_id=rid, batch_id=bid)
+        batch = db.batches.require(research_id=rid, batch_id=bid)
         positions = [{k: d[k] for k in ("unit_id", "operation_id", "proof_id")} for d in abandoned if d["batch_id"] == bid]
         decisions.append(_batch_decision(db, run, batch, owner, expected["launch_id"], positions, work))
     return dict(task_id=tid, batches=decisions, external_unsettled=task_has_unsettled_external(db, tid),

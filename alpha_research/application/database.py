@@ -5,9 +5,8 @@ from functools import cached_property
 import os
 from threading import Lock
 
-from alpha_research.domain.catalog_storage import CatalogBinding, CatalogStorageError
-from alpha_research.state.postgresql.roles import RESEARCH_ROLES
-from alpha_research.state.postgresql.transactions import RoleTarget, Transactions, open_brain_workspace, verify_roles
+from alpha_research.domain.catalog_storage import BRAIN_ORIGIN, CatalogBinding, CatalogStorageError
+from alpha_research.state.provider import storage_provider
 
 
 _IDENTITY = ("PROJECT", "ORIGIN", "ACCOUNT_NAMESPACE", "SOURCE")
@@ -16,7 +15,7 @@ _IDENTITY = ("PROJECT", "ORIGIN", "ACCOUNT_NAMESPACE", "SOURCE")
 def uses_brain_login(environment=None):
     config = os.environ if environment is None else environment
     return (config.get("ALPHA_RESEARCH_DB_SOURCE") == "LIVE"
-            and config.get("ALPHA_RESEARCH_DB_ORIGIN") == "https://api.worldquantbrain.com")
+            and config.get("ALPHA_RESEARCH_DB_ORIGIN") == BRAIN_ORIGIN)
 
 
 class ResearchDatabases:
@@ -34,9 +33,8 @@ class ResearchDatabases:
             raise CatalogStorageError("DATABASE_NOT_CONFIGURED")
         service.preflight()
         namespace = account.account_namespace()
-        project = open_brain_workspace(
-            config.get("ALPHA_RESEARCH_DB_SUPERVISOR_DSN"), base.partition("/brain/")[0], namespace,
-            target=RoleTarget.configured(service._deployment, "SUPERVISOR"))
+        project = service.services.open_workspace(service._dsns["SUPERVISOR"], base.partition("/brain/")[0],
+                                                  namespace, deployment=service._deployment)
         service._identity = (project, account.origin, namespace, "LIVE")
         if warm_readers:
             # Only authenticated, long-lived workspaces keep their two read
@@ -50,13 +48,17 @@ class ResearchDatabases:
                 raise
         return service
 
-    def __init__(self, environment=None, *, roles=RESEARCH_ROLES):
-        config = os.environ if environment is None else environment
+    def __init__(self, environment=None, *, roles=None):
+        config = dict(os.environ if environment is None else environment)
+        provider = storage_provider(config)
+        self.engine = provider.name
+        self.services = provider.research()
         self._deployment = config.get("ALPHA_RESEARCH_DB_TARGET")
         self._verified = False
         self._identity = tuple(config.get("ALPHA_RESEARCH_DB_" + key) for key in _IDENTITY)
+        selected = self.services.roles if roles is None else roles
         self._dsns = {role: config.get(f"ALPHA_RESEARCH_DB_{role}_DSN")
-                      for role in roles if role in RESEARCH_ROLES}
+                      for role in selected if role in self.services.roles}
         self._roles = {}
         self._lock = Lock()
         self._pid = os.getpid()
@@ -67,9 +69,7 @@ class ResearchDatabases:
         if not self.configured:
             raise CatalogStorageError("DATABASE_NOT_CONFIGURED")
         binding = CatalogBinding(*self._identity)
-        if (binding.source_type == "LIVE" and binding.origin == "https://api.worldquantbrain.com"
-                and not binding.project_key.endswith("/brain/" + binding.account_namespace)):
-            raise CatalogStorageError("CATALOG_BINDING_MISMATCH")
+        binding.validate_workspace(require_live_project=True)
         return binding
 
     @property
@@ -84,12 +84,12 @@ class ResearchDatabases:
             if self._closed or self._pid != os.getpid():
                 raise CatalogStorageError("DATABASE_UNAVAILABLE")
             if not self._verified:
-                verify_roles(self._dsns, self._deployment)
+                self.services.verify_roles(self._dsns, self._deployment)
                 self._verified = True
 
     def _new_role(self, role, *, keep_ready=False):
-        return Transactions(self._dsns[role], self.binding, keep_ready=keep_ready,
-                            target=RoleTarget.configured(self._deployment, role))
+        return self.services.connect(self._dsns[role], self.binding, keep_ready=keep_ready,
+                                     deployment=self._deployment, role=role)
 
     def role(self, role):
         if self._pid != os.getpid():

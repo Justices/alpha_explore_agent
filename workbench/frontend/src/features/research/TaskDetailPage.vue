@@ -1,8 +1,10 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElAlert, ElButton, ElDialog, ElInput } from 'element-plus'
+import { ElAlert, ElButton, ElDialog, ElInput, ElProgress } from 'element-plus'
+import 'element-plus/es/components/progress/style/css'
 import { EditPen, Refresh } from '@element-plus/icons-vue'
+import { taskSections, taskSectionLabel } from '../../app/navigation.js'
 import TaskPreflight from './TaskPreflight.vue'
 import { useWorkbenchStore } from '../../shared/state/workbench.js'
 import { readTaskDetail, issueTaskAction, readTaskAction, readDisposition } from '../../shared/api/research.js'
@@ -36,6 +38,20 @@ const pendingAction = ref(pendingSlot.get())
 const dispositionSlot=store.pendingSlot('task.disposition.'+props.taskId)
 const pendingDisposition=ref(dispositionSlot.get())
 const latestDisposition=ref(null)
+const hasPendingBand=computed(()=>Boolean(
+  error.value || message.value || pendingAction.value || pendingDisposition.value ||
+  (latestDisposition.value && latestDisposition.value.status!=='DELETED') ||
+  (row.value?.stop_reason && row.value.stop_reason!==row.value.research_stop?.reason_code) ||
+  row.value?.dispositions?.length ||
+  (progress.value && row.value?.recovery_actions?.length) ||
+  row.value?.targets?.length
+))
+const goalPercent=computed(()=>{
+  const target=row.value?.goal_criteria?.count
+  const matched=row.value?.goal_progress?.matched_count
+  if(!Number.isFinite(target)||target<=0||!Number.isFinite(matched)||matched<0)return null
+  return Math.min(100,Math.floor(100*matched/target))
+})
 const dispositionOp=computed(()=>{
   try{return JSON.parse(pendingDisposition.value)?.operation_id}catch{return null}
 })
@@ -334,12 +350,60 @@ onUnmounted(() => {
         </template>
       </div>
     </div>
+    <nav v-if="row" class="task-view-nav" aria-label="任务视图切换">
+      <RouterLink v-for="section in taskSections" :key="section.name"
+        :to="{ name: section.name, params: { taskId: props.taskId } }">
+        {{ taskSectionLabel(section, row.task_kind) }}
+      </RouterLink>
+    </nav>
+    <TaskPreflight v-if="row" :row="row"/>
+  </section>
+
+  <section v-if="row && (row.goal_criteria || row.research_stop)" class="panel task-goal-band" aria-label="目标与停止">
+    <div class="goal-head">
+      <h2>目标与停止</h2>
+      <span v-if="row.goal_criteria" role="status" class="muted">
+        {{({met:'已达标',not_met:'未达标',pending:'证据待核'})[row.goal_progress?.status] || '进度待核'}}
+        <span v-if="row.goal_progress?.as_of"> · {{localTime(row.goal_progress.as_of)}}</span>
+      </span>
+    </div>
+    <template v-if="row.goal_criteria">
+      <p>{{row.goal_criteria.qualification}} · 当前 {{row.goal_progress?.matched_count ?? '待核'}} / {{row.goal_criteria.count}} 个不同 Alpha
+        <span v-if="row.goal_criteria.margin_gt_bp!=null"> · Margin &gt; {{row.goal_criteria.margin_gt_bp}} bp</span>
+        · {{row.goal_criteria.include_optimizations?'含直属优化成果':'仅根研究'}}
+      </p>
+      <ElProgress v-if="goalPercent!=null" :percentage="goalPercent" :stroke-width="6" :show-text="false" color="var(--color-primary)" />
+      <p v-if="row.goal_progress?.reason_code==='GOAL_SNAPSHOT_UNAVAILABLE'" class="warn-text">审核快照不可用，暂缓新增实验。</p>
+    </template>
+    <template v-if="row.research_stop">
+      <p>{{localTime(row.research_stop.as_of)}} · {{row.research_stop.reason_code==='GOAL_REACHED'?'目标已达':'表达式预算已用尽'}}，已停止新增实验。
+        <span v-if="row.goal_criteria">停止时符合 {{row.research_stop.matched_count}} 个。</span>
+        已用 {{row.research_stop.charged}} 条，未覆盖组合 {{row.research_stop.unexamined.length}} 个，未启动的授权分支 {{row.research_stop.unstarted_branches.length}} 个。
+      </p>
+      <p v-if="row.obligation_refs?.length" class="warn-text">仍有未结工作，请核对下方恢复信息。</p>
+    </template>
+    <StructuredDetail
+      :items="[
+        {label:'进度状态',value:({met:'已达标',not_met:'未达标',pending:'证据待核'})[row.goal_progress?.status]||'进度待核'},
+        {label:'已达标数',value:row.goal_progress?.matched_count},
+        {label:'停止原因',value:row.research_stop?.reason_code==='GOAL_REACHED'?'目标已达':row.research_stop?.reason_code==='BUDGET_EXHAUSTED'?'表达式预算已用尽':row.research_stop?.reason_code},
+        {label:'未覆盖组合数',value:row.research_stop?.unexamined?.length},
+        {label:'未启动分支数',value:row.research_stop?.unstarted_branches?.length},
+        {label:'未结工作项',value:row.obligation_refs?.length}
+      ]"
+      :raw="{当前进度:row.goal_progress,停止决定:row.research_stop,未结工作:row.obligation_refs}"
+      raw-label="审核依据与未覆盖清单（原始 JSON）"
+    />
+  </section>
+
+  <section v-if="hasPendingBand" class="panel task-alert-band" aria-label="提醒与待处理操作">
     <ElAlert v-if="error" type="error" :closable="false" show-icon
       :title="(row ? '读取失败，显示上次读取的快照，操作已禁用。' : '读取失败。') + error"/>
     <p v-if="message" class="notice" role="status">{{ message }}</p>
-    <ElButton v-if="pendingDisposition" :disabled="busy||!dispositionOp" @click="lookupDisposition(dispositionOp)">
-      核对处置回执
-    </ElButton>
+    <div v-if="pendingAction || pendingDisposition" class="pending-actions-row">
+      <ElButton v-if="pendingAction" :disabled="busy" @click="lookupAction">核对续作回执</ElButton>
+      <ElButton v-if="pendingDisposition" :disabled="busy||!dispositionOp" @click="lookupDisposition(dispositionOp)">核对处置回执</ElButton>
+    </div>
     <section v-if="latestDisposition && latestDisposition.status!=='DELETED'" class="pending-item" aria-label="处置回执">
       <p>原决定 {{latestDisposition.status}} · 当前批次 {{latestDisposition.current_batch.batch_status||'待核对'}}</p>
       <p v-if="latestDisposition.pending_settlement" class="warn-text">
@@ -359,41 +423,7 @@ onUnmounted(() => {
       />
     </section>
     <template v-if="row">
-      <section v-if="row.goal_criteria || row.research_stop" class="panel" aria-label="目标与停止">
-        <h2>目标与停止</h2>
-        <template v-if="row.goal_criteria">
-          <p>{{row.goal_criteria.qualification}} · 当前 {{row.goal_progress?.matched_count ?? '待核'}} / {{row.goal_criteria.count}} 个不同 Alpha
-            <span v-if="row.goal_criteria.margin_gt_bp!=null"> · Margin &gt; {{row.goal_criteria.margin_gt_bp}} bp</span>
-            · {{row.goal_criteria.include_optimizations?'含直属优化成果':'仅根研究'}}
-          </p>
-          <p role="status">{{({met:'已达标',not_met:'未达标',pending:'证据待核'})[row.goal_progress?.status] || '进度待核'}}
-            <span v-if="row.goal_progress?.as_of"> · {{localTime(row.goal_progress.as_of)}}</span>
-            <span v-if="row.goal_progress?.reason_code==='GOAL_SNAPSHOT_UNAVAILABLE'"> · 审核快照不可用，暂缓新增实验。</span>
-          </p>
-        </template>
-        <template v-if="row.research_stop">
-          <p>{{localTime(row.research_stop.as_of)}} · {{row.research_stop.reason_code==='GOAL_REACHED'?'目标已达':'表达式预算已用尽'}}，已停止新增实验。
-            <span v-if="row.goal_criteria">停止时符合 {{row.research_stop.matched_count}} 个。</span>
-            已用 {{row.research_stop.charged}} 条，未覆盖组合 {{row.research_stop.unexamined.length}} 个，未启动的授权分支 {{row.research_stop.unstarted_branches.length}} 个。
-          </p>
-          <p v-if="row.obligation_refs?.length" class="warn-text">仍有未结工作，请核对下方恢复信息。</p>
-        </template>
-        <StructuredDetail
-          :items="[
-            {label:'进度状态',value:({met:'已达标',not_met:'未达标',pending:'证据待核'})[row.goal_progress?.status]||'进度待核'},
-            {label:'已达标数',value:row.goal_progress?.matched_count},
-            {label:'停止原因',value:row.research_stop?.reason_code==='GOAL_REACHED'?'目标已达':row.research_stop?.reason_code==='BUDGET_EXHAUSTED'?'表达式预算已用尽':row.research_stop?.reason_code},
-            {label:'未覆盖组合数',value:row.research_stop?.unexamined?.length},
-            {label:'未启动分支数',value:row.research_stop?.unstarted_branches?.length},
-            {label:'未结工作项',value:row.obligation_refs?.length}
-          ]"
-          :raw="{当前进度:row.goal_progress,停止决定:row.research_stop,未结工作:row.obligation_refs}"
-          raw-label="审核依据与未覆盖清单（原始 JSON）"
-        />
-      </section>
       <p v-if="row.stop_reason && row.stop_reason!==row.research_stop?.reason_code" class="warn-text">停止原因 · {{row.stop_reason==='user requested stop'?'用户请求停止':row.stop_reason}}</p>
-      <TaskPreflight :row="row"/>
-      <ElButton v-if="pendingAction" :disabled="busy" @click="lookupAction">核对续作回执</ElButton>
       <OnDemandDetails v-if="row.dispositions?.length" label="原组处置记录">
         <div v-for="item in row.dispositions" :key="item.operation_id" class="pending-item">
           <span>批次 {{item.batch_id}} · {{item.batch_status}}</span>
@@ -430,18 +460,30 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
-.task-banner{padding:16px 18px;display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
+.task-banner{padding:16px 18px 0;display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
 .task-summary{display:flex;align-items:center;flex-wrap:wrap;gap:10px 20px}
 .task-title{max-width:100%}
 .task-title :deep(.el-button){width:24px;height:24px;padding:0;flex:none}
 .task-title :deep(strong){font-size:17px}
 .task-summary>.muted{margin-left:auto;font-size:12px}
-.pending-item{overflow-wrap:anywhere;padding:8px 0}
+.task-view-nav{display:flex;flex-wrap:wrap;gap:4px;border-top:1px solid var(--border-subtle);margin:0 -18px;padding:0 12px}
+.task-view-nav a{padding:10px 14px;font-size:13px;font-weight:500;color:var(--text-secondary);text-decoration:none;border-bottom:2px solid transparent}
+.task-view-nav a:hover{color:var(--text-primary)}
+.task-view-nav a[aria-current=page]{color:var(--color-primary);border-bottom-color:var(--color-primary);font-weight:650}
+.task-goal-band,.task-alert-band{padding:14px 18px;display:grid;gap:10px}
+.task-alert-band{border-color:var(--color-warning-soft-2);background:color-mix(in srgb,var(--color-warning-soft) 24%,var(--bg-surface))}
+.goal-head{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+.pending-actions-row{display:flex;flex-wrap:wrap;gap:8px}
+.pending-item{overflow-wrap:anywhere;padding:8px 0;border-top:1px solid var(--border-subtle)}
+.pending-item:first-child{border-top:0;padding-top:0}
 .task-banner .actions,.name-actions{display:flex;flex-wrap:wrap;gap:8px;padding:0}
 .name-actions{justify-content:flex-end}
-.task-banner>p,.task-banner>details{margin:0;padding:0;font-size:13px;overflow-wrap:anywhere}
+.task-goal-band>p,.task-alert-band>p,.task-alert-band>details,.task-banner>p{margin:0;padding:0;font-size:13px;overflow-wrap:anywhere}
 @media(max-width:800px){
-  .task-banner{padding:12px}
+  .task-banner{padding:12px 12px 0}
+  .task-view-nav{margin:0 -12px;padding:0 6px}
+  .task-view-nav a{padding:8px 10px}
+  .task-goal-band,.task-alert-band{padding:12px}
   .task-summary{gap:8px 14px}
   .task-summary>.muted{display:none}
   .task-title{width:100%}

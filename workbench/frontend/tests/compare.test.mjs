@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { manualAlphaRows, getValue } from '../src/features/compare/compare.js'
+import { bestMetricKeys, manualAlphaRows, getValue } from '../src/features/compare/compare.js'
 import { resultRows } from '../src/features/compare/result-rows.js'
 import { readAlphaPage } from '../src/shared/api/alpha-results.js'
 
@@ -85,4 +85,18 @@ test('readback comparison preserves zero without asserting Candidate status or e
   assert.equal(getValue(rows[0],'status'),'—')
   assert.equal(getValue(rows[0],'metrics.sharpe'),'0')
   assert.equal(getValue(rows[0],'metrics.fitness'),'—')
+})
+
+test('bestMetricKeys highlights max, min and minAbs winners without flagging ties or missing values',()=>{
+  const rows=[
+    {key:'a',metrics:{sharpe:1.8,turnover:0.25,prod:-0.1}},
+    {key:'b',metrics:{sharpe:2.1,turnover:0.15,prod:0.4}},
+    {key:'c',metrics:{sharpe:null,turnover:0.15,prod:-0.1}}
+  ]
+  assert.deepEqual([...bestMetricKeys(rows,'metrics.sharpe')],['b'])
+  assert.deepEqual([...bestMetricKeys(rows,'metrics.turnover')],['b','c'])
+  assert.deepEqual([...bestMetricKeys(rows,'metrics.prod')],['a','c'])
+  assert.deepEqual([...bestMetricKeys(rows.slice(0,1),'metrics.sharpe')],[])
+  assert.deepEqual([...bestMetricKeys([{key:'x',metrics:{sharpe:1}},{key:'y',metrics:{sharpe:1}}],'metrics.sharpe')],[])
+  assert.deepEqual([...bestMetricKeys(rows,'status')],[])
 })

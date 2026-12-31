@@ -54,10 +54,13 @@ class SessionChannel:
             raise PlatformError("Runtime closing")
         self._client.require_session(self._session)
 
-    def read(self, path):
+    def read(self, path, *, retry_advice=False):
         self.validate()
         try:
             response = self._client.verified_request(self._session, "GET", path)
+            if (retry_advice and response.status_code in (429, 503)
+                    and getattr(response, "headers", {}).get("Retry-After") is not None):
+                return response
             if not 200 <= response.status_code < 300:
                 raise PlatformError("Readback requires a verified session")
             return response

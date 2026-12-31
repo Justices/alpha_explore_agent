@@ -1,5 +1,6 @@
 """Use a single PostgreSQL catalog for planning, browsing and execution."""
 
+from contextlib import nullcontext
 from random import SystemRandom
 from threading import Lock
 from weakref import WeakValueDictionary
@@ -66,32 +67,39 @@ class DatabaseCatalog:
         version, doc = self.document(key, prepare=True)
         return version, doc["fields"]
 
-    def prepare_profile(self, request):
+    def prepare_profile(self, request, *, readonly=False):
         from alpha_research.domain.catalog import CatalogVersionChanged
         from alpha_research.domain.profile_build import checked_target, dataset_targets
         from alpha_research.state.fingerprint import fingerprint_json
 
         scope = {k: request[k] for k in ("region", "delay", "universe")}
         key = CatalogKey("datasets", **scope)
-        _, doc = self.document(key)
-        digest = fingerprint_json(doc)
-        if request["snapshot_sha256"] != digest:
-            raise CatalogVersionChanged("目录版本已变化，请重新预览")
         target = checked_target(request.get("target", {"kind": "scope"}))
-        datasets = dataset_targets(target, doc["rows"])
+        partitions = {}
         missing = []
-        if "target" in request:
-            for dataset in datasets:
-                try:
-                    self.fields(dict(scope, dataset_id=dataset))
-                except CatalogStorageError as exc:
-                    if exc.code not in ("CATALOG_NOT_CURRENT", "CATALOG_NOT_FOUND"):
-                        raise
-                    missing.append(dataset)
-        if fingerprint_json(self.document(key)[1]) != digest:
-            raise CatalogVersionChanged("准备字段期间目录版本已变化")
+        # A local inspection reads one snapshot. A refresh must not hold a transaction across I/O.
+        with self._queries() if readonly else nullcontext(self) as source:
+            _, doc = source.document(key)
+            digest = fingerprint_json(doc)
+            if request.get("snapshot_sha256", digest if readonly else None) != digest:
+                raise CatalogVersionChanged("目录版本已变化，请重新预览")
+            datasets = dataset_targets(target, doc["rows"])
+            if "target" in request:
+                for dataset in datasets:
+                    field_key = CatalogKey("fields", **scope, dataset_id=dataset)
+                    try:
+                        _, fields = source.document(field_key) if readonly else self.document(field_key, prepare=True)
+                    except CatalogStorageError as exc:
+                        if exc.code not in ("CATALOG_NOT_CURRENT", "CATALOG_NOT_FOUND", "CATALOG_NOT_OBSERVED"):
+                            raise
+                        missing.append(dataset)
+                    else:
+                        partitions[dataset] = fingerprint_json(fields)
+            if not readonly and fingerprint_json(self.document(key)[1]) != digest:
+                raise CatalogVersionChanged("准备字段期间目录版本已变化")
         return {"scope": scope, "catalog_sha256": digest, "targets_total": len(datasets),
-                "missing_partitions": missing, "status": "PARTIAL" if missing else "RETAINED"}
+                "field_partitions": partitions, "missing_partitions": missing,
+                "status": "PARTIAL" if missing else "RETAINED"}
 
     def pool(self, scope):
         version, fields = self.fields(scope)

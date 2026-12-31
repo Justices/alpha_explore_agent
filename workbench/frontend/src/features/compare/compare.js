@@ -60,3 +60,19 @@ export function getValue(row,path){
   const value=path.split('.').reduce((obj,key)=>obj?.[key],row)
   return value===null||value===undefined||value===''||(typeof value==='number'&&!Number.isFinite(value))?'—':Array.isArray(value)?value.join('、'):typeof value==='object'?JSON.stringify(value):String(value)
 }
+const higherIsBetter=new Set(['metrics.sharpe','metrics.fitness','metrics.coverage','metrics.robustness'])
+const lowerIsBetter=new Set(['metrics.turnover','metrics.drawdown','metrics.costs'])
+const lowerAbsIsBetter=new Set(['metrics.local','metrics.prod','metrics.self','metrics.pairwise'])
+export function bestMetricKeys(rows,path){
+  if(!Array.isArray(rows)||rows.length<2)return new Set()
+  const mode=higherIsBetter.has(path)?'max':lowerIsBetter.has(path)?'min':lowerAbsIsBetter.has(path)?'minAbs':null
+  if(!mode)return new Set()
+  const numeric=rows.map(row=>{
+    const raw=path.split('.').reduce((obj,key)=>obj?.[key],row)
+    return typeof raw==='number'&&Number.isFinite(raw)?{key:row.key,value:mode==='minAbs'?Math.abs(raw):raw}:null
+  }).filter(Boolean)
+  if(numeric.length<2)return new Set()
+  const target=mode==='max'?Math.max(...numeric.map(item=>item.value)):Math.min(...numeric.map(item=>item.value))
+  const winners=numeric.filter(item=>item.value===target).map(item=>item.key)
+  return winners.length===numeric.length?new Set():new Set(winners)
+}

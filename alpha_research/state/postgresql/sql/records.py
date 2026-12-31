@@ -3,6 +3,7 @@
 import re
 
 from . import Statement
+from .projections import READS
 
 KEYS = {
     "project": ("project_id",),
@@ -42,11 +43,6 @@ KEYS = {
     "profile_publication": ("account_id", "key_sha", "publication_no"),
     "profile_relation": ("account_id", "relation_id"),
     "probe_observation": ("account_id", "observation_id"),
-}
-PROJECTIONS = {
-    "platform_catalog", "catalog_member", "current_scope_options", "current_dataset", "current_field",
-    "visible_run", "case_scope", "plan_target_link", "pending_capacity", "task_summary", "field_observation",
-    "model_usage", "assessment_history", "alpha_latest",
 }
 EVIDENCE_FIELDS = (
     "account_id", "evidence_id", "project_id", "owner_kind", "owner_id", "usage_key", "kind",
@@ -90,8 +86,9 @@ SAVE_BLOB = Statement("""
     VALUES(%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING
 """)
 BODIES = Statement("""
-    SELECT evidence_id,body,bytes_sha FROM ar.evidence_payload
-    WHERE account_id=%s AND evidence_id=ANY(%s::uuid[])
+    SELECT e.evidence_id,b.body,b.bytes_sha
+    FROM ar.research_evidence e JOIN ar.evidence_blob b USING(account_id,blob_ref,bytes_sha)
+    WHERE e.account_id=%s AND e.evidence_id=ANY(%s::uuid[])
 """)
 
 
@@ -102,7 +99,9 @@ def _name(value):
 
 
 def _source(table):
-    if table not in KEYS and table not in PROJECTIONS:
+    if table in READS:
+        return READS[table]
+    if table not in KEYS:
         raise ValueError("Unknown relation")
     return "ar." + table
 
@@ -127,7 +126,7 @@ def select(table, keys, columns=None, *, limit=None):
     cols = ",".join(map(_name, columns)) if columns else "*"
     if columns is None:
         composite = [k for t, k in COMPOSITES if t == table]
-        if table == "current_dataset":
+        if table == "dataset_catalog":
             composite = ["research_papers"]
         cols += "".join(f",to_jsonb({_name(k)}) AS {_name(k)}" for k in composite)
     filters, params = _where(table, keys)

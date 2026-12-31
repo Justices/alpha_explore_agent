@@ -13,8 +13,7 @@
 .fd-trigger>span>span {display:flex;justify-content:space-between;gap:12px;color:var(--teal);font-weight:650}
 .fd-trigger small {color:#c0d0e1;font-size:12px}
 .fd-trigger .fd-stale,.fd-dialog .fd-warning {color:#ffd188}
-body:has(.fd-dialog[open]) {overflow:hidden}
-.fd-dialog {
+.fd-dialog.el-dialog {
   --fd-pad:clamp(14px,2.2vw,26px);
   width:min(1100px,96vw);
   max-width:96vw;
@@ -30,7 +29,8 @@ body:has(.fd-dialog[open]) {overflow:hidden}
   font-variant-numeric:tabular-nums;
   overflow-wrap:anywhere;
 }
-.fd-dialog::backdrop {background:rgb(2 7 14 / 76%)}
+.fd-dialog .el-dialog__header {padding:0;margin:0}
+.fd-dialog .el-dialog__body {padding:0;color:var(--text)}
 .fd-dialog p,.fd-dialog h2,.fd-dialog h3,.fd-dialog dl,.fd-dialog dd {margin:0}
 .fd-head,.fd-kicker,.fd-title,.fd-summary,.fd-facts {display:flex;align-items:center}
 .fd-head {

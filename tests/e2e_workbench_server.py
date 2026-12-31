@@ -14,7 +14,7 @@ from alpha_research.application.task_composition import open_database_supervisor
 from alpha_research.application.task_configuration import initialize_research_config
 from alpha_research.domain.requests import RegularRequest, SuperRequest
 from alpha_research.state.deployment_environment import without_database_settings
-from tests.postgresql_instance import fixture_target, temporary_postgres
+from tests.postgresql_instance import fixture_project, fixture_target, temporary_postgres
 from tests.database_case import options, resolved
 from workbench.http.handler import handler_for
 from workbench.serve import WorkbenchServer
@@ -25,7 +25,7 @@ FRONTEND = Path(__file__).resolve().parents[1] / "workbench" / "frontend"
 
 def seed(dsn, admin):
     project, account = uuid4(), uuid4()
-    admin.execute("INSERT INTO ar.project(project_id,project_key) VALUES(%s,%s)", (project, project.hex))
+    fixture_project(admin, project, project.hex)
     admin.execute(
         """INSERT INTO ar.platform_account(account_id,origin,account_namespace,source_type,runtime_id,reconciled)
                      VALUES(%s,'https://offline.invalid',%s,'LIVE','test-runtime',true)""",

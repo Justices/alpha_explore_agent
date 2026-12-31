@@ -19,6 +19,7 @@ import CapacitySummary from '../../shared/ui/CapacitySummary.vue'
 import StatePanel from '../../shared/ui/StatePanel.vue'
 import PaginationControls from '../../shared/ui/PaginationControls.vue'
 import BulkSelection from '../../shared/ui/BulkSelection.vue'
+import StickyActionBar from '../../shared/ui/StickyActionBar.vue'
 import {mergeSelection,removeSelectionKeys} from '../../shared/ui/bulk-selection.js'
 import { makePrestudyRequest, prestudySelectionCount, previewProbeBudget } from './prestudy.js'
 import DiagnosticPending from './DiagnosticPending.vue'
@@ -412,13 +413,18 @@ onUnmounted(()=>{cancelBulk();clearTimeout(directorySearchTimer);clearTimeout(fi
     </div>
     <p v-if="payloadPreview.error" class="notice warn-text">请求暂不可提交：{{ payloadPreview.error }}</p>
     <OnDemandDetails v-else label="查看完整预研请求（未附 operation_id）"><pre class="detail">{{ JSON.stringify(payloadPreview,null,2) }}</pre></OnDemandDetails>
-    <div class="form-row">
+    <StickyActionBar label="字段预研授权操作栏">
+      <template #summary>
+        <span>当前勾选 <strong>{{ selectedCount }}</strong> 字段 · <strong>{{ groups.length }}</strong> Dataset</span>
+        <span v-if="budgetPreview" class="muted">· 总上限 {{ budgetPreview.total }} 条</span>
+        <span v-else-if="selectedCount" class="muted">· 完整模板最多 {{ fullTemplateEstimate }} 条</span>
+      </template>
       <ElButton type="primary" :disabled="busy || bulkBusy || blocked || directoryLoading || !!payloadPreview.error || !directory?.complete || !validScope || !store.credentials?.configured" @click="submit">明确授权并启动真实字段诊断</ElButton>
       <ElButton v-if="blocked" :disabled="store.loading" @click="inspectBeforeRetry">核对回执</ElButton>
       <ElButton v-if="remaining.length" :disabled="busy" @click="continueAdmission">继续受理未登记目标</ElButton>
       <ElButton v-if="lastReceipt?.status==='ADMITTED'" :disabled="busy" @click="newPlan">准备新计划</ElButton>
       <RouterLink to="/tasks">查看任务监督器与 Simulation 回执</RouterLink>
-    </div>
+    </StickyActionBar>
     <p v-if="message" class="notice" role="status">{{ message }}</p>
     <template v-for="target in lastReceipt?.tasks" :key="target.operation_id">
       <p v-if="!target.accepted" class="warn-text">{{ target.dataset_id }} 尚未登记 · {{target.reason}}

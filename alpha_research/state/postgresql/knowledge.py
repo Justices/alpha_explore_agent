@@ -142,7 +142,7 @@ class KnowledgeStore:
                           params, after, limit+1)
         items = [{"entity_id": row["entity_id"], "sha256": row["profile_sha"], "body": row["content"],
                   "status": ("HISTORICAL" if kind == "native_research_feedback" else
-                             "AVAILABLE" if row["bytes_sha"] == partition["snapshot_sha256"] else "STALE")}
+                             "AVAILABLE" if row["catalog_sha"] == partition["snapshot_sha256"] else "STALE")}
                  for row in rows[:limit]]
         return {"items": items, "next_cursor": rows[limit-1]["key_sha"] if len(rows) > limit else None,
                 "scanned": len(items), "unavailable_records": 0, "consistency": "live_scan"}

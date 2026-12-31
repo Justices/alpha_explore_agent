@@ -7,8 +7,9 @@ uncertain outcomes. No caller-supplied report can increase signed ceilings.
 import json
 from datetime import datetime, timezone
 
+from alpha_research.domain.authority_control import GLOBAL_SCOPE
 from alpha_research.errors import ResearchControlError
-from alpha_research.orchestration.authority.postgresql import authority_store
+from alpha_research.orchestration.authority.storage import authority_store
 from alpha_research.orchestration.admission.research import parse_utc
 from alpha_research.state.fingerprint import fingerprint_json
 from alpha_research.orchestration.authority.canary import assert_research_canary_not_stopped
@@ -41,7 +42,7 @@ class ReferenceExternalSpendLedger:
         with self._transaction(initialize=True) as db:
             try:
                 for scope, calls, cap in (
-                    ("GLOBAL", 0, self.global_max_total_cost_usd_micros),
+                    (GLOBAL_SCOPE, 0, self.global_max_total_cost_usd_micros),
                     (self.grant_id, self.max_model_calls,
                      self.max_total_cost_usd_micros),
                 ):
@@ -52,7 +53,7 @@ class ReferenceExternalSpendLedger:
                     "external spend ledger immutable policy conflict") from exc
 
     def _verify_limits(self, db):
-        global_limit = db.limits("GLOBAL")
+        global_limit = db.limits(GLOBAL_SCOPE)
         grant_limit = db.limits(self.grant_id)
         if (global_limit is None or global_limit.calls != 0
                 or global_limit.cap != self.global_max_total_cost_usd_micros
@@ -103,7 +104,7 @@ class ReferenceExternalSpendLedger:
                         or global_committed + worst_case_usd_micros
                         > self.global_max_total_cost_usd_micros):
                     raise ResearchControlError("external model call or USD cap exhausted")
-                db.reserve(self.grant_id, task_id, attempt_id, worst_case_usd_micros)
+                db.reserve(self.grant_id, task_id, attempt_id, worst_case_usd_micros, status="RESERVED")
                 return {
                     "status": "SPEND_RESERVED_REFERENCE_ONLY",
                     "grant_id": self.grant_id, "task_id": task_id,
@@ -131,7 +132,7 @@ class ReferenceExternalSpendLedger:
         with self._transaction(write=True) as db:
             try:
                 self._verify_limits(db)
-                if not db.quarantine(self.grant_id, attempt_id, task_id):
+                if not db.change_status(self.grant_id, attempt_id, task_id, expected="RESERVED", status="UNKNOWN"):
                     raise ResearchControlError(
                         "external spend attempt not reservable as unknown")
             except ResearchControlError as exc:

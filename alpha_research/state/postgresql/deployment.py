@@ -3,6 +3,7 @@
 from hashlib import sha256
 import re
 
+from alpha_research.domain.manual_records import empty_workbench_records
 from .records import ResearchRecords
 from alpha_research.state.fingerprint import canonical_json_bytes, canonical_json_text, fingerprint_json
 from .pool import Queries
@@ -112,7 +113,7 @@ def install_schema(connection, roles, scripts, *, project=None):
 def bind_project(connection, binding, documents):
     with connection.transaction():
         queries = Queries(connection)
-        project = queries.one(sql.PROJECT, (binding.project_key,))[0]
+        project = queries.one(sql.PROJECT, (binding.project_key, canonical_json_bytes(empty_workbench_records())))[0]
         account = queries.one(sql.ACCOUNT, (binding.origin, binding.account_namespace, binding.source_type))[0]
         records = ResearchRecords(queries, account, project)
         for document in documents:

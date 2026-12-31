@@ -55,8 +55,8 @@ ALLOWED = {
     ), ("task_review",)),
     **dict.fromkeys((
         "accept_group_receipt", "admit_group", "claim_probe", "close_probe", "commit_group_results",
-        "dispatch_context", "prepare_group", "publish_unit", "retain_group_ack", "settle_group",
-        "unsent_group",
+        "dispatch_context", "prepare_group", "publish_unit", "retain_group_ack", "retain_group_diagnostic",
+        "settle_group", "unsent_group",
     ), ("task_runtime",)),
     **dict.fromkeys((
         "admit_research", "advance_session", "bind_runtime", "claim_launch", "close_launch",

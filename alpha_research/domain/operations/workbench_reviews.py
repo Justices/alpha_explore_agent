@@ -4,8 +4,9 @@ from operator import itemgetter
 
 from alpha_research.domain.pagination import page_rows
 
+from .task_facts import visible_runs
 from .common import Facts, digest, encoded
-from .reviews import assessments, effective_assessments, review_policy, saved_review_checks
+from .reviews import assessments, effective_assessments, review_policy
 
 _METRICS = ("sharpe", "fitness", "turnover", "weight", "drawdown", "coverage")
 _CURRENT = ("review_id", "candidate_status", "preferred_status")
@@ -13,7 +14,7 @@ _VERSION = ("alpha_id", "review_id", "effective", "preferred", *("current_" + k 
 
 
 def _pool(db, policy):
-    return {c["alpha_id"]: c for c in effective_assessments(db, policy, saved_review_checks(db))}
+    return {c["alpha_id"]: c for c in effective_assessments(db, policy)}
 
 
 def _metrics(row):
@@ -59,7 +60,7 @@ def evaluation_rows(db: Facts, runs, opts):
 
 def _entries(db, policy, tid):
     pool = _pool(db, policy)
-    runs = db.rows("visible_run", project_id=db.project_id, columns=("task_id", "research_id"),
+    runs = visible_runs(db, project_id=db.project_id, columns=("task_id", "research_id"),
                    **({"task_id": tid} if tid else {}))
     tasks = {r["research_id"]: r["task_id"] for r in runs}
     history = assessments(db, research_id=list(tasks))

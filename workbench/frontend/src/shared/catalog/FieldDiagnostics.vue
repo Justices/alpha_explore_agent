@@ -1,26 +1,20 @@
 <script setup>
-import { ElButton } from 'element-plus'
+import { ElButton, ElDialog } from 'element-plus'
+import 'element-plus/es/components/dialog/style/css'
 import OnDemandDetails from '../ui/OnDemandDetails.vue'
-import {computed, nextTick, ref, watch} from 'vue'
+import {computed, ref, watch} from 'vue'
 import {countText, scopeLabels, summarizeField, timeText} from './field-diagnostics.js'
 import DiagnosticFill from './DiagnosticFill.vue'
 import './field-diagnostics.css'
 
 const props=defineProps({row:{type:Object,required:true}, scope:Object})
-const dialog=ref(null), expanded=ref(false)
+const expanded=ref(false)
 const fieldId=computed(()=>props.row.field_id??props.row.id)
 const data=computed(()=>summarizeField(props.row))
 const scopeInfo=computed(()=>scopeLabels(props.row,props.scope))
 const sides=[{key:'long',label:'多头计数'},{key:'short',label:'空头计数'}]
-async function show(){
-  expanded.value=true
-  await nextTick()
-  dialog.value?.showModal()
-}
-function close(){
-  dialog.value?.close()
-  expanded.value=false
-}
+function show(){ expanded.value=true }
+function close(){ expanded.value=false }
 watch(()=>props.row,close)
 </script>
 
@@ -32,9 +26,9 @@ watch(()=>props.row,close)
     <small v-if="data.coverage!=='未知'">目录覆盖 {{data.coverage}}</small>
     <small v-if="row.profile_status==='STALE'" class="fd-stale">画像已过期</small>
   </ElButton>
-  <Teleport to="body">
-    <dialog v-if="expanded" ref="dialog" class="fd-dialog" :aria-label="fieldId+' 六维诊断'"
-            @close="expanded=false">
+  <ElDialog v-model="expanded" append-to-body destroy-on-close :show-close="false"
+    align-center class="fd-dialog" width="min(1100px, 96vw)" :aria-label="fieldId+' 六维诊断'">
+    <template #header>
       <div class="fd-head">
         <div>
           <div class="fd-kicker">
@@ -45,7 +39,8 @@ watch(()=>props.row,close)
         </div>
         <ElButton class="fd-close" autofocus aria-label="关闭六维诊断" @click="close">关闭 <span aria-hidden="true">×</span></ElButton>
       </div>
-      <div class="fd-content">
+    </template>
+    <div class="fd-content">
         <p v-if="row.description" class="fd-description">{{row.description}}</p>
         <p v-if="row.profile_status==='STALE'" class="fd-warning">本地画像已过期，下方保留历史结果。请核对每条观测的时间。</p>
         <div class="fd-summary">
@@ -113,6 +108,5 @@ watch(()=>props.row,close)
           <p>字段画像 SHA-256 <code>{{row.profile_sha256||'未记录'}}</code></p>
         </OnDemandDetails>
       </div>
-    </dialog>
-  </Teleport>
+  </ElDialog>
 </template>

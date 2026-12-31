@@ -11,7 +11,7 @@ from alpha_research.application.task_composition import (
 from alpha_research.config import default_config
 from alpha_research.domain.task_execution import current_revision
 from alpha_research.state.fingerprint import fingerprint_json
-from tests.postgresql_instance import fixture_records
+from tests.postgresql_instance import fixture_project, fixture_records
 from workbench.application.database import DatabaseWorkbench
 
 
@@ -102,8 +102,7 @@ def shared_observation(case):
     case.finish(case.task, "unresolved")
 
     case.project = uuid4()
-    case.admin.execute("INSERT INTO ar.project(project_id,project_key) VALUES(%s,%s)",
-                       (case.project, case.project.hex))
+    fixture_project(case.admin, case.project, case.project.hex)
     env = dict(case.env, ALPHA_RESEARCH_DB_PROJECT=case.project.hex,
                ALPHA_RESEARCH_DB_READ_DSN=case.dsn + " user=catalog_reader")
     with open_catalog_queries(environment=env) as catalog:

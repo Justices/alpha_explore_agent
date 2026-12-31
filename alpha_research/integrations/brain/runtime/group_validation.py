@@ -6,7 +6,7 @@ from alpha_research.integrations.brain.common import PlatformError
 from alpha_research.integrations.brain.runtime.admission import SimulationAdmission
 from alpha_research.integrations.brain.runtime.settings import SimulationSettings
 from alpha_research.simulation.platform_cache import member_fingerprints, submission_key
-from alpha_research.simulation.settings import simulation_payload
+from alpha_research.simulation.settings import simulation_family, simulation_payload
 from alpha_research.domain.inline_secrets import refuse_inline_secrets
 from alpha_research.state.fingerprint import fingerprint_json
 
@@ -35,12 +35,12 @@ def checked_group(context, batch, group_key, settings, variants, *, diagnostic=F
     names = [required_id(v["name"]) for v in variants]
     if len(set(names)) != len(names):
         raise PlatformError("Duplicate variant names")
-    native_super = kind == "super" or context["family"] == "SUPER"
+    family = simulation_family(kind, context.get("family"))
     request = {"settings": settings, "variants": variants, "dataset_id": context["dataset_id"],
                "origin_alpha_id": context["origin_alpha_id"], "label": ("probe_" if diagnostic else "") + group_key,
-               "type": "SUPER" if native_super else "REGULAR"}
+               "type": family}
     choices = context["settings"]["instrument_options"]
-    if native_super:
+    if family == "SUPER":
         SimulationAdmission.validate_super_inputs(settings, context["settings"]["simulation_settings_schema"], choices)
         if len(variants) != 1 or not variants[0].get("research"):
             raise PlatformError("Native Super requires one documented selection and combo")

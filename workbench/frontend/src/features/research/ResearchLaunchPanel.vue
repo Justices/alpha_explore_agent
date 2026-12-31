@@ -1,5 +1,5 @@
 <script setup>
-import { ElAlert, ElButton, ElCheckbox, ElInput, ElOption, ElSelect, ElSwitch } from 'element-plus'
+import { ElAlert, ElButton, ElCheckbox, ElInput, ElOption, ElSelect, ElSwitch, ElTag } from 'element-plus'
 import OnDemandDetails from '../../shared/ui/OnDemandDetails.vue'
 import CopyText from '../../shared/ui/CopyText.vue'
 import { confirmAction } from '../../shared/ui/confirm.js'
@@ -59,6 +59,15 @@ const universes = computed(() => [...new Set(scopes.value.filter(s => s.region =
 const delays = computed(() => [...new Set(scopes.value.filter(s => s.region === form.region).map(s => s.delay))].sort((a,b)=>a-b))
 const datasets = computed(() => catalog.value?.items || [])
 const shownDatasets = computed(() => datasets.value)
+const workflowSummary = computed(() => ({
+  regular: form.ppa ? 'Regular / PPA' : 'Regular',
+  super: 'Super Alpha',
+  optimization: '指定 Alpha 优化'
+})[form.workflow] || form.workflow)
+function removeSelectedId(id) {
+  if (catalogLoading.value || bulkBusy.value) return
+  selectDatasets(selected.value.filter(x => x !== id))
+}
 const scopeReady = computed(() => form.workflow === 'optimization'
   ? (!form.region || regions.value.includes(form.region))
   : !!form.region && regions.value.includes(form.region))
@@ -354,198 +363,291 @@ onUnmounted(() => {disposed=true;clearTimeout(datasetSearchTimer);cancelDatasetB
 </script>
 
 <template>
-  <StatePanel title="选择研究范围">
-    <template #actions>
-      <ElButton :disabled="busy || optionsLoading || !store.credentials?.configured" @click="refreshOptions(true)">刷新平台范围</ElButton>
-    </template>
-    <ElAlert v-if="store.errors.credentials" type="error" :closable="false" show-icon :title="store.errors.credentials" />
-    <div v-if="!store.credentials?.configured" class="notice warn-text">
-      {{store.credentials?.saved?'本机已保存凭证，请重新登录 BRAIN。':'请先配置 BRAIN 凭证。'}}
-      <RouterLink to="/system">前往运行配置</RouterLink>
-    </div>
-    <div class="form-grid">
-      <label class="form-field">
-        <span>任务名称</span>
-        <ElInput v-model="form.task_name" aria-label="任务名称" maxlength="80" clearable
-          placeholder="选填，默认显示研究对象" :disabled="busy"/>
-      </label>
-      <div class="form-field">
-        <span>研究类型</span>
-        <ElSelect v-model="form.workflow" aria-label="研究类型" @change="changeWorkflow">
-          <ElOption value="regular" label="Regular / PPA"/>
-          <ElOption value="super" label="Super Alpha"/>
-          <ElOption value="optimization" label="指定 Alpha 优化"/>
-        </ElSelect>
-      </div>
-      <div class="form-field">
-        <span>地区 Region{{form.workflow==='optimization'?'（以来源为准）':'（必选）'}}</span>
-        <ElSelect v-model="form.region" aria-label="Region" filterable clearable value-on-clear=""
-          :disabled="optionsLoading || !store.credentials?.configured" @change="changeRegion"
-          :placeholder="form.workflow==='optimization'?'从来源 Alpha 自动确定':'选择地区'">
-          <ElOption v-for="region in regions" :key="region" :label="region" :value="region"/>
-        </ElSelect>
-      </div>
-      <template v-if="form.workflow==='regular'">
-        <div class="form-field"><span>延迟天数 Delay</span><ElInput aria-label="Delay" model-value="1" readonly/></div>
-        <div class="form-field">
-          <span>股票池 Universe（可选）</span>
-          <ElSelect v-model="form.universe" aria-label="Universe" filterable clearable value-on-clear=""
-            placeholder="探索全部有效 Universe" :disabled="!form.region" @change="changeUniverse">
-            <ElOption v-for="u in universes" :key="u" :value="u" :label="u"/>
-          </ElSelect>
-        </div>
-        <div class="form-field">
-          <span>分类 Category（可选）</span>
-          <ElSelect v-model="form.category" aria-label="Category" filterable clearable value-on-clear=""
-            placeholder="探索所有 Category" :disabled="!categoryOptions.length||catalogLoading">
-            <ElOption v-for="c in categoryOptions" :key="c.id" :value="c.id" :label="c.name||c.id"/>
-          </ElSelect>
-        </div>
-        <div class="full">
-          <p v-if="!form.region" class="muted">先选择地区，再按需限定股票池、分类和数据集。留空的可选项将探索全部有效范围。</p>
-          <template v-else>
-            <strong>Dataset（可多选，不选则按有效范围自动探索）</strong>
-            <p class="notice">{{ catalogLoading ? '目录读取中…' : catalogStatus }}</p>
-            <ElAlert v-if="catalogError" type="error" :closable="false" show-icon :title="catalogError" />
-            <div v-if="selectionInvalidated" role="alert" class="notice warn-text">
-              研究范围或目录版本已变化，请重新选择 Dataset。
-              <ElButton :disabled="catalogLoading||!catalog?.complete" @click="clearDatasetSelection">改为不限定 Dataset</ElButton>
-            </div>
-            <template v-if="catalog">
-              <ElInput v-model="search" type="search" aria-label="搜索 Dataset ID 或名称" placeholder="搜索 Dataset ID 或名称" clearable/>
-              <div class="dataset-list">
-                <ElCheckbox v-for="row in shownDatasets" :key="row.id" :model-value="selected.includes(row.id)"
-                  :disabled="catalogLoading||bulkBusy" @change="toggleDataset(row.id)">
-                  {{ row.id }} · {{ row.name || '名称未提供' }}
-                </ElCheckbox>
-                <p v-if="!catalogLoading && catalog.complete && !shownDatasets.length" class="notice">没有匹配的数据集，请调整搜索或分类。</p>
-              </div>
-              <PaginationControls :result="catalog" :page-size="datasetPageSize" :busy="catalogLoading||bulkBusy" :sizes="[20,50,100]" @page="changeDatasetPage" @size="changeDatasetPageSize" />
-              <p class="muted">已选择 {{ selected.length }} 个 Dataset（跨页保留选择）</p>
-              <BulkSelection :keys="shownDatasets.map(row=>row.id)" :selected="selected" :busy="catalogLoading||bulkBusy||fieldPreparationBusy||!catalog?.complete" all-results @select-page="selectAllShownDatasets" @select-all="selectAllMatchingDatasets" @deselect-page="deselectDatasetPage" @clear="clearDatasetSelection"/>
-            </template>
-            <p v-if="bulkBusy" class="notice" role="status">正在读取全部匹配 Dataset…</p>
-            <div class="actions">
-              <ElButton :disabled="catalogLoading || !store.credentials?.configured" @click="refreshDatasetCatalog">刷新 Dataset 目录</ElButton>
-            </div>
-          </template>
-          <OnDemandDetails class="catalog-tools" label="提前准备目录（可选）">
-            <p>研究时会按需读取字段与算子。提前准备只读取平台元数据。</p>
-            <div class="actions">
-            <ElButton :disabled="!selected.length || bulkBusy || !catalog?.complete || fieldPreparationBusy || operatorPreparationBusy" @click="prepareSelectedFieldCatalog">{{ fieldPreparationBusy ? '准备字段目录中…' : '预先准备所选 Dataset 字段目录' }}</ElButton>
-            <ElButton :disabled="operatorPreparationBusy || fieldPreparationBusy || !store.credentials?.configured" @click="prepareOperatorDirectory">{{ operatorPreparationBusy ? '准备算子目录中…' : '预先准备算子目录' }}</ElButton>
-            </div>
-          </OnDemandDetails>
-          <p v-if="directoryNotice" class="notice" role="status">{{ directoryNotice }}</p>
-          <ElAlert v-if="directoryError" type="error" :closable="false" show-icon :title="directoryError" />
-        </div>
+  <div class="launch-layout">
+    <StatePanel title="选择研究范围" class="launch-form-panel">
+      <template #actions>
+        <ElButton :disabled="busy || optionsLoading || !store.credentials?.configured" @click="refreshOptions(true)">刷新平台范围</ElButton>
       </template>
-      <template v-if="form.workflow==='super'">
-        <div class="form-field">
-          <span>Super Delay（可选）</span>
-          <ElSelect v-model="form.delay" aria-label="Super Delay" placeholder="使用配置范围" clearable value-on-clear="" :disabled="!form.region">
-            <ElOption v-for="d in delays" :key="d" :value="String(d)" :label="'D'+d"/>
-          </ElSelect>
-        </div>
-      </template>
-      <div v-if="form.workflow==='optimization'" class="form-field">
-        <span>来源 Alpha ID</span><ElInput v-model="form.alpha_id" aria-label="来源 Alpha ID" placeholder="输入原 Alpha ID" clearable/>
+      <ElAlert v-if="store.errors.credentials" type="error" :closable="false" show-icon :title="store.errors.credentials" />
+      <div v-if="!store.credentials?.configured" class="notice warn-text">
+        {{store.credentials?.saved?'本机已保存凭证，请重新登录 BRAIN。':'请先配置 BRAIN 凭证。'}}
+        <RouterLink to="/system">前往运行配置</RouterLink>
       </div>
-      <h3 class="full">研究目标与预算</h3>
-      <template v-if="form.workflow==='regular'">
-        <label>回测槽位（1–8）<ElInput v-model.number="form.simulation_slots" type="number" min="1" max="8" step="1" /></label>
-        <label>每 Dataset 批次预算（可选）<ElInput v-model.number="form.max_batches" type="number" min="1" step="1" placeholder="沿用配置" /></label>
-        <label>回测总预算（可选）<ElInput v-model.number="form.max_simulations" type="number" min="1" step="1" placeholder="沿用配置" /></label>
-        <div class="actions launch-options">
-          <ElSwitch v-model="form.continuous" aria-label="自动持续研究" active-text="自动持续研究"/>
-          <ElSwitch v-if="!form.continuous" v-model="form.optimize_selected" active-text="授权每个 Dataset 复盘后优化一个来源" />
-          <ElCheckbox v-model="form.ppa">PPA Profile</ElCheckbox>
-        </div>
-      </template>
-      <label v-if="form.workflow!=='regular'">最大研究轮次（1–20）<ElInput v-model.number="form.max_iterations" type="number" min="1" max="20" /></label>
-      <div class="full form-field">
-        <span>{{form.workflow==='optimization'?'优化目标':'研究目标'}}</span>
-        <ElInput v-model="form.objective" type="textarea" :rows="3" resize="vertical"
-          :aria-label="form.workflow==='optimization'?'优化目标':'研究目标'"/>
-      </div>
-      <div class="full form-field">
-        <ElSwitch v-model="form.goal_enabled" :disabled="!goalsAvailable" aria-label="达标后自动停止" active-text="达标后自动停止"/>
-        <span v-if="!goalsAvailable" class="muted">当前服务未提供可核验的停止条件。</span>
-        <span v-else-if="form.goal_enabled" class="muted">按不同 Alpha 计数。达标后停止新增实验，已发出的回测和到期复盘仍会收尾。</span>
-      </div>
-      <template v-if="form.goal_enabled && goalsAvailable">
-        <label>目标资格
-          <ElSelect v-model="form.goal_qualification" aria-label="目标资格">
-            <ElOption label="候选 Candidate" value="CANDIDATE"/>
-            <ElOption label="优选 Preferred" value="PREFERRED"/>
-          </ElSelect>
+      <div class="form-grid">
+        <label class="form-field">
+          <span>任务名称</span>
+          <ElInput v-model="form.task_name" aria-label="任务名称" maxlength="80" clearable
+            placeholder="选填，默认显示研究对象" :disabled="busy"/>
         </label>
-        <label>目标数量<ElInput v-model="form.goal_count" type="number" min="1" step="1" aria-label="目标数量"/></label>
-        <label>Margin 严格大于（bp）<ElInput v-model="form.goal_margin" type="number" step="any" placeholder="选填" aria-label="Margin 严格大于（bp）"/></label>
-        <ElCheckbox v-if="form.workflow==='regular' && !form.continuous && form.optimize_selected"
-          v-model="form.goal_include_children">计入直属优化成果</ElCheckbox>
-      </template>
-      <div v-for="[key,label] in [['lead','研究规划 Lead'],['executor','研究执行 Executor']]" :key="key" class="form-field">
-        <span>{{label}}</span>
-        <ElSelect v-model="form[key]" :aria-label="label" filterable clearable value-on-clear=""
-          placeholder="请选择模型 / Agent" :disabled="!models.length">
-          <ElOption v-for="m in models" :key="m.id" :label="m.id" :value="m.id">
-            {{m.id}} <span class="muted">{{m.kind}} / {{m.provider}}</span>
-          </ElOption>
-        </ElSelect>
+        <div class="form-field">
+          <span>研究类型</span>
+          <ElSelect v-model="form.workflow" aria-label="研究类型" @change="changeWorkflow">
+            <ElOption value="regular" label="Regular / PPA"/>
+            <ElOption value="super" label="Super Alpha"/>
+            <ElOption value="optimization" label="指定 Alpha 优化"/>
+          </ElSelect>
+        </div>
+        <div class="form-field">
+          <span>地区 Region{{form.workflow==='optimization'?'（以来源为准）':'（必选）'}}</span>
+          <ElSelect v-model="form.region" aria-label="Region" filterable clearable value-on-clear=""
+            :disabled="optionsLoading || !store.credentials?.configured" @change="changeRegion"
+            :placeholder="form.workflow==='optimization'?'从来源 Alpha 自动确定':'选择地区'">
+            <ElOption v-for="region in regions" :key="region" :label="region" :value="region"/>
+          </ElSelect>
+        </div>
+        <template v-if="form.workflow==='regular'">
+          <div class="form-field"><span>延迟天数 Delay</span><ElInput aria-label="Delay" model-value="1" readonly/></div>
+          <div class="form-field">
+            <span>股票池 Universe（可选）</span>
+            <ElSelect v-model="form.universe" aria-label="Universe" filterable clearable value-on-clear=""
+              placeholder="探索全部有效 Universe" :disabled="!form.region" @change="changeUniverse">
+              <ElOption v-for="u in universes" :key="u" :value="u" :label="u"/>
+            </ElSelect>
+          </div>
+          <div class="form-field">
+            <span>分类 Category（可选）</span>
+            <ElSelect v-model="form.category" aria-label="Category" filterable clearable value-on-clear=""
+              placeholder="探索所有 Category" :disabled="!categoryOptions.length||catalogLoading">
+              <ElOption v-for="c in categoryOptions" :key="c.id" :value="c.id" :label="c.name||c.id"/>
+            </ElSelect>
+          </div>
+          <div class="full">
+            <p v-if="!form.region" class="muted">先选择地区，再按需限定股票池、分类和数据集。留空的可选项将探索全部有效范围。</p>
+            <template v-else>
+              <strong>Dataset（可多选，不选则按有效范围自动探索）</strong>
+              <p class="notice">{{ catalogLoading ? '目录读取中…' : catalogStatus }}</p>
+              <ElAlert v-if="catalogError" type="error" :closable="false" show-icon :title="catalogError" />
+              <div v-if="selectionInvalidated" role="alert" class="notice warn-text">
+                研究范围或目录版本已变化，请重新选择 Dataset。
+                <ElButton :disabled="catalogLoading||!catalog?.complete" @click="clearDatasetSelection">改为不限定 Dataset</ElButton>
+              </div>
+              <div v-if="selected.length" class="selected-chips" aria-label="已选择的 Dataset">
+                <ElTag v-for="id in selected.slice(0, 12)" :key="id" closable size="small" round
+                  :disabled="catalogLoading||bulkBusy" @close="removeSelectedId(id)">{{ id }}</ElTag>
+                <span v-if="selected.length > 12" class="muted">等共 {{ selected.length }} 个</span>
+              </div>
+              <template v-if="catalog">
+                <ElInput v-model="search" type="search" aria-label="搜索 Dataset ID 或名称" placeholder="搜索 Dataset ID 或名称" clearable/>
+                <div class="dataset-list">
+                  <ElCheckbox v-for="row in shownDatasets" :key="row.id" :model-value="selected.includes(row.id)"
+                    :disabled="catalogLoading||bulkBusy" @change="toggleDataset(row.id)">
+                    {{ row.id }} · {{ row.name || '名称未提供' }}
+                  </ElCheckbox>
+                  <p v-if="!catalogLoading && catalog.complete && !shownDatasets.length" class="notice">没有匹配的数据集，请调整搜索或分类。</p>
+                </div>
+                <PaginationControls :result="catalog" :page-size="datasetPageSize" :busy="catalogLoading||bulkBusy" :sizes="[20,50,100]" @page="changeDatasetPage" @size="changeDatasetPageSize" />
+                <p class="muted">已选择 {{ selected.length }} 个 Dataset（跨页保留选择）</p>
+                <BulkSelection :keys="shownDatasets.map(row=>row.id)" :selected="selected" :busy="catalogLoading||bulkBusy||fieldPreparationBusy||!catalog?.complete" all-results @select-page="selectAllShownDatasets" @select-all="selectAllMatchingDatasets" @deselect-page="deselectDatasetPage" @clear="clearDatasetSelection"/>
+              </template>
+              <p v-if="bulkBusy" class="notice" role="status">正在读取全部匹配 Dataset…</p>
+              <div class="actions">
+                <ElButton :disabled="catalogLoading || !store.credentials?.configured" @click="refreshDatasetCatalog">刷新 Dataset 目录</ElButton>
+              </div>
+            </template>
+            <OnDemandDetails class="catalog-tools" label="提前准备目录（可选）">
+              <p>研究时会按需读取字段与算子。提前准备只读取平台元数据。</p>
+              <div class="actions">
+              <ElButton :disabled="!selected.length || bulkBusy || !catalog?.complete || fieldPreparationBusy || operatorPreparationBusy" @click="prepareSelectedFieldCatalog">{{ fieldPreparationBusy ? '准备字段目录中…' : '预先准备所选 Dataset 字段目录' }}</ElButton>
+              <ElButton :disabled="operatorPreparationBusy || fieldPreparationBusy || !store.credentials?.configured" @click="prepareOperatorDirectory">{{ operatorPreparationBusy ? '准备算子目录中…' : '预先准备算子目录' }}</ElButton>
+              </div>
+            </OnDemandDetails>
+            <p v-if="directoryNotice" class="notice" role="status">{{ directoryNotice }}</p>
+            <ElAlert v-if="directoryError" type="error" :closable="false" show-icon :title="directoryError" />
+          </div>
+        </template>
+        <template v-if="form.workflow==='super'">
+          <div class="form-field">
+            <span>Super Delay（可选）</span>
+            <ElSelect v-model="form.delay" aria-label="Super Delay" placeholder="使用配置范围" clearable value-on-clear="" :disabled="!form.region">
+              <ElOption v-for="d in delays" :key="d" :value="String(d)" :label="'D'+d"/>
+            </ElSelect>
+          </div>
+        </template>
+        <div v-if="form.workflow==='optimization'" class="form-field">
+          <span>来源 Alpha ID</span><ElInput v-model="form.alpha_id" aria-label="来源 Alpha ID" placeholder="输入原 Alpha ID" clearable/>
+        </div>
+        <h3 class="full">研究目标与预算</h3>
+        <template v-if="form.workflow==='regular'">
+          <label>回测槽位（1–8）<ElInput v-model.number="form.simulation_slots" type="number" min="1" max="8" step="1" /></label>
+          <label>每 Dataset 批次预算（可选）<ElInput v-model.number="form.max_batches" type="number" min="1" step="1" placeholder="沿用配置" /></label>
+          <label>回测总预算（可选）<ElInput v-model.number="form.max_simulations" type="number" min="1" step="1" placeholder="沿用配置" /></label>
+          <div class="actions launch-options">
+            <ElSwitch v-model="form.continuous" aria-label="自动持续研究" active-text="自动持续研究"/>
+            <ElSwitch v-if="!form.continuous" v-model="form.optimize_selected" active-text="授权每个 Dataset 复盘后优化一个来源" />
+            <ElCheckbox v-model="form.ppa">PPA Profile</ElCheckbox>
+          </div>
+        </template>
+        <label v-if="form.workflow!=='regular'">最大研究轮次（1–20）<ElInput v-model.number="form.max_iterations" type="number" min="1" max="20" /></label>
+        <div class="full form-field">
+          <span>{{form.workflow==='optimization'?'优化目标':'研究目标'}}</span>
+          <ElInput v-model="form.objective" type="textarea" :rows="3" resize="vertical"
+            :aria-label="form.workflow==='optimization'?'优化目标':'研究目标'"/>
+        </div>
+        <div class="full form-field">
+          <ElSwitch v-model="form.goal_enabled" :disabled="!goalsAvailable" aria-label="达标后自动停止" active-text="达标后自动停止"/>
+          <span v-if="!goalsAvailable" class="muted">当前服务未提供可核验的停止条件。</span>
+          <span v-else-if="form.goal_enabled" class="muted">按不同 Alpha 计数。达标后停止新增实验，已发出的回测和到期复盘仍会收尾。</span>
+        </div>
+        <template v-if="form.goal_enabled && goalsAvailable">
+          <label>目标资格
+            <ElSelect v-model="form.goal_qualification" aria-label="目标资格">
+              <ElOption label="候选 Candidate" value="CANDIDATE"/>
+              <ElOption label="优选 Preferred" value="PREFERRED"/>
+            </ElSelect>
+          </label>
+          <label>目标数量<ElInput v-model="form.goal_count" type="number" min="1" step="1" aria-label="目标数量"/></label>
+          <label>Margin 严格大于（bp）<ElInput v-model="form.goal_margin" type="number" step="any" placeholder="选填" aria-label="Margin 严格大于（bp）"/></label>
+          <ElCheckbox v-if="form.workflow==='regular' && !form.continuous && form.optimize_selected"
+            v-model="form.goal_include_children">计入直属优化成果</ElCheckbox>
+        </template>
+        <h3 class="full">模型与 Agent</h3>
+        <div v-for="[key,label] in [['lead','研究规划 Lead'],['executor','研究执行 Executor']]" :key="key" class="form-field">
+          <span>{{label}}</span>
+          <ElSelect v-model="form[key]" :aria-label="label" filterable clearable value-on-clear=""
+            placeholder="请选择模型 / Agent" :disabled="!models.length">
+            <ElOption v-for="m in models" :key="m.id" :label="m.id" :value="m.id">
+              {{m.id}} <span class="muted">{{m.kind}} / {{m.provider}}</span>
+            </ElOption>
+          </ElSelect>
+        </div>
       </div>
-    </div>
-    <p v-if="store.errors.slots" class="warn-text" role="alert">{{store.errors.slots}}</p>
-    <CapacitySummary v-else :capacity="store.slots" :loading="store.loading" />
-    <ElAlert v-if="store.credentials?.configured && !guardReady" type="warning" :closable="false" show-icon
-      title="当前服务尚不支持跨页重复检查，已暂停新建研究。请使用更新后的工作台，已有任务仍可查看。"/>
-    <div class="actions launch-actions">
-      <ElButton :loading="activity==='plan'" :disabled="!planReady" @click="submit('plan')">范围预检（无 Simulation）</ElButton>
-      <ElButton type="primary" :loading="activity==='research'" :disabled="!researchReady" @click="submit('research')">启动研究（可能真实回测）</ElButton>
-    </div>
-    <p v-if="launchHint && (form.region || form.workflow==='optimization')" role="status">{{launchHint}}</p>
-    <p v-if="receipt && !existingTaskId" class="notice launch-receipt" role="status">
-      <template v-if="receipt.deleted">原研究请求已受理，任务已删除。</template>
-      <template v-else>
-        <strong>{{duplicate ? '研究请求已受理' : '上次研究请求已受理'}}</strong>
-        <span v-if="receiptStatus">回执状态 · {{ statusLabel(receiptStatus) }}</span>
-        <RouterLink :to="{name:'task-detail',params:{taskId:receipt.task_id}}">查看本次任务</RouterLink>
-      </template>
-    </p>
-    <div v-if="duplicate && !blocked" class="notice launch-receipt">
-      <template v-if="existingTaskId">
-        <strong role="status">已有相同参数的研究，本次未新建任务。</strong>
-        <RouterLink :to="{name:'task-detail',params:{taskId:existingTaskId}}">查看已有任务</RouterLink>
-      </template>
-      <span v-if="allowRepeat" role="status">已选择另建任务。点击“启动研究”后仍需确认。</span>
-      <template v-else>
-        <span v-if="!existingTaskId">{{receipt ? '相同参数不会重复提交。' : '当前参数与上次已受理的研究相同。'}}</span>
-        <ElButton v-if="!receipt && !existingTaskId" :disabled="busy" @click="reconcile(lastId)">核对上次回执</ElButton>
-        <ElButton :disabled="busy || !repeatTarget" @click="allowRepeat=true">准备另建相同任务</ElButton>
-      </template>
-    </div>
-    <p v-if="planResult" class="notice" role="status">范围预检已返回，本次预检未创建研究任务。</p>
-    <ElAlert v-if="error" type="error" :closable="false" show-icon :title="error" />
-    <ElAlert v-if="storageError" type="error" :closable="false" show-icon :title="storageError" />
-    <p v-if="pendingId && activity!=='research'" class="notice launch-receipt" role="status">
-      <span v-if="activity==='restore' || (activity==='lookup' && lookup===pendingId)">正在核对原研究请求…</span>
-      <span v-else class="warn-text">尚未确认研究请求是否受理。请按原号核对，勿重复提交。</span>
-      <CopyText :value="pendingId" :display="'原操作号 '+pendingId" label="复制原操作号" />
-      <ElButton :disabled="busy" @click="reconcile(pendingId)">刷新本地状态并核对</ElButton>
-    </p>
-    <OnDemandDetails label="按原操作号查询启动回执">
-      <label>原操作号<ElInput v-model="lookup" :disabled="busy" maxlength="32"/></label>
-      <ElButton :disabled="busy || !lookup" @click="reconcile(lookup)">查询启动回执</ElButton>
-      <p v-if="lookupReceipt" role="status">{{lookupReceipt.accepted ? (lookupReceipt.deleted ? '原任务已删除' : '原请求已受理') : '尚未查到受理记录'}}</p>
-      <RouterLink v-if="lookupReceipt?.accepted && lookupReceipt.task_id" :to="{name:'task-detail',params:{taskId:lookupReceipt.task_id}}">查看原任务</RouterLink>
-    </OnDemandDetails>
-    <OnDemandDetails label="请求范围预览"><pre class="detail">{{ preview }}</pre></OnDemandDetails>
-    <OnDemandDetails v-if="planResult" label="范围预检结果"><pre class="detail">{{ JSON.stringify(planResult,null,2) }}</pre></OnDemandDetails>
-    <OnDemandDetails v-if="receipt" label="服务端操作回执"><pre class="detail">{{ JSON.stringify(receipt,null,2) }}</pre></OnDemandDetails>
-  </StatePanel>
+    </StatePanel>
+
+    <aside class="panel launch-summary" aria-label="研究配置摘要与启动">
+      <div class="panel-head"><h2>配置摘要与启动</h2></div>
+      <dl class="summary-list">
+        <div><dt>工作流</dt><dd>{{ workflowSummary }}</dd></div>
+        <div><dt>范围</dt><dd>{{ [form.region || '未选地区', form.workflow==='regular' ? 'D1' : (form.delay ? 'D'+form.delay : ''), form.universe, form.category].filter(Boolean).join(' / ') }}</dd></div>
+        <div v-if="form.workflow==='regular'"><dt>Dataset</dt><dd>{{ selected.length ? '已选 ' + selected.length + ' 个' : '自动探索全部符合条件' }}</dd></div>
+        <div v-if="form.workflow==='regular'"><dt>槽位 / 预算</dt><dd>{{ form.simulation_slots }} 槽 · 批次 {{ form.max_batches || '默认' }} · 总计 {{ form.max_simulations || '默认' }}</dd></div>
+        <div v-else><dt>最大轮次</dt><dd>{{ form.max_iterations }} 轮</dd></div>
+        <div v-if="form.lead || form.executor"><dt>模型</dt><dd>{{ [form.lead || '未选', form.executor || '未选'].join(' / ') }}</dd></div>
+        <div v-if="form.goal_enabled && goalsAvailable"><dt>停止条件</dt><dd>{{ form.goal_qualification }} ≥ {{ form.goal_count }} 个<template v-if="form.goal_margin"> · Margin &gt; {{ form.goal_margin }} bp</template></dd></div>
+      </dl>
+      <p v-if="store.errors.slots" class="warn-text notice" role="alert">{{store.errors.slots}}</p>
+      <CapacitySummary v-else :capacity="store.slots" :loading="store.loading" />
+      <ElAlert v-if="store.credentials?.configured && !guardReady" type="warning" :closable="false" show-icon
+        title="当前服务尚不支持跨页重复检查，已暂停新建研究。请使用更新后的工作台，已有任务仍可查看。"/>
+      <div class="launch-actions-stack">
+        <ElButton type="primary" :loading="activity==='research'" :disabled="!researchReady" @click="submit('research')">启动研究（可能真实回测）</ElButton>
+        <ElButton :loading="activity==='plan'" :disabled="!planReady" @click="submit('plan')">范围预检（无 Simulation）</ElButton>
+      </div>
+      <p v-if="launchHint && (form.region || form.workflow==='optimization')" class="notice" role="status">{{launchHint}}</p>
+      <p v-if="receipt && !existingTaskId" class="notice launch-receipt" role="status">
+        <template v-if="receipt.deleted">原研究请求已受理，任务已删除。</template>
+        <template v-else>
+          <strong>{{duplicate ? '研究请求已受理' : '上次研究请求已受理'}}</strong>
+          <span v-if="receiptStatus">回执状态 · {{ statusLabel(receiptStatus) }}</span>
+          <RouterLink :to="{name:'task-detail',params:{taskId:receipt.task_id}}">查看本次任务</RouterLink>
+        </template>
+      </p>
+      <div v-if="duplicate && !blocked" class="notice launch-receipt">
+        <template v-if="existingTaskId">
+          <strong role="status">已有相同参数的研究，本次未新建任务。</strong>
+          <RouterLink :to="{name:'task-detail',params:{taskId:existingTaskId}}">查看已有任务</RouterLink>
+        </template>
+        <span v-if="allowRepeat" role="status">已选择另建任务。点击“启动研究”后仍需确认。</span>
+        <template v-else>
+          <span v-if="!existingTaskId">{{receipt ? '相同参数不会重复提交。' : '当前参数与上次已受理的研究相同。'}}</span>
+          <ElButton v-if="!receipt && !existingTaskId" :disabled="busy" @click="reconcile(lastId)">核对上次回执</ElButton>
+          <ElButton :disabled="busy || !repeatTarget" @click="allowRepeat=true">准备另建相同任务</ElButton>
+        </template>
+      </div>
+      <p v-if="planResult" class="notice" role="status">范围预检已返回，本次预检未创建研究任务。</p>
+      <ElAlert v-if="error" type="error" :closable="false" show-icon :title="error" />
+      <ElAlert v-if="storageError" type="error" :closable="false" show-icon :title="storageError" />
+      <p v-if="pendingId && activity!=='research'" class="notice launch-receipt" role="status">
+        <span v-if="activity==='restore' || (activity==='lookup' && lookup===pendingId)">正在核对原研究请求…</span>
+        <span v-else class="warn-text">尚未确认研究请求是否受理。请按原号核对，勿重复提交。</span>
+        <CopyText :value="pendingId" :display="'原操作号 '+pendingId" label="复制原操作号" />
+        <ElButton :disabled="busy" @click="reconcile(pendingId)">刷新本地状态并核对</ElButton>
+      </p>
+      <OnDemandDetails label="按原操作号查询启动回执">
+        <label>原操作号<ElInput v-model="lookup" :disabled="busy" maxlength="32"/></label>
+        <ElButton :disabled="busy || !lookup" @click="reconcile(lookup)">查询启动回执</ElButton>
+        <p v-if="lookupReceipt" role="status">{{lookupReceipt.accepted ? (lookupReceipt.deleted ? '原任务已删除' : '原请求已受理') : '尚未查到受理记录'}}</p>
+        <RouterLink v-if="lookupReceipt?.accepted && lookupReceipt.task_id" :to="{name:'task-detail',params:{taskId:lookupReceipt.task_id}}">查看原任务</RouterLink>
+      </OnDemandDetails>
+      <OnDemandDetails label="请求范围预览"><pre class="detail">{{ preview }}</pre></OnDemandDetails>
+      <OnDemandDetails v-if="planResult" label="范围预检结果"><pre class="detail">{{ JSON.stringify(planResult,null,2) }}</pre></OnDemandDetails>
+      <OnDemandDetails v-if="receipt" label="服务端操作回执"><pre class="detail">{{ JSON.stringify(receipt,null,2) }}</pre></OnDemandDetails>
+    </aside>
+  </div>
 </template>
 
 <style scoped>
-.launch-receipt{display:flex;align-items:center;flex-wrap:wrap;gap:8px 14px;overflow-wrap:anywhere}
-.launch-receipt strong{color:var(--teal)}
+.launch-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(290px, 340px);
+  gap: var(--space-4);
+  align-items: start;
+}
+.launch-form-panel {
+  margin-bottom: 0;
+}
+.launch-summary {
+  position: sticky;
+  top: 76px;
+  display: grid;
+  gap: 6px;
+  margin-bottom: 0;
+}
+.summary-list {
+  display: grid;
+  gap: 8px;
+  margin: 0 17px 10px;
+  padding: 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-sunken);
+  font-size: 13px;
+}
+.summary-list > div {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr);
+  gap: 8px;
+}
+.summary-list dt {
+  color: var(--text-secondary);
+}
+.summary-list dd {
+  margin: 0;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.launch-actions-stack {
+  display: grid;
+  gap: 8px;
+  padding: 0 17px 12px;
+}
+.launch-actions-stack .el-button {
+  width: 100%;
+  margin: 0;
+}
+.selected-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 6px 0 10px;
+}
+.launch-receipt {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  overflow-wrap: anywhere;
+}
+.launch-receipt strong {
+  color: var(--color-primary);
+}
+@media (max-width: 1040px) {
+  .launch-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .launch-summary {
+    position: static;
+  }
+}
 </style>

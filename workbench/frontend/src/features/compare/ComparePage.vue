@@ -4,18 +4,18 @@ import 'element-plus/es/components/input/style/css'
 import 'element-plus/es/components/checkbox/style/css'
 import SelectField from '../../shared/ui/SelectField.vue'
 import {computed,ref,watch,onUnmounted} from 'vue'
-import {useRoute} from 'vue-router'
+import {useRoute,useRouter} from 'vue-router'
 import {useWorkbenchStore} from '../../shared/state/workbench.js'
 import StatePanel from '../../shared/ui/StatePanel.vue'
 import PaginationControls from '../../shared/ui/PaginationControls.vue'
 import BulkSelection from '../../shared/ui/BulkSelection.vue'
 import {mergeSelection,removeSelectionKeys} from '../../shared/ui/bulk-selection.js'
-import {comparisonFields,getValue} from './compare.js'
+import {bestMetricKeys,comparisonFields,getValue} from './compare.js'
 import {resultRows} from './result-rows.js'
 import {readAlphaPage} from '../../shared/api/alpha-results.js'
 import {readSimulationPage} from '../../shared/api/research.js'
 import {usePagedQuery} from '../../shared/state/usePagedQuery.js'
-const store=useWorkbenchStore(),route=useRoute()
+const store=useWorkbenchStore(),route=useRoute(),router=useRouter()
 const values=value=>Array.isArray(value)?value.filter(v=>typeof v==='string'&&v):typeof value==='string'&&value?[value]:[]
 const selection=ref([...new Set([...values(route.query.agent).map(id=>'agent:'+id),...values(route.query.manual).map(id=>'manual:'+id),...values(route.query.simulation).map(id=>'simulation:'+id)])].slice(0,4))
 const source=ref(route.query.simulation?'simulation':'agent'),search=ref('')
@@ -23,9 +23,21 @@ const readResults=(kind,args)=>kind==='simulation'?readSimulationPage({...args,v
 const picking=ref(!selection.value.length)
 const browser=usePagedQuery(args=>readResults(source.value,args),{initialDirection:'asc',initialLoad:picking.value})
 const coreFields=new Set(['source','region','simulationStatus','status','preferred','metrics.sharpe','metrics.fitness','metrics.turnover','metrics.drawdown','metrics.prod','metrics.self'])
-const expanded=ref(false)
+const expanded=ref(route.query.expanded==='1')
 const visibleFields=computed(()=>expanded.value ? comparisonFields : comparisonFields.filter(([field])=>
   coreFields.has(field) && (field!=='simulationStatus'||selected.value.some(row=>row.readbackAvailable))))
+const bestByField=computed(()=>Object.fromEntries(visibleFields.value.map(([field])=>[field,bestMetricKeys(selected.value,field)])))
+function syncQuery(){
+  const query={}
+  const agent=selection.value.filter(k=>k.startsWith('agent:')).map(k=>k.slice(6))
+  const manual=selection.value.filter(k=>k.startsWith('manual:')).map(k=>k.slice(7))
+  const simulation=selection.value.filter(k=>k.startsWith('simulation:')).map(k=>k.slice(11))
+  if(agent.length)query.agent=agent
+  if(manual.length)query.manual=manual
+  if(simulation.length)query.simulation=simulation
+  if(expanded.value)query.expanded='1'
+  router.replace({name:'compare',query}).catch(()=>{})
+}
 const {result,items,error,loading,query,pageSize,go,search:applySearch,resize}=browser
 const filtered=computed(()=>resultRows(source.value,items.value))
 const selected=ref([]),selectionError=ref(''),selectionLoading=ref(false),missing=ref([])
@@ -50,7 +62,8 @@ async function loadSelected(){
   }catch(e){if(id===generation&&e.name!=='AbortError')selectionError.value=e.message}
   finally{if(id===generation)selectionLoading.value=false}
 }
-watch(selection,keys=>{if(!keys.length)picking.value=true;loadSelected()},{immediate:true})
+watch(selection,keys=>{if(!keys.length)picking.value=true;loadSelected();syncQuery()},{immediate:true})
+watch(expanded,syncQuery)
 watch(picking,open=>{
   if(open) {
     if(query.value===search.value)browser.refresh()
@@ -104,10 +117,13 @@ function toggle(row){
       <span>已选择 {{selection.length}}/4</span>
       <ElButton v-if="selected.length" :aria-expanded="expanded" @click="expanded=!expanded">{{expanded?'只看核心指标':'展开全部指标和证据'}}</ElButton>
     </div>
-    <div v-if="selected.length" class="scroll"><table>
+    <div v-if="selected.length" class="scroll compare-scroll"><table class="compare-table">
       <thead><tr><th>指标</th><th v-for="r in selected" :key="r.key">{{r.name}}</th></tr></thead>
       <tbody><tr v-for="[field,label] in visibleFields" :key="field">
-        <th>{{label}}</th><td v-for="r in selected" :key="r.key" class="wrap">{{getValue(r,field)}}</td>
+        <th>{{label}}</th>
+        <td v-for="r in selected" :key="r.key" class="wrap" :class="{'metric-best':bestByField[field]?.has(r.key),'metric-num':field.startsWith('metrics.')}">
+          {{getValue(r,field)}}
+        </td>
       </tr></tbody></table></div>
     <p v-else-if="!selectionLoading" class="notice">请选择需要比较的 Alpha。</p>
   </StatePanel>
@@ -116,4 +132,10 @@ function toggle(row){
 .compare-options{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:8px;margin:12px 17px;max-height:250px;overflow:auto}
 .compare-options .el-checkbox{margin:0;padding:6px 10px;border:1px solid var(--line);border-radius:8px}
 .compare-options .el-checkbox.is-checked{border-color:var(--el-color-primary-light-5);background:var(--el-color-primary-light-9)}
+.compare-scroll{max-height:70vh}
+.compare-table thead th{position:sticky;top:0;z-index:2}
+.compare-table tbody th{position:sticky;left:0;z-index:1;background:var(--bg-surface-alt);color:var(--text-regular);font-weight:500;min-width:140px}
+.compare-table thead th:first-child{position:sticky;left:0;z-index:3}
+.compare-table td.metric-num{font-family:var(--font-mono);font-variant-numeric:tabular-nums}
+.compare-table td.metric-best{background:var(--color-primary-soft);color:var(--text-accent-bright);font-weight:650}
 </style>

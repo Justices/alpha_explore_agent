@@ -11,11 +11,12 @@ from .capacity import ensure_capacity, reserve_capacity, runtime_status
 from .common import digest, encoded, require
 from .obligations import research_partial_allowed, task_has_unsettled, task_has_unsettled_external
 from .profile_state import profile_outcome, require_plan_admission
+from .task_facts import pending_groups
 from .tasks import bump_task, queue_eligible, root_run, task_snapshot
 
 
 def observe_launch(db, tid, lid):
-    launch = db.one("task_execution", task_id=tid, launch_id=lid)
+    launch = db.launches.get(task_id=tid, launch_id=lid)
     current = launch and task_snapshot(db, tid)
     if not current:
         return None
@@ -29,10 +30,10 @@ def observe_launch(db, tid, lid):
 
 
 def waiting_tasks(db):
-    tasks = {r["task_id"]: r for r in db.rows("research_task", project_id=db.project_id, status="queued", deleted_at=None)}
+    tasks = {r["task_id"]: r for r in db.tasks.find(project_id=db.project_id, status="queued", deleted_at=None)}
     waiting = []
     if tasks:
-        for l in db.rows("task_execution", task_id=list(tasks), status="queued", closed_at=None):
+        for l in db.launches.find(task_id=list(tasks), status="queued", closed_at=None):
             t = tasks[l["task_id"]]
             if queue_eligible(db, t, l):
                 waiting.append(dict(task_id=t["task_id"], launch_id=l["launch_id"], revision=t["revision"],
@@ -42,17 +43,17 @@ def waiting_tasks(db):
 
 
 def bind_runtime(db, runtime):
-    require(db.holds_runtime() and runtime and runtime.strip() and db.exists("project"))
-    a = db.require("platform_account")
-    require(a["source_type"] == "LIVE" and a["reconciled"] and not a["stop_requested"], "P0410")
+    require(db.holds_runtime() and runtime and runtime.strip() and db.projects.exists())
+    a = db.accounts.require()
+    require(a["source_type"] == "LIVE" and a["reconciled"] and not a["stop_requested"], "CAPACITY_WAIT")
     ensure_capacity(db)
-    require(not any(l["reserved_slots"] is not None for l in db.rows("task_execution", closed_at=None)), "P0411")
-    return db.update("platform_account", a, runtime_id=runtime, runtime_epoch=a["runtime_epoch"] + 1,
+    require(not any(l["reserved_slots"] is not None for l in db.launches.find(closed_at=None)), "RUNTIME_UNCONFIRMED")
+    return db.accounts.update(a, runtime_id=runtime, runtime_epoch=a["runtime_epoch"] + 1,
                      changed_at=db.now())["runtime_epoch"]
 
 
 def queue_receipt(db, op):
-    row = db.one("research_evidence", project_id=db.project_id, owner_kind="platform_account",
+    row = db.evidence.get(project_id=db.project_id, owner_kind="platform_account",
                  owner_id=db.account_id, kind="queue_action", usage_key=op)
     if row:
         return dict(db.doc(row["evidence_id"]), current=runtime_status(db))
@@ -60,16 +61,16 @@ def queue_receipt(db, op):
 
 def control_queue(db, op, cmd, expected):
     require(re.fullmatch("[a-f0-9]{32}", op or "") and cmd in ("pause", "resume", "resume-queue")
-            and (cmd == "pause") == (expected is None), "P0428")
+            and (cmd == "pause") == (expected is None), "PRECONDITION_REQUIRED")
     prior = queue_receipt(db, op)
     if prior:
-        require(prior["command"] == cmd and prior["expected_queue_revision"] == expected, "P0409")
+        require(prior["command"] == cmd and prior["expected_queue_revision"] == expected, "OPERATION_CONFLICT")
         return dict(prior, replayed=True)
     check_operation(db, op)
-    x = db.require("platform_account")
+    x = db.accounts.require()
     revision = x["queue_revision"]
-    require(cmd == "pause" or x["stop_requested"] and revision == expected, "P0409")
-    db.update("platform_account", x, stop_requested=cmd == "pause", queue_revision=revision+1, changed_at=db.now())
+    require(cmd == "pause" or x["stop_requested"] and revision == expected, "OPERATION_CONFLICT")
+    db.accounts.update(x, stop_requested=cmd == "pause", queue_revision=revision+1, changed_at=db.now())
     doc = dict(command=cmd, operation_id=op, account_id=db.account_id, project_id=db.project_id,
                accepted=True, accepted_at=db.now(), expected_queue_revision=expected,
                queue_revision=revision+1, previous_queue_revision=revision)
@@ -78,31 +79,31 @@ def control_queue(db, op, cmd, expected):
 
 
 def confirm_launch(db, tid, lid, runtime, epoch, lease):
-    require(db.holds_runtime() and db.exists("platform_account", runtime_id=runtime, runtime_epoch=epoch), "P0411")
-    l = db.require("task_execution", task_id=tid, launch_id=lid)
+    require(db.holds_runtime() and db.accounts.exists(runtime_id=runtime, runtime_epoch=epoch), "RUNTIME_UNCONFIRMED")
+    l = db.launches.require(task_id=tid, launch_id=lid)
     require(l["reserved_slots"] is None or (l["runtime_id"], l["runtime_epoch"], l["lease_token"]) ==
-            (runtime, epoch, lease), "P0411")
+            (runtime, epoch, lease), "RUNTIME_UNCONFIRMED")
     observed = observe_launch(db, tid, lid)
-    require(observed, "P0002")
+    require(observed, "RECORD_NOT_FOUND")
     return dict(observed, process_id=l["process_id"])
 
 
 def _activation(db, task, runtime, epoch):
     require(not task["stop_requested_at"] and task["status"] in ("queued", "running", "recovering")
-            and db.exists("platform_account", runtime_id=runtime, runtime_epoch=epoch, reconciled=True, stop_requested=False))
+            and db.accounts.exists(runtime_id=runtime, runtime_epoch=epoch, reconciled=True, stop_requested=False))
 
 
 def claim_launch(db, expected, runtime, epoch, lease):
     t = checked_task(db, expected)
-    l = db.require("task_execution", task_id=t["task_id"], launch_id=expected["launch_id"])
-    require(db.holds_runtime() and queue_eligible(db, t, l), "P0411")
+    l = db.launches.require(task_id=t["task_id"], launch_id=expected["launch_id"])
+    require(db.holds_runtime() and queue_eligible(db, t, l), "RUNTIME_UNCONFIRMED")
     require(lease and runtime and runtime.strip() and epoch is not None and t["contract_version"] == RESEARCH_CONTRACT_VERSION)
     _activation(db, t, runtime, epoch)
-    if t["slots"] and not db.exists("pending_capacity", task_id=t["task_id"]):
+    if t["slots"] and not pending_groups(db, t["task_id"]):
         first = next(row for row in waiting_tasks(db) if row["slots"])
-        require(first["task_id"] == t["task_id"], "P0410")
+        require(first["task_id"] == t["task_id"], "CAPACITY_WAIT")
     reserve_capacity(db, t)
-    db.update("task_execution", l, status="starting", lease_token=lease, runtime_id=runtime,
+    db.launches.update(l, status="starting", lease_token=lease, runtime_id=runtime,
               runtime_epoch=epoch, reserved_slots=t["slots"])
     bump_task(db, t, "queued")
     return task_snapshot(db, t["task_id"])
@@ -110,8 +111,8 @@ def claim_launch(db, expected, runtime, epoch, lease):
 
 def _leased(db, t, expected, lease):
     require(lease)
-    l = db.require("task_execution", task_id=t["task_id"], launch_id=expected["launch_id"], lease_token=lease, closed_at=None)
-    require(l["session_revision"] == expected.get("session_revision"), "40001")
+    l = db.launches.require(task_id=t["task_id"], launch_id=expected["launch_id"], lease_token=lease, closed_at=None)
+    require(l["session_revision"] == expected.get("session_revision"), "CATALOG_CHANGED")
     require(db.holds_runtime())
     return l
 
@@ -138,8 +139,8 @@ def prepare_launch(db, expected, lease, pid):
     doc.update(execution_id=eid, runtime_id=l["runtime_id"], runtime_epoch=l["runtime_epoch"], slots=l["reserved_slots"])
     auth = db.proof("launch", l["launch_id"], "authorization", "launch_authorization", doc,
                     l["manifest_id"], task["request_sha"])
-    db.update("research_run", run, status=status, stop_code=None, revision=run["revision"]+1, updated_at=db.now())
-    db.update("task_execution", l, status="running", process_id=pid, started_at=db.now(), research_id=run["research_id"],
+    db.runs.update(run, status=status, stop_code=None, revision=run["revision"]+1, updated_at=db.now())
+    db.launches.update(l, status="running", process_id=pid, started_at=db.now(), research_id=run["research_id"],
               command_kind=cmd, target_ref=target, authorization_id=auth, execution_id=eid,
               session_request_id=run["request_id"] if eid else None, session_status="prepared" if eid else None,
               session_revision=digest(encoded(doc)) if eid else None)
@@ -156,8 +157,7 @@ def _check_recovery_boundary(db, l):
         return
     r = root_run(db, l["task_id"])
     match = {"batch_id": l["target_ref"]} if l["target_ref"] else {}
-    if r["mode"] in ("campaign", "case", "batch") and db.exists(
-            "research_batch", research_id=r["research_id"], status="completed", **match):
+    if r["mode"] in ("campaign", "case", "batch") and db.batches.exists(research_id=r["research_id"], status="completed", **match):
         research_boundary(db, r, l["launch_id"], "recovery:" + (l["target_ref"] or l["launch_id"]))
 
 
@@ -167,8 +167,7 @@ def _outcome(db, task, launch, destination, raw):
             and isinstance(doc.get("unresolved_refs"), list))
     if destination == "completed":
         require(not doc["unresolved_refs"] and not task["stop_requested_at"]
-                and not task_has_unsettled(db, task["task_id"]) and not db.exists(
-                    "research_batch", research_id=launch["research_id"], status=("failed", "stopped")))
+                and not task_has_unsettled(db, task["task_id"]) and not db.batches.exists(research_id=launch["research_id"], status=("failed", "stopped")))
     else:
         require((doc.get("reason") or "").strip())
         if destination == "partial":
@@ -198,19 +197,19 @@ def advance_session(db, expected, lease, destination, outcome):
     else:
         require(l["session_status"] == "draining")
         result = _outcome(db, t, l, destination, outcome)
-    db.update("task_execution", l, session_status=destination, session_outcome_id=result, **_revision(l, destination))
+    db.launches.update(l, session_status=destination, session_outcome_id=result, **_revision(l, destination))
     bump_task(db, t, t["status"])
     return task_snapshot(db, t["task_id"])
 
 
 def stop_task(db, expected, reason):
     t = checked_task(db, expected)
-    l = db.require("task_execution", task_id=t["task_id"], launch_id=expected["launch_id"], closed_at=None)
+    l = db.launches.require(task_id=t["task_id"], launch_id=expected["launch_id"], closed_at=None)
     require(reason and reason.strip() and not t["stop_requested_at"] and not l["session_outcome_id"])
     if l["status"] == "queued":
-        db.update("task_execution", l, status="cancelled", closed_at=db.now())
+        db.launches.update(l, status="cancelled", closed_at=db.now())
     elif l["status"] == "running" and l["session_status"] in ("running", "draining"):
-        db.update("task_execution", l, session_stop_at=db.now(), **_revision(l, "stop"))
+        db.launches.update(l, session_stop_at=db.now(), **_revision(l, "stop"))
     bump_task(db, t, "cancelled" if l["status"] == "queued" else t["status"], reason, True)
     return task_snapshot(db, t["task_id"])
 
@@ -256,23 +255,23 @@ def close_launch(db, expected, lease, receipt):
     reason = None if status == "completed" else t["stop_reason"] or outcome.get("reason") or doc["reason"]
     proof = db.proof("launch", l["launch_id"], "closed", doc["kind"], receipt, l["manifest_id"], t["request_sha"])
     ts = db.now()
-    db.update("task_execution", l, status="isolated" if fenced else "exited", isolation_id=proof if fenced else None,
+    db.launches.update(l, status="isolated" if fenced else "exited", isolation_id=proof if fenced else None,
               exit_receipt_id=None if fenced else proof, exited_at=None if fenced else ts, closed_at=ts)
     run = root_run(db, t["task_id"])
-    db.update("research_run", run, status=status, stop_code=reason, revision=run["revision"]+1, updated_at=ts)
+    db.runs.update(run, status=status, stop_code=reason, revision=run["revision"]+1, updated_at=ts)
     bump_task(db, t, status, reason)
     return task_snapshot(db, t["task_id"])
 
 
 def worker_input(db, w):
-    task = db.one("research_task", project_id=db.project_id, task_id=w["task_id"], deleted_at=None,
+    task = db.tasks.get(project_id=db.project_id, task_id=w["task_id"], deleted_at=None,
                   stop_requested_at=None, contract_version=w["contract_version"])
-    l = task and db.one("task_execution", task_id=w["task_id"], launch_id=w["launch_id"], status="running",
+    l = task and db.launches.get(task_id=w["task_id"], launch_id=w["launch_id"], status="running",
                         execution_id=w.get("execution_id"), research_id=w["research_id"], lease_token=w["lease"])
     if not l or l["session_status"] != "running" and task["mode"] != "profile":
         return None
     r = root_run(db, task["task_id"])
-    plan = r["plan_id"] and db.require("research_plan", plan_id=r["plan_id"])
+    plan = r["plan_id"] and db.plans.require(plan_id=r["plan_id"])
     return dict(request=db.doc(task["request_id"]), configuration=db.doc(task["configuration_id"]),
                 policy=db.doc(r["policy_id"]), business_research_id=r["business_research_id"], mode=task["mode"],
                 workflow=task["workflow"], slots=task["slots"], region=r["request_region"],

@@ -1,8 +1,13 @@
-"""Pure Dataset catalog identity and Category matching rules."""
+"""Platform catalog identities and Category matching rules."""
 
 
 class CatalogVersionChanged(ValueError):
     """A pinned directory or its classification can no longer serve this page."""
+
+
+def catalog_member_key(kind, identity, definition_sha):
+    """An operator name can have several definitions in one catalog."""
+    return identity + "#" + definition_sha if kind == "operators" else identity
 
 
 def dataset_category(value):

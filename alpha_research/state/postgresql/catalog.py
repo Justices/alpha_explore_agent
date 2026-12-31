@@ -2,9 +2,13 @@
 
 from contextlib import contextmanager
 from dataclasses import replace
+from operator import itemgetter
+from uuid import UUID
 
 from alpha_research.domain.catalog_storage import CatalogStorageError, CatalogVersion
-from alpha_research.domain.operations.catalog import catalog_status, dataset_parent_sha
+from alpha_research.domain.operations.catalog import (
+    SCOPE, catalog_observation, catalog_status, project_catalog_page, scope_options,
+)
 from alpha_research.domain.operations.catalog_publish import publish_catalog
 from alpha_research.domain.operations.common import reject, require
 from .sql import catalog as sql
@@ -22,27 +26,10 @@ def catalog_writer(database):
         yield CatalogPublisher(session)
 
 
-def _partition(session, key):
-    if key.region is None:
-        return session.account_id, None, {}
-    params = (session.account_id, key.region, key.delay, key.universe)
-    if key.kind == "datasets":
-        parent = session.queries.one(
-            sql.SCOPE, params,
-        )
-    else:
-        parent = session.queries.one(
-            sql.DATASET,
-            (*params, key.dataset_id),
-        )
-    if parent is None:
-        raise CatalogStorageError("CATALOG_PARENT_NOT_FOUND")
-    if "dataset_key" in parent:
-        parent = dict(scope_id=parent["scope_id"], dataset_key=parent["dataset_key"],
-                      settings_at=parent["settings_at"], datasets_at=parent["datasets_at"],
-                      source_consistent=parent["fields_parent_sha"] == dataset_parent_sha(parent))
-    scope_id = parent.pop("scope_id")
-    return parent.pop("dataset_key", scope_id), scope_id, parent
+def _partition_keys(version):
+    if version.scope_id is None:
+        return (version.account_id,)
+    return version.account_id, version.catalog_id
 
 
 class CatalogQueries:
@@ -51,16 +38,10 @@ class CatalogQueries:
 
     def status(self, key):
         session = self._session
-        catalog_id, scope_id, parent = _partition(session, key)
-        facts = session.queries.one(
-            sql.STATUS,
-            (session.account_id, key.kind, catalog_id),
-        )
-        if facts is None:
-            raise CatalogStorageError("CATALOG_NOT_FOUND")
+        owner, scope, observed, parent = catalog_observation(session.records, key)
         version = CatalogVersion(session.project_id, session.account_id, session.source_type,
-                                 key, catalog_id, facts.pop("observed_at"), scope_id)
-        return version, catalog_status(parent, version.observed_at, session.records.now())
+                                 key, UUID(owner), observed, UUID(scope) if scope is not None else None)
+        return version, catalog_status(parent, observed, session.records.now())
 
     def document(self, key, *, choice=False):
         import json
@@ -68,7 +49,7 @@ class CatalogQueries:
         version, facts = self.status(key)
         if not facts["catalog_fresh" if choice else "catalog_snapshot_fresh"]:
             raise CatalogStorageError("CATALOG_NOT_CURRENT")
-        row = self._session.catalog_row(version, sql.PARTITIONS[key.kind].document, (version.catalog_id,))
+        row = self._session.catalog_row(version, sql.DOCUMENTS[key.kind], _partition_keys(version))
         if not row or not row["body"]:
             raise CatalogStorageError("CATALOG_NOT_OBSERVED")
         return version, json.loads(row["body"])
@@ -79,22 +60,25 @@ class CatalogQueries:
         version, facts = self.status(key)
         if not facts["complete"]:
             return {"version": version, **facts, "rows": None, "total": None}
-        partition = sql.PARTITIONS[key.kind]
         queries = self._session.queries
-        rows = queries.all(partition.page, (version.catalog_id, limit, offset))
+        if key.kind == "settings":
+            parameters = queries.all(sql.SETTINGS, (version.account_id,))
+            scopes = sorted(scope_options(self._session.records, parameters), key=itemgetter(*SCOPE))
+            rows = [dict(scope_id=UUID(s["scope_id"]), neutralizations=s["neutralizations"],
+                         **{k: s[k] for k in SCOPE}) for s in scopes[offset:offset + limit]]
+            return {"version": version, **facts, "rows": rows, "total": len(scopes), "parameters": parameters}
+        partition = sql.PARTITIONS[key.kind]
+        keys = _partition_keys(version)
+        rows = queries.all(partition.page, (*keys, limit, offset))
         if rows:
             total = rows[0]["total_matches"]
             for row in rows:
                 del row["total_matches"]
         elif offset:
-            total = queries.one(partition.count, (version.catalog_id,))["n"]
+            total = queries.one(partition.count, keys)["n"]
         else:
             total = 0
-        if key.kind == "settings":
-            facts["parameters"] = queries.all(
-                sql.SETTINGS, (version.account_id,),
-            )
-        return {"version": version, **facts, "rows": rows, "total": total}
+        return {"version": version, **facts, "rows": project_catalog_page(key.kind, rows), "total": total}
 
 
 class CatalogPublisher:
@@ -102,7 +86,7 @@ class CatalogPublisher:
         self._session = session
 
     def publish_catalog(self, version, document):
-        require(self._session.login == "catalog_writer", "42501")
+        require(self._session.login == "catalog_writer", "DATABASE_ACCESS_DENIED")
         if version.key != document.key:
             raise CatalogStorageError("CATALOG_BINDING_MISMATCH")
         self._session.check_binding(version)

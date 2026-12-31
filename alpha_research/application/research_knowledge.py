@@ -95,11 +95,12 @@ class ResearchKnowledge:
             # rescan thousands of fields or duplicate the existing profiles.
             directions = self.hints.read(partition, "data_cognition")
             assets = self.assets.read(partition, allowed)
-            statuses = {"directions": directions["status"], "assets": assets["status"]}
+            feedback = self.feedback.read(partition, "research_feedback", field_ids=allowed)
+            statuses = {"directions": directions["status"], "assets": assets["status"], "feedback": feedback["status"]}
             result = project_research_hints({
                 "status": "PARTIAL" if any(v not in ("AVAILABLE", "NOT_FOUND") for v in statuses.values())
                     else "AVAILABLE",
-                "items": directions["items"] + assets["items"], "advisory_only": True,
+                "items": directions["items"] + assets["items"] + feedback["items"], "advisory_only": True,
                 "catalog_sha256": evidence["sha256"], "source_sha256": fingerprint_json(evidence),
                 "sources": statuses,
             }, allowed)

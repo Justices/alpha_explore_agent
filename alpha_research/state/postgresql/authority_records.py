@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from typing import NamedTuple
 
+from alpha_research.domain.authority_control import ARMED, GLOBAL_SCOPE, STOPPED, is_armed, verified_control
 from .pool import Queries
 from .sql import authority as sql
 from .sql import authority_schema as schema
@@ -12,12 +13,6 @@ class Consumption(NamedTuple):
     digest: str
     receipt: str
     ack: str | None
-
-
-class StopControl(NamedTuple):
-    state: str
-    event_id: str | None
-    stopped_at: str | None
 
 
 class SpendLimit(NamedTuple):
@@ -52,8 +47,7 @@ class Observation(NamedTuple):
 
 
 def _control(queries):
-    row = queries.one(sql.CONTROL)
-    return StopControl(*row) if row else None
+    return verified_control(queries.all(sql.CONTROL), queries.all(sql.STOP_EVENTS))
 
 
 def _receipt(queries, grant_id):
@@ -114,13 +108,13 @@ class SpendRecords:
     def committed(self):
         return self._queries.one(sql.COMMITTED)[0]
 
-    def reserve(self, grant_id, task_id, attempt_id, amount):
-        self._queries.run(sql.RESERVE, (grant_id, task_id, attempt_id, amount))
+    def reserve(self, grant_id, task_id, attempt_id, amount, *, status):
+        self._queries.run(sql.RESERVE, (grant_id, task_id, attempt_id, amount, status))
 
-    def quarantine(self, grant_id, attempt_id, task_id):
+    def change_status(self, grant_id, attempt_id, task_id, *, expected, status):
         if task_id is None:
-            return self._queries.run(sql.QUARANTINE, (grant_id, attempt_id)) == 1
-        return self._queries.run(sql.QUARANTINE_TASK, (grant_id, task_id, attempt_id)) == 1
+            return self._queries.run(sql.CHANGE_STATUS, (status, grant_id, attempt_id, expected)) == 1
+        return self._queries.run(sql.CHANGE_TASK_STATUS, (status, grant_id, task_id, attempt_id, expected)) == 1
 
     def attempt(self, grant_id, attempt_id):
         row = self._queries.one(sql.ATTEMPT, (grant_id, attempt_id))
@@ -162,16 +156,18 @@ class CanaryRecords:
         return _control(self._queries)
 
     def stop(self, event_id, stopped_at):
-        if self._queries.run(sql.STOP, (event_id, stopped_at)) != 1:
+        if not is_armed(self.control()):
             return False
-        self._queries.run(sql.RECORD_STOP, (event_id, stopped_at))
+        if self._queries.run(sql.STOP, (STOPPED, event_id, stopped_at, GLOBAL_SCOPE, ARMED)) != 1:
+            return False
+        self._queries.run(sql.RECORD_STOP, (event_id, GLOBAL_SCOPE, stopped_at))
         return True
 
     def spend(self):
         if self._queries.one(sql.SPEND_INSTALLED) is None:
             return [], None
         rows = [SpendTotal(*row) for row in self._queries.all(sql.GLOBAL_SPEND)]
-        limit = self._queries.one(sql.GLOBAL_LIMIT)
+        limit = self._queries.one(sql.GLOBAL_LIMIT, (GLOBAL_SCOPE,))
         return rows, limit[0] if limit else None
 
     def counts(self):
@@ -187,5 +183,5 @@ class DeploymentRecords:
         tables = {name for (name,) in self._queries.all(sql.TABLES)}
         required = {*schema.GRANTS.tables, *schema.CANARY.tables, "research_model_recovery_observations"}
         control = _control(self._queries) if required.issubset(tables) else None
-        limit = self._queries.one(sql.GLOBAL_LIMIT) if "research_model_spend_limits" in tables else None
+        limit = self._queries.one(sql.GLOBAL_LIMIT, (GLOBAL_SCOPE,)) if "research_model_spend_limits" in tables else None
         return control, limit[0] if limit else None

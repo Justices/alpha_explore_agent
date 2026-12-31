@@ -5,6 +5,7 @@ import re
 
 from alpha_research.domain.simulation_limits import MAX_SLOTS
 from .common import require
+from .task_facts import pending_groups
 
 CHECK = "brain_occupancy_check"
 V2 = CHECK + "_v2"
@@ -21,7 +22,7 @@ def occupancy_instant(stamp):
 
 
 def _checks(db, **keys):
-    return db.rows("research_evidence", owner_kind="platform_account", owner_id=db.account_id,
+    return db.evidence.find(owner_kind="platform_account", owner_id=db.account_id,
                    kind=CHECK, **keys)
 
 
@@ -48,10 +49,10 @@ def _valid(db, item, doc):
         ids.add(rid)
     if ids:
         identifiers = ("attempt_id", "platform_request_id", "location_path")
-        if any(str(v) in ids for r in db.rows("submission_attempt", columns=identifiers)
+        if any(str(v) in ids for r in db.attempts.find(columns=identifiers)
                for v in r.values() if v is not None):
             return False
-        for row in db.rows("research_evidence", owner_kind="submission_attempt", kind="transport_ack"):
+        for row in db.evidence.find(owner_kind="submission_attempt", kind="transport_ack"):
             if db.doc(row["evidence_id"]).get("location") in ids:
                 return False
     return True
@@ -85,8 +86,8 @@ def external_capacity(db, at_time):
 
 def capacity(db):
     peer = external_capacity(db, db.now())
-    launches = [l for l in db.rows("task_execution", closed_at=None) if l["reserved_slots"] is not None]
-    pending = {r["task_id"]: r["pending_groups"] for r in db.rows("pending_capacity")}
+    launches = [l for l in db.launches.find(closed_at=None) if l["reserved_slots"] is not None]
+    pending = pending_groups(db)
     used = pending.copy()
     for launch in launches:
         tid = launch["task_id"]
@@ -104,20 +105,20 @@ def capacity_valid(db):
 
 
 def ensure_capacity(db):
-    require(capacity_valid(db), "P0410")
+    require(capacity_valid(db), "CAPACITY_WAIT")
 
 
 def reserve_capacity(db, task):
     status, _, pending = capacity(db)
     own, slots = pending.get(task["task_id"], 0), task["slots"]
     require(status["capacity_valid"] and (slots or (status["zero_slot_tasks"] < 2 and own == 0))
-            and status["occupied"] + max(0, slots - own) <= MAX_SLOTS, "P0410")
+            and status["occupied"] + max(0, slots - own) <= MAX_SLOTS, "CAPACITY_WAIT")
 
 
 def runtime_status(db):
     status, launches, _ = capacity(db)
-    account = db.require("platform_account", columns=("reconciled", "stop_requested", "queue_revision", "runtime_epoch"))
-    tasks = {t["task_id"]: t for t in db.rows("task_summary", project_id=db.project_id)}
+    account = db.accounts.require(columns=("reconciled", "stop_requested", "queue_revision", "runtime_epoch"))
+    tasks = {t["task_id"]: t for t in db.tasks.find(project_id=db.project_id, deleted_at=None, columns=("task_id", "status"))}
     status.update(account, queue_paused=account["stop_requested"],
                   queued=sum(t["status"] == "queued" for t in tasks.values()),
                   unconfirmed=[dict(task_id=l["task_id"], launch_id=l["launch_id"], stage=l["status"],

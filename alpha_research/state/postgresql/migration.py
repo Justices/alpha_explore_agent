@@ -7,10 +7,11 @@ from hashlib import sha256
 from operator import itemgetter
 from uuid import UUID
 
+from alpha_research.domain.operations.access import current_launch
 from alpha_research.domain.operations.batch_facts import charged_by_task, combination_progress
-from alpha_research.domain.operations.capacity import external_capacity
+from alpha_research.domain.operations.capacity import capacity
 from alpha_research.domain.operations.catalog import dataset_parent_sha
-from alpha_research.domain.operations.common import encoded, wire
+from alpha_research.domain.operations.common import encoded, instant, wire
 from alpha_research.domain.operations.models import task_model_totals
 from alpha_research.domain.operations.probes import probe_availability
 from alpha_research.domain.operations.publications import current_field_profiles, profile_record, publication_basis
@@ -26,7 +27,6 @@ from .records import ResearchRecords
 from .roles import LOGINS
 from .sql import inventory
 from .sql import migration as sql
-from .sql import migration_views as views
 from .sql.session import READ
 
 # Every table has an explicit owner. Discover columns and primary keys on the actual instance.
@@ -78,6 +78,32 @@ def readonly_snapshot(connection):
 _SHARED = {"history", "held_key", "model", "attempt", "launch", "account_control", "publication"}
 
 
+def _execution_edges(db, bind):
+    """Retain owners of open work, occupied keys and inputs consumed by a research run."""
+    tasks = {t["task_id"]: t["project_id"] for t in db.tasks.find(columns=("task_id", "project_id"))}
+    runs = {r["research_id"]: r["project_id"] for r in db.runs.find(columns=("research_id", "project_id"))}
+    for item in db.relations.find(relation="consumed_by", columns=(
+            "research_id", "relation_id", "profile_id", "consumption_input_id")):
+        bind(runs[item["research_id"]], "consumption", item["relation_id"],
+             ("profile", item["profile_id"]), ("evidence", item["consumption_input_id"]))
+    for launch in db.launches.find(closed_at=None, columns=("task_id", "launch_id", "manifest_id")):
+        bind(tasks[launch["task_id"]], "launch", launch["launch_id"], ("evidence", launch["manifest_id"]))
+    for call in db.model_calls.find(settled_at=None, columns=("research_id", "call_id", "context_id", "audit_id")):
+        bind(runs[call["research_id"]], "model", call["call_id"],
+             ("evidence", call["context_id"]), ("evidence", call["audit_id"]))
+    for attempt in db.attempts.find(settled_at=None, columns=(
+            "task_id", "attempt_id", "platform_request_id", "admission_id", "marker_id")):
+        bind(tasks[attempt["task_id"]], "attempt", attempt["attempt_id"], ("evidence", attempt["platform_request_id"]),
+             ("evidence", attempt["admission_id"]), ("evidence", attempt["marker_id"]))
+    held = defaultdict(list)
+    for member in db.expressions.find(key_held=True, columns=("unit_id", "key_sha")):
+        held[member["unit_id"]].append(member["key_sha"])
+    if held:
+        for unit in db.intents.find(unit_id=list(held), columns=("research_id", "unit_id", "inputs_id")):
+            for key in held[unit["unit_id"]]:
+                bind(runs[unit["research_id"]], "held_key", key, ("evidence", unit["inputs_id"]))
+
+
 def _account_graph(queries, account, projects, links):
     """Build scoped reference edges from identifiers only. Never load another project's bodies."""
     edges = defaultdict(list)
@@ -88,9 +114,11 @@ def _account_graph(queries, account, projects, links):
                 edges[(kind, str(key))].append((str(project), relation, str(ref)))
 
     db = ResearchRecords(queries, account, min(projects), readonly=True)
-    for proof in db.rows("research_evidence", columns=(
+    owners = {}
+    for proof in db.evidence.find(columns=(
             "project_id", "evidence_id", "parent_id", "kind", "selection_mode", "retention_key", "bytes_sha", "source_sha")):
         pid, eid = proof["project_id"], proof["evidence_id"]
+        owners[eid] = pid
         refs = [("evidence", proof["parent_id"]), ("blob", (proof["retention_key"], proof["bytes_sha"]))]
         if proof["selection_mode"] == "SELECTED":
             refs.append(("blob", (proof["retention_key"], proof["source_sha"])))
@@ -98,39 +126,39 @@ def _account_graph(queries, account, projects, links):
         if proof["kind"] in ("brain_occupancy_check", "queue_action", "transport_conflict"):
             bind(pid, "account_control", eid, ("evidence", eid))
 
-    probes = {p["observation_id"]: p for p in queries.named(sql.PROBES, (account,))}
+    probes = {p["observation_id"]: p for p in db.observations.find(columns=(
+        "observation_id", "reused_id", "plan_id", "pool_id", "proof_id"))}
     for oid, probe in probes.items():
-        pid = str(probe["project_id"])
+        pid = owners[probe["plan_id"]]
         bind(pid, "probe", oid, ("probe", probe["reused_id"]), ("evidence", probe["plan_id"]),
              ("evidence", probe["pool_id"]), ("evidence", probe["proof_id"]))
         if probe["reused_id"] in probes:
-            links.add((pid, str(probes[probe["reused_id"]]["project_id"]), "probe"))
+            links.add((pid, owners[probes[probe["reused_id"]]["plan_id"]], "probe"))
 
-    profiles = {str(p["profile_id"]): p for p in queries.named(sql.PROFILES, (account,))}
-    for key, profile in profiles.items():
-        bind(profile["project_id"], "profile", key, ("profile", profile["rebound_from"]),
+    profiles = {}
+    for profile in db.profiles.find(columns=("profile_id", "body_id", "rebound_from", "source_id")):
+        key = profile["profile_id"]
+        profiles[key] = owners[profile["body_id"]]
+        bind(profiles[key], "profile", key, ("profile", profile["rebound_from"]),
              ("evidence", profile["source_id"]), ("evidence", profile["body_id"]))
-    for item in db.rows("profile_relation", columns=("profile_id", "target_profile_id")):
+    for item in db.relations.find(columns=("profile_id", "target_profile_id")):
         if item["target_profile_id"]:
             key = item["profile_id"]
-            bind(profiles[key]["project_id"], "profile", key, ("profile", item["target_profile_id"]))
+            bind(profiles[key], "profile", key, ("profile", item["target_profile_id"]))
     versions = defaultdict(set)
-    for publication in db.rows("profile_publication"):
+    for publication in db.publications.find(columns=(
+            "key_sha", "profile_id", "publication_no", "previous_id", "proof_id")):
         key = publication["key_sha"]
-        pid = str(profiles[publication["profile_id"]]["project_id"])
+        pid = profiles[publication["profile_id"]]
         versions[key].add(pid)
         bind(pid, "publication", (key, publication["publication_no"]), ("profile", publication["profile_id"]),
              ("profile", publication["previous_id"]), ("evidence", publication["proof_id"]))
-    for owners in versions.values():
-        links.update((x, y, "publication") for x in owners for y in owners)
-    for pid, key, profile, source in queries.all(sql.CONSUMPTION, (account,)):
-        bind(pid, "consumption", key, ("profile", profile), ("evidence", source))
-    for kind, statement in (("launch", sql.OPEN_LAUNCHES), ("model", sql.OPEN_CALLS),
-                            ("attempt", sql.OPEN_ATTEMPTS), ("held_key", sql.HELD_KEYS)):
-        for pid, key, *refs in queries.all(statement, (account,)):
-            bind(pid, kind, key, *(("evidence", ref) for ref in refs))
-    for pid, domain, contract, fingerprint, source in queries.all(sql.HISTORY, (account,)):
-        bind(pid, "history", (domain, contract, fingerprint), ("evidence", source))
+    for publishers in versions.values():
+        links.update((x, y, "publication") for x in publishers for y in publishers)
+    _execution_edges(db, bind)
+    for row in db.fingerprints.find(columns=("domain_key", "contract", "fingerprint", "source_id")):
+        source = row["source_id"]
+        bind(owners[source], "history", (row["domain_key"], row["contract"], row["fingerprint"]), ("evidence", source))
     return edges
 
 
@@ -236,10 +264,10 @@ def _reviews(db, projections):
     latest = {r["review_id"]: r for r in assessments(db, latest=True)}
     regular = [r["result_id"] for r in latest.values() if r["workflow"] == "regular"]
     cases = review_cases(db, regular) if regular else {}
-    valid = {v["review_id"]: v for v in review_checks_at(db, db.now()) if v["verified"]}
+    valid = {v["review_id"]: v for v in review_checks_at(db, db.now(), latest=latest.values()) if v["verified"]}
     history = projections["historical_facts"]
     heads = {}
-    for review in db.rows("alpha_review", project_id=db.project_id):
+    for review in db.reviews.find(project_id=db.project_id):
         key = review["review_id"]
         head = heads.get(review["result_id"])
         if not head or review["review_no"] > head["review_no"]:
@@ -255,28 +283,31 @@ def _reviews(db, projections):
         history.append(("review", db.account_id, review["result_id"], review["review_no"], review["review_id"],
                         review["policy_sha"], review["candidate_status"], review["preferred_status"]))
     for key, row in latest.items():
-        proof = db.one("research_evidence", project_id=db.project_id, owner_kind="review", owner_id=key,
+        proof = db.evidence.get(project_id=db.project_id, owner_kind="review", owner_id=key,
                        usage_key="verified", kind="qualification_check", parent_id=row["audit_id"],
                        source_sha=row["policy_sha"], canonical_sha=row["evidence_sha"])
         peers = None
         if row["workflow"] == "regular" and row["result_id"] in cases:
             peers = sorted(cases[row["result_id"]][0] - {row["alpha_id"]})
         ref = proof["evidence_id"] if proof else None
+        doc = db.doc(ref) if ref else {}
+        # A receipt may still be in date while a newer peer invalidates its case.
+        timely = instant(doc["valid_until"]) > db.now() if ref else None
         history.append(("review_check", db.account_id, db.project_id, key, row["result_id"], row["policy_sha"],
-                        row["workflow"], row["evidence_sha"], ref, key in valid,
-                        db.doc(ref).get("case_peers") if ref else None, peers))
+                        row["workflow"], row["evidence_sha"], ref, timely, key in valid, doc.get("case_peers"), peers))
 
 
 def _tasks(db, projections):
-    tasks = db.rows("research_task", project_id=db.project_id)
+    tasks = db.tasks.find(project_id=db.project_id)
     used = charged_by_task(db, [t["task_id"] for t in tasks])
     for task in tasks:
         tid = task["task_id"]
-        run_ids = [r["research_id"] for r in db.rows("research_run", task_id=tid)]
+        runs = db.runs.find(task_id=tid, project_id=db.project_id, columns=("research_id", "parent_research_id"))
+        run_ids = [r["research_id"] for r in runs]
         limit = task["expression_limit"]
-        units = db.rows("simulation_intent", research_id=run_ids, columns=("status",))
-        combos = db.rows("research_combination", research_id=run_ids, columns=("combination_id",))
-        completed = {b["combination_id"] for b in db.rows("research_batch", research_id=run_ids,
+        units = db.intents.find(research_id=run_ids, columns=("status",))
+        combos = db.combinations.find(research_id=run_ids, columns=("combination_id",))
+        completed = {b["combination_id"] for b in db.batches.find(research_id=run_ids,
                                                          status="completed", columns=("combination_id",))}
         projections["task_budgets"].append((
             db.account_id, db.project_id, tid, limit, used[tid], limit - used[tid] if limit is not None else None,
@@ -284,19 +315,21 @@ def _tasks(db, projections):
             len(combos), sum(c["combination_id"] in completed for c in combos), task["status"],
             task["contract_version"], task["stop_requested_at"], task["deleted_at"], task_model_totals(db, tid),
         ))
-        summary = db.one("task_summary", project_id=db.project_id, task_id=tid)
-        if summary and summary["launch_id"] and run_ids:
-            expected = {k: summary[k] for k in ("task_id", "launch_id", "revision")}
+        if task["deleted_at"] or not any(r["parent_research_id"] is None for r in runs):
+            continue
+        launch = current_launch(db, tid)
+        if launch:
+            expected = {"task_id": tid, "launch_id": launch["launch_id"], "revision": task["revision"]}
             projections["recovery_actions"].append((db.account_id, db.project_id, tid, recovery_targets(db, expected)))
 
 
 def _published(db, projections):
-    profiles = db.rows("data_profile", columns=("profile_id", "body_id", "key_sha", "profile_sha"))
-    bodies = {r["evidence_id"] for r in db.rows("research_evidence", project_id=db.project_id,
+    profiles = db.profiles.find(columns=("profile_id", "body_id", "key_sha", "profile_sha"))
+    bodies = {r["evidence_id"] for r in db.evidence.find(project_id=db.project_id,
                                                evidence_id=[p["body_id"] for p in profiles], columns=("evidence_id",))}
     local = {p["profile_id"]: p for p in profiles if p["body_id"] in bodies}
     heads = {}
-    for record in db.rows("profile_publication", profile_id=list(local)):
+    for record in db.publications.find(profile_id=list(local)):
         profile = local[record["profile_id"]]
         key = record["key_sha"]
         if record["decision"] == "PUBLISHED":
@@ -311,8 +344,8 @@ def _published(db, projections):
     for key, number in heads.items():
         projections["historical_facts"].append(("profile", db.account_id, db.project_id, key, number,
                                                  publication_basis(db, key)))
-    for pool in db.rows("research_evidence", project_id=db.project_id, kind="fields"):
-        members = db.rows("evidence_member", evidence_id=pool["evidence_id"])
+    for pool in db.evidence.find(project_id=db.project_id, kind="fields"):
+        members = db.members.find(evidence_id=pool["evidence_id"])
         scope = {k: pool[k] for k in ("dataset_id", "instrument_type", "region", "delay", "universe")}
         current = {c["field_id"]: c for c in current_field_profiles(
             db, field_id=[m["member_key"] for m in members], **scope)}
@@ -326,9 +359,9 @@ def _published(db, projections):
                 field.get("profile_state"), visible, field["profile_id"] if usable else None,
             ))
     details = {p["profile_id"]: p for p in profiles}
-    for frozen in db.rows("research_evidence", project_id=db.project_id, owner_kind="batch",
+    for frozen in db.evidence.find(project_id=db.project_id, owner_kind="batch",
                           usage_key=("generation-input", "native-generation")):
-        links = db.rows("profile_relation", batch_id=frozen["owner_id"], relation="consumed_by")
+        links = db.relations.find(batch_id=frozen["owner_id"], relation="consumed_by")
         refs = [(r["profile_id"], details[r["profile_id"]]["key_sha"], details[r["profile_id"]]["profile_sha"],
                  r["consumption_input_id"]) for r in sorted(links, key=itemgetter("profile_id", "relation_id"))]
         projections["frozen_inputs"].append((
@@ -340,24 +373,24 @@ def _published(db, projections):
 def _account(db, account, projections):
     history = projections["historical_facts"]
     aid = db.account_id
-    projections["account_capacity"].append((aid, account["reconciled"], account["stop_requested"],
-                                            external_capacity(db, db.now())))
-    held = {l["task_id"]: l["reserved_slots"] for l in db.rows("task_execution", closed_at=None)
-            if l["reserved_slots"] is not None}
-    pending = {r["task_id"]: r["pending_groups"] for r in db.rows("pending_capacity")}
+    status, launches, pending = capacity(db)
+    external = dict(slots=status["external_occupied"], basis=status["capacity_basis"],
+                    observed=status["basis_checked_at"], next_expiry=status["next_expiry"])
+    projections["account_capacity"].append((aid, account["reconciled"], account["stop_requested"], external))
+    held = {l["task_id"]: l["reserved_slots"] for l in launches}
     for task in held.keys() | pending.keys():
         history.append(("occupancy", aid, task, held.get(task), pending.get(task, 0),
                         max(held.get(task, 0), pending.get(task, 0))))
-    for unit in db.rows("simulation_intent", columns=("unit_id",)):
+    for unit in db.intents.find(columns=("unit_id",)):
         history.append(("history", aid, unit["unit_id"], submission_manifest(db, unit["unit_id"])))
-    for obs in db.rows("probe_observation"):
+    for obs in db.observations.find():
         available = probe_availability(db, obs["pool_id"], obs["condition_sha"], obs["probe_definition_sha"],
                                        db.doc(obs["plan_id"]), db.now())
         projections["probe_reuse"].append((aid, obs["observation_id"], obs["reused_id"], available))
         expires = obs["expires_at"]
         history.append(("probe", aid, obs["observation_id"], obs["condition_sha"], obs["status"],
                         obs["reused_id"], expires > db.now() if expires is not None else None))
-    datasets = {d["subtask_id"]: d for d in db.rows("dataset_subtask")}
+    datasets = {d["subtask_id"]: d for d in db.subtasks.find()}
     for combo in combination_progress(db):
         sub = datasets[combo["subtask_id"]]
         projections["combination_coverage"].append((combo, sub["attempt_limit"], sub["status"], sub["reason"]))
@@ -368,10 +401,10 @@ def _projections(queries, at, size):
     names = ("historical_facts", "account_capacity", "task_budgets", "combination_coverage", "review_validity",
              "recovery_actions", "probe_reuse", "publication_visibility", "field_consumption", "frozen_inputs")
     projections = {key: [] for key in names}
-    for dataset in queries.named(views.PARENTS):
+    for dataset in queries.named(sql.PARENTS):
         projections["historical_facts"].append(("parent", dataset["dataset_key"], dataset_parent_sha(dataset),
                                                 dataset["fields_parent_sha"]))
-    for account in queries.named(views.ACCOUNTS):
+    for account in queries.named(sql.ACCOUNTS):
         db = ResearchRecords(queries, account["account_id"], None, readonly=True, at=at)
         _account(db, account, projections)
     for aid, pid in queries.all(sql.MEMBERSHIP):
@@ -387,15 +420,15 @@ def _projections(queries, at, size):
     return results
 
 
-def queued_commands(queries):
+def queued_commands(queries, at):
     """Preserve order and manifest witnesses, sharing the runtime eligibility predicate."""
     commands = []
-    for account, project, tid, launch_id in queries.all(views.QUEUED):
-        db = ResearchRecords(queries, account, project, readonly=True)
-        task = db.require("research_task", task_id=tid)
-        launch = db.require("task_execution", launch_id=launch_id)
+    for account, project, tid, launch_id in queries.all(sql.LAUNCHES_BY_STATUS, ("queued",)):
+        db = ResearchRecords(queries, account, project, readonly=True, at=at)
+        task = db.tasks.require(task_id=tid)
+        launch = db.launches.require(launch_id=launch_id)
         manifest = launch["manifest_id"]
-        proof = db.one("research_evidence", evidence_id=manifest) or {}
+        proof = db.evidence.get(evidence_id=manifest) or {}
         doc = db.doc(manifest) or {}
         observed = any(launch[key] is not None for key in (
             "authorization_id", "process_id", "lease_token", "execution_id", "started_at",
@@ -408,8 +441,8 @@ def queued_commands(queries):
             "command_version": str(doc["command_version"]) if doc.get("command_version") is not None else None,
             "configuration": task["configuration_id"], "request": task["request_id"], "policy": doc.get("policy_id"),
             "action": (doc.get("action") or {}).get("action_id"),
-            "execution_observed": observed or db.exists("submission_attempt", launch_id=launch_id)
-            or db.exists("model_call", launch_id=launch_id),
+            "execution_observed": observed or db.attempts.exists(launch_id=launch_id)
+            or db.model_calls.exists(launch_id=launch_id),
         })
     return commands
 
@@ -429,7 +462,7 @@ def capture(queries, *, as_of=None, size=128):
     tables = {name: _read_table(queries, name, layout, size) for name, layout in _mapping(queries).items()}
     # Query projections use a fixed decision time and cannot read a later snapshot.
     projections = _projections(queries, at, size)
-    queue = queued_commands(queries)
+    queue = queued_commands(queries, at)
     service_roles = queries.all(sql.SERVICE_ACCESS, (list(LOGINS.values()),))
     checks = integrity_checks(queries, size=size, at=at)
     checks["queue_execution_conflict"] = sum(r["execution_observed"] for r in queue)

@@ -11,6 +11,19 @@ def to_platform_settings(settings):
     }
 
 
+def simulation_family(kind, source_type):
+    """Optimization inherits the source family. Diagnostics use Regular payloads."""
+    if kind == "optimization":
+        if source_type not in ("REGULAR", "SUPER"):
+            raise ValueError("Missing optimization source family")
+        return source_type
+    if kind == "super":
+        return "SUPER"
+    if kind in ("regular", "diagnostic"):
+        return "REGULAR"
+    raise ValueError("Unknown simulation kind")
+
+
 def simulation_payload(family, settings, variant):
     """Use the same wire definition for a branch precheck and its published member."""
     if family == "REGULAR":

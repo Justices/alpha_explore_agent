@@ -4,6 +4,7 @@ from collections import defaultdict
 from operator import itemgetter
 from uuid import uuid4
 
+from .task_facts import visible_run, visible_runs
 from .common import Facts, Records, digest, encoded, require
 from .profile_state import UNSETTLED_CALLS, probe_claim_open
 
@@ -13,15 +14,15 @@ UNFINISHED_INTENTS = {"PUBLISHED", "PREPARED", "STOPPED_BEFORE_SUBMISSION",
 
 def combination_progress(db: Facts, **filters):
     """Aggregate the same per-combination coverage for campaign reads and restore verification."""
-    runs = db.rows("visible_run", columns=("research_id",), **filters)
+    runs = visible_runs(db, columns=("research_id",), **filters)
     ids = [r["research_id"] for r in runs]
     grouped = defaultdict(list)
-    for row in db.rows("research_batch", research_id=ids,
+    for row in db.batches.find(research_id=ids,
                        columns=("research_id", "combination_id", "status", "settled_at")):
         grouped[row["research_id"], row["combination_id"]].append(row)
     columns = ("account_id", "research_id", "subtask_id", "dataset_id", "combination_id",
                "item_index", "region", "delay", "universe", "category_id")
-    for combo in db.rows("research_combination", research_id=ids, columns=columns):
+    for combo in db.combinations.find(research_id=ids, columns=columns):
         batches = grouped[combo["research_id"], combo["combination_id"]]
         settled = [b["settled_at"] for b in batches if b["settled_at"] is not None]
         yield dict(combo, attempts=len(batches), charged_batches=len(settled),
@@ -32,21 +33,21 @@ def combination_progress(db: Facts, **filters):
 
 def require_settle_ready(db: Facts, bid):
     require(not probe_claim_open(db, bid))
-    require(not db.exists("model_call", batch_id=bid, status=UNSETTLED_CALLS))
-    units = db.rows("simulation_intent", batch_id=bid)
+    require(not db.model_calls.exists(batch_id=bid, status=UNSETTLED_CALLS))
+    units = db.intents.find(batch_id=bid)
     pending = {u["intent_id"] for u in units if u["status"] in UNFINISHED_INTENTS}
     if pending:
-        failed = db.rows("submission_attempt", intent_id=pending, status="TERMINAL_FAILURE",
+        failed = db.attempts.find(intent_id=pending, status="TERMINAL_FAILURE",
                          columns=("intent_id",))
         require(pending == {a["intent_id"] for a in failed})
     return units
 
 
 def attribution_parts(db: Facts, readback_id):
-    unit = db.one("simulation_intent", readback_id=readback_id, kind="regular", status="READ_BACK")
+    unit = db.intents.get(readback_id=readback_id, kind="regular", status="READ_BACK")
     if not unit:
         return []
-    results = db.rows("alpha_result", unit_id=unit["unit_id"], readback_id=readback_id,
+    results = db.results.find(unit_id=unit["unit_id"], readback_id=readback_id,
                       columns=("member_no", "result_id", "alpha_id"))
     if len(results) != unit["member_count"]:
         return []
@@ -68,10 +69,9 @@ def _outstanding(units, events):
 
 def batch_attribution_outstanding(db: Facts, bid):
     """Check one batch or a collection of batch IDs at the same research boundary."""
-    units = db.rows("simulation_intent", batch_id=bid, kind="regular", status="READ_BACK",
+    units = db.intents.find(batch_id=bid, kind="regular", status="READ_BACK",
                     columns=("batch_id", "kind", "status", "readback_id"))
-    return bool(units) and _outstanding(units, db.rows(
-        "research_event", batch_id=bid, stream_kind="attribution", kind="attribution.complete",
+    return bool(units) and _outstanding(units, db.events.find(batch_id=bid, stream_kind="attribution", kind="attribution.complete",
         columns=("batch_id", "kind", "stream_id")))
 
 
@@ -86,7 +86,7 @@ def _attribution(snapshot, units, events, failed):
 
 
 def _attribution_states(db, snapshots, units, events):
-    failed = {m["batch_id"] for m in db.rows("model_call", batch_id=list(snapshots), call_task="attribute_results",
+    failed = {m["batch_id"] for m in db.model_calls.find(batch_id=list(snapshots), call_task="attribute_results",
                                              status=("UNKNOWN", "ERROR"), columns=("batch_id",))}
     return {bid: _attribution(state, units[bid], events[bid], bid in failed) for bid, state in snapshots.items()}
 
@@ -95,9 +95,9 @@ def effective_attributions(db: Facts, batches):
     snapshots = {b["batch_id"]: b["attribution_status"] for b in batches}
     if not snapshots:
         return {}
-    units = db.rows("simulation_intent", batch_id=list(snapshots),
+    units = db.intents.find(batch_id=list(snapshots),
                     columns=("batch_id", "kind", "status", "readback_id"))
-    events = db.rows("research_event", batch_id=list(snapshots), stream_kind="attribution",
+    events = db.events.find(batch_id=list(snapshots), stream_kind="attribution",
                      columns=("batch_id", "kind", "stream_id"))
     return _attribution_states(db, snapshots, _index(units, "batch_id"), _index(events, "batch_id"))
 
@@ -110,13 +110,13 @@ def _continuous(db, run, datasets):
     if run["continuous"]:
         return True
     return any(l["authorization_id"] and l["session_status"] != "prepared"
-               for l in db.rows("task_execution", task_id=run["task_id"],
+               for l in db.launches.find(task_id=run["task_id"],
                                 research_id=run["research_id"], command_kind="continue"))
 
 
 def campaign_is_continuous(db: Facts, rid):
-    run = db.one("research_run", research_id=rid)
-    return bool(run) and _continuous(db, run, db.rows("dataset_subtask", research_id=rid))
+    run = db.runs.get(research_id=rid)
+    return bool(run) and _continuous(db, run, db.subtasks.find(research_id=rid))
 
 
 def _index(rows, key):
@@ -132,14 +132,14 @@ class Schedule:
     def __init__(self, db: Facts, run):
         self.run = run
         rid = run["research_id"]
-        self.positions = sorted(db.rows("research_batch", research_id=rid), key=itemgetter("attempt_no"))
+        self.positions = sorted(db.batches.find(research_id=rid), key=itemgetter("attempt_no"))
         self.visits = _index(self.positions, "subtask_id")
         self.datasets = {}
         self.combinations = {}
         if run["mode"] == "campaign":
-            datasets = db.rows("dataset_subtask", research_id=rid)
+            datasets = db.subtasks.find(research_id=rid)
             self.datasets = {d["subtask_id"]: d for d in sorted(datasets, key=itemgetter("position"))}
-            combinations = db.rows("research_combination", research_id=rid)
+            combinations = db.combinations.find(research_id=rid)
             self.combinations = {c["combination_id"]: c for c in sorted(combinations, key=itemgetter("item_index"))}
         self.choices = _index(self.combinations.values(), "subtask_id")
         self.active = [sub for sub in self.datasets if sub in self.choices]
@@ -179,8 +179,7 @@ class Schedule:
             return False
         if not self.choices[sub]:
             d = self.datasets[sub]
-            return (d["reason"] == "NO_VALID_COMBINATION" and db.exists(
-                "research_evidence", project_id=self.run["project_id"], evidence_id=d["admission_id"],
+            return (d["reason"] == "NO_VALID_COMBINATION" and db.evidence.exists(project_id=self.run["project_id"], evidence_id=d["admission_id"],
                 kind="empty_scope", contract="empty_scope_v1", owner_kind="subtask", owner_id=sub,
                 parent_id=self.run["request_id"], usage_key="no-combination",
             ) and db.doc(d["admission_id"]) == {
@@ -193,18 +192,18 @@ class Schedule:
 
 
 def dataset_positions_complete(db: Facts, rid, sub):
-    return Schedule(db, db.require("research_run", research_id=rid)).complete(db, sub)
+    return Schedule(db, db.runs.require(research_id=rid)).complete(db, sub)
 
 
 def _measured(db, rid, bids):
     if not bids:
         return [], []
-    units = db.rows("simulation_intent", research_id=rid, batch_id=bids, kind="regular",
+    units = db.intents.find(research_id=rid, batch_id=bids, kind="regular",
                     status="READ_BACK", columns=("unit_id", "readback_id", "settings_sha", "batch_id", "kind", "status"))
     by_unit = {u["unit_id"]: u for u in units}
     sources = []
     if units:
-        results = db.rows("alpha_result", research_id=rid, unit_id=list(by_unit), columns=(
+        results = db.results.find(research_id=rid, unit_id=list(by_unit), columns=(
             "unit_id", "tag_receipt_id", "result_id", "alpha_id", "readback_id",
             "sharpe", "fitness", "margin", "turnover", "drawdown"))
         for result in results:
@@ -218,15 +217,16 @@ def _measured(db, rid, bids):
 
 
 def dataset_review_manifest(db: Facts, rid, sub):
-    run = db.require("visible_run", research_id=rid, project_id=db.project_id, mode="campaign",
-                     status=("running", "recovering"), stop_code=None)
+    run = visible_run(db, research_id=rid, project_id=db.project_id, mode="campaign",
+                      status=("running", "recovering"), stop_code=None)
+    require(run is not None, "RECORD_NOT_FOUND")
     schedule = Schedule(db, run)
     require(schedule.datasets.get(sub, {}).get("status") == "completed" and schedule.complete(db, sub))
     batches = schedule.visits[sub]
     completed = {b["batch_id"]: b["round_no"] for b in batches if b["status"] == "completed"}
     units, sources = _measured(db, rid, list(completed))
     require(len({x["alpha_id"] for x in sources}) == len(sources))
-    events = db.rows("research_event", research_id=rid, batch_id=list(completed), stream_kind="attribution",
+    events = db.events.find(research_id=rid, batch_id=list(completed), stream_kind="attribution",
                      columns=("batch_id", "stream_id", "operation_id", "proof_id", "event_sha", "kind")) if completed else []
     require(not _outstanding(units, events))
     events.sort(key=lambda e: (completed[e["batch_id"]], e["stream_id"], e["operation_id"]))
@@ -240,7 +240,7 @@ def dataset_review_manifest(db: Facts, rid, sub):
 
 
 def dataset_review_context(db: Facts, rid, sub, manifest):
-    bids = [b["batch_id"] for b in db.rows("research_batch", research_id=rid, subtask_id=sub,
+    bids = [b["batch_id"] for b in db.batches.find(research_id=rid, subtask_id=sub,
                                            status="completed", columns=("batch_id",))]
     _, sources = _measured(db, rid, bids)
     return {
@@ -252,10 +252,9 @@ def dataset_review_context(db: Facts, rid, sub, manifest):
 
 def charged_by_task(db: Facts, tids):
     totals = dict.fromkeys(tids, 0)
-    runs = {r["research_id"]: r["task_id"] for r in db.rows(
-        "research_run", task_id=list(totals), columns=("research_id", "task_id"))}
+    runs = {r["research_id"]: r["task_id"] for r in db.runs.find(task_id=list(totals), columns=("research_id", "task_id"))}
     if runs:
-        for unit in db.rows("simulation_intent", research_id=list(runs),
+        for unit in db.intents.find(research_id=list(runs),
                             columns=("research_id", "member_count", "charged_at")):
             if unit["charged_at"] is not None:
                 totals[runs[unit["research_id"]]] += unit["member_count"]
@@ -268,16 +267,15 @@ def charged_expressions(db: Facts, tid):
 
 def require_batch_dispatch(db: Facts, rid, bid, launch=None):
     selector = {} if launch is None else {"launch_id": launch}
-    events = db.rows("research_event", research_id=rid, batch_id=bid, stream_kind="execution", **selector)
-    require(any(e["dispatch_id"] and db.exists(
-        "task_execution", task_id=e["task_id"], launch_id=e["launch_id"],
+    events = db.events.find(research_id=rid, batch_id=bid, stream_kind="execution", **selector)
+    require(any(e["dispatch_id"] and db.launches.exists(task_id=e["task_id"], launch_id=e["launch_id"],
         execution_id=e["execution_id"], closed_at=None) for e in events))
 
 
 def record_batch_dispatch(db: Records, run, batch, worker, did, event_kind):
     """Append proof and journal entry in the same authorized transaction as the dispatch."""
     tid = run["task_id"]
-    launch = db.require("task_execution", launch_id=worker["launch_id"], task_id=tid, closed_at=None)
+    launch = db.launches.require(launch_id=worker["launch_id"], task_id=tid, closed_at=None)
     resume = event_kind in ("regular.batch_resumed", "batch.resumed")
     require(resume or event_kind in ("regular.batch_started", "super.batch_started",
                                      "optimization.batch_started", "batch.started"))
@@ -287,15 +285,15 @@ def record_batch_dispatch(db: Records, run, batch, worker, did, event_kind):
     require(isinstance(did, str) and did.strip() and batch["research_id"] == run["research_id"])
     document = {"execution_id": launch["execution_id"], "research_id": run["research_id"],
                 "batch_id": batch["batch_id"], "kind": event_kind,
-                "operation_id": db.require("research_task", task_id=tid)["operation_id"]}
+                "operation_id": db.tasks.require(task_id=tid)["operation_id"]}
     proof = db.proof("dispatch", did, "dispatch", "batch_dispatch", document, launch["authorization_id"])
-    stream = db.rows("research_event", stream_kind="execution", stream_id=tid, columns=("seq", "event_sha"))
+    stream = db.events.find(stream_kind="execution", stream_id=tid, columns=("seq", "event_sha"))
     previous = max(stream, key=itemgetter("seq"), default={})
     fields = dict(document, dispatch_id=did, task_id=tid, launch_id=launch["launch_id"],
                   previous_sha=previous.get("event_sha"), seq=previous.get("seq", 0) + 1,
                   occurred_at=db.now(), proof_id=proof)
     details = dict(fields, revision=batch["revision"])
-    db.insert("research_event", **fields, event_id=str(uuid4()), stream_kind="execution", stream_id=tid,
+    db.events.add(**fields, event_id=str(uuid4()), stream_kind="execution", stream_id=tid,
               event_sha=digest(encoded(details)), details=details)
 
 
@@ -305,10 +303,10 @@ def batch_views(db: Facts, schedule, batches):
         return []
     rid = schedule.run["research_id"]
     bids = [b["batch_id"] for b in batches]
-    cases = {c["case_id"]: c for c in db.rows("research_case", research_id=rid)}
-    units = _index(db.rows("simulation_intent", batch_id=bids, research_id=rid,
+    cases = {c["case_id"]: c for c in db.cases.find(research_id=rid)}
+    units = _index(db.intents.find(batch_id=bids, research_id=rid,
                            columns=("batch_id", "kind", "status", "group_key", "readback_id")), "batch_id")
-    events = db.rows("research_event", research_id=rid, batch_id=bids,
+    events = db.events.find(research_id=rid, batch_id=bids,
                      stream_kind=("execution", "attribution"), columns=(
                          "batch_id", "stream_kind", "stream_id", "kind", "dispatch_id",
                          "launch_id", "execution_id", "seq"))
@@ -363,5 +361,5 @@ def batch_views(db: Facts, schedule, batches):
 
 
 def batch_view(db: Facts, b):
-    schedule = Schedule(db, db.require("research_run", research_id=b["research_id"]))
+    schedule = Schedule(db, db.runs.require(research_id=b["research_id"]))
     return batch_views(db, schedule, [b])[0]

@@ -28,7 +28,8 @@ class FieldPipelineArchitectureTests(unittest.TestCase):
         grant = SimpleNamespace(research_id="r")
         batch = {"batch_id": "b", "groups": ["original"]}
         groups = Mock(spec=DatabaseGroups)
-        original = {"research_id": "r", "batch_id": "b", "group_key": "original", "attempt_id": "sent"}
+        original = {"research_id": "r", "batch_id": "b", "group_key": "original", "attempt_id": "sent",
+                    "marker_id": "marker", "attempt_status": "UNKNOWN", "status": "OUTCOME_UNKNOWN", "location": None}
         groups.read.return_value = original
         collect = Mock(return_value=dict(original, status="READ_BACK"))
         worker = SimulationSubmission(groups, check_stop=lambda: False, collect=collect)
@@ -42,6 +43,15 @@ class FieldPipelineArchitectureTests(unittest.TestCase):
         collect.side_effect = TaskStorageError("PLATFORM_ACK_REQUIRED")
         with self.assertRaisesRegex(TaskStorageError, "PLATFORM_ACK_REQUIRED"):
             worker.deliver_groups(grant, batch, planned(), slots=1)
+        original.update(attempt_status="SUBMITTED", location="/simulations/one")
+        collect.side_effect = TaskStorageError("SIMULATION_RECONCILIATION_REQUIRED")
+        occupied = SimulationSubmission(groups, check_stop=lambda: False, collect=collect, pending_groups=lambda: 2)
+        with self.assertRaisesRegex(TaskStorageError, "SIMULATION_RECONCILIATION_REQUIRED"):
+            occupied.deliver_groups(grant, batch, planned(), slots=2)
+        original.update(attempt_status="SUBMITTING", marker_id=None, location=None)
+        collect.side_effect = TaskStorageError("ORIGINAL_SENDER_PROOF_REQUIRED")
+        with self.assertRaisesRegex(TaskStorageError, "ORIGINAL_SENDER_PROOF_REQUIRED"):
+            worker.deliver_groups(grant, batch, planned(), slots=2)
         groups.publish.assert_not_called()
         groups.charge.assert_not_called()
         groups.submit.assert_not_called()

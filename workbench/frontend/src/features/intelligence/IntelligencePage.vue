@@ -5,7 +5,8 @@ import SelectField from '../../shared/ui/SelectField.vue'
 import OnDemandDetails from '../../shared/ui/OnDemandDetails.vue'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useWorkbenchStore } from '../../shared/state/workbench.js'
-import { catalogSettings, catalogDatasetPage } from '../../shared/api/catalog.js'
+import { catalogSettings } from '../../shared/api/catalog.js'
+import { useCatalogDirectory } from '../../shared/catalog/useCatalogDirectory.js'
 import { publishedDirections, publishedAssets, knowledgeHistory } from '../../shared/api/intelligence.js'
 import { exactScope } from '../../shared/catalog/scope.js'
 import ScopePicker from '../../shared/ui/ScopePicker.vue'
@@ -15,20 +16,30 @@ import PaginationControls from '../../shared/ui/PaginationControls.vue'
 import './intelligence.css'
 
 const store=useWorkbenchStore()
-const settings=ref(null),scope=ref({region:'',delay:'',universe:''}),directory=ref(null),dataset=ref('')
-const directoryPage=ref(1),directoryPageSize=ref(20),directorySearch=ref(''),datasetOptionCache=new Map()
-let directorySearchTimer=null
-const settingsError=ref(''),catalogError=ref(''),readError=ref('')
-const readingSettings=ref(false),readingCatalog=ref(false),reading=ref(false)
+const settings=ref(null),scope=ref({region:'',delay:'',universe:''}),dataset=ref('')
+const settingsError=ref(''),readError=ref('')
+const readingSettings=ref(false),reading=ref(false)
 const props=defineProps({initialMode:{type:String,default:'directions'}})
 const mode=ref(props.initialMode),results=ref(null),history=ref(null),historyId=ref(''),historyView=ref('versions'),historyOffset=ref(0)
 const cursorHistory=ref([null]),page=ref(0)
 const cognitionTarget=ref(null),cognitionNotice=ref('')
-let settingsGen=0,dirGen=0,readGen=0,settingsAbort=null,dirAbort=null,readAbort=null
+let settingsGen=0,readGen=0,settingsAbort=null,readAbort=null
 const validScope=computed(()=>exactScope(scope.value,settings.value?.scopes))
-const datasets=computed(()=>directory.value?.complete ? directory.value.items||[] : [])
-const datasetOptions=computed(()=>{const rows=[...datasets.value];const selected=datasetOptionCache.get(dataset.value);if(selected&&!rows.some(row=>row.id===selected.id))rows.unshift(selected);return rows})
-const ready=computed(()=>validScope.value && directory.value?.complete===true && !!dataset.value && datasetOptionCache.has(dataset.value))
+const {
+  directory, pageSize:directoryPageSize, search:directorySearch,
+  loading:readingCatalog, error:catalogError,
+  hasDataset, datasetOptions:buildDatasetOptions,
+  load:loadCatalog, scheduleSearch, changePage:changeDirectoryPage, changePageSize:changeDirectoryPageSize, clear:clearDirectory
+} = useCatalogDirectory({
+  isReady:()=>validScope.value && store.credentials?.configured,
+  getScope:()=>scope.value,
+  onVersionChange:(result,err)=>{
+    if(dataset.value && !err)catalogError.value='目录已变化，请重新选择 Dataset 并核对研究知识。'
+    dataset.value='';cognitionTarget.value=null;clearResults()
+  }
+})
+const datasetOptions=computed(()=>buildDatasetOptions(dataset.value))
+const ready=computed(()=>validScope.value && directory.value?.complete===true && hasDataset(dataset.value))
 const modeLabel=computed(()=>({directions:'研究方向',research_method:'研究方法',signal_pattern:'信号模式'})[mode.value])
 function clearResults(){
   readGen++;readAbort?.abort();results.value=null;history.value=null;readError.value=''
@@ -44,45 +55,19 @@ async function loadSettings(){
   }catch(e){if(current===settingsGen && e.name!=='AbortError'){settings.value=null;settingsError.value=e.message}}
   finally{if(current===settingsGen)readingSettings.value=false}
 }
-async function loadDirectory({page=1,reset=false}={}){
-  const current=++dirGen;dirAbort?.abort();dirAbort=new AbortController()
-  clearTimeout(directorySearchTimer)
-  if(reset){directory.value=null;dataset.value='';datasetOptionCache.clear();directoryPage.value=1;clearResults()}
-  catalogError.value=''
-  if(!validScope.value || !store.credentials?.configured){readingCatalog.value=false;return}
-  readingCatalog.value=true
-  try{
-    const result=await catalogDatasetPage(scope.value,{signal:dirAbort.signal,page,pageSize:directoryPageSize.value,q:directorySearch.value,direction:'asc'})
-    if(current===dirGen){
-      if(!result.complete||directory.value?.catalog_version!==result.catalog_version){
-        if(dataset.value)catalogError.value='目录已变化，请重新选择 Dataset 并核对研究知识。'
-        dataset.value='';datasetOptionCache.clear();cognitionTarget.value=null;clearResults()
-      }
-      directory.value=result;directoryPage.value=result.page
-      if(result.complete)for(const row of result.items)datasetOptionCache.set(row.id,row)
-    }
-  }catch(e){if(current===dirGen && e.name!=='AbortError'){
-    directory.value=null;dataset.value='';datasetOptionCache.clear();cognitionTarget.value=null;clearResults();catalogError.value=e.message
-  }}
-  finally{if(current===dirGen)readingCatalog.value=false}
+function loadDirectory({nextPage=1,reset=false}={}){
+  if(reset){dataset.value='';clearResults()}
+  return loadCatalog({nextPage,reset})
 }
-function changeDirectoryPage(page){
-  if(readingCatalog.value||!Number.isInteger(page)||page<1||page>(directory.value?.total_pages||1))return
-  loadDirectory({page})
-}
-function changeDirectoryPageSize(size){
-  if(readingCatalog.value)return
-  directoryPageSize.value=size;changeDirectoryPage(1)
-}
-watch(scope,()=>loadDirectory({page:1,reset:true}))
-watch(directorySearch,()=>{clearTimeout(directorySearchTimer);directorySearchTimer=setTimeout(()=>loadDirectory({page:1}),250)})
+watch(scope,()=>loadDirectory({nextPage:1,reset:true}))
+watch(directorySearch,()=>scheduleSearch(250))
 watch(scope,()=>{cognitionTarget.value=null})
 watch(dataset,clearResults)
 watch(dataset,()=>{cognitionTarget.value=null})
 watch(mode,clearResults)
 watch(()=>store.credentials?.configured,enabled=>{
   if(enabled)loadSettings()
-  else {settingsGen++;dirGen++;readGen++;settingsAbort?.abort();dirAbort?.abort();readAbort?.abort();settings.value=null;directory.value=null;dataset.value='';datasetOptionCache.clear();cognitionTarget.value=null;clearResults()}
+  else {settingsGen++;readGen++;settingsAbort?.abort();readAbort?.abort();settings.value=null;clearDirectory();dataset.value='';cognitionTarget.value=null;clearResults()}
 })
 async function load(after=null,nextPage=0) {
   if(!ready.value || reading.value)return
@@ -122,7 +107,7 @@ function openResearchCognition(){if(!ready.value||!store.credentials?.configured
 function cognitionStarted(result){cognitionNotice.value='研究认知任务已受理：'+result.task_id+'。任务状态、停止与恢复请在任务监督器中核对。';cognitionTarget.value=null}
 function label(value){return value===undefined||value===null||value===''?'—':String(value)}
 onMounted(()=>{if(store.credentials?.configured)loadSettings()})
-onUnmounted(()=>{clearTimeout(directorySearchTimer);settingsGen++;dirGen++;readGen++;settingsAbort?.abort();dirAbort?.abort();readAbort?.abort()})
+onUnmounted(()=>{settingsGen++;readGen++;settingsAbort?.abort();readAbort?.abort()})
 </script>
 <template>
   <StatePanel title="选择研究范围和数据集">

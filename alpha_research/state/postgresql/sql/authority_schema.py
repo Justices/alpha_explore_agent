@@ -38,7 +38,7 @@ SCHEMAS = Statement("SELECT pg_catalog.to_regnamespace('ar'), pg_catalog.to_regn
 CREATE_SCHEMA = Statement("CREATE SCHEMA research_authority")
 FIRST_CONTROL = Statement("""
     INSERT INTO research_authority.research_canary_control (scope_id, state)
-    VALUES ('GLOBAL', 'ARMED')
+    VALUES (%s, %s)
 """)
 SEARCH_PATH = Statement("SET LOCAL search_path = research_authority, pg_temp")
 CURRENT_SCHEMA = Statement("SELECT current_schema()")

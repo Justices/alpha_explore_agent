@@ -5,7 +5,7 @@ from uuid import UUID, uuid5
 from alpha_research.config import review_freshness_seconds
 from alpha_research.domain.optimization import source_properties_digest
 from alpha_research.domain.policy import ResearchPolicySnapshot
-from alpha_research.knowledge.research_feedback import proposals
+from alpha_research.knowledge.research_feedback import reviewed_proposals
 from alpha_research.domain.inline_secrets import refuse_inline_secrets
 from alpha_research.qualification.applicability import classify, projection
 from alpha_research.qualification.contracts import UNRESOLVED_STATUSES, QualificationEvidence
@@ -214,16 +214,12 @@ class RecordedReviews:
 
             validity = (datetime.fromisoformat(checked_at) + timedelta(seconds=self._validity_seconds)).isoformat()
         feedback = []
-        if evidence.workflow == "regular":
-            settings = packet["group"]["settings"]
-            feedback = proposals(
-                account_namespace=self._namespace, research_id=packet["research_id"],
-                dataset_id=packet["group"]["dataset_id"],
-                scope={k: settings[k] for k in ("region", "delay", "universe")},
-                source={"receipt_sha256": packet["receipt_sha256"], "request_sha256": packet["request_sha"]},
-                observations=[{"alpha_id": row["alpha_id"], "expression": member["payload"]["regular"],
-                               "metrics": packet["readback"]["members"][index]["metrics"]}],
-                variants=[member["variant"]])
+        if evidence.workflow == "regular" and basis["previous"] is None:
+            feedback = reviewed_proposals(
+                account_namespace=self._namespace, research_id=packet["research_id"], result_id=row["result_id"],
+                review_id=review_id, group=packet["group"], member_no=member_no,
+                receipt_sha256=packet["receipt_sha256"], request_sha256=packet["request_sha"],
+                readback=packet["readback"], assessment=assessment)
         return self._store.append(row["result_id"], review_id, {
             "alpha_id": evidence.alpha_id, "workflow": evidence.workflow, "assessment": assessment,
             "basis": basis,

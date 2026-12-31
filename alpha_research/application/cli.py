@@ -1,15 +1,39 @@
-"""Resolve only deployment inputs locally. Every stateful command uses PostgreSQL."""
+"""Resolve deployment inputs locally and bind each command to the research database."""
 
 import json
 import sys
 from uuid import uuid4
 
+from alpha_research.application.catalog_composition import open_catalog_queries
 from alpha_research.application.database import database_scope
-from alpha_research.domain.task_execution import TaskStorageError
+from alpha_research.application.database_catalog import DatabaseCatalog
 from alpha_research.application.task_composition import disposition_service, database_application, open_database_supervisor, open_database_tasks
 from alpha_research.application.task_configuration import listed_models
 from alpha_research.application.task_recovery import TaskControls
 from alpha_research.domain.catalog_storage import CatalogKey
+from alpha_research.domain.profile_build import validate_plan_start
+from alpha_research.domain.task_execution import TaskStorageError
+from alpha_research.state.paths import expand_path
+
+
+def _profile_json(value):
+    if not value.lstrip().startswith("{"):
+        value = expand_path(value).read_text(encoding="utf-8-sig")
+    return json.loads(value)
+
+
+def _prepare_profile(args):
+    if args.lead is not None or args.executor is not None:
+        raise ValueError("核对画像目录不接受模型参数")
+    catalog = DatabaseCatalog(open_catalog_queries, None, None)
+    request = dict(region=args.region, delay=args.delay, universe=args.universe)
+    if args.snapshot_sha256 is None and args.target is None:
+        return catalog.document(CatalogKey("datasets", **request))[1]["metadata"]
+    if args.snapshot_sha256 is not None:
+        request["snapshot_sha256"] = args.snapshot_sha256
+    if args.target is not None:
+        request["target"] = _profile_json(args.target)
+    return catalog.prepare_profile(request, readonly=True)
 
 
 def run_disposition(args):
@@ -28,6 +52,16 @@ def run_disposition(args):
 
 def run_application(args, arguments):
     command = args.command
+    if command == "cognition-profile-prepare":
+        return _prepare_profile(args)
+    if command in ("cognition-profile-plan", "cognition-profile-run"):
+        profile = _profile_json(args.request) if command == "cognition-profile-plan" else json.loads(args.authorization)
+        if command == "cognition-profile-run":
+            validate_plan_start(profile)
+        if not isinstance(profile, dict) or any(
+                getattr(args, role) is not None and getattr(args, role) != profile.get(role)
+                for role in ("lead", "executor")):
+            raise ValueError("模型选择与画像计划不一致")
     if command == "sync-backtest-cache":
         from alpha_research.application.history import sync_backtest_cache
 
@@ -38,8 +72,8 @@ def run_application(args, arguments):
         from alpha_research.application.knowledge_composition import manage_knowledge
         return manage_knowledge(args)
     if command in {"status", "preflight"}:
-        with open_database_tasks() as reader:
-            result = {"storage": "postgresql", **reader.capacity()}
+        with database_scope() as db, open_database_tasks(databases=db) as reader:
+            result = {"storage": db.engine, **reader.capacity()}
             if command != "status":
                 result["models"] = listed_models(arguments)
             return result
@@ -71,10 +105,7 @@ def run_application(args, arguments):
         if command.startswith("plan-"):
             return app.plan(args)
         if command == "cognition-profile-plan":
-            return app.preview(json.loads(args.request))
-        if command == "cognition-profile-prepare":
-            _, document = app.catalog.document(CatalogKey("datasets", args.region, args.delay, args.universe))
-            return document["metadata"]
+            return app.preview(profile)
         if command == "resume-queue":
             return app.supervisor.resume_queue(args.operation_id, args.expected_queue_revision)
         if command == "check-queue":
@@ -92,7 +123,7 @@ def run_application(args, arguments):
                                   include_signal_patterns=args.include_signal_patterns,
                                   lead=args.lead, executor=args.executor, allow_model_call=args.allow_model_call))
         elif command == "cognition-profile-run":
-            row = app.accept(json.loads(args.authorization))
+            row = app.accept(profile)
         elif getattr(args, "resume_campaign", None):
             from alpha_research.application.research_requests import campaign_recovery
 

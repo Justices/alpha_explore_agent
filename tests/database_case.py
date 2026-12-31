@@ -23,7 +23,7 @@ from alpha_research.application.task_composition import (
 from alpha_research.domain.catalog_storage import CatalogKey
 from alpha_research.domain.requests import RegularRequest, SuperRequest, OptimizationRequest
 from alpha_research.domain.task_execution import ExecutionGrant, TaskStorageError
-from tests.postgresql_instance import fixture_runtime, fixture_target
+from tests.postgresql_instance import fixture_project, fixture_runtime, fixture_target
 from tests.postgresql_instance import regression_cluster
 from tests.test_postgresql_catalog import SyntheticClient
 
@@ -78,9 +78,7 @@ class DatabaseCase(unittest.TestCase):
         self.runtime = self.enterContext(closing(fixture_runtime(self.client)))
         self.namespace = self.runtime.account_namespace()
         self.project, self.account = uuid4(), uuid4()
-        self.admin.execute(
-            "INSERT INTO ar.project(project_id,project_key) VALUES(%s,%s)", (self.project, self.project.hex)
-        )
+        fixture_project(self.admin, self.project, self.project.hex)
         self.admin.execute(
             """INSERT INTO ar.platform_account(account_id,origin,account_namespace,source_type,
                               runtime_id,reconciled) VALUES(%s,%s,%s,'LIVE','test-runtime',true)""",

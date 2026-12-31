@@ -13,7 +13,7 @@ CREATE TYPE research_paper AS (type text, title text, url text);
 CREATE TABLE project (
     project_id uuid NOT NULL,
     project_key text NOT NULL,
-    manual_bytes bytea NOT NULL DEFAULT convert_to('{"alphas":[],"cases":[],"version":1}','UTF8'),
+    manual_bytes bytea NOT NULL,
     manual_etag digest_hex GENERATED ALWAYS AS (encode(sha256(manual_bytes),'hex')) STORED,
     manual_revision revision_no NOT NULL DEFAULT 1,
     created_at timestamptz NOT NULL DEFAULT now(),
@@ -107,9 +107,10 @@ CREATE TABLE platform_simulation_setting (
     default_value text,
     PRIMARY KEY (setting_id),
     UNIQUE NULLS NOT DISTINCT (account_id,setting_key,instrument_type,region),
-    CHECK (btrim(setting_key)<>'' AND setting_key NOT IN ('scope','instrumentType','region','delay','universe')),
+    CHECK (btrim(setting_key)<>''),
     CHECK (min_value<=max_value AND array_position(choices,NULL) IS NULL),
-    CHECK (CASE WHEN setting_key='neutralization' THEN instrument_type IS NOT NULL AND btrim(instrument_type)<>'' AND region IS NOT NULL AND btrim(region)<>'' AND choices IS NOT NULL ELSE instrument_type IS NULL AND region IS NULL END)
+    CHECK (num_nonnulls(instrument_type,region) IN (0,2) AND btrim(instrument_type)<>'' AND btrim(region)<>''
+           AND (region IS NULL OR choices IS NOT NULL))
 );
 COMMENT ON TABLE platform_simulation_setting IS '平台回测参数规则。账号级参数保存一份，中性化方式按品种和地区共享。研究实际使用的值随各自回测记录保存。';
 COMMENT ON COLUMN platform_simulation_setting.setting_id IS '回测规则行标识，仅用于维护参数。同一参数的适用范围不变时沿用';
@@ -305,16 +306,20 @@ CREATE TABLE evidence_blob (
     account_id uuid NOT NULL REFERENCES platform_account (account_id),
     retention_key text NOT NULL,
     bytes_sha digest_hex NOT NULL,
+    -- Double backslashes before bytea input so arbitrary UTF-8 retention keys stay literal.
+    blob_ref bytea GENERATED ALWAYS AS (sha256((bytes_sha || replace(retention_key,E'\\',E'\\\\'))::bytea)) STORED,
     body bytea NOT NULL,
     byte_count quantity NOT NULL,
     stored_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (account_id, retention_key, bytes_sha),
+    UNIQUE (account_id,blob_ref,bytes_sha),
     CHECK (octet_length(body)=byte_count AND encode(sha256(body),'hex')=bytes_sha)
 );
 COMMENT ON TABLE evidence_blob IS '仅因实际使用或产生研究证据才保存的字节。按授权与保留边界去重。';
 COMMENT ON COLUMN evidence_blob.account_id IS '经 Runtime 核实的账号标识，区分来源';
 COMMENT ON COLUMN evidence_blob.retention_key IS '正文保留边界，仅边界内共享相同原件';
 COMMENT ON COLUMN evidence_blob.bytes_sha IS '实际保存字节的 SHA-256 摘要';
+COMMENT ON COLUMN evidence_blob.blob_ref IS '仅供关联已引用的原件，读取角色无须取得保留键';
 COMMENT ON COLUMN evidence_blob.body IS '精确正文，按账号、保留边界和摘要去重';
 COMMENT ON COLUMN evidence_blob.byte_count IS '实际正文的字节数';
 COMMENT ON COLUMN evidence_blob.stored_at IS '正文落库时间';
@@ -330,6 +335,7 @@ CREATE TABLE research_evidence (
     contract text NOT NULL,
     retention_key text NOT NULL,
     bytes_sha digest_hex NOT NULL,
+    blob_ref bytea GENERATED ALWAYS AS (sha256((bytes_sha || replace(retention_key,E'\\',E'\\\\'))::bytea)) STORED,
     parent_id uuid,
     source_sha digest_hex,
     definition_sha digest_hex,
@@ -347,6 +353,7 @@ CREATE TABLE research_evidence (
     selection_mode text,
     source_count quantity,
     member_count quantity,
+    last_member_pos bigint GENERATED ALWAYS AS (nullif(member_count,0)) STORED,
     PRIMARY KEY (account_id, evidence_id),
     FOREIGN KEY (account_id, retention_key, bytes_sha) REFERENCES evidence_blob (account_id, retention_key, bytes_sha),
     FOREIGN KEY (project_id) REFERENCES project (project_id),
@@ -374,6 +381,7 @@ COMMENT ON COLUMN research_evidence.kind IS '实际使用的目录、模型输�
 COMMENT ON COLUMN research_evidence.contract IS '读取和校验内容所需的协议标识';
 COMMENT ON COLUMN research_evidence.retention_key IS '正文保留边界，仅边界内共享相同原件';
 COMMENT ON COLUMN research_evidence.bytes_sha IS '实际保存字节的 SHA-256 摘要';
+COMMENT ON COLUMN research_evidence.blob_ref IS '按正文摘要和保留键关联原件，原始保留边界另由外键校验';
 COMMENT ON COLUMN research_evidence.parent_id IS '有派生关系时指向原始证据';
 COMMENT ON COLUMN research_evidence.source_sha IS '原始来源内容摘要';
 COMMENT ON COLUMN research_evidence.definition_sha IS '定义摘要，区分实际语义变化';
@@ -391,7 +399,17 @@ COMMENT ON COLUMN research_evidence.dataset_id IS '平台 Dataset 原标识，�
 COMMENT ON COLUMN research_evidence.selection_mode IS 'FULL 为完整输入，SELECTED 为实际选中的有序成员。非目录证据留空';
 COMMENT ON COLUMN research_evidence.source_count IS '完整目录成员总数';
 COMMENT ON COLUMN research_evidence.member_count IS '本次冻结的成员数';
+COMMENT ON COLUMN research_evidence.last_member_pos IS '非空集合必须存在的最后一个成员序号';
 CREATE INDEX evidence_content ON research_evidence (account_id, retention_key, bytes_sha);
+CREATE INDEX evidence_body_reference ON research_evidence (account_id,blob_ref,bytes_sha);
+
+ALTER TABLE evidence_blob ENABLE ROW LEVEL SECURITY;
+CREATE POLICY referenced_body ON evidence_blob FOR SELECT USING (
+    EXISTS (SELECT 1 FROM research_evidence e
+            WHERE e.account_id=evidence_blob.account_id AND e.blob_ref=evidence_blob.blob_ref
+              AND e.bytes_sha=evidence_blob.bytes_sha)
+);
+CREATE POLICY store_body ON evidence_blob FOR INSERT WITH CHECK (true);
 CREATE INDEX evidence_by_kind ON research_evidence (account_id, project_id, kind, observed_at DESC);
 
 CREATE TABLE evidence_member (
@@ -399,6 +417,7 @@ CREATE TABLE evidence_member (
     evidence_id uuid NOT NULL,
     member_key text NOT NULL,
     member_pos integer NOT NULL,
+    previous_pos integer GENERATED ALWAYS AS (nullif(member_pos,1)-1) STORED,
     member_count quantity NOT NULL,
     source_ordinal integer NOT NULL,
     definition_sha digest_hex NOT NULL,
@@ -408,6 +427,8 @@ CREATE TABLE evidence_member (
     UNIQUE (account_id,evidence_id,source_ordinal),
     UNIQUE (account_id,evidence_id,member_key,definition_sha),
     FOREIGN KEY (account_id,evidence_id,member_count) REFERENCES research_evidence (account_id,evidence_id,member_count),
+    CONSTRAINT frozen_predecessor FOREIGN KEY (account_id,evidence_id,previous_pos)
+        REFERENCES evidence_member (account_id,evidence_id,member_pos) DEFERRABLE INITIALLY DEFERRED,
     CHECK (member_pos BETWEEN 1 AND member_count AND source_ordinal>0 AND member_key<>'')
 );
 COMMENT ON TABLE evidence_member IS '一次实际取证下的有序成员，记录顺序和定义，不重复保存全部原件。';
@@ -415,11 +436,16 @@ COMMENT ON COLUMN evidence_member.account_id IS '经 Runtime 核实的账号标�
 COMMENT ON COLUMN evidence_member.evidence_id IS '证据标识，引用冻结输入或回执';
 COMMENT ON COLUMN evidence_member.member_key IS '字段 ID、Dataset ID 或签名键';
 COMMENT ON COLUMN evidence_member.member_pos IS '成员在本次实际输入中的位置，从 1 开始';
+COMMENT ON COLUMN evidence_member.previous_pos IS '除首位外，每个成员都必须有同一份证据内的前一位成员';
 COMMENT ON COLUMN evidence_member.member_count IS '核验成员位置的固定上界';
 COMMENT ON COLUMN evidence_member.source_ordinal IS '原目录中的位置';
 COMMENT ON COLUMN evidence_member.definition_sha IS '冻结的原始成员摘要';
 COMMENT ON COLUMN evidence_member.selection_reason IS '选用依据或原计划位置';
 CREATE INDEX consumed_member ON evidence_member (account_id,member_key,definition_sha,evidence_id);
+
+-- Unique positions in [1,N], the last position and each predecessor imply exactly N members at commit.
+ALTER TABLE research_evidence ADD CONSTRAINT frozen_last_member FOREIGN KEY (account_id,evidence_id,last_member_pos)
+    REFERENCES evidence_member (account_id,evidence_id,member_pos) DEFERRABLE INITIALLY DEFERRED;
 
 CREATE TABLE research_task (
     account_id uuid NOT NULL REFERENCES platform_account (account_id),
@@ -601,6 +627,7 @@ COMMENT ON COLUMN plan_target.reason_code IS '原因代码';
 
 CREATE TABLE task_execution (
     account_id uuid NOT NULL,
+    project_id uuid NOT NULL,
     launch_id text NOT NULL,
     task_id text NOT NULL,
     generation revision_no NOT NULL,
@@ -629,17 +656,17 @@ CREATE TABLE task_execution (
     session_stop_at timestamptz,
     session_outcome_id uuid,
     PRIMARY KEY (account_id, launch_id),
-    FOREIGN KEY (account_id, task_id) REFERENCES research_task (account_id, task_id),
+    FOREIGN KEY (account_id,project_id,task_id) REFERENCES research_task (account_id,project_id,task_id),
     UNIQUE (account_id, task_id, generation),
     UNIQUE (account_id, task_id, launch_id),
-    FOREIGN KEY (account_id, manifest_id) REFERENCES research_evidence (account_id, evidence_id),
-    FOREIGN KEY (account_id, exit_receipt_id) REFERENCES research_evidence (account_id, evidence_id),
-    FOREIGN KEY (account_id, isolation_id) REFERENCES research_evidence (account_id,evidence_id),
+    FOREIGN KEY (account_id,project_id,manifest_id) REFERENCES research_evidence (account_id,project_id,evidence_id),
+    FOREIGN KEY (account_id,project_id,exit_receipt_id) REFERENCES research_evidence (account_id,project_id,evidence_id),
+    FOREIGN KEY (account_id,project_id,isolation_id) REFERENCES research_evidence (account_id,project_id,evidence_id),
     UNIQUE (account_id, execution_id),
     UNIQUE (account_id, authorization_id),
-    FOREIGN KEY (account_id, authorization_id) REFERENCES research_evidence (account_id,evidence_id),
-    FOREIGN KEY (account_id, session_request_id) REFERENCES research_evidence (account_id,evidence_id),
-    FOREIGN KEY (account_id, session_outcome_id) REFERENCES research_evidence (account_id,evidence_id),
+    FOREIGN KEY (account_id,project_id,authorization_id) REFERENCES research_evidence (account_id,project_id,evidence_id),
+    FOREIGN KEY (account_id,project_id,session_request_id) REFERENCES research_evidence (account_id,project_id,evidence_id),
+    FOREIGN KEY (account_id,project_id,session_outcome_id) REFERENCES research_evidence (account_id,project_id,evidence_id),
     CHECK (num_nonnulls(research_id,command_kind,authorization_id) IN (0,3)),
     CHECK (command_kind IN ('start','resume','continue','attribution','reconcile','batch','intent','prestudy')),
     CHECK ((target_ref IS NOT NULL)=coalesce(command_kind IN ('batch','intent','prestudy'),false) AND btrim(target_ref)<>''),
@@ -673,6 +700,7 @@ COMMENT ON COLUMN task_execution.session_previous_revision IS '本次更新核�
 COMMENT ON COLUMN task_execution.session_stop_at IS '主会话首次观察到停止的时间，不能清除';
 COMMENT ON COLUMN task_execution.session_outcome_id IS '会话排空后的终态及未决引用原件，不能以进程退出回执代替';
 COMMENT ON COLUMN task_execution.isolation_id IS '已隔离旧启动代次的核实凭证，不能充当真实退出回执';
+COMMENT ON COLUMN task_execution.project_id IS '所属项目标识，证据与引用方须来自同一项目';
 COMMENT ON COLUMN task_execution.account_id IS '经 Runtime 核实的账号标识，区分来源';
 COMMENT ON COLUMN task_execution.launch_id IS '单次受管启动的标识';
 COMMENT ON COLUMN task_execution.task_id IS '受管任务标识';
@@ -799,6 +827,7 @@ CREATE INDEX research_launch_history ON task_execution (account_id,research_id,g
 
 CREATE TABLE dataset_subtask (
     account_id uuid NOT NULL,
+    project_id uuid NOT NULL,
     subtask_id text NOT NULL,
     research_id text NOT NULL,
     dataset_id text NOT NULL,
@@ -809,15 +838,16 @@ CREATE TABLE dataset_subtask (
     reason text,
     revision revision_no NOT NULL,
     PRIMARY KEY (account_id, subtask_id),
-    FOREIGN KEY (account_id, research_id) REFERENCES research_run (account_id, research_id),
+    FOREIGN KEY (account_id,research_id,project_id) REFERENCES research_run (account_id,research_id,project_id),
     UNIQUE (account_id, research_id, dataset_id),
     UNIQUE (account_id, research_id, position),
     UNIQUE (account_id, research_id, subtask_id),
     UNIQUE (account_id, research_id, subtask_id, dataset_id),
-    FOREIGN KEY (account_id, admission_id) REFERENCES research_evidence (account_id, evidence_id),
+    FOREIGN KEY (account_id,project_id,admission_id) REFERENCES research_evidence (account_id,project_id,evidence_id),
     CHECK (position>=0)
 );
 COMMENT ON TABLE dataset_subtask IS '一个研究下的一个 Dataset。组合和逐次批次分别有稳定行。';
+COMMENT ON COLUMN dataset_subtask.project_id IS '所属项目标识，证据与引用方须来自同一项目';
 COMMENT ON COLUMN dataset_subtask.account_id IS '经 Runtime 核实的账号标识，区分来源';
 COMMENT ON COLUMN dataset_subtask.subtask_id IS 'Dataset 子任务标识';
 COMMENT ON COLUMN dataset_subtask.research_id IS '实际研究运行的标识';
@@ -831,6 +861,7 @@ COMMENT ON COLUMN dataset_subtask.revision IS '并发写入时比对的当前修
 
 CREATE TABLE research_combination (
     account_id uuid NOT NULL,
+    project_id uuid NOT NULL,
     research_id text NOT NULL,
     subtask_id text NOT NULL,
     dataset_id text NOT NULL,
@@ -844,16 +875,18 @@ CREATE TABLE research_combination (
     support_id uuid NOT NULL,
     pool_id uuid,
     reason_code text,
+    FOREIGN KEY (account_id,research_id,project_id) REFERENCES research_run (account_id,research_id,project_id),
     PRIMARY KEY (account_id,research_id,combination_id),
     UNIQUE (account_id,research_id,item_index),
     UNIQUE (account_id,research_id,subtask_id,combination_id),
     UNIQUE (account_id,research_id,subtask_id,combination_id,dataset_id,instrument_type,region,delay,universe),
     FOREIGN KEY (account_id,research_id,subtask_id,dataset_id) REFERENCES dataset_subtask (account_id,research_id,subtask_id,dataset_id),
-    FOREIGN KEY (account_id,support_id) REFERENCES research_evidence (account_id,evidence_id),
-    FOREIGN KEY (account_id,pool_id) REFERENCES research_evidence (account_id,evidence_id),
+    FOREIGN KEY (account_id,project_id,support_id) REFERENCES research_evidence (account_id,project_id,evidence_id),
+    FOREIGN KEY (account_id,project_id,pool_id) REFERENCES research_evidence (account_id,project_id,evidence_id),
     CHECK (delay>=0 AND btrim(instrument_type)<>'')
 );
 COMMENT ON TABLE research_combination IS '已核实的 Campaign 范围及计划中的全局位置。没有启动的组合仍可查询。';
+COMMENT ON COLUMN research_combination.project_id IS '所属项目标识，证据与引用方须来自同一项目';
 COMMENT ON COLUMN research_combination.account_id IS '经 Runtime 核实的账号标识，区分来源';
 COMMENT ON COLUMN research_combination.research_id IS '实际研究运行的标识';
 COMMENT ON COLUMN research_combination.subtask_id IS 'Dataset 子任务标识';
@@ -872,6 +905,7 @@ CREATE INDEX combination_scope ON research_combination (account_id,region,delay,
 
 CREATE TABLE research_case (
     account_id uuid NOT NULL,
+    project_id uuid NOT NULL,
     case_id text NOT NULL,
     research_id text NOT NULL,
     case_key text NOT NULL,
@@ -887,9 +921,9 @@ CREATE TABLE research_case (
     delay smallint,
     universe text,
     PRIMARY KEY (account_id, case_id),
-    FOREIGN KEY (account_id, research_id) REFERENCES research_run (account_id, research_id),
+    FOREIGN KEY (account_id,research_id,project_id) REFERENCES research_run (account_id,research_id,project_id),
     FOREIGN KEY (account_id,research_id,subtask_id,combination_id) REFERENCES research_combination (account_id,research_id,subtask_id,combination_id),
-    FOREIGN KEY (account_id, inputs_id) REFERENCES research_evidence (account_id, evidence_id),
+    FOREIGN KEY (account_id,project_id,inputs_id) REFERENCES research_evidence (account_id,project_id,evidence_id),
     UNIQUE (account_id, research_id, case_id),
     UNIQUE (account_id, research_id, case_id, subtask_id),
     CHECK ((subtask_id IS NULL)=(combination_id IS NULL)),
@@ -899,6 +933,7 @@ CREATE TABLE research_case (
         OR (subtask_id IS NULL AND num_nonnulls(dataset_id,instrument_type,region,delay,universe)=5 AND delay IN (0,1)))
 );
 COMMENT ON TABLE research_case IS 'Regular 的一个 Case。Campaign 引用冻结组合，独立 Case 自带范围。原业务键可跨研究复现。';
+COMMENT ON COLUMN research_case.project_id IS '所属项目标识，证据与引用方须来自同一项目';
 COMMENT ON COLUMN research_case.account_id IS '经 Runtime 核实的账号标识，区分来源';
 COMMENT ON COLUMN research_case.case_id IS '研究 Case 标识';
 COMMENT ON COLUMN research_case.research_id IS '实际研究运行的标识';
@@ -917,6 +952,7 @@ COMMENT ON COLUMN research_case.universe IS '独立 Case 的值，调度 Case �
 
 CREATE TABLE research_batch (
     account_id uuid NOT NULL,
+    project_id uuid NOT NULL,
     batch_id text NOT NULL,
     research_id text NOT NULL,
     case_id text,
@@ -936,7 +972,7 @@ CREATE TABLE research_batch (
     combination_id text,
     pool_id uuid,
     generation_id uuid,
-    FOREIGN KEY (account_id,generation_id) REFERENCES research_evidence(account_id,evidence_id),
+    FOREIGN KEY (account_id,project_id,generation_id) REFERENCES research_evidence (account_id,project_id,evidence_id),
     generation_outcome text,
     attribution_status text,
     reason_code text,
@@ -952,20 +988,20 @@ CREATE TABLE research_batch (
     properties_sha digest_hex,
 
     PRIMARY KEY (account_id, batch_id),
-    FOREIGN KEY (account_id, research_id) REFERENCES research_run (account_id, research_id),
+    FOREIGN KEY (account_id,research_id,project_id) REFERENCES research_run (account_id,research_id,project_id),
     FOREIGN KEY (account_id, research_id, case_id) REFERENCES research_case (account_id, research_id, case_id),
     FOREIGN KEY (account_id, research_id, subtask_id) REFERENCES dataset_subtask (account_id, research_id, subtask_id),
     FOREIGN KEY (account_id, research_id, case_id, subtask_id) REFERENCES research_case (account_id, research_id, case_id, subtask_id),
     FOREIGN KEY (account_id, research_id, parent_batch_id) REFERENCES research_batch (account_id, research_id, batch_id),
-    FOREIGN KEY (account_id, context_id) REFERENCES research_evidence (account_id, evidence_id),
+    FOREIGN KEY (account_id,project_id,context_id) REFERENCES research_evidence (account_id,project_id,evidence_id),
     UNIQUE (account_id, research_id, batch_id),
-    UNIQUE (account_id, batch_id, case_id),
+    UNIQUE (account_id,project_id,batch_id,case_id),
     UNIQUE (account_id,research_id,attempt_no),
     UNIQUE (account_id,subtask_id,round_no),
     UNIQUE (account_id,research_id,native_run_id),
 
-    FOREIGN KEY (account_id,inputs_id) REFERENCES research_evidence (account_id,evidence_id),
-    FOREIGN KEY (account_id,source_snapshot_id) REFERENCES research_evidence (account_id,evidence_id),
+    FOREIGN KEY (account_id,project_id,inputs_id) REFERENCES research_evidence (account_id,project_id,evidence_id),
+    FOREIGN KEY (account_id,project_id,source_snapshot_id) REFERENCES research_evidence (account_id,project_id,evidence_id),
 
     CHECK (parent_batch_id IS DISTINCT FROM batch_id),
     CHECK ((subtask_id IS NULL)=(round_no IS NULL)),
@@ -984,7 +1020,7 @@ CREATE TABLE research_batch (
     CHECK (jsonb_typeof(outcome) = 'object'),
     FOREIGN KEY (account_id,research_id,subtask_id,combination_id) REFERENCES research_combination (account_id,research_id,subtask_id,combination_id),
     FOREIGN KEY (account_id,research_id,case_id,combination_id) REFERENCES research_case (account_id,research_id,case_id,combination_id),
-    FOREIGN KEY (account_id,pool_id) REFERENCES research_evidence (account_id,evidence_id),
+    FOREIGN KEY (account_id,project_id,pool_id) REFERENCES research_evidence (account_id,project_id,evidence_id),
     UNIQUE (account_id,batch_id,pool_id),
     CHECK ((subtask_id IS NULL)=(combination_id IS NULL))
 );
@@ -1001,6 +1037,7 @@ COMMENT ON COLUMN research_batch.source_snapshot_id IS '优化源 Alpha 只读�
 COMMENT ON COLUMN research_batch.source_sha IS '优化来源快照原始摘要';
 COMMENT ON COLUMN research_batch.properties_sha IS '来源属性摘要，供前后核验';
 
+COMMENT ON COLUMN research_batch.project_id IS '所属项目标识，证据与引用方须来自同一项目';
 COMMENT ON COLUMN research_batch.account_id IS '经 Runtime 核实的账号标识，区分来源';
 COMMENT ON COLUMN research_batch.batch_id IS '本库批次内键，允许早于真实业务批次号产生';
 COMMENT ON COLUMN research_batch.research_id IS '实际研究运行的标识';
@@ -1036,6 +1073,7 @@ CREATE INDEX latest_dataset_start ON research_batch(account_id,subtask_id,starte
 
 CREATE TABLE optimization_branch (
     account_id uuid NOT NULL,
+    project_id uuid NOT NULL,
     research_id text NOT NULL,
     batch_id text NOT NULL,
     branch_id text NOT NULL,
@@ -1047,15 +1085,17 @@ CREATE TABLE optimization_branch (
 
     status text NOT NULL,
     revision revision_no NOT NULL,
+    FOREIGN KEY (account_id,research_id,project_id) REFERENCES research_run (account_id,research_id,project_id),
     PRIMARY KEY (account_id,branch_id),
     UNIQUE (account_id,research_id,batch_id,branch_id),
     FOREIGN KEY (account_id,research_id,batch_id) REFERENCES research_batch (account_id,research_id,batch_id),
-    FOREIGN KEY (account_id,precheck_id) REFERENCES research_evidence (account_id,evidence_id),
-    FOREIGN KEY (account_id,aftercheck_id) REFERENCES research_evidence (account_id,evidence_id),
+    FOREIGN KEY (account_id,project_id,precheck_id) REFERENCES research_evidence (account_id,project_id,evidence_id),
+    FOREIGN KEY (account_id,project_id,aftercheck_id) REFERENCES research_evidence (account_id,project_id,evidence_id),
     CHECK (aftercheck_id IS NULL OR precheck_id IS NOT NULL),
-    FOREIGN KEY (account_id,proposal_id) REFERENCES research_evidence (account_id,evidence_id)
+    FOREIGN KEY (account_id,project_id,proposal_id) REFERENCES research_evidence (account_id,project_id,evidence_id)
 );
 COMMENT ON TABLE optimization_branch IS '一个原生优化运行中的独立分支，允许尚未回测或未生成成果。';
+COMMENT ON COLUMN optimization_branch.project_id IS '所属项目标识，证据与引用方须来自同一项目';
 COMMENT ON COLUMN optimization_branch.account_id IS '经 Runtime 核实的账号标识，区分来源';
 COMMENT ON COLUMN optimization_branch.research_id IS '实际研究运行的标识';
 COMMENT ON COLUMN optimization_branch.batch_id IS '优化分支所属原生批次';
@@ -1071,6 +1111,7 @@ COMMENT ON COLUMN optimization_branch.revision IS '写入时核对的修订号';
 
 CREATE TABLE research_item (
     account_id uuid NOT NULL,
+    project_id uuid NOT NULL,
     item_id uuid NOT NULL,
     research_id text NOT NULL,
     batch_id text,
@@ -1095,18 +1136,18 @@ CREATE TABLE research_item (
     proposal_sha digest_hex,
     publication_no revision_no,
     expansion_id uuid,
-    FOREIGN KEY (account_id,expansion_id) REFERENCES research_evidence(account_id,evidence_id),
+    FOREIGN KEY (account_id,project_id,expansion_id) REFERENCES research_evidence (account_id,project_id,evidence_id),
     CHECK (expansion_id IS NULL OR (kind='profile' AND stage IN ('family_semantics','research_patterns')
         AND parent_id IS NOT NULL)),
     reason_code text,
     PRIMARY KEY (account_id, item_id),
-    FOREIGN KEY (account_id, research_id) REFERENCES research_run (account_id, research_id),
+    FOREIGN KEY (account_id,research_id,project_id) REFERENCES research_run (account_id,research_id,project_id),
     FOREIGN KEY (account_id, research_id, batch_id) REFERENCES research_batch (account_id, research_id, batch_id),
     UNIQUE (account_id, research_id, kind, position_key),
     UNIQUE (account_id, research_id, item_id),
     FOREIGN KEY (account_id, research_id, parent_id) REFERENCES research_item (account_id, research_id, item_id),
-    FOREIGN KEY (account_id, input_id) REFERENCES research_evidence (account_id, evidence_id),
-    FOREIGN KEY (account_id, output_id) REFERENCES research_evidence (account_id, evidence_id),
+    FOREIGN KEY (account_id,project_id,input_id) REFERENCES research_evidence (account_id,project_id,evidence_id),
+    FOREIGN KEY (account_id,project_id,output_id) REFERENCES research_evidence (account_id,project_id,evidence_id),
     CHECK (kind IN ('hypothesis','profile','checkpoint','attribution','feedback','control','offline','history_sync')),
     CHECK (jsonb_typeof(details) = 'object'),
     CHECK (CASE WHEN kind='profile' THEN
@@ -1128,6 +1169,7 @@ CREATE TABLE research_item (
 );
 COMMENT ON TABLE research_item IS '一条可独立推进的研究对象，按 kind 和业务位置做 CAS。历史在研究事件中追加。';
 COMMENT ON COLUMN research_item.expansion_id IS '授权字段分类或研究方向发布后派生的字段族或模式清单证据。原计划中的工作项为空';
+COMMENT ON COLUMN research_item.project_id IS '所属项目标识，证据与引用方须来自同一项目';
 COMMENT ON COLUMN research_item.account_id IS '经 Runtime 核实的账号标识，区分来源';
 COMMENT ON COLUMN research_item.item_id IS '独立工作项标识';
 COMMENT ON COLUMN research_item.research_id IS '实际研究运行的标识';
@@ -1174,6 +1216,7 @@ COMMENT ON COLUMN item_dependency.depends_on IS '需要先完成的工作项';
 
 CREATE TABLE model_call (
     account_id uuid NOT NULL,
+    project_id uuid NOT NULL,
     call_id text NOT NULL,
     research_id text NOT NULL,
     batch_id text,
@@ -1206,16 +1249,16 @@ CREATE TABLE model_call (
     item_id uuid,
     readback_id uuid,
     FOREIGN KEY (account_id,research_id,item_id) REFERENCES research_item(account_id,research_id,item_id),
-    FOREIGN KEY (account_id,readback_id) REFERENCES research_evidence(account_id,evidence_id),
+    FOREIGN KEY (account_id,project_id,readback_id) REFERENCES research_evidence (account_id,project_id,evidence_id),
     UNIQUE (account_id,item_id),
     launch_id text NOT NULL,
     FOREIGN KEY (account_id,launch_id) REFERENCES task_execution (account_id,launch_id),
     PRIMARY KEY (account_id, call_id),
-    FOREIGN KEY (account_id, research_id) REFERENCES research_run (account_id, research_id),
+    FOREIGN KEY (account_id,research_id,project_id) REFERENCES research_run (account_id,research_id,project_id),
     FOREIGN KEY (account_id, research_id, batch_id) REFERENCES research_batch (account_id, research_id, batch_id),
-    FOREIGN KEY (account_id, context_id) REFERENCES research_evidence (account_id, evidence_id),
-    FOREIGN KEY (account_id, response_id) REFERENCES research_evidence (account_id, evidence_id),
-    FOREIGN KEY (account_id, audit_id) REFERENCES research_evidence (account_id, evidence_id),
+    FOREIGN KEY (account_id,project_id,context_id) REFERENCES research_evidence (account_id,project_id,evidence_id),
+    FOREIGN KEY (account_id,project_id,response_id) REFERENCES research_evidence (account_id,project_id,evidence_id),
+    FOREIGN KEY (account_id,project_id,audit_id) REFERENCES research_evidence (account_id,project_id,evidence_id),
     UNIQUE (account_id, research_id, position_key, attempt_no),
     UNIQUE (account_id, research_id, call_id),
     CHECK (jsonb_typeof(session_info) = 'object'),
@@ -1227,10 +1270,11 @@ CREATE TABLE model_call (
     CHECK (status<>'OK' OR response_id IS NOT NULL),
     CHECK (settled_at>=reserved_at)
 );
-COMMENT ON TABLE model_call IS '一次模型预约及其结算。原响应独立封存，核正增量按线程的预约顺序计算。';
+COMMENT ON TABLE model_call IS '一次模型预约及其结算。原响应独立封存，用量按供应方当次回执记录，未报告时留空。';
 COMMENT ON COLUMN model_call.item_id IS '画像 BUILD 的唯一工作项。已登记的调用沿原编号核对，不再次预约';
 COMMENT ON COLUMN model_call.readback_id IS '归因原生产组的完整读回凭据，每个分片最多采纳一次';
 COMMENT ON COLUMN model_call.launch_id IS '本次预约核验过的实际任务启动代次，重启后仍由原代次收尾';
+COMMENT ON COLUMN model_call.project_id IS '所属项目标识，证据与引用方须来自同一项目';
 COMMENT ON COLUMN model_call.account_id IS '经 Runtime 核实的账号标识，区分来源';
 COMMENT ON COLUMN model_call.call_id IS '模型调用标识';
 COMMENT ON COLUMN model_call.research_id IS '实际研究运行的标识';
@@ -1271,6 +1315,7 @@ CREATE DOMAIN history_hex AS text CHECK (VALUE ~ '^[0-9a-f]{16}$');
 
 CREATE TABLE simulation_intent (
     account_id uuid NOT NULL,
+    project_id uuid NOT NULL,
     unit_id uuid NOT NULL,
     research_id text NOT NULL,
     batch_id text NOT NULL,
@@ -1291,7 +1336,7 @@ CREATE TABLE simulation_intent (
     readback_id uuid,
     revision revision_no NOT NULL,
     updated_at timestamptz NOT NULL,
-    effective_type text GENERATED ALWAYS AS (CASE WHEN selection IS NULL THEN 'REGULAR' ELSE 'SUPER' END) STORED,
+    effective_type text NOT NULL CHECK (effective_type IN ('REGULAR','SUPER')),
     branch_id text,
     instrument_type text NOT NULL,
     region text NOT NULL,
@@ -1314,18 +1359,18 @@ CREATE TABLE simulation_intent (
     selection_limit quantity,
     component_activation text,
     PRIMARY KEY (account_id, unit_id),
-    FOREIGN KEY (account_id, research_id) REFERENCES research_run (account_id, research_id),
+    FOREIGN KEY (account_id,research_id,project_id) REFERENCES research_run (account_id,research_id,project_id),
     FOREIGN KEY (account_id, research_id, batch_id) REFERENCES research_batch (account_id, research_id, batch_id),
-    FOREIGN KEY (account_id, inputs_id) REFERENCES research_evidence (account_id, evidence_id),
-    FOREIGN KEY (account_id, request_id) REFERENCES research_evidence (account_id, evidence_id),
-    FOREIGN KEY (account_id, close_id) REFERENCES research_evidence (account_id, evidence_id),
-    FOREIGN KEY (account_id, readback_id) REFERENCES research_evidence (account_id, evidence_id),
+    FOREIGN KEY (account_id,project_id,inputs_id) REFERENCES research_evidence (account_id,project_id,evidence_id),
+    FOREIGN KEY (account_id,project_id,request_id) REFERENCES research_evidence (account_id,project_id,evidence_id),
+    FOREIGN KEY (account_id,project_id,close_id) REFERENCES research_evidence (account_id,project_id,evidence_id),
+    FOREIGN KEY (account_id,project_id,readback_id) REFERENCES research_evidence (account_id,project_id,evidence_id),
     UNIQUE (account_id, research_id, group_key),
     UNIQUE (account_id, intent_id),
     UNIQUE (account_id, unit_id, member_count),
     UNIQUE (account_id, unit_id, research_id),
     UNIQUE (account_id, unit_id, batch_id),
-    UNIQUE (account_id, unit_id, intent_id),
+    UNIQUE (account_id,project_id,unit_id,intent_id),
     CHECK (member_count>0),
     CHECK ((status IN ('PUBLISHED','BUDGET_SKIPPED','BLOCKED') AND num_nonnulls(intent_id,request_id,request_sha,charged_at,readback_id)=0)
         OR (status IN ('PREPARED','BUDGET_EXHAUSTED','CANCELLED_UNSENT','STOPPED_BEFORE_SUBMISSION','POSTING','OUTCOME_UNKNOWN','RESPONSE_RECEIVED','READ_BACK')
@@ -1341,6 +1386,7 @@ CREATE TABLE simulation_intent (
 );
 CREATE UNIQUE INDEX one_intent_readback ON simulation_intent (account_id,readback_id) WHERE readback_id IS NOT NULL;
 COMMENT ON TABLE simulation_intent IS '同一批次内一个已发布实验组的完整生命周期。unit_id 固定，尚未预登记的组无 intent_id。';
+COMMENT ON COLUMN simulation_intent.project_id IS '所属项目标识，证据与引用方须来自同一项目';
 COMMENT ON COLUMN simulation_intent.account_id IS '经 Runtime 核实的账号标识，区分来源';
 COMMENT ON COLUMN simulation_intent.unit_id IS '发布时确定的表达式组标识，早于提交意图';
 COMMENT ON COLUMN simulation_intent.research_id IS '实际研究运行的标识';
@@ -1362,7 +1408,7 @@ COMMENT ON COLUMN simulation_intent.close_id IS '已发布组 BLOCKED 所用的�
 COMMENT ON COLUMN simulation_intent.readback_id IS '平台读回整组结果的原始证据';
 COMMENT ON COLUMN simulation_intent.revision IS '并发写入时比对的当前修订号';
 COMMENT ON COLUMN simulation_intent.updated_at IS '最近一次更新的时间';
-COMMENT ON COLUMN simulation_intent.effective_type IS '核对研究与分支后，由原生选择和组合推导的 REGULAR 或 SUPER，决定历史去重和成果类型';
+COMMENT ON COLUMN simulation_intent.effective_type IS 'Python 按工作流与优化来源核实的请求类型 REGULAR 或 SUPER';
 COMMENT ON COLUMN simulation_intent.branch_id IS '优化分支工作项标识';
 COMMENT ON COLUMN simulation_intent.instrument_type IS '证券类型';
 COMMENT ON COLUMN simulation_intent.region IS '地区原值';
@@ -1395,6 +1441,7 @@ CREATE INDEX simulations_by_scope ON simulation_intent (account_id,region,delay,
 
 CREATE TABLE research_expression (
     account_id uuid NOT NULL,
+    project_id uuid NOT NULL,
     expression_id uuid NOT NULL,
     research_id text NOT NULL,
     batch_id text,
@@ -1419,7 +1466,7 @@ CREATE TABLE research_expression (
     reason_code text,
     field_count quantity NOT NULL,
     PRIMARY KEY (account_id, expression_id),
-    FOREIGN KEY (account_id, research_id) REFERENCES research_run (account_id, research_id),
+    FOREIGN KEY (account_id,research_id,project_id) REFERENCES research_run (account_id,research_id,project_id),
     FOREIGN KEY (account_id, research_id, batch_id) REFERENCES research_batch (account_id, research_id, batch_id),
     FOREIGN KEY (account_id, research_id, hypothesis_id) REFERENCES research_item (account_id, research_id, item_id),
     FOREIGN KEY (account_id, unit_id, research_id) REFERENCES simulation_intent (account_id, unit_id, research_id),
@@ -1432,7 +1479,7 @@ CREATE TABLE research_expression (
     UNIQUE (account_id, unit_id, local_fingerprint),
     CHECK ((unit_id IS NULL AND num_nonnulls(key_sha,history_fingerprint,local_fingerprint)=0 AND NOT key_held)
         OR (unit_id IS NOT NULL AND key_sha IS NOT NULL AND batch_id IS NOT NULL)),
-    FOREIGN KEY (account_id, evidence_id) REFERENCES research_evidence (account_id, evidence_id),
+    FOREIGN KEY (account_id,project_id,evidence_id) REFERENCES research_evidence (account_id,project_id,evidence_id),
     CHECK (num_nonnulls(unit_id,member_count,member_no) IN (0,3) AND member_no BETWEEN 1 AND member_count),
     CHECK (jsonb_typeof(declaration) = 'object'),
     UNIQUE (account_id,expression_id,batch_id),
@@ -1441,6 +1488,7 @@ CREATE TABLE research_expression (
     CHECK (signal_index IS NULL OR (family_key IS NOT NULL AND stage IS NOT NULL AND structure_sha IS NOT NULL))
 );
 COMMENT ON TABLE research_expression IS '一条候选变体或组内成员。拒绝项保留设计和原因，入组项按原顺序冻结。';
+COMMENT ON COLUMN research_expression.project_id IS '所属项目标识，证据与引用方须来自同一项目';
 COMMENT ON COLUMN research_expression.account_id IS '经 Runtime 核实的账号标识，区分来源';
 COMMENT ON COLUMN research_expression.expression_id IS '表达式或原生定义成员的标识';
 COMMENT ON COLUMN research_expression.research_id IS '实际研究运行的标识';
@@ -1500,6 +1548,7 @@ CREATE INDEX field_usage ON expression_field (account_id,field_id,definition_sha
 
 CREATE TABLE submission_attempt (
     account_id uuid NOT NULL,
+    project_id uuid NOT NULL,
     attempt_id uuid NOT NULL,
     unit_id uuid NOT NULL,
     intent_id uuid NOT NULL,
@@ -1517,15 +1566,15 @@ CREATE TABLE submission_attempt (
     settlement_id uuid,
     receipt jsonb NOT NULL DEFAULT '{}',
     PRIMARY KEY (account_id, attempt_id),
-    FOREIGN KEY (account_id, unit_id, intent_id) REFERENCES simulation_intent (account_id, unit_id, intent_id),
-    FOREIGN KEY (account_id, task_id) REFERENCES research_task (account_id, task_id),
+    FOREIGN KEY (account_id,project_id,unit_id,intent_id) REFERENCES simulation_intent (account_id,project_id,unit_id,intent_id),
+    FOREIGN KEY (account_id,project_id,task_id) REFERENCES research_task (account_id,project_id,task_id),
     FOREIGN KEY (account_id, task_id, launch_id) REFERENCES task_execution (account_id, task_id, launch_id),
     UNIQUE (account_id, intent_id, attempt_no),
     UNIQUE (account_id, attempt_id, unit_id),
-    FOREIGN KEY (account_id, platform_request_id) REFERENCES research_evidence (account_id, evidence_id),
-    FOREIGN KEY (account_id, admission_id) REFERENCES research_evidence (account_id, evidence_id),
-    FOREIGN KEY (account_id, settlement_id) REFERENCES research_evidence (account_id, evidence_id),
-    FOREIGN KEY (account_id, marker_id) REFERENCES research_evidence (account_id, evidence_id),
+    FOREIGN KEY (account_id,project_id,platform_request_id) REFERENCES research_evidence (account_id,project_id,evidence_id),
+    FOREIGN KEY (account_id,project_id,admission_id) REFERENCES research_evidence (account_id,project_id,evidence_id),
+    FOREIGN KEY (account_id,project_id,settlement_id) REFERENCES research_evidence (account_id,project_id,evidence_id),
+    FOREIGN KEY (account_id,project_id,marker_id) REFERENCES research_evidence (account_id,project_id,evidence_id),
     CHECK (status IN ('SUBMITTING','SUBMITTED','UNKNOWN','COMPLETE','TERMINAL_FAILURE','PROVEN_UNSENT')),
     CHECK ((settled_at IS NOT NULL) = (status IN ('COMPLETE','TERMINAL_FAILURE','PROVEN_UNSENT')) AND (settlement_id IS NULL) = (settled_at IS NULL)),
     CHECK (status NOT IN ('SUBMITTED','UNKNOWN','COMPLETE','TERMINAL_FAILURE') OR marker_id IS NOT NULL),
@@ -1537,6 +1586,7 @@ CREATE TABLE submission_attempt (
     CHECK (jsonb_typeof(receipt)='object' AND (ack_at IS NOT NULL OR receipt='{}'::jsonb))
 );
 COMMENT ON TABLE submission_attempt IS '每次获准尝试一行。实际发送前须提交标记。未知不自动过期，容量释放须有同一尝试的证明。';
+COMMENT ON COLUMN submission_attempt.project_id IS '所属项目标识，证据与引用方须来自同一项目';
 COMMENT ON COLUMN submission_attempt.account_id IS '经 Runtime 核实的账号标识，区分来源';
 COMMENT ON COLUMN submission_attempt.attempt_id IS '一次提交尝试的标识';
 COMMENT ON COLUMN submission_attempt.unit_id IS '发布时确定的表达式组标识，早于提交意图';
@@ -1751,6 +1801,7 @@ COMMENT ON COLUMN review_peer.decision_id IS '用户对冲突的处置凭据';
 
 CREATE TABLE research_event (
     account_id uuid NOT NULL REFERENCES platform_account (account_id),
+    project_id uuid NOT NULL REFERENCES project (project_id),
     event_id text NOT NULL,
     execution_id text,
     batch_id text,
@@ -1775,12 +1826,12 @@ CREATE TABLE research_event (
     reason_code text,
     PRIMARY KEY (account_id, event_id),
     UNIQUE (account_id, stream_kind, stream_id, seq),
-    FOREIGN KEY (account_id, task_id) REFERENCES research_task (account_id, task_id),
+    FOREIGN KEY (account_id,project_id,task_id) REFERENCES research_task (account_id,project_id,task_id),
     FOREIGN KEY (account_id, task_id, launch_id) REFERENCES task_execution (account_id, task_id, launch_id),
-    FOREIGN KEY (account_id, research_id) REFERENCES research_run (account_id, research_id),
+    FOREIGN KEY (account_id,research_id,project_id) REFERENCES research_run (account_id,research_id,project_id),
     FOREIGN KEY (account_id, research_id, result_id) REFERENCES alpha_result (account_id, research_id, result_id),
     FOREIGN KEY (account_id, research_id, call_id) REFERENCES model_call (account_id, research_id, call_id),
-    FOREIGN KEY (account_id, proof_id) REFERENCES research_evidence (account_id, evidence_id),
+    FOREIGN KEY (account_id,project_id,proof_id) REFERENCES research_evidence (account_id,project_id,evidence_id),
     CHECK (launch_id IS NULL OR task_id IS NOT NULL),
     FOREIGN KEY (account_id,execution_id) REFERENCES task_execution (account_id,execution_id),
     CHECK (execution_id IS NULL OR launch_id IS NOT NULL),
@@ -1793,6 +1844,7 @@ CREATE TABLE research_event (
     FOREIGN KEY (account_id,research_id,task_id) REFERENCES research_run (account_id,research_id,task_id)
 );
 COMMENT ON TABLE research_event IS '进度、控制、恢复、反馈和账号级独立操作的追加事实，允许没有任务的同步及标签核验。';
+COMMENT ON COLUMN research_event.project_id IS '所属项目标识，证据与引用方须来自同一项目';
 COMMENT ON COLUMN research_event.account_id IS '经 Runtime 核实的账号标识，区分来源';
 COMMENT ON COLUMN research_event.event_id IS '不可覆盖的事件标识';
 COMMENT ON COLUMN research_event.execution_id IS '实际发生操作的研究会话。与批次共同定位派发和恢复，不按任务猜测';
@@ -1994,6 +2046,7 @@ CREATE UNIQUE INDEX member_link_identity ON profile_relation (account_id,profile
 
 CREATE TABLE probe_observation (
     account_id uuid NOT NULL,
+    project_id uuid NOT NULL,
     observation_id uuid NOT NULL,
     batch_id text NOT NULL,
     case_id text NOT NULL,
@@ -2029,12 +2082,12 @@ CREATE TABLE probe_observation (
     unit_name text,
     sample_key text,
     PRIMARY KEY (account_id, observation_id),
-    FOREIGN KEY (account_id, batch_id, case_id) REFERENCES research_batch (account_id, batch_id, case_id),
+    FOREIGN KEY (account_id,project_id,batch_id,case_id) REFERENCES research_batch (account_id,project_id,batch_id,case_id),
     FOREIGN KEY (account_id, unit_id, batch_id) REFERENCES simulation_intent (account_id, unit_id, batch_id),
     FOREIGN KEY (account_id, unit_id, member_no) REFERENCES research_expression (account_id, unit_id, member_no),
     FOREIGN KEY (account_id, unit_id, member_no, result_id) REFERENCES alpha_result (account_id, unit_id, member_no, result_id),
-    FOREIGN KEY (account_id, plan_id) REFERENCES research_evidence (account_id, evidence_id),
-    FOREIGN KEY (account_id, proof_id) REFERENCES research_evidence (account_id, evidence_id),
+    FOREIGN KEY (account_id,project_id,plan_id) REFERENCES research_evidence (account_id,project_id,evidence_id),
+    FOREIGN KEY (account_id,project_id,proof_id) REFERENCES research_evidence (account_id,project_id,evidence_id),
     UNIQUE (account_id, batch_id, condition_sha),
     UNIQUE (account_id, condition_sha, observation_id),
     FOREIGN KEY (account_id, condition_sha, reused_id) REFERENCES probe_observation (account_id, condition_sha, observation_id),
@@ -2059,6 +2112,7 @@ CREATE TABLE probe_observation (
     FOREIGN KEY (account_id,pool_id,field_id,definition_sha) REFERENCES evidence_member (account_id,evidence_id,member_key,definition_sha)
 );
 COMMENT ON TABLE probe_observation IS '逐条件计划、独占认领、实测回执和跨批次复用。只引用研究中的冻结字段。';
+COMMENT ON COLUMN probe_observation.project_id IS '所属项目标识，证据与引用方须来自同一项目';
 COMMENT ON COLUMN probe_observation.account_id IS '经 Runtime 核实的账号标识，区分来源';
 COMMENT ON COLUMN probe_observation.observation_id IS '一个诊断条件的观测或复用记录标识';
 COMMENT ON COLUMN probe_observation.batch_id IS '批次或调度位置标识';
@@ -2101,83 +2155,6 @@ CREATE INDEX diagnostic_expiry ON probe_observation (account_id,field_id,definit
 CREATE INDEX probe_recent ON probe_observation (account_id, condition_sha, observed_at DESC);
 CREATE INDEX probe_field_history ON probe_observation (account_id,field_id,probe_definition_sha,dimension,adapter,observed_at DESC);
 
-CREATE VIEW evidence_payload AS
-SELECT e.account_id,e.project_id,e.evidence_id,b.bytes_sha,b.body
-FROM research_evidence e JOIN evidence_blob b USING(account_id,retention_key,bytes_sha);
-
-CREATE VIEW platform_catalog AS
-SELECT account_id,account_id AS catalog_id,'settings'::text AS kind,settings_at AS observed_at
-FROM platform_account
-UNION ALL SELECT account_id,account_id,'operators',operators_at FROM platform_account
-UNION ALL SELECT account_id,account_id,'themes',themes_at FROM platform_account
-UNION ALL SELECT account_id,scope_id,'datasets',datasets_at FROM platform_scope
-UNION ALL SELECT k.account_id,d.dataset_key,'fields',d.fields_at
-FROM platform_dataset d JOIN platform_scope k ON k.scope_id=d.scope_id;
-
-CREATE VIEW catalog_member AS
-SELECT k.account_id,d.scope_id AS catalog_id,'datasets'::text AS kind,d.dataset_id AS member_key,d.ordinal,d.definition_sha
-FROM platform_dataset d JOIN platform_scope k ON k.scope_id=d.scope_id
-UNION ALL SELECT k.account_id,d.dataset_key,'fields',f.field_id,f.ordinal,f.definition_sha
-FROM platform_field f JOIN platform_dataset d USING(dataset_key)
-JOIN platform_scope k ON k.scope_id=d.scope_id
-UNION ALL SELECT account_id,account_id,'operators',operator_name||'#'||definition_sha,ordinal,definition_sha FROM platform_operator
-UNION ALL SELECT account_id,account_id,'themes',theme_id,ordinal,definition_sha FROM platform_theme
-UNION ALL SELECT account_id,account_id,'settings','settings',1,encode(sha256(settings_bytes),'hex')
-FROM platform_account WHERE settings_at IS NOT NULL;
-
-CREATE FUNCTION verify_member_count() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,ar,pg_temp AS $$
-BEGIN
-    IF NEW.member_count IS NOT NULL AND NEW.member_count<>(SELECT count(*) FROM evidence_member
-        WHERE account_id=NEW.account_id AND evidence_id=NEW.evidence_id) THEN
-        RAISE EXCEPTION 'Incomplete evidence members' USING ERRCODE='23514';
-    END IF;
-    RETURN NULL;
-END $$;
-CREATE CONSTRAINT TRIGGER frozen_members AFTER INSERT ON research_evidence
-    DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION verify_member_count();
-
-CREATE FUNCTION verify_owner() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,ar,pg_temp AS $$
-DECLARE row_data jsonb:=to_jsonb(NEW);
-        owner uuid;
-        key_name text;
-BEGIN
-    IF row_data->>'research_id' IS NOT NULL THEN
-        SELECT project_id INTO STRICT owner FROM research_run
-            WHERE account_id=NEW.account_id AND research_id=row_data->>'research_id';
-    ELSIF TG_TABLE_NAME='probe_observation' THEN
-        SELECT r.project_id INTO STRICT owner FROM research_batch b JOIN research_run r USING(account_id,research_id)
-            WHERE b.account_id=NEW.account_id AND b.batch_id=NEW.batch_id;
-    ELSIF TG_TABLE_NAME='submission_attempt' THEN
-        SELECT r.project_id INTO STRICT owner FROM simulation_intent i JOIN research_run r USING(account_id,research_id)
-            WHERE i.account_id=NEW.account_id AND i.unit_id=NEW.unit_id;
-    ELSIF row_data->>'task_id' IS NOT NULL THEN
-        SELECT project_id INTO STRICT owner FROM research_task
-            WHERE account_id=NEW.account_id AND task_id=row_data->>'task_id';
-    ELSE RETURN NEW;
-    END IF;
-    FOREACH key_name IN ARRAY TG_ARGV LOOP
-        IF row_data->>key_name IS NOT NULL AND NOT EXISTS (SELECT 1 FROM research_evidence
-            WHERE account_id=NEW.account_id AND project_id=owner AND evidence_id=(row_data->>key_name)::uuid) THEN
-            RAISE EXCEPTION 'Evidence project mismatch for %.%',TG_TABLE_NAME,key_name USING ERRCODE='23514';
-        END IF;
-    END LOOP;
-    RETURN NEW;
-END $$;
-CREATE TRIGGER owner_check BEFORE INSERT OR UPDATE ON task_execution FOR EACH ROW EXECUTE FUNCTION verify_owner('manifest_id','exit_receipt_id','isolation_id','authorization_id','session_request_id','session_outcome_id');
-CREATE TRIGGER owner_check BEFORE INSERT OR UPDATE ON dataset_subtask FOR EACH ROW EXECUTE FUNCTION verify_owner('admission_id');
-CREATE TRIGGER owner_check BEFORE INSERT OR UPDATE ON research_combination FOR EACH ROW EXECUTE FUNCTION verify_owner('support_id','pool_id');
-CREATE TRIGGER owner_check BEFORE INSERT OR UPDATE ON research_case FOR EACH ROW EXECUTE FUNCTION verify_owner('inputs_id');
-CREATE TRIGGER owner_check BEFORE INSERT OR UPDATE ON research_batch FOR EACH ROW EXECUTE FUNCTION verify_owner('pool_id','context_id','inputs_id','source_snapshot_id','generation_id');
-CREATE TRIGGER owner_check BEFORE INSERT OR UPDATE ON optimization_branch FOR EACH ROW EXECUTE FUNCTION verify_owner('proposal_id','precheck_id','aftercheck_id');
-CREATE TRIGGER owner_check BEFORE INSERT OR UPDATE ON research_item FOR EACH ROW EXECUTE FUNCTION verify_owner('input_id','output_id','expansion_id');
-CREATE TRIGGER owner_check BEFORE INSERT OR UPDATE ON model_call FOR EACH ROW EXECUTE FUNCTION verify_owner('context_id','response_id','audit_id','readback_id');
-
-CREATE TRIGGER owner_check BEFORE INSERT OR UPDATE ON simulation_intent FOR EACH ROW EXECUTE FUNCTION verify_owner('inputs_id','request_id','close_id','readback_id');
-CREATE TRIGGER owner_check BEFORE INSERT OR UPDATE ON research_expression FOR EACH ROW EXECUTE FUNCTION verify_owner('evidence_id');
-CREATE TRIGGER owner_check BEFORE INSERT OR UPDATE ON submission_attempt FOR EACH ROW EXECUTE FUNCTION verify_owner('platform_request_id','admission_id','marker_id','settlement_id');
-CREATE TRIGGER owner_check BEFORE INSERT OR UPDATE ON research_event FOR EACH ROW EXECUTE FUNCTION verify_owner('proof_id');
-CREATE TRIGGER owner_check BEFORE INSERT OR UPDATE ON probe_observation FOR EACH ROW EXECUTE FUNCTION verify_owner('pool_id','proof_id','plan_id');
-
 ALTER TABLE research_run ADD FOREIGN KEY (account_id,parent_research_id,parent_subtask_id)
     REFERENCES dataset_subtask (account_id,research_id,subtask_id);
 ALTER TABLE research_run ADD FOREIGN KEY (account_id,parent_research_id,source_result_id)
@@ -2186,138 +2163,11 @@ ALTER TABLE research_run ADD FOREIGN KEY (account_id,parent_research_id,source_r
 CREATE UNIQUE INDEX one_dataset_optimization ON research_run(account_id,parent_research_id,parent_subtask_id)
     WHERE parent_subtask_id IS NOT NULL;
 
-CREATE VIEW visible_run AS
-WITH RECURSIVE hidden(account_id,research_id) AS (
-    SELECT account_id,research_id FROM research_run WHERE deleted_at IS NOT NULL
-    UNION
-    SELECT c.account_id,c.research_id FROM research_run c JOIN hidden h
-    ON c.account_id=h.account_id AND c.parent_research_id=h.research_id
-)
-SELECT r.* FROM research_run r
-WHERE NOT EXISTS (SELECT 1 FROM hidden h WHERE (h.account_id,h.research_id)=(r.account_id,r.research_id))
-  AND NOT EXISTS (SELECT 1 FROM research_task t WHERE t.account_id=r.account_id AND t.task_id=r.task_id AND t.deleted_at IS NOT NULL);
-CREATE VIEW case_scope AS
-SELECT k.account_id,k.research_id,k.case_id,k.subtask_id,k.combination_id,
-       coalesce(c.dataset_id,k.dataset_id) AS dataset_id,
-       coalesce(c.instrument_type,k.instrument_type) AS instrument_type,
-       coalesce(c.region,k.region) AS region,coalesce(c.delay,k.delay) AS delay,
-       coalesce(c.universe,k.universe) AS universe
-FROM research_case k JOIN visible_run v USING(account_id,research_id)
-LEFT JOIN research_combination c USING(account_id,research_id,subtask_id,combination_id);
-
-CREATE VIEW plan_target_link AS
-SELECT g.account_id,g.project_id,g.plan_id,g.position,g.target_id,g.dataset_id,g.operation_id,
-       g.task_id,g.input_id,g.simulation_limit,g.reason_code,p.kind,p.operation_id AS plan_operation_id,
-       p.profile_task_id,t.deleted_at AS target_deleted_at,s.deleted_at AS profile_deleted_at
-FROM research_plan p JOIN plan_target g USING(account_id,project_id,plan_id)
-LEFT JOIN research_task t ON t.account_id=g.account_id AND t.task_id=g.task_id
-LEFT JOIN research_task s ON s.account_id=p.account_id AND s.task_id=p.profile_task_id;
-
 CREATE UNIQUE INDEX one_profile_expansion ON research_evidence(account_id,project_id,owner_id)
     WHERE kind='profile_expansion' AND owner_kind='item';
 
 CREATE UNIQUE INDEX profile_plan_run ON research_run (account_id,plan_id) WHERE mode='profile';
 
-CREATE VIEW pending_capacity AS
-SELECT account_id,task_id,count(*) AS pending_groups FROM submission_attempt WHERE settled_at IS NULL GROUP BY account_id,task_id;
-
-CREATE VIEW current_scope_options AS
-SELECT k.account_id,k.scope_id,k.instrument_type,k.region,k.delay,k.universe,
-       p.choices AS neutralizations,a.settings_at AS observed_at
-FROM platform_scope k JOIN platform_account a USING(account_id)
-JOIN platform_simulation_setting p ON p.account_id=k.account_id AND p.setting_key='neutralization'
-    AND p.instrument_type=k.instrument_type AND p.region=k.region;
-
-CREATE VIEW current_dataset AS
-SELECT k.account_id,k.scope_id,k.instrument_type,k.region,k.delay,k.universe,d.dataset_key,d.dataset_id,
-       d.name,d.description,d.category_id,d.category_name,d.subcategory_id,d.subcategory_name,
-       d.date_coverage,d.coverage,d.value_score,d.user_count,d.alpha_count,d.field_count,d.pyramid_multiplier,
-       d.underutilized,d.theme_ids,d.date_updated,d.research_papers,d.ordinal,d.definition_sha,
-       a.settings_at,k.datasets_at,d.fields_at,d.fields_sha,
-       d.fields_parent_sha
-FROM platform_dataset d JOIN platform_scope k USING(scope_id) JOIN platform_account a USING(account_id);
-
-CREATE VIEW current_field AS
-SELECT c.account_id,c.scope_id,c.dataset_key,c.instrument_type,c.region,c.delay,c.universe,c.dataset_id,
-       c.name AS dataset_name,c.category_id,c.category_name,c.subcategory_id,c.subcategory_name,
-       f.field_id,f.storage_type,f.description,f.coverage,f.date_coverage,f.alpha_count,f.user_count,
-       f.pyramid_multiplier,f.theme_ids,f.theme_flag,f.underutilized,
-       f.date_created,f.units,f.invalid_keys,f.definition_sha,c.fields_sha AS source_sha,
-       c.fields_at AS observed_at,c.settings_at,c.datasets_at,c.fields_parent_sha
-FROM platform_field f JOIN current_dataset c USING(dataset_key);
-
-CREATE VIEW field_observation AS
-SELECT x.account_id,x.observation_id,x.field_id,x.definition_sha,x.status,x.observed_at,x.expires_at,
-       e.instrument_type,e.region,e.delay,e.universe,e.dataset_id
-FROM probe_observation x JOIN research_evidence e ON e.account_id=x.account_id AND e.evidence_id=x.pool_id;
-
-CREATE VIEW task_summary AS
-SELECT t.account_id,t.project_id,t.task_id,t.task_name,t.kind,t.workflow,t.status,t.revision,
-       t.created_at,t.updated_at,l.launch_id,l.generation,l.status AS launch_status,
-       t.mode,t.stop_requested_at,l.research_id,l.execution_id,l.session_status,l.session_revision,
-       l.session_stop_at,l.session_outcome_id,l.command_kind,l.target_ref
-FROM research_task t LEFT JOIN LATERAL (
-    SELECT * FROM task_execution a
-    WHERE a.account_id=t.account_id AND a.task_id=t.task_id ORDER BY generation DESC LIMIT 1
-) l ON true
-WHERE t.deleted_at IS NULL;
-
-CREATE VIEW model_usage AS
-SELECT c.account_id,c.research_id,c.batch_id,c.dataset_id,c.call_id,c.call_task,c.status,c.reservation_no,
-       c.token_in,c.token_out,c.token_in AS effective_in,c.token_out AS effective_out
-FROM model_call c JOIN visible_run r USING(account_id,research_id);
-
-CREATE VIEW assessment_history AS
-SELECT h.*,a.research_id,a.alpha_id,r.workflow,i.batch_id AS origin_batch_id,i.region,i.delay,i.universe,
-       p.source_type,i.kind AS intent_kind,i.status AS intent_status
-FROM alpha_review h JOIN alpha_result a USING(account_id,result_id,project_id)
-JOIN visible_run r ON r.account_id=a.account_id AND r.research_id=a.research_id
-JOIN simulation_intent i ON i.account_id=a.account_id AND i.unit_id=a.unit_id
-JOIN platform_account p ON p.account_id=a.account_id;
-
-CREATE VIEW alpha_latest AS
-WITH latest AS (
-    SELECT DISTINCT ON (a.account_id,a.project_id,a.alpha_id) a.account_id,h.review_id
-    FROM alpha_result a JOIN alpha_review h USING(account_id,project_id,result_id)
-    ORDER BY a.account_id,a.project_id,a.alpha_id,h.reviewed_at DESC,h.candidate_id DESC,h.review_no DESC,h.review_id
-)
-SELECT account_id,project_id,alpha_id,result_id,research_id,candidate_id,review_no,review_id,
-       candidate_status AS recorded_candidate,preferred_status AS recorded_preferred,
-       reviewed_at,policy_sha,evidence_sha,audit_id,region,delay,universe,workflow,sharpe,fitness,
-       turnover,weight,drawdown,coverage,prod_corr,self_corr,local_corr,pairwise_max_abs,ra_fail_count,ppa_eligible,
-       source_type,intent_kind,intent_status
-FROM latest JOIN assessment_history USING(account_id,review_id);
-
-CREATE FUNCTION immutable_record() RETURNS trigger LANGUAGE plpgsql AS $$
-BEGIN
-    RAISE EXCEPTION 'Append-only record in %', TG_TABLE_NAME USING ERRCODE='23514';
-END $$;
-
-CREATE TRIGGER evidence_immutable BEFORE UPDATE ON research_evidence FOR EACH ROW EXECUTE FUNCTION immutable_record();
-CREATE TRIGGER blob_immutable BEFORE UPDATE ON evidence_blob FOR EACH ROW EXECUTE FUNCTION immutable_record();
-
-DO $$
-DECLARE item text;
-BEGIN
-    FOREACH item IN ARRAY ARRAY['research_event','backtest_fingerprint',
-        'profile_publication','data_profile','profile_relation','expression_field','evidence_member',
-        'alpha_review','review_peer','item_dependency']
-    LOOP
-        EXECUTE format('CREATE TRIGGER immutable BEFORE UPDATE OR DELETE ON ar.%I FOR EACH ROW EXECUTE FUNCTION ar.immutable_record()',item);
-    END LOOP;
-END $$;
-DO $$
-DECLARE item text;
-BEGIN
-    FOREACH item IN ARRAY ARRAY['research_task','task_execution','research_run',
-        'dataset_subtask','research_combination','research_case','research_batch','optimization_branch','research_item',
-        'simulation_intent','submission_attempt','research_expression','platform_account',
-        'alpha_result','model_call','research_plan','plan_target','probe_observation'] LOOP
-        EXECUTE format('CREATE TRIGGER no_delete BEFORE DELETE ON ar.%I FOR EACH ROW EXECUTE FUNCTION ar.immutable_record()',item);
-    END LOOP;
-END $$;
-
 REVOKE ALL ON SCHEMA ar FROM PUBLIC;
 REVOKE ALL ON ALL TABLES IN SCHEMA ar FROM PUBLIC;
-REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA ar FROM PUBLIC;
 COMMIT;

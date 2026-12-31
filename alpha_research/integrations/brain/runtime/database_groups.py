@@ -2,6 +2,7 @@
 
 from alpha_research.domain.inline_secrets import refuse_inline_secrets
 from alpha_research.domain.field_probe_policy import DEFAULT_DIAGNOSTIC_POLICY, valid_probe_ttl
+from alpha_research.domain.platform_failures import simulation_failure_code
 from alpha_research.domain.task_execution import TaskStorageError, current_revision
 from alpha_research.knowledge.field_probe_cache import probe_condition
 from alpha_research.simulation.members import associate_results
@@ -66,12 +67,20 @@ class DatabaseGroups:
     def charge(self, grant, batch, packet):
         return self._store.change(grant, packet, batch["dispatch_id"], "charge")
 
-    def submit(self, grant, packet, *, retry_attempt=None):
+    def cancel_duplicate(self, grant, batch, packet):
+        return self._store.change(grant, packet, batch["dispatch_id"], "history_duplicate")
+
+    def require_delivery(self):
         if (self._approve_submission is None or self._revoked is None or self._handoff is None
                 or self._acknowledgements is None):
             raise TaskStorageError("SUBMISSION_NOT_AUTHORIZED")
         if self._acknowledgements.blocked():
             raise TaskStorageError("TRANSPORT_RECONCILIATION_REQUIRED")
+        if self._runtime.is_closing() or self._revoked():
+            raise TaskStorageError("TASK_STOPPED")
+
+    def submit(self, grant, packet, *, retry_attempt=None):
+        self.require_delivery()
         self._check_account()
         with self._transport.verified(self._binding.account_namespace, self._delivery_closed,
                                       login=True, handoff=self._handoff) as channel:
@@ -144,6 +153,8 @@ class DatabaseGroups:
                 packet = self.reconcile(target["research_id"], target["group_key"],
                                         scope=current_revision(snapshot), expected=target)
                 entry.update(status=packet["status"], attempt_status=packet["attempt_status"])
+                if failure := simulation_failure_code(packet):
+                    entry["reason"] = failure
             except PlatformError:
                 entry["reason"] = "LOGIN_OR_READBACK_REQUIRED"
             except TaskStorageError as error:
@@ -167,11 +178,17 @@ class DatabaseGroups:
             if attached["location"]:
                 packet = self.read(research_id, group_key)
         if packet["attempt_status"] == "SUBMITTED" and packet["location"]:
+            original = dict(packet, observation_scope=scope)
+
+            def retain(diagnostic):
+                refuse_inline_secrets(diagnostic)
+                packet["pending_diagnostic"] = self._store.retain_diagnostic(original, diagnostic)
+
             with self._transport.verified(self._binding.account_namespace, self._runtime.is_closing, login=False) as channel:
-                seen = observation(channel, packet)
+                seen, delay = observation(channel, packet, retain=retain)
             if seen is None:
-                return packet
-            self._store.settle(dict(packet, observation_scope=scope), seen)
+                return dict(packet, retry_after_seconds=delay)
+            self._store.settle(original, seen)
             packet = self.read(research_id, group_key)
         if packet["attempt_status"] == "COMPLETE" and packet["status"] == "RESPONSE_RECEIVED":
             with self._transport.verified(self._binding.account_namespace, self._runtime.is_closing, login=False) as channel:

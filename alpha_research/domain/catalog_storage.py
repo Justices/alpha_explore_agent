@@ -6,16 +6,17 @@ import re
 from uuid import UUID
 
 
+BRAIN_ORIGIN = "https://api.worldquantbrain.com"
 CATALOG_KINDS = ("settings", "datasets", "fields", "operators", "themes")
 
 
 class CatalogStorageError(RuntimeError):
     """Safe to report across the CLI boundary. Never include connector messages."""
 
-    def __init__(self, code, sqlstate=None):
+    def __init__(self, code, diagnostic=None):
         super().__init__(code)
         self.code = code
-        self.sqlstate = sqlstate
+        self.diagnostic = diagnostic
 
 
 def _required(*values):
@@ -35,6 +36,14 @@ class CatalogBinding:
         if (not re.fullmatch("[0-9a-f]{64}", self.account_namespace)
                 or self.source_type not in ("LIVE", "SYNTHETIC", "OFFLINE_DOMAIN_MOCK")):
             raise CatalogStorageError("INVALID_CATALOG_IDENTITY")
+
+    def validate_workspace(self, *, require_live_project=False):
+        base, marker, suffix = self.project_key.partition("/brain/")
+        live = self.source_type == "LIVE" and self.origin == BRAIN_ORIGIN
+        if marker and (not base.strip() or not live or suffix != self.account_namespace):
+            raise CatalogStorageError("CATALOG_BINDING_NOT_FOUND")
+        if require_live_project and live and not marker:
+            raise CatalogStorageError("CATALOG_BINDING_MISMATCH")
 
 
 @dataclass(frozen=True)

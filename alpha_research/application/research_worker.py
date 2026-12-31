@@ -85,7 +85,10 @@ class ResearchWorker:
                 reconcile=groups.reconcile if can_collect else None,
                 verify_tags=groups.verify_tags if full or "tag" in steps else None,
                 check_stop=check_stop, wait_seconds=config["exec"]["multisim_wait_threshold_s"] if can_collect else None)
-            submission = SimulationSubmission(groups, check_stop=check_stop, collect=results.collect) if full else None
+            submission = SimulationSubmission(
+                groups, check_stop=check_stop, collect=results.collect,
+                pending_groups=lambda: self.reader.inspect(grant.task_id)["pending_groups"],
+            ) if full else None
             run_type = research_run_type(mode)
             if run_type is PrestudyResearchRun:
                 run = run_type(grant, inputs, config, schedule=schedule, check_stop=check_stop,
