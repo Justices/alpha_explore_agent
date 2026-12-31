@@ -74,6 +74,48 @@ class PostgreSQLTasks(DatabaseCase):
             temporary_postgres(task_services=True, restore_checks=cls.restore_checks)
         )
 
+    def test_research_schema_only_enforces_record_integrity(self):
+        import psycopg
+        from tests.postgresql_instance import fixture_records
+
+        functions = self.admin.execute(
+            """SELECT proname, prorettype='trigger'::regtype FROM pg_proc
+               WHERE pronamespace='ar'::regnamespace ORDER BY proname"""
+        ).fetchall()
+        self.assertEqual(functions, [
+            ("immutable_record", True), ("verify_member_count", True), ("verify_owner", True),
+        ])
+        task = self.register()
+        with self.assertRaisesRegex(psycopg.errors.CheckViolation, "Append-only record"):
+            self.admin.execute(
+                "UPDATE ar.research_evidence SET provenance='{}' WHERE account_id=%s", (self.account,)
+            )
+
+        other = uuid4()
+        self.admin.execute("INSERT INTO ar.project(project_id,project_key) VALUES(%s,%s)", (other, other.hex))
+        with self.admin.transaction():
+            foreign = fixture_records(self.admin, self.account, other).proof(
+                "task", task["task_id"], "foreign", "manifest", {"task_id": task["task_id"]}
+            )
+        with self.assertRaisesRegex(psycopg.errors.CheckViolation, "Evidence project mismatch"):
+            self.admin.execute(
+                "UPDATE ar.task_execution SET manifest_id=%s WHERE account_id=%s AND task_id=%s",
+                (foreign, self.account, task["task_id"]),
+            )
+        with self.assertRaisesRegex(psycopg.errors.CheckViolation, "Incomplete evidence members"):
+            with self.admin.transaction():
+                self.admin.execute(
+                    """INSERT INTO ar.research_evidence
+                       (account_id,evidence_id,project_id,owner_kind,owner_id,usage_key,kind,contract,
+                        retention_key,bytes_sha,observed_at,provenance,canonical_sha,selection_mode,source_count,member_count)
+                       SELECT account_id,gen_random_uuid(),project_id,owner_kind,owner_id,'unfilled',
+                              'knowledge_pack',contract,retention_key,bytes_sha,observed_at,provenance,
+                              bytes_sha,'MEMBERS',1,1
+                       FROM ar.research_evidence WHERE account_id=%s AND evidence_id=%s""",
+                    (self.account, foreign),
+                )
+                self.assertEqual(self.admin.execute("SELECT 1").fetchone(), (1,))
+
     def test_racing_operation_replay_preserves_identity_and_exact_inputs(self):
         choices = options()
         gate = Barrier(2)

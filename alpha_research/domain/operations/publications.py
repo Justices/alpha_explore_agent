@@ -3,6 +3,7 @@
 import json
 from uuid import uuid4
 
+from .catalog import project_freshness
 from .common import Facts, Records, digest, encoded, require
 
 _SCOPE = ("region", "delay", "universe")
@@ -88,13 +89,27 @@ def _definition(db, key, source):
 
 
 def _seal_relations(db, profile, source, item_id):
-    families = profile["content"].get("classified_profiles", {}).get("field_families", [])
+    body = profile["content"]
+    families = body.get("classified_profiles", {}).get("field_families", [])
+    # A classification without a vocabulary carries its members on the frozen group.
+    groups = {}
+    if families and "classification" in body:
+        groups = {(g["axis"], g["label"]): g["member_ids"] for g in body["classification"]["groups"]}
+    links = []
     for family in families:
         require(source["kind"] == "fields" and source["dataset_id"] == profile["dataset_id"])
-        for member in family["member_ids"]:
-            db.insert("profile_relation", relation_id=str(uuid4()), profile_id=profile["profile_id"],
-                      relation="family_member", member_source_id=profile["source_id"], member_id=member,
-                      family_id=family["family_id"], representative=member in family.get("representative_ids", []))
+        members = family.get("member_ids")
+        if members is None:
+            members = groups.get((family["axis"], family["label"]))
+        representatives = set(family.get("representative_ids", []))
+        require(isinstance(members, list) and len(members) == family.get("member_count", len(members))
+                and representatives.issubset(members))
+        for member in members:
+            links.append(dict(relation_id=str(uuid4()), profile_id=profile["profile_id"],
+                              relation="family_member", member_source_id=profile["source_id"], member_id=member,
+                              family_id=family["family_id"], representative=member in representatives))
+    if links:
+        db.insert_many("profile_relation", links)
     if not item_id:
         return
     for link in db.rows("item_dependency", item_id=item_id):
@@ -251,10 +266,10 @@ def profile_scope_matches(db: Facts, profile, source, workflow):
             or source["universe"] is not None or source["instrument_type"] not in (None, "EQUITY")):
         return False
     inputs = db.doc(source["evidence_id"])["inputs"]
-    delay = inputs["request"].get("delay")
-    evidence = inputs["evidence"]
-    universe = evidence.get("fixed_settings", {}).get("universe")
-    if delay not in (None, profile["delay"]) or universe not in (None, profile["universe"]):
+    delay = (inputs.get("request") or {}).get("delay")
+    evidence = inputs.get("evidence") or {}
+    universe = (evidence.get("fixed_settings") or {}).get("universe")
+    if (delay is not None and str(delay) != str(profile["delay"])) or universe not in (None, profile["universe"]):
         return False
     return any(opt.get("InstrumentType") == "EQUITY" and opt.get("Region") == profile["region"]
                and str(opt.get("Delay")) == str(profile["delay"]) and profile["universe"] in opt.get("Universe", [])
@@ -311,6 +326,46 @@ def consume_profiles(db: Records, run, batch, profiles, source):
                          publication_no=event["publication_no"]))
     db.insert_many("profile_relation", relations)
     return refs
+
+
+def _field_key(row, name):
+    return (row["region"], row["delay"], row["universe"], row["dataset_id"], row[name])
+
+
+def _field_heads(db, fields):
+    """Resolve the account publication head before comparing the pool or local visibility."""
+    matching = {_field_key(f, "field_id") for f in fields if f["instrument_type"] == "EQUITY"}
+    if not matching:
+        return {}
+    columns = ("key_sha", "profile_id", "source_id", "definition_sha", "status", *_SCOPE, "dataset_id", "entity_id")
+    candidates = db.rows("data_profile", kind="field_semantics", columns=columns,
+                         dataset_id={key[3] for key in matching})
+    profiles = [p for p in candidates if _field_key(p, "entity_id") in matching]
+    latest = _latest_publications(db, "key_sha", key_sha={p["key_sha"] for p in profiles})
+    heads = [p for p in profiles if latest.get(p["key_sha"], {}).get("profile_id") == p["profile_id"]]
+    sources = {e["evidence_id"]: e["source_sha"] for e in db.rows(
+        "research_evidence", evidence_id={p["source_id"] for p in heads}, columns=("evidence_id", "source_sha"))}
+    return {_field_key(p, "entity_id"): dict(p, source_sha=sources[p["source_id"]]) for p in heads}
+
+
+def current_field_profiles(db: Facts, *, diagnostics=False, **filters):
+    fields = db.rows("current_field", **filters)
+    heads = _field_heads(db, fields)
+    observations = {}
+    if diagnostics:
+        for obs in db.rows("field_observation", status=("OBSERVED", "VERIFIED", "PARTIAL")):
+            key = (obs["instrument_type"], _field_key(obs, "field_id"), obs["definition_sha"])
+            prior = observations.get(key)
+            if not prior or obs["observed_at"] > prior:
+                observations[key] = obs["observed_at"]
+    now = db.now()
+    for field in fields:
+        key = _field_key(field, "field_id")
+        profile = heads.get(key, {}) if field["instrument_type"] == "EQUITY" else {}
+        field.update(profile_id=profile.get("profile_id"), profile_definition_sha=profile.get("definition_sha"),
+                     profile_source_sha=profile.get("source_sha"), profile_status=profile.get("status"),
+                     diagnostic_observed_at=observations.get((field["instrument_type"], key, field["definition_sha"])))
+        yield project_freshness(field, now)
 
 
 def field_profile_sources(db: Facts, keys):

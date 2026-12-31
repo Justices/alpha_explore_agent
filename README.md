@@ -21,6 +21,8 @@
 3. 通过 `BRAIN_CREDENTIALS_FILE` 指定平台凭证文件。模型密钥从注册表指定的环境变量读取。`--config` 和 `--registry` 分别选择[研究配置](config.example.json)和[模型注册表](alpha_research/agents/model_registry.json)。凭据和数据库连接串不要写入研究配置。
 4. 使用 `python -m alpha_research status` 检查状态，`python -m alpha_research db-catalog settings` 查看已存设置。只有明确授权读取平台时才运行 `python -m alpha_research db-catalog-refresh settings --allow-brain-read`。目录尚未采集、结果为空和任务仍在排队分别显示。
 
+确需补录历史回测时，可在获准读取平台的 LIVE 环境运行 `python -m alpha_research sync-backtest-cache`。命令核对当前账号已完成的 Regular 记录，将可还原的请求指纹写入研究库，供后续发单前去重。检查同步结果中的缺页和无法还原的记录。同步不会发起模拟、修改 Alpha 或释放未决槽位。
+
 ## 启动本机工作台
 
 在 `workbench/frontend` 目录执行 `npm ci` 和 `npm run build`，再回到仓库根目录执行 `python -m workbench.serve --port 8765 --credentials-from-config`，访问 [本机工作台](http://127.0.0.1:8765/)。使用配置凭据模式时需设置 `BRAIN_CREDENTIALS_FILE`。尚未构建前端时根路径返回 HTTP 503。应用日志输出到控制台，任务事件和回执保存在数据库。前端静态资源、部署配置、模型注册表和显式下载文件保留原用途。

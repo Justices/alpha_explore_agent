@@ -44,8 +44,8 @@ KEYS = {
     "probe_observation": ("account_id", "observation_id"),
 }
 PROJECTIONS = {
-    "platform_catalog", "catalog_member", "current_scope_options", "current_dataset", "current_field_profile",
-    "visible_run", "case_scope", "admitted_target", "pending_capacity", "task_summary", "combination_progress",
+    "platform_catalog", "catalog_member", "current_scope_options", "current_dataset", "current_field",
+    "visible_run", "case_scope", "plan_target_link", "pending_capacity", "task_summary", "field_observation",
     "model_usage", "assessment_history", "alpha_latest",
 }
 EVIDENCE_FIELDS = (

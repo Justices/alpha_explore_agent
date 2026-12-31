@@ -15,7 +15,7 @@ from .profile_state import (
     profile_dependency_ready, profile_outcome,
 )
 from .publications import (
-    consume_profiles, publication_basis, publish_profile, require_predecessor, store_profile, visible_versions,
+    consume_profiles, current_field_profiles, publication_basis, publish_profile, require_predecessor, store_profile, visible_versions,
 )
 
 _SPEC_FIELDS = ("position_key", "stage", "target_id", "packet_no", "action", "input_id", "input_sha",
@@ -284,7 +284,7 @@ def consume_fields(db: Records, worker, bid):
         return dict(evidence=accepted, knowledge_sources=refs)
     pool = db.require("research_evidence", project_id=db.project_id, evidence_id=batch["pool_id"])
     members = db.rows("evidence_member", evidence_id=pool["evidence_id"])
-    current = db.rows("current_field_profile", dataset_id=pool["dataset_id"], delay=pool["delay"], region=pool["region"],
+    current = current_field_profiles(db, dataset_id=pool["dataset_id"], delay=pool["delay"], region=pool["region"],
                       universe=pool["universe"], field_id=[m["member_key"] for m in members])
     matches = {(c["field_id"], c["definition_sha"]): c["profile_id"] for c in current
                if c["catalog_fresh"] and c["profile_state"] == "PROPOSED" and c["source_sha"] == pool["source_sha"]}

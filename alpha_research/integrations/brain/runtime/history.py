@@ -3,6 +3,7 @@
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlencode
 
+from alpha_research.domain.simulation_limits import SIMULATION_TERMINAL_FAILURES
 from alpha_research.integrations.brain.common import PlatformError, path_component
 from alpha_research.integrations.brain.runtime.settings import SimulationSettings
 from alpha_research.simulation.matching import SETTING_KEYS
@@ -12,6 +13,7 @@ from alpha_research.simulation.settings import simulation_payload
 
 HISTORY_CAP = 1000
 _ALIASES = {wire: key for key, wire in SETTING_KEYS.items()}
+_INCOMPLETE = SIMULATION_TERMINAL_FAILURES | {"PENDING", "RUNNING", "SUBMITTING", "QUEUED"}
 
 
 class HistoryUnavailable(PlatformError):
@@ -56,10 +58,13 @@ def _created(row):
 def history_stage(channel, stage, cutoff):
     """Split a capped listing into half-open UTC intervals, keeping equal timestamps together."""
     windows = [(None, cutoff)]
+    scanned = minimum = 0
     while windows:
         start, end = windows.pop()
         page = _page(channel, stage, start, end, 0)
         total = page["count"]
+        if start is None:
+            minimum = total
         if total >= HISTORY_CAP:
             if not page["results"]:
                 raise HistoryUnavailable("HISTORY_PAGE_INCOMPLETE")
@@ -83,11 +88,14 @@ def history_stage(channel, stage, cutoff):
                         raise HistoryUnavailable("HISTORY_SCOPE_MISMATCH")
                 yield row
             offset += len(rows)
+            scanned += len(rows)
             if offset == total:
                 if page.get("next") or page.get("complete") is False:
                     raise HistoryUnavailable("HISTORY_PAGE_INCOMPLETE")
                 break
             page = _page(channel, stage, start, end, offset)
+    if scanned < minimum:
+        raise HistoryUnavailable("HISTORY_PAGE_INCOMPLETE")
 
 
 def history_payload(alpha):
@@ -112,6 +120,8 @@ def history_payload(alpha):
 def _definition(channel, alpha, identity):
     if alpha.get("type") == "SUPER":
         return None, "SUPER"
+    if alpha.get("status") in _INCOMPLETE:
+        return None, "HISTORY_NOT_COMPLETE"
     payload = history_payload(alpha)
     if not payload:
         alpha = _read(channel, "/alphas/" + identity)
@@ -120,8 +130,8 @@ def _definition(channel, alpha, identity):
         if alpha.get("type") == "SUPER":
             return None, "SUPER"
         payload = history_payload(alpha)
-    if alpha.get("status") in ("PENDING", "RUNNING", "SUBMITTING", "QUEUED", "ERROR", "FAILED"):
-        return None, "HISTORY_NOT_COMPLETE"
+        if alpha.get("status") in _INCOMPLETE:
+            return None, "HISTORY_NOT_COMPLETE"
     return (payload, None) if payload else (None, "HISTORY_DEFINITION_INCOMPLETE")
 
 

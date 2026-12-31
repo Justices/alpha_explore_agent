@@ -137,6 +137,17 @@ class ClassifiedProfilesTests(ProfileCase):
         legacy_receipt = repository.publish(self.key, proposal(self.key, self.ev, legacy, "fixture"),
                                             expected=old["sha256"])
         self.assertEqual(legacy_receipt["status"], "PUBLISHED")
+        relations = self.admin.execute(
+            """SELECT r.family_id,r.member_id FROM ar.profile_relation r
+               JOIN ar.data_profile p USING(account_id,profile_id)
+               WHERE r.account_id=%s AND p.profile_sha=%s AND r.relation='family_member'""",
+            (self.account, legacy_receipt["sha256"]),
+        ).fetchall()
+        earnings, revision = (f["family_id"] for f in legacy_projection["field_families"])
+        self.assertCountEqual(relations, [
+            (earnings, "eps_mean"), (earnings, "eps_revision"),
+            (revision, "eps_revision"), (revision, "revenue_revision"),
+        ])
         self.assertEqual(query.read(partition, "dataset_taxonomy")["classified_profiles"], self.build())
         published = publish_classification(repository, self.key, self.ev, self.tax, self.rows,
                                            "fixture", legacy_receipt["sha256"], discovery=self.discovery)

@@ -6,6 +6,7 @@ from alpha_research.domain.catalog_storage import CatalogStorageError
 from alpha_research.domain.research_contract import RESEARCH_CONTRACT_VERSION
 
 from .access import checked_task
+from .reviews import assessments
 from .common import Facts, Records, require
 from .obligations import task_has_unsettled_external
 from .tasks import original_operation
@@ -32,7 +33,7 @@ def _exportable(db, proof):
     if kind in ("batch_dispatch", "attribution_result"):
         return db.exists("research_event", research_id=runs, proof_id=eid)
     if kind == "qualification":
-        return db.exists("assessment_history", project_id=db.project_id, research_id=runs, audit_id=eid)
+        return bool(assessments(db, research_id=runs, audit_id=eid, columns=("review_id",)))
     if kind == "generation_complete":
         return db.exists("research_batch", research_id=runs, generation_id=eid)
     if kind == "probe_plan":

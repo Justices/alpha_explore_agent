@@ -141,6 +141,19 @@ def probe_claim_open(db: Facts, bid):
     return any(o["claimed_at"] is not None for o in db.rows("probe_observation", batch_id=bid, closed_at=None))
 
 
+def admitted_targets(db: Facts, **filters):
+    """Profile targets share one plan-level launch. Prestudy targets have separate receipts."""
+    targets = db.rows("plan_target_link", project_id=db.project_id, **filters)
+    for target in targets:
+        if target["kind"] == "profile":
+            target["operation_id"] = target["plan_operation_id"]
+            target["task_id"] = target["profile_task_id"]
+            target["task_deleted"] = target["profile_deleted_at"] is not None
+        else:
+            target["task_deleted"] = target["target_deleted_at"] is not None
+    return targets
+
+
 def require_plan_admission(db: Facts, run):
     task = db.require("research_task", task_id=run["task_id"], project_id=run["project_id"])
     if run["plan_id"] is None:
@@ -149,7 +162,7 @@ def require_plan_admission(db: Facts, run):
         require(not any(g["simulation_limit"] is not None for g in targets))
         return
     require(task["deleted_at"] is None)
-    targets = db.rows("admitted_target", project_id=run["project_id"], plan_id=run["plan_id"], task_id=task["task_id"])
+    targets = [g for g in admitted_targets(db, plan_id=run["plan_id"]) if g["task_id"] == task["task_id"]]
     require(targets)
     kind = targets[0]["kind"]
     if kind == "profile":

@@ -54,7 +54,7 @@ class ResearchRecords:
             columns = sql.EVIDENCE_FIELDS
         statement, params = sql.select(relation, self._scope(relation, keys), columns)
         rows = [_record(r) for r in self._queries.named(statement, params)]
-        if relation in ("current_dataset", "current_scope_options", "current_field_profile") and columns is None:
+        if relation in ("current_dataset", "current_scope_options") and columns is None:
             from alpha_research.domain.operations.catalog import project_freshness
             for row in rows:
                 project_freshness(row, self.now())

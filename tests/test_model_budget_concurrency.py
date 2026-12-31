@@ -23,10 +23,7 @@ class BudgetConcurrencyTests(ModelCase):
     def test_unrelated_research_remains_live_when_other_ledger_busy(self):
         self.route()
         peer = self.competing_account()
-        with self.admin.transaction():
-            self.admin.execute(
-                "SELECT 1 FROM ar.research_run WHERE account_id=%s FOR UPDATE", (self.account,)
-            )
+        with self.busy_ledger():
             self.assertTrue(peer.reserve()["new_reservation"])
         self.assertEqual(self.totals()["calls"], 0)
 
@@ -37,12 +34,9 @@ class BudgetConcurrencyTests(ModelCase):
         env = dict(self.env)
         env["ALPHA_RESEARCH_DB_MODEL_DSN"] += " options='-c lock_timeout=100ms'"
         with (
-            self.admin.transaction(),
+            self.busy_ledger(),
             open_database_calls(configuration=self.config, environment=env) as model,
         ):
-            self.admin.execute(
-                "SELECT 1 FROM ar.research_run WHERE account_id=%s FOR UPDATE", (self.account,)
-            )
             with self.assertRaises(TaskStorageError):
                 self.reserve(model=model)
         self.assertEqual(self.totals()["calls"], 0)

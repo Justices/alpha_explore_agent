@@ -5,7 +5,7 @@ from operator import itemgetter
 from alpha_research.domain.pagination import page_rows
 
 from .common import Facts, digest, encoded
-from .reviews import effective_assessments, review_policy, saved_review_checks
+from .reviews import assessments, effective_assessments, review_policy, saved_review_checks
 
 _METRICS = ("sharpe", "fitness", "turnover", "weight", "drawdown", "coverage")
 _CURRENT = ("review_id", "candidate_status", "preferred_status")
@@ -28,7 +28,7 @@ def _current(row):
 def evaluation_rows(db: Facts, runs, opts):
     policy = opts.get("policy")
     pool = _pool(db, policy)
-    history = db.rows("assessment_history", project_id=db.project_id, research_id=list(runs))
+    history = assessments(db, research_id=list(runs))
     db.prefetch(h["audit_id"] for h in history)
     for row in history:
         current = pool.get(row["alpha_id"], {})
@@ -62,7 +62,7 @@ def _entries(db, policy, tid):
     runs = db.rows("visible_run", project_id=db.project_id, columns=("task_id", "research_id"),
                    **({"task_id": tid} if tid else {}))
     tasks = {r["research_id"]: r["task_id"] for r in runs}
-    history = db.rows("assessment_history", project_id=db.project_id, research_id=list(tasks))
+    history = assessments(db, research_id=list(tasks))
     # Ties on time, candidate and revision use the lexicographically first review identifier.
     ranked = sorted(history, key=itemgetter("review_id"), reverse=True)
     ranked.sort(key=itemgetter("reviewed_at", "candidate_id", "review_no"))

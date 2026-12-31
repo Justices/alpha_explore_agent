@@ -265,8 +265,15 @@ def _review_checks(db, judged, latest):
     return checks
 
 
+def assessments(db: Facts, *, latest=False, **filters):
+    """Restrict review evidence to verified live research, after selecting each head."""
+    return db.rows("alpha_latest" if latest else "assessment_history", project_id=db.project_id,
+                   source_type="LIVE", intent_status="READ_BACK", intent_kind=("regular", "super", "optimization"),
+                   **filters)
+
+
 def review_checks_at(db: Facts, judged_at):
-    return _review_checks(db, instant(judged_at), db.rows("alpha_latest", project_id=db.project_id))
+    return _review_checks(db, instant(judged_at), assessments(db, latest=True))
 
 
 def saved_review_checks(db: Facts):
@@ -308,7 +315,7 @@ def _effective(latest, policy, checks):
 
 
 def effective_assessments(db: Facts, policy, checks):
-    return _effective(db.rows("alpha_latest", project_id=db.project_id), policy, _valid_checks(checks, db.now()))
+    return _effective(assessments(db, latest=True), policy, _valid_checks(checks, db.now()))
 
 
 def review_basis(db: Facts, target, identity, policy):
@@ -317,7 +324,7 @@ def review_basis(db: Facts, target, identity, policy):
     original = db.one("alpha_review", project_id=db.project_id, result_id=target, review_id=identity)
     effective = None
     if original:
-        latest = db.rows("alpha_latest", project_id=db.project_id, review_id=identity)
+        latest = assessments(db, latest=True, review_id=identity)
         now = db.now()
         current = _effective(latest, policy, _valid_checks(_review_checks(db, now, latest), now))
         effective = (dict(candidate_status=current[0]["candidate_status"], preferred_status=current[0]["preferred_status"])
@@ -330,7 +337,7 @@ def current_assessments(db: Facts, policy, checks, pool, skip_rows, take_rows):
     require(skip_rows >= 0 and 1 <= take_rows <= 100 and pool in ("all", "candidate", "preferred")
             and (checks is None or isinstance(checks, list)), "22023")
     now = db.now()
-    latest = db.rows("alpha_latest", project_id=db.project_id)
+    latest = assessments(db, latest=True)
     verified = _valid_checks(_review_checks(db, now, latest), now)
     if checks is not None:
         # Supplied verification can shorten the lifetime, never revive or replace a stored proof.
@@ -390,7 +397,7 @@ def task_goal_facts(db: Facts, tid):
     now = db.now()
     latest = _formal_results(db, tid, root["research_id"], goal)
     ready = [r["result_id"] for r in latest.values() if r["ready"]]
-    reviews = db.rows("alpha_latest", project_id=db.project_id, result_id=ready) if ready else []
+    reviews = assessments(db, latest=True, result_id=ready) if ready else []
     checks = _valid_checks(_review_checks(db, now, reviews), now)
     effective = {r["result_id"]: r for r in _effective(reviews, policies, checks)}
     by_result = {r["result_id"]: r for r in reviews}

@@ -12,9 +12,9 @@ GRANT SELECT(account_id,origin,account_namespace,source_type) ON ar.platform_acc
 GRANT SELECT(manual_bytes,manual_etag,manual_revision) ON ar.project TO :"task_reader", :"task_manual";
 GRANT SELECT(created_at) ON ar.project TO :"task_manual";
 GRANT UPDATE(manual_bytes,manual_revision) ON ar.project TO :"task_manual";
-GRANT SELECT ON ar.admitted_target, ar.alpha_latest, ar.alpha_result, ar.alpha_review, ar.assessment_history,
-    ar.backtest_fingerprint, ar.case_scope, ar.catalog_member, ar.combination_progress, ar.current_dataset,
-    ar.current_field_profile, ar.current_scope_options, ar.data_profile, ar.dataset_subtask, ar.evidence_member,
+GRANT SELECT ON ar.plan_target_link, ar.alpha_latest, ar.alpha_result, ar.alpha_review, ar.assessment_history,
+    ar.backtest_fingerprint, ar.case_scope, ar.catalog_member, ar.field_observation, ar.current_dataset,
+    ar.current_field, ar.current_scope_options, ar.data_profile, ar.dataset_subtask, ar.evidence_member,
     ar.evidence_payload, ar.expression_field, ar.item_dependency, ar.model_call, ar.model_usage,
     ar.optimization_branch, ar.pending_capacity, ar.plan_target, ar.platform_account, ar.platform_catalog,
     ar.platform_dataset, ar.platform_field, ar.platform_operator, ar.platform_scope,

@@ -113,14 +113,30 @@ class BoundSimulationTests(SimulationCase):
         self.assertNotIn("maxPosition", changed["group"]["members"][0]["payload"]["settings"])
 
     def test_tag_writer_cannot_post_and_runtime_cannot_sign_tags(self):
-        for role, function, expected in [
-                ("task_tags", "begin_group_tags(uuid,uuid,jsonb,jsonb,bytea)", True),
-                ("task_tags", "admit_group(uuid,uuid,jsonb,jsonb,uuid)", False),
-                ("task_runtime", "record_group_tags(uuid,uuid,jsonb,bytea)", False),
-                ("task_observer", "begin_group_tags(uuid,uuid,jsonb,jsonb,bytea)", False)]:
-            permitted, = self.admin.execute("SELECT has_function_privilege(%s,%s,'EXECUTE')",
-                                            (role, "ar." + function)).fetchone()
-            self.assertEqual(permitted, expected)
+        for role, post, tag in (("task_tags", False, True), ("task_runtime", True, False),
+                                ("task_observer", False, False)):
+            with self.subTest(role=role):
+                self.assertEqual(self.admin.execute("""
+                    SELECT has_table_privilege(%s, 'ar.submission_attempt', 'INSERT'),
+                           has_column_privilege(%s, 'ar.alpha_result', 'tag_receipt_id', 'UPDATE')
+                """, (role, role)).fetchone(), (post, tag))
+        packet = self.charge()
+        with database_scope(self.env) as db:
+            with self.assertRaisesRegex(TaskStorageError, "DATABASE_ACCESS_DENIED"):
+                SimulationStore(db.role("TAGS")).admit(self.grant, packet, None, self.runtime.runtime_id)
+            self.assertEqual(self.attempts(), 0)
+            self.groups.submit(self.grant, packet)
+            self.complete()
+            readback = self.again()
+            saved, = self.groups.verify_tags(self.grant, "one")["results"]
+            plan = saved["tag_attempt"]
+            self.assertTrue(saved["tag_receipt_id"])
+            receipt = {k: plan[k] for k in ("id", "member_no", "requested", "readback_id")}
+            receipt["tags"] = plan["merged"]
+            with self.assertRaisesRegex(TaskStorageError, "DATABASE_ACCESS_DENIED"):
+                SimulationStore(db.role("RUNTIME")).tag(self.grant, readback, receipt)
+            with self.assertRaisesRegex(TaskStorageError, "DATABASE_ACCESS_DENIED"):
+                SimulationStore(db.role("OBSERVER")).begin_tag(self.grant, readback, plan)
 
     def test_verification_timeout_does_not_admit_or_prove_an_unsent_attempt(self):
         packet = self.charge()

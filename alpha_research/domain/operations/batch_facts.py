@@ -11,6 +11,25 @@ UNFINISHED_INTENTS = {"PUBLISHED", "PREPARED", "STOPPED_BEFORE_SUBMISSION",
                       "POSTING", "OUTCOME_UNKNOWN", "RESPONSE_RECEIVED"}
 
 
+def combination_progress(db: Facts, **filters):
+    """Aggregate the same per-combination coverage for campaign reads and restore verification."""
+    runs = db.rows("visible_run", columns=("research_id",), **filters)
+    ids = [r["research_id"] for r in runs]
+    grouped = defaultdict(list)
+    for row in db.rows("research_batch", research_id=ids,
+                       columns=("research_id", "combination_id", "status", "settled_at")):
+        grouped[row["research_id"], row["combination_id"]].append(row)
+    columns = ("account_id", "research_id", "subtask_id", "dataset_id", "combination_id",
+               "item_index", "region", "delay", "universe", "category_id")
+    for combo in db.rows("research_combination", research_id=ids, columns=columns):
+        batches = grouped[combo["research_id"], combo["combination_id"]]
+        settled = [b["settled_at"] for b in batches if b["settled_at"] is not None]
+        yield dict(combo, attempts=len(batches), charged_batches=len(settled),
+                   held_positions=sum(b["status"] == "held" for b in batches),
+                   unresolved_batches=sum(b["status"] in ("reserved", "running", "pending") for b in batches),
+                   latest_settlement=max(settled, default=None))
+
+
 def require_settle_ready(db: Facts, bid):
     require(not probe_claim_open(db, bid))
     require(not db.exists("model_call", batch_id=bid, status=UNSETTLED_CALLS))

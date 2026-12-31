@@ -4,6 +4,8 @@ from collections import defaultdict
 from datetime import timedelta
 from uuid import uuid4
 
+from alpha_research.domain.field_probe_policy import DEFAULT_DIAGNOSTIC_POLICY, valid_probe_ttl
+
 from .access import authorized_run, require_active_execution
 from .batch_facts import batch_view, record_batch_dispatch, require_batch_dispatch
 from .common import Facts, Records, instant, require, wire
@@ -24,7 +26,7 @@ def _without_ttl(doc):
 
 
 def probe_fresh_at(observed, at_time, ttl_days):
-    if observed is None or type(ttl_days) is not int or not 1 <= ttl_days <= 365:
+    if observed is None or not valid_probe_ttl(ttl_days):
         return False
     age = instant(at_time) - instant(observed)
     return timedelta(0) <= age <= timedelta(days=ttl_days)
@@ -35,7 +37,7 @@ def _availability(db, observations, pools, definition, doc, at_time):
         return dict(competing=True, cached=None)
     eligible = [o for o in observations if o["pool_id"] in pools and o["status"] in _MEASURED
                 and o["probe_definition_sha"] == definition and o["closed_at"] <= at_time
-                and probe_fresh_at(o["observed_at"], at_time, doc.get("ttl_days", 7))]
+                and probe_fresh_at(o["observed_at"], at_time, doc.get("ttl_days", DEFAULT_DIAGNOSTIC_POLICY["ttl_days"]))]
     for obs in sorted(eligible, key=lambda o: (o["closed_at"], o["observation_id"]), reverse=True):
         if _without_ttl(db.doc(obs["plan_id"])) == _without_ttl(doc):
             return dict(competing=False, cached=obs["observation_id"])
@@ -175,9 +177,9 @@ def _public(obs):
 
 def _claim_condition(doc):
     require(set(_without_ttl(doc)) == {*_PLAN_FIELDS, "parameter"})
-    ttl = doc.get("ttl_days", 7)
+    ttl = doc.get("ttl_days", DEFAULT_DIAGNOSTIC_POLICY["ttl_days"])
     param = doc["parameter"]
-    require(type(ttl) is int and 1 <= ttl <= 365 and isinstance(doc["parameters"], dict))
+    require(valid_probe_ttl(ttl) and isinstance(doc["parameters"], dict))
     require(type(param) in (float, int) or isinstance(param, str) and param)
     return dict(**_select(doc, _PLAN_FIELDS), ttl_days=ttl,
                 parameter_number=None if isinstance(param, str) else param,
@@ -192,7 +194,7 @@ def claim_probe(db: Records, worker, bid, condition, definition, doc):
     member = db.require("evidence_member", evidence_id=batch["pool_id"], member_key=doc["field_id"])
     if run["mode"] == "field_prestudy":
         plan = db.require("research_plan", project_id=db.project_id, plan_id=run["plan_id"])
-        require(fields["ttl_days"] == db.doc(plan["manifest_id"]).get("ttl_days", 7))
+        require(fields["ttl_days"] == db.doc(plan["manifest_id"]).get("ttl_days", DEFAULT_DIAGNOSTIC_POLICY["ttl_days"]))
     original_only = db.exists("task_execution", launch_id=worker["launch_id"], command_kind="prestudy")
     obs = db.one("probe_observation", batch_id=bid, condition_sha=condition)
     if obs:

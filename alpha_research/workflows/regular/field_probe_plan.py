@@ -8,7 +8,9 @@ from alpha_research.knowledge.field_probe_cache import (
     probe_cache_scope, probe_field_definition, probe_identity,
 )
 from alpha_research.state.fingerprint import fingerprint_json
-from alpha_research.domain.field_probe_policy import DEFAULT_DIAGNOSTIC_POLICY as DEFAULT_POLICY, MAX_PROBES_PER_FIELD
+from alpha_research.domain.field_probe_policy import (
+    DEFAULT_DIAGNOSTIC_POLICY as DEFAULT_POLICY, MAX_PROBES_PER_FIELD, valid_probe_ttl,
+)
 from alpha_research.workflows.regular.contracts import platform_settings
 from alpha_research.errors import BatchRecoveryRequired
 
@@ -21,9 +23,11 @@ def diagnostic_policy(raw=None, *, diagnostic_only=False):
     if not isinstance(raw, dict) or set(raw) - set(DEFAULT_POLICY):
         raise ValueError("invalid field diagnostics configuration")
     value = {**DEFAULT_POLICY, **raw}
-    for key, low, high in (("max_probes", 0, 2400), ("production_reserve", 0 if diagnostic_only else 1, 2400), ("ttl_days", 1, 365)):
+    for key, low, high in (("max_probes", 0, 2400), ("production_reserve", 0 if diagnostic_only else 1, 2400)):
         if type(value[key]) is not int or not low <= value[key] <= high:
             raise ValueError("invalid field diagnostics " + key)
+    if not valid_probe_ttl(value["ttl_days"]):
+        raise ValueError("invalid field diagnostics ttl_days")
     return value
 
 

@@ -1,5 +1,6 @@
 """Model call scenarios use the supervisor, role router, receipt journal and read model."""
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from copy import deepcopy
 import json
 import os
@@ -116,6 +117,13 @@ with open_database_calls(configuration=config) as calls:
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout)
 
+    @contextmanager
+    def busy_ledger(self):
+        from alpha_research.application.database import database_scope
+
+        with database_scope(self.env) as db, db.role("MODEL").transaction(readonly=False):
+            yield
+
     def locked(self, action):
         from threading import Event
         from concurrent.futures import TimeoutError
@@ -124,9 +132,7 @@ with open_database_calls(configuration=config) as calls:
             entered.set()
             return action()
         with ThreadPoolExecutor(max_workers=1) as pool:
-            with self.admin.transaction():
-                self.admin.execute("SELECT 1 FROM ar.research_run WHERE account_id=%s AND research_id=%s FOR UPDATE",
-                                   (self.account, self.grant.research_id))
+            with self.busy_ledger():
                 future = pool.submit(attempt)
                 self.assertTrue(entered.wait(5))
                 with self.assertRaises(TimeoutError):

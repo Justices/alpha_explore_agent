@@ -2,7 +2,7 @@
 
 from collections import Counter
 
-from .batch_facts import Schedule, batch_views
+from .batch_facts import Schedule, batch_views, combination_progress
 from .common import Facts
 
 CAMPAIGN_AREAS = ("batches", "combinations", "subtasks", "reviews", "selected_datasets",
@@ -68,7 +68,7 @@ def _batches(db, schedule, area):
 
 
 def _combinations(db, rid):
-    for combo in db.rows("combination_progress", research_id=rid):
+    for combo in combination_progress(db, research_id=rid):
         status = "unexamined"
         if combo["attempts"]:
             status = "pending" if combo["held_positions"] or combo["unresolved_batches"] else "settled"

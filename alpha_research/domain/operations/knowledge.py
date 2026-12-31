@@ -3,6 +3,7 @@
 import json
 from uuid import uuid4
 
+from .reviews import assessments
 from .common import Facts, Records, digest, encoded, reject, require
 from .simulation_facts import unit_group
 
@@ -47,7 +48,7 @@ def remedy_observation(db: Facts, bid, alpha):
     batch = db.one("research_batch", batch_id=bid, status="completed")
     if not batch:
         return None
-    reviews = db.rows("assessment_history", project_id=db.project_id, origin_batch_id=bid, alpha_id=alpha,
+    reviews = assessments(db, origin_batch_id=bid, alpha_id=alpha,
                       research_id=batch["research_id"])
     if not reviews:
         return None
@@ -99,7 +100,7 @@ def remedy_decision(db: Records, raw):
         require(prior and prior["status"] == "verified"
                 and _equal_except(prior, entry, "status", "status_reason", "uses", "successes", "outcomes")
                 and outcomes and outcomes[:-1] == prior["outcomes"] and outcomes[-1]["batch_id"] == bid
-                and db.exists("assessment_history", project_id=db.project_id, origin_batch_id=bid))
+                and bool(assessments(db, origin_batch_id=bid, columns=("review_id",))))
     else:
         reject()
     note_decision(db, "remedy", remedy_id, action, bid, raw)

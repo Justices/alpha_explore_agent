@@ -168,12 +168,33 @@ class CliBoundaryTests(unittest.TestCase):
             self.assertEqual(main(["stop", "--operation-id", "f"*32]), 0)
             pause.assert_called_once_with("pause", "f"*32)
 
+    def test_history_sync_requires_a_bound_login_and_reports_incomplete_scans(self):
+        with (
+            patch.dict(os.environ, {}, clear=True),
+            patch("alpha_research.application.history.DatabaseAccount") as account,
+            patch("alpha_research.application.history.ResearchDatabases.for_brain") as bind,
+            patch("alpha_research.application.history.synchronize_account_history") as sync,
+            redirect_stdout(io.StringIO()) as output,
+            redirect_stderr(io.StringIO()) as error,
+        ):
+            self.assertEqual(main(["sync-backtest-cache"]), 2)
+            self.assertEqual(json.loads(error.getvalue()), {"error": "DATABASE_NOT_CONFIGURED"})
+            account.assert_not_called()
+            os.environ.update(ALPHA_RESEARCH_DB_SOURCE="LIVE",
+                              ALPHA_RESEARCH_DB_ORIGIN="https://api.worldquantbrain.com")
+            sync.return_value = {"status": "PARTIAL", "indexed": 1}
+            self.assertEqual(main(["sync-backtest-cache"]), 2)
+            self.assertEqual(json.loads(output.getvalue()), sync.return_value)
+            bind.assert_called_once_with(account.return_value)
+            sync.assert_called_once_with(account.return_value, bind.return_value)
+            account.return_value.close.assert_called_once_with()
+            bind.return_value.close.assert_called_once_with()
+
     def test_old_workspace_commands_are_unavailable(self):
         for command in (
             "orchestration-status",
             "brain-readonly-check",
             "db-catalog-project",
-            "sync-backtest-cache",
         ):
             with (
                 self.subTest(command=command),

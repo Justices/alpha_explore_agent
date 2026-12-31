@@ -1,7 +1,7 @@
 """Runtime owns the one-time send. No network call runs inside a storage transaction."""
 
 from alpha_research.domain.inline_secrets import refuse_inline_secrets
-from alpha_research.domain.field_probe_policy import DEFAULT_DIAGNOSTIC_POLICY
+from alpha_research.domain.field_probe_policy import DEFAULT_DIAGNOSTIC_POLICY, valid_probe_ttl
 from alpha_research.domain.task_execution import TaskStorageError, current_revision
 from alpha_research.knowledge.field_probe_cache import probe_condition
 from alpha_research.simulation.members import associate_results
@@ -49,7 +49,7 @@ class DatabaseGroups:
     def claim_probe(self, grant, batch, *, field_id, probe, settings, ttl_days=DEFAULT_DIAGNOSTIC_POLICY["ttl_days"]):
         context = self._store.context(grant, batch)
         field = next((f for f in context["fields"] if f["id"] == field_id), None)
-        if field is None or type(ttl_days) is not int or not 1 <= ttl_days <= 365:
+        if field is None or not valid_probe_ttl(ttl_days):
             raise ValueError("Invalid probe scope or lifetime")
         refuse_inline_secrets((settings, probe))
         condition = probe_condition(account=self._binding.account_namespace, dataset=context["dataset_id"],

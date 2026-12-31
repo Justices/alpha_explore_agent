@@ -8,6 +8,9 @@ from alpha_research.domain.task_execution import DATABASE_REPORTS
 
 from .batch_facts import effective_attributions
 from .catalog import catalog_fresh_at
+from .profile_state import admitted_targets
+from .publications import current_field_profiles
+from .reviews import assessments
 from .common import Facts, digest, encoded, require, wire
 from .workbench_campaigns import CAMPAIGN_AREAS, campaign_rows
 from .workbench_reviews import evaluation_rows
@@ -127,8 +130,8 @@ def _diagnostics(db, runs):
 def _reviews(db, runs, latest):
     opts = {}
     if latest:
-        opts["review_id"] = [r["review_id"] for r in db.rows("alpha_latest", project_id=db.project_id, columns=("review_id",))]
-    for row in db.rows("assessment_history", project_id=db.project_id, research_id=list(runs), **opts):
+        opts["review_id"] = [r["review_id"] for r in assessments(db, latest=True, columns=("review_id",))]
+    for row in assessments(db, research_id=list(runs), **opts):
         attrs = dict(**_pick(row, "review_no", "region", "workflow", "sharpe", "fitness", "prod_corr", "self_corr"),
                      preferred=row["preferred_status"])
         yield _record(runs[row["research_id"]]["task_id"], row["reviewed_at"], row["review_id"], row["alpha_id"],
@@ -151,7 +154,7 @@ def _profiles(db):
 
 def _plans(db, tid):
     targets = defaultdict(list)
-    for target in db.rows("admitted_target", project_id=db.project_id):
+    for target in admitted_targets(db):
         targets[target["plan_id"]].append(target)
     for plan in db.rows("research_plan", project_id=db.project_id):
         for target in targets[plan["plan_id"]] or [{}]:
@@ -197,7 +200,7 @@ def _catalog(db, area):
     elif area == "datasets":
         yield from _datasets(db, None, None, False)
     elif area == "fields":
-        for field in db.rows("current_field_profile"):
+        for field in current_field_profiles(db, diagnostics=True):
             attrs = dict(**_pick(field, "dataset_id", *_SCOPE, "coverage", "description"),
                          type=field["storage_type"], diagnostic_at=field["diagnostic_observed_at"])
             yield _record(None, field["observed_at"], field["dataset_key"] + ":" + field["field_id"], field["field_id"],

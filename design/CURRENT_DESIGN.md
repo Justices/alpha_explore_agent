@@ -452,9 +452,9 @@ design/                                      研究范围、画像需求、架�
 | 画像与研究知识 · DB-06、10 | [画像](../alpha_research/domain/operations/profiles.py)、[知识](../alpha_research/domain/operations/knowledge.py) | 标明来源、版本、前驱和消费关系。跨项目复用不得扩大原件可见范围 |
 | 工作台与离线研究 · DB-07、08 | [工作台](../alpha_research/domain/operations/workbench.py)、[离线检查点](../alpha_research/state/postgresql/offline.py) | 查询结果和手工集合各自带版本。离线循环仅用非 LIVE 身份和模拟模型 |
 
-**数据字典与证据关系。** [研究库结构](../alpha_research/resources/postgresql/research_schema.sql)定义 37 张表、15 个视图。按表名查 `CREATE TABLE`、`COMMENT ON COLUMN` 和外键，按视图名查 `CREATE VIEW`。查询始终限定项目和账号。
+**数据字典与证据关系。** [研究库结构](../alpha_research/resources/postgresql/research_schema.sql)定义 37 张表、15 个视图。按表名查 `CREATE TABLE`、`COMMENT ON COLUMN` 和外键，按视图名查 `CREATE VIEW`。视图只关联原始记录、按键选取最新行及隔离软删除数据。Python 按账号和项目边界判定任务归属、批次进度、画像可用性、诊断状态和审核来源。[诊断策略](../alpha_research/domain/field_probe_policy.py)统一提供有效期默认值和取值范围，[手工记录](../alpha_research/domain/manual_records.py)统一验证集合和大小。恢复核对走同一套领域判断。
 
-- 从 `research_plan` 和 `plan_target` 经 `admitted_target` 查已受理目标。直接创建的任务从 `research_task` 查原请求和配置。`task_execution` 记录启动代次，`research_run` 保留主研究与优化分支的父子关系。
+- 从 `research_plan` 和 `plan_target` 经 `plan_target_link` 查计划与目标的关联，按[计划类型](../alpha_research/domain/operations/profile_state.py)解析受理回执。直接创建的任务从 `research_task` 查原请求和配置。`task_execution` 记录启动代次，`research_run` 保留主研究与优化分支的父子关系。
 - Campaign 按 `dataset_subtask`、`research_combination`、`research_case` 追到 `research_batch`。独立 Case 按批次计数，Super 和优化按迭代计数。`research_item` 和 `model_call` 记录工作项与模型调用。
 - 按批次查 `simulation_intent`、`research_expression` 和 `submission_attempt`，分别核对组、成员和实际发送。按成员查 `alpha_result`、`assessment_history` 与 `review_peer`。最近一次审核见 `alpha_latest`，当前资格另按[审核规则](#ar-qualification)核实。
 - `research_evidence` 通过 `evidence_blob` 保存原件，`evidence_member` 记录冻结的有序成员。Python 核对身份、状态迁移、证据链与预算。研究模式仅保留三类事务校验，即禁止覆盖不可变记录、核对提交时的成员数、保证证据与引用方属于同一项目。部署配置、凭据和显式导出与业务状态分离。启动、查询和恢复不读历史状态文件。

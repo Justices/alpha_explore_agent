@@ -18,13 +18,12 @@ CREATE TABLE project (
     manual_revision revision_no NOT NULL DEFAULT 1,
     created_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (project_id),
-    UNIQUE (project_key),
-    CHECK (octet_length(manual_bytes) <= 5*1024*1024)
+    UNIQUE (project_key)
 );
 COMMENT ON TABLE project IS '项目持有一份手工集合。整组条件写入，与自动研究和资格判断隔离。';
 COMMENT ON COLUMN project.project_id IS '项目标识，限制手工记录、任务和研究证据的可见范围';
 COMMENT ON COLUMN project.project_key IS '稳定的项目业务键';
-COMMENT ON COLUMN project.manual_bytes IS 'UTF-8 规范原件，上限 5 MiB。按原字节和强 ETag 下载，服务端合并时保留未知键与精确数值';
+COMMENT ON COLUMN project.manual_bytes IS 'UTF-8 规范原件。按原字节和强 ETag 下载，服务端合并时保留未知键与精确数值';
 COMMENT ON COLUMN project.manual_etag IS '直接对规范字节计算的 SHA-256，接口按原约定加双引号';
 COMMENT ON COLUMN project.manual_revision IS '手工集合在成功保存后递增的修订号';
 COMMENT ON COLUMN project.created_at IS '创建时间';
@@ -2011,7 +2010,7 @@ CREATE TABLE probe_observation (
     result_id uuid,
     reused_id uuid,
     reused_at timestamptz,
-    ttl_days smallint NOT NULL DEFAULT 7 CHECK (ttl_days BETWEEN 1 AND 365),
+    ttl_days smallint NOT NULL CHECK (ttl_days>0),
     observed_at timestamptz,
     expires_at timestamptz,
     proof_id uuid,
@@ -2078,7 +2077,7 @@ COMMENT ON COLUMN probe_observation.result_id IS '一个已验证读回成员的
 COMMENT ON COLUMN probe_observation.reused_id IS '原观察号。复用时按本次时限核验，已测未知沿用未知，不能推算计数';
 COMMENT ON COLUMN probe_observation.observed_at IS '实际观测时间';
 COMMENT ON COLUMN probe_observation.expires_at IS '采集策略下的截止时间，含截止点。本次复用另按消费计划的有效天数核对';
-COMMENT ON COLUMN probe_observation.ttl_days IS '本次采集或复用计划的有效天数，1 至 365 个连续 24 小时，缺省 7 天';
+COMMENT ON COLUMN probe_observation.ttl_days IS '本次采集或复用计划中已确定的有效天数';
 COMMENT ON COLUMN probe_observation.reused_at IS '数据库校验并引用历史观测的时间，历史观测时间仍只在原记录保存';
 COMMENT ON COLUMN probe_observation.proof_id IS '原读回或与探针、阶段、原计划及处置原因一致的失败证据';
 COMMENT ON COLUMN probe_observation.reason IS '处置或未完成的原因';
@@ -2206,15 +2205,13 @@ SELECT k.account_id,k.research_id,k.case_id,k.subtask_id,k.combination_id,
 FROM research_case k JOIN visible_run v USING(account_id,research_id)
 LEFT JOIN research_combination c USING(account_id,research_id,subtask_id,combination_id);
 
-CREATE VIEW admitted_target AS
-SELECT g.account_id AS account_id,g.project_id AS project_id,g.plan_id AS plan_id,g.position AS position,
-       g.target_id AS target_id,g.dataset_id AS dataset_id,
-       CASE WHEN p.kind='profile' THEN p.operation_id ELSE g.operation_id END AS operation_id,
-       CASE WHEN p.kind='profile' THEN p.profile_task_id ELSE g.task_id END AS task_id,
-       g.input_id AS input_id,g.simulation_limit AS simulation_limit,g.reason_code AS reason_code,p.kind AS kind,
-       EXISTS(SELECT FROM research_task t WHERE t.account_id=p.account_id AND t.deleted_at IS NOT NULL
-               AND t.task_id=CASE WHEN p.kind='profile' THEN p.profile_task_id ELSE g.task_id END) AS task_deleted
-FROM research_plan p JOIN plan_target g USING(account_id,project_id,plan_id);
+CREATE VIEW plan_target_link AS
+SELECT g.account_id,g.project_id,g.plan_id,g.position,g.target_id,g.dataset_id,g.operation_id,
+       g.task_id,g.input_id,g.simulation_limit,g.reason_code,p.kind,p.operation_id AS plan_operation_id,
+       p.profile_task_id,t.deleted_at AS target_deleted_at,s.deleted_at AS profile_deleted_at
+FROM research_plan p JOIN plan_target g USING(account_id,project_id,plan_id)
+LEFT JOIN research_task t ON t.account_id=g.account_id AND t.task_id=g.task_id
+LEFT JOIN research_task s ON s.account_id=p.account_id AND s.task_id=p.profile_task_id;
 
 CREATE UNIQUE INDEX one_profile_expansion ON research_evidence(account_id,project_id,owner_id)
     WHERE kind='profile_expansion' AND owner_kind='item';
@@ -2240,34 +2237,19 @@ SELECT k.account_id,k.scope_id,k.instrument_type,k.region,k.delay,k.universe,d.d
        d.fields_parent_sha
 FROM platform_dataset d JOIN platform_scope k USING(scope_id) JOIN platform_account a USING(account_id);
 
-CREATE VIEW current_field_profile AS
+CREATE VIEW current_field AS
 SELECT c.account_id,c.scope_id,c.dataset_key,c.instrument_type,c.region,c.delay,c.universe,c.dataset_id,
        c.name AS dataset_name,c.category_id,c.category_name,c.subcategory_id,c.subcategory_name,
        f.field_id,f.storage_type,f.description,f.coverage,f.date_coverage,f.alpha_count,f.user_count,
-       f.pyramid_multiplier,f.theme_ids,coalesce(cardinality(f.theme_ids)>0,f.theme_flag) AS has_theme,f.underutilized,
+       f.pyramid_multiplier,f.theme_ids,f.theme_flag,f.underutilized,
        f.date_created,f.units,f.invalid_keys,f.definition_sha,c.fields_sha AS source_sha,
-       c.fields_at AS observed_at,c.settings_at,c.datasets_at,c.fields_parent_sha,
-       p.definition_sha AS profile_definition_sha,p.source_sha AS profile_source_sha,
-       p.profile_id,p.status AS profile_status,
-       probe.observed_at AS diagnostic_observed_at,probe.expires_at AS diagnostic_expires_at
-FROM platform_field f JOIN current_dataset c USING(dataset_key)
-LEFT JOIN LATERAL (
-    SELECT d.profile_id,d.status,d.definition_sha,s.source_sha
-    FROM data_profile d JOIN research_evidence s ON s.account_id=d.account_id AND s.evidence_id=d.source_id
-    WHERE c.instrument_type='EQUITY' AND d.account_id=c.account_id AND d.region=c.region AND d.delay=c.delay
-        AND d.universe=c.universe AND d.dataset_id=c.dataset_id AND d.entity_id=f.field_id AND d.kind='field_semantics'
-        AND d.profile_id=(SELECT v.profile_id FROM profile_publication v
-                          WHERE v.account_id=d.account_id AND v.key_sha=d.key_sha AND v.decision='PUBLISHED'
-                          ORDER BY v.publication_no DESC LIMIT 1)
-) p ON true
-LEFT JOIN LATERAL (
-    SELECT x.observed_at,x.expires_at FROM probe_observation x JOIN research_evidence e
-        ON e.account_id=x.account_id AND e.evidence_id=x.pool_id
-    WHERE x.account_id=c.account_id AND x.field_id=f.field_id AND x.definition_sha=f.definition_sha
-      AND x.status IN ('OBSERVED','VERIFIED','PARTIAL')
-      AND (e.instrument_type,e.region,e.delay,e.universe,e.dataset_id)=(c.instrument_type,c.region,c.delay,c.universe,c.dataset_id)
-    ORDER BY x.observed_at DESC,x.observation_id LIMIT 1
-) probe ON true;
+       c.fields_at AS observed_at,c.settings_at,c.datasets_at,c.fields_parent_sha
+FROM platform_field f JOIN current_dataset c USING(dataset_key);
+
+CREATE VIEW field_observation AS
+SELECT x.account_id,x.observation_id,x.field_id,x.definition_sha,x.status,x.observed_at,x.expires_at,
+       e.instrument_type,e.region,e.delay,e.universe,e.dataset_id
+FROM probe_observation x JOIN research_evidence e ON e.account_id=x.account_id AND e.evidence_id=x.pool_id;
 
 CREATE VIEW task_summary AS
 SELECT t.account_id,t.project_id,t.task_id,t.task_name,t.kind,t.workflow,t.status,t.revision,
@@ -2280,28 +2262,18 @@ FROM research_task t LEFT JOIN LATERAL (
 ) l ON true
 WHERE t.deleted_at IS NULL;
 
-CREATE VIEW combination_progress AS
-SELECT c.account_id,c.research_id,c.subtask_id,c.dataset_id,c.combination_id,c.item_index,
-       c.region,c.delay,c.universe,c.category_id,count(b.batch_id) AS attempts,
-       count(*) FILTER (WHERE b.status='held') AS held_positions,
-       count(*) FILTER (WHERE b.settled_at IS NOT NULL) AS charged_batches,
-       count(*) FILTER (WHERE b.status IN ('reserved','running','pending')) AS unresolved_batches,
-       max(b.settled_at) AS latest_settlement
-FROM research_combination c JOIN visible_run r USING(account_id,research_id) LEFT JOIN research_batch b USING(account_id,research_id,combination_id)
-GROUP BY c.account_id,c.research_id,c.combination_id;
-
 CREATE VIEW model_usage AS
 SELECT c.account_id,c.research_id,c.batch_id,c.dataset_id,c.call_id,c.call_task,c.status,c.reservation_no,
        c.token_in,c.token_out,c.token_in AS effective_in,c.token_out AS effective_out
 FROM model_call c JOIN visible_run r USING(account_id,research_id);
 
 CREATE VIEW assessment_history AS
-SELECT h.*,a.research_id,a.alpha_id,r.workflow,i.batch_id AS origin_batch_id,i.region,i.delay,i.universe
+SELECT h.*,a.research_id,a.alpha_id,r.workflow,i.batch_id AS origin_batch_id,i.region,i.delay,i.universe,
+       p.source_type,i.kind AS intent_kind,i.status AS intent_status
 FROM alpha_review h JOIN alpha_result a USING(account_id,result_id,project_id)
 JOIN visible_run r ON r.account_id=a.account_id AND r.research_id=a.research_id
 JOIN simulation_intent i ON i.account_id=a.account_id AND i.unit_id=a.unit_id
-JOIN platform_account p ON p.account_id=a.account_id
-WHERE p.source_type='LIVE' AND i.kind<>'diagnostic' AND i.status='READ_BACK';
+JOIN platform_account p ON p.account_id=a.account_id;
 
 CREATE VIEW alpha_latest AS
 WITH latest AS (
@@ -2312,7 +2284,8 @@ WITH latest AS (
 SELECT account_id,project_id,alpha_id,result_id,research_id,candidate_id,review_no,review_id,
        candidate_status AS recorded_candidate,preferred_status AS recorded_preferred,
        reviewed_at,policy_sha,evidence_sha,audit_id,region,delay,universe,workflow,sharpe,fitness,
-       turnover,weight,drawdown,coverage,prod_corr,self_corr,local_corr,pairwise_max_abs,ra_fail_count,ppa_eligible
+       turnover,weight,drawdown,coverage,prod_corr,self_corr,local_corr,pairwise_max_abs,ra_fail_count,ppa_eligible,
+       source_type,intent_kind,intent_status
 FROM latest JOIN assessment_history USING(account_id,review_id);
 
 CREATE FUNCTION immutable_record() RETURNS trigger LANGUAGE plpgsql AS $$

@@ -7,15 +7,15 @@ from hashlib import sha256
 from operator import itemgetter
 from uuid import UUID
 
-from alpha_research.domain.operations.batch_facts import charged_by_task
+from alpha_research.domain.operations.batch_facts import charged_by_task, combination_progress
 from alpha_research.domain.operations.capacity import external_capacity
 from alpha_research.domain.operations.catalog import dataset_parent_sha
 from alpha_research.domain.operations.common import encoded, wire
 from alpha_research.domain.operations.models import task_model_totals
 from alpha_research.domain.operations.probes import probe_availability
-from alpha_research.domain.operations.publications import profile_record, publication_basis
+from alpha_research.domain.operations.publications import current_field_profiles, profile_record, publication_basis
 from alpha_research.domain.operations.recovery import recovery_targets
-from alpha_research.domain.operations.reviews import review_cases, review_checks_at
+from alpha_research.domain.operations.reviews import assessments, review_cases, review_checks_at
 from alpha_research.domain.operations.simulation_facts import submission_manifest
 from alpha_research.domain.operations.tasks import queue_eligible
 from alpha_research.state.fingerprint import canonical_json_bytes, fingerprint_json
@@ -233,8 +233,9 @@ def _read_table(queries, name, layout, size):
 
 
 def _reviews(db, projections):
-    latest = {r["review_id"]: r for r in db.rows("alpha_latest", project_id=db.project_id)}
-    cases = review_cases(db, [r["result_id"] for r in latest.values() if r["workflow"] == "regular"])
+    latest = {r["review_id"]: r for r in assessments(db, latest=True)}
+    regular = [r["result_id"] for r in latest.values() if r["workflow"] == "regular"]
+    cases = review_cases(db, regular) if regular else {}
     valid = {v["review_id"]: v for v in review_checks_at(db, db.now()) if v["verified"]}
     history = projections["historical_facts"]
     heads = {}
@@ -313,8 +314,8 @@ def _published(db, projections):
     for pool in db.rows("research_evidence", project_id=db.project_id, kind="fields"):
         members = db.rows("evidence_member", evidence_id=pool["evidence_id"])
         scope = {k: pool[k] for k in ("dataset_id", "instrument_type", "region", "delay", "universe")}
-        current = {c["field_id"]: c for c in db.rows(
-            "current_field_profile", field_id=[m["member_key"] for m in members], **scope)}
+        current = {c["field_id"]: c for c in current_field_profiles(
+            db, field_id=[m["member_key"] for m in members], **scope)}
         for member in members:
             field = current.get(member["member_key"], {})
             visible = field.get("profile_id") in local
@@ -357,7 +358,7 @@ def _account(db, account, projections):
         history.append(("probe", aid, obs["observation_id"], obs["condition_sha"], obs["status"],
                         obs["reused_id"], expires > db.now() if expires is not None else None))
     datasets = {d["subtask_id"]: d for d in db.rows("dataset_subtask")}
-    for combo in db.rows("combination_progress"):
+    for combo in combination_progress(db):
         sub = datasets[combo["subtask_id"]]
         projections["combination_coverage"].append((combo, sub["attempt_limit"], sub["status"], sub["reason"]))
 

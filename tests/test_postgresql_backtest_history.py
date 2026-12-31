@@ -7,7 +7,6 @@ from urllib.parse import parse_qs, urlsplit
 
 from alpha_research.application.database import database_scope
 from alpha_research.application.history import synchronize_account_history
-from alpha_research.cli_commands.parser import build_parser
 from alpha_research.domain.task_execution import TaskStorageError
 from alpha_research.integrations.brain.runtime import history
 from alpha_research.simulation.settings import simulation_payload
@@ -40,7 +39,6 @@ class AccountHistoryTests(DatabaseCase):
         return dict(simulation_payload("REGULAR", self.settings, self.variant()), id=alpha)
 
     def test_completed_regular_only_replay_and_precharge_deduplication(self):
-        self.assertEqual(build_parser().parse_args(["sync-backtest-cache"]).command, "sync-backtest-cache")
         self.setup_groups()
         version = self.seed()
         _, grant = self.start()
@@ -88,9 +86,15 @@ class AccountHistoryTests(DatabaseCase):
         self.assertEqual(self.sql("SELECT count(*) FROM ar.backtest_fingerprint WHERE account_id=%s"), 0)
         missing = self.regular()
         del missing["settings"]["delay"]
-        result = self.sync({"IS": [missing], "OS": []}, {"/alphas/A": missing})
+        failed = dict(self.regular("B"), status="CANCELLED")
+        result = self.sync({"IS": [missing, failed], "OS": [{"id": "C", "status": "RUNNING"}]},
+                           {"/alphas/A": missing})
         self.assertEqual((result["status"], result["indexed"]), ("PARTIAL", 0))
-        self.assertEqual(result["unresolved"], [dict(alpha_id="A", stage="IS", reason="HISTORY_DEFINITION_INCOMPLETE")])
+        self.assertEqual(result["unresolved"], [
+            dict(alpha_id="A", stage="IS", reason="HISTORY_DEFINITION_INCOMPLETE"),
+            dict(alpha_id="B", stage="IS", reason="HISTORY_NOT_COMPLETE"),
+            dict(alpha_id="C", stage="OS", reason="HISTORY_NOT_COMPLETE"),
+        ])
 
     def test_partition_capped_history_and_detect_unsplittable_window(self):
         self.setup_groups()
@@ -107,6 +111,8 @@ class AccountHistoryTests(DatabaseCase):
         with patch.object(history, "HISTORY_CAP", 2):
             result = self.sync(capped)
             self.assertEqual((result["scanned"], result["eligible"], result["indexed"]), ({"IS": 4, "OS": 0}, 4, 1))
+            with self.assertRaisesRegex(TaskStorageError, "HISTORY_PAGE_INCOMPLETE"):
+                self.sync(lambda params: dict(count=0, results=[]) if "dateCreated>" in params else capped(params))
             for row in records:
                 row["dateCreated"] = base
             with self.assertRaisesRegex(TaskStorageError, "HISTORY_WINDOW_UNRESOLVED"):

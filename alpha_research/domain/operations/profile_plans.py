@@ -5,7 +5,7 @@ import re
 from uuid import uuid4
 
 from alpha_research.domain.field_probe_policy import (
-    MAX_FIELDS_PER_PRESTUDY, MAX_PRESTUDY_DATASETS, MAX_PRESTUDY_SIMULATIONS,
+    DEFAULT_DIAGNOSTIC_POLICY, MAX_FIELDS_PER_PRESTUDY, MAX_PRESTUDY_DATASETS, MAX_PRESTUDY_SIMULATIONS, valid_probe_ttl,
 )
 from alpha_research.domain.simulation_limits import MAX_SLOTS
 from alpha_research.domain.research_contract import RESEARCH_CONTRACT_VERSION
@@ -15,7 +15,7 @@ from .catalog import catalog_fresh_at
 from .common import Facts, Records, digest, instant, require
 from .obligations import task_has_unsettled
 from .probes import diagnostic_facts, observation_availability
-from .profile_state import require_plan_admission
+from .profile_state import admitted_targets, require_plan_admission
 from .tasks import queue_generation, task_snapshot
 
 _FINAL_FAILURES = ("TASK_CHANGED", "OPERATION_CONFLICT", "TASK_REJECTED")
@@ -73,9 +73,9 @@ def _target_receipt(db, target, now):
 def prestudy_receipt(db: Facts, op):
     plan = db.one("research_plan", project_id=db.project_id, operation_id=op, kind="prestudy")
     if plan:
-        targets = db.rows("admitted_target", project_id=db.project_id, plan_id=plan["plan_id"])
+        targets = admitted_targets(db, plan_id=plan["plan_id"])
     else:
-        targets = db.rows("admitted_target", project_id=db.project_id, operation_id=op, kind="prestudy")
+        targets = admitted_targets(db, operation_id=op, kind="prestudy")
         if not targets:
             return {}
         plan = db.require("research_plan", project_id=db.project_id, plan_id=targets[0]["plan_id"], kind="prestudy")
@@ -115,7 +115,7 @@ def require_current_gap(db, doc):
 
 
 def _gap_active(db, plan_id):
-    for target in db.rows("admitted_target", project_id=db.project_id, plan_id=plan_id):
+    for target in admitted_targets(db, plan_id=plan_id):
         if target["task_id"] is None:
             if target["reason_code"] not in _FINAL_FAILURES:
                 return True
@@ -128,8 +128,8 @@ def _gap_active(db, plan_id):
 def _require_prestudy_authorization(db, doc):
     ttl = doc["ttl_days"]
     require(doc["input"]["allow_brain_simulation"] is True and doc["input"]["operation_id"] == doc["plan_id"]
-            and doc["execution_version"] == RESEARCH_CONTRACT_VERSION and type(ttl) is int and 1 <= ttl <= 365
-            and ttl == (doc["config"].get("field_diagnostics") or {}).get("ttl_days", 7)
+            and doc["execution_version"] == RESEARCH_CONTRACT_VERSION and valid_probe_ttl(ttl)
+            and ttl == (doc["config"].get("field_diagnostics") or {}).get("ttl_days", DEFAULT_DIAGNOSTIC_POLICY["ttl_days"])
             and doc["probe_contract"] == "deterministic_field_probes_v1")
     require_current_gap(db, doc)
     if doc.get("gap_sha256") is None:
