@@ -17,4 +17,3 @@ ACCOUNT = Statement("""
     INSERT INTO ar.platform_account(account_id,origin,account_namespace,source_type)
     VALUES(gen_random_uuid(),%s,%s,%s) RETURNING account_id
 """)
-RULE = Statement("SELECT ar.task_proof(%s,%s,'project_rule',%s,%s,'project_rule',%s)")

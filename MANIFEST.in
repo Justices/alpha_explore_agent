@@ -4,7 +4,4 @@ include setup.py
 include scripts/install_postgresql.py
 include scripts/postgresql_transfer.py
 include deploy/POSTGRESQL.md
-include design/postgresql/research_schema.sql
-include design/postgresql/*_service.sql
-include design/postgresql/*_access.sql
 recursive-include workbench/frontend/dist *.html *.js *.css *.svg *.png *.woff2

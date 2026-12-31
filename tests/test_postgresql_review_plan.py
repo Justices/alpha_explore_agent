@@ -337,7 +337,8 @@ class AssessmentBrowserTests(AuditCase):
         self.assertEqual([r["alpha_id"] for r in views.alpha_report({}, ["A", "Z"])["items"]], ["A", "Z"])
 
     def test_browser_excludes_mock_sources_and_rejects_conflicting_review_identity(self):
-        from psycopg.errors import CheckViolation
+        from psycopg.errors import InsufficientPrivilege
+        from scripts.install_postgresql import CATALOG_ROLES, TASK_ROLES
 
         self.observed()
         checked = {"checked_at": datetime.now(timezone.utc).isoformat(), "local_self_correlation": self.local()}
@@ -351,8 +352,15 @@ class AssessmentBrowserTests(AuditCase):
         views = self.views()
         self.assertEqual(views.alpha_report({})["total"], 1)
         self.assertEqual(views.alpha_report({})["items"][0]["review_id"], first["review_id"])
+        editable = self.admin.execute("""
+            SELECT login, field FROM unnest(%s::text[]) AS roles(login)
+            CROSS JOIN unnest(ARRAY['account_id','origin','account_namespace','source_type']) AS fields(field)
+            WHERE has_column_privilege(login::name, 'ar.platform_account', field, 'UPDATE')
+        """, (list(CATALOG_ROLES + TASK_ROLES),)).fetchall()
+        self.assertEqual(editable, [])
         for source in ("OFFLINE_DOMAIN_MOCK", "SYNTHETIC"):
-            with self.assertRaisesRegex(CheckViolation, "Immutable account identity"):
+            with self.assertRaises(InsufficientPrivilege), self.admin.transaction():
+                self.admin.execute("SET LOCAL ROLE task_supervisor")
                 self.admin.execute("UPDATE ar.platform_account SET source_type=%s WHERE account_id=%s",
                                    (source, self.account))
             self.admin.execute("""INSERT INTO ar.platform_account(account_id,origin,account_namespace,source_type)
@@ -436,7 +444,9 @@ class AssessmentBrowserTests(AuditCase):
 
 class BatchPageTests(DatabaseCase):
     def test_filter_order_count_and_boundaries_after_five_hundred_batches(self):
-        from alpha_research.state.postgresql.tasks import worker_identity
+        from alpha_research.domain.operations.schedule import reserve_regular
+        from alpha_research.state.postgresql.task_session import worker_identity
+        from tests.postgresql_instance import fixture_records
 
         self.seed(datasets=tuple(f"ds{n:03}" for n in range(501)))
         task, grant = self.start(self.register())
@@ -445,13 +455,14 @@ class BatchPageTests(DatabaseCase):
         view = DatabaseViews(SimpleNamespace(reader=self.reader))
         rid = self.reader.inspect(task["task_id"])["research_id"]
         opts = dict(task_id=task["task_id"], page_size=100, direction="asc")
+        worker = worker_identity(grant)
         previous = 0
         for count in (0, 100, 101, 500, 501):
             if count > previous:
-                # Create genuine held positions through the dispatcher function without a network round trip per row.
-                self.admin.execute("""SELECT ar.reserve_regular(%s,%s,%s::jsonb,'page-'||lpad(n::text,3,'0'),true,NULL)
-                    FROM generate_series(%s::integer,%s::integer) n ORDER BY n""",
-                    (self.account, self.project, worker_identity(grant), previous+1, count)).fetchall()
+                with self.admin.transaction():
+                    records = fixture_records(self.admin, self.account, self.project)
+                    for index in range(previous + 1, count + 1):
+                        reserve_regular(records, worker, f"page-{index:03}", True, None)
             first = view.browse("batches", opts, ref=rid)
             last = view.browse("batches", dict(opts, page=999), ref=rid)
             self.assertEqual(first["total"], count)

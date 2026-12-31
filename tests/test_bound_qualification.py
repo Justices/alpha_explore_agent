@@ -7,10 +7,12 @@ from unittest.mock import Mock, patch
 from uuid import uuid4
 
 from alpha_research.integrations.brain.runtime.audit import AlphaAuditReader
+from alpha_research.domain.operations.reviews import review_checks_at
 from alpha_research.domain.task_execution import TaskStorageError
 from alpha_research.qualification.applicability import APPROVED_RULES, RA_CHECK_NAMES
 from alpha_research.qualification.ppa import resolve_ppa
 from tests.audit_case import AuditCase
+from tests.postgresql_instance import fixture_records
 
 
 class PpaRequestTests(TestCase):
@@ -56,11 +58,9 @@ class CurrentReviewTests(AuditCase):
         check = self.check(review, valid_until=later.isoformat())
         self.assertEqual(self.review.current([check]), self.review.current())
         self.assertTrue(self.review.current([check], pool="candidate"))
-        self.assertEqual(self.sql("""
-            SELECT cardinality(ar.review_checks_at(account_id,project_id,
-                (ar.evidence_json(account_id,evidence_id)->>'valid_until')::timestamptz))
-            FROM ar.research_evidence WHERE account_id=%s AND kind='qualification_check'
-        """), 0)
+        db = fixture_records(self.admin, self.account, self.project)
+        proof = db.require("research_evidence", kind="qualification_check", owner_id=review["review_id"])
+        self.assertEqual(review_checks_at(db, db.doc(proof["evidence_id"])["valid_until"]), [])
         invalid = self.check(review, valid_until="2000-01-01T00:00:00Z")
         for checks in ([invalid], [check, invalid], [check, self.check(review, verified=False)]):
             self.assertEqual(self.review.current(checks, pool="candidate"), [])

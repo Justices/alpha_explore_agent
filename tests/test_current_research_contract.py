@@ -16,7 +16,7 @@ from tests.campaign_case import CampaignCase
 
 class CurrentResearchContractTests(CampaignCase):
     def test_current_is_exact_and_legacy_records_are_not_rewritten(self):
-        self.assertEqual(self.admin.execute("SELECT ar.executable_contract()").fetchone()[0], RESEARCH_CONTRACT_VERSION)
+        self.assertEqual(self.register()["contract_version"], RESEARCH_CONTRACT_VERSION)
         current = {"research_contract_version": RESEARCH_CONTRACT_VERSION}
         self.assertTrue(current_research_contract(current))
         require_current_research_contract(current)

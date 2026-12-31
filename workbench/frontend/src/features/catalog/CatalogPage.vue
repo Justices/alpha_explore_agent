@@ -11,6 +11,7 @@ import FilterBar from '../../shared/ui/FilterBar.vue'
 import OnDemandDetails from '../../shared/ui/OnDemandDetails.vue'
 import PaginationControls from '../../shared/ui/PaginationControls.vue'
 import ScopePicker from '../../shared/ui/ScopePicker.vue'
+import { confirmAction } from '../../shared/ui/confirm.js'
 import SelectField from '../../shared/ui/SelectField.vue'
 import StatePanel from '../../shared/ui/StatePanel.vue'
 import CatalogFields from './CatalogFields.vue'
@@ -149,7 +150,16 @@ function switchScope(value){
 }
 async function prepareDatasetFields(datasetId){
   if(!ready.value||!datasetId||preparingDataset.value)return
-  if(!window.confirm('为 '+datasetId+' 准备当前 Region / Delay / Universe 的字段目录？只读取元数据，不调用模型、不发起 Simulation。'))return
+  const ok=await confirmAction({
+    title:'准备字段目录',
+    message:'仅读取平台元数据，不调用模型、不发起 Simulation。',
+    details:[
+      {label:'Dataset',value:datasetId,mono:true},
+      {label:'范围',value:[scopeParams.value.region,'D'+scopeParams.value.delay,scopeParams.value.universe].filter(Boolean).join(' / ')}
+    ],
+    confirmText:'确认准备'
+  })
+  if(!ok||!ready.value||preparingDataset.value)return
   preparingDataset.value=datasetId;prepareNotice.value='';prepareError.value=''
   try{
     const result=await prepareFieldCatalog(scopeParams.value,datasetId)

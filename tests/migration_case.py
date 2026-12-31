@@ -10,86 +10,9 @@ from alpha_research.application.task_composition import (
 )
 from alpha_research.config import default_config
 from alpha_research.domain.task_execution import current_revision
-from alpha_research.state.fingerprint import canonical_json_bytes, fingerprint_json
+from alpha_research.state.fingerprint import fingerprint_json
+from tests.postgresql_instance import fixture_records
 from workbench.application.database import DatabaseWorkbench
-
-
-def legacy_generation(address, admin):
-    """Use the original pre-registry SQL, a synthetic catalog and isolated service logins."""
-    from contextlib import ExitStack
-    from alpha_research.application.catalog_composition import open_catalog_maintenance
-    from alpha_research.domain.catalog_storage import CatalogBinding, CatalogKey
-    from alpha_research.domain.requests import RegularRequest
-    from alpha_research.state.postgresql.roles import LOGINS
-    from alpha_research.state.postgresql.simulations import SimulationStore
-    from alpha_research.state.postgresql.sql import Statement, session
-    from alpha_research.state.postgresql.transactions import Transactions
-    from tests.database_case import DatabaseCase, resolved
-    from tests.postgresql_instance import fixture_runtime
-    from tests.test_postgresql_catalog import SyntheticClient
-
-    cluster, name = admin.execute("SELECT current_setting('cluster_name'),current_database()").fetchone()
-    if not cluster.startswith("fixture_") or not name.startswith("isolated_"):
-        raise AssertionError("Legacy producer requires an isolated test database")
-
-    class LegacyLogin:
-        def __init__(self, login):
-            self.login = login
-
-        def verify(self, queries):
-            queries.run(session.RESEARCH_PATH)
-            pin = Statement("""SELECT current_setting('cluster_name')=%s AND current_database()=%s
-                AND current_user=session_user AND current_user=%s AND to_regnamespace('ar_deploy') IS NULL
-                AND to_regnamespace('ar_rehearsal') IS NULL AS ok""")
-            if not queries.one(pin, (cluster, name, self.login))["ok"]:
-                raise AssertionError("Legacy fixture connection changed")
-
-    class LegacyServices:
-        def __init__(self, binding):
-            self.binding = binding
-            self.services = {}
-
-        def available(self, role):
-            return role in ("SUPERVISOR", "DISPATCH", "CATALOG", "RUNTIME")
-
-        def role(self, role):
-            if not self.available(role):
-                raise AssertionError("Unexpected role")
-            if role not in self.services:
-                login = LOGINS[role]
-                db = Transactions(address + " user=" + login, self.binding, target=LegacyLogin(login))
-                self.services[role] = stack.enter_context(closing(db))
-            return self.services[role]
-
-    with ExitStack() as stack:
-        case = DatabaseCase()
-        stack.callback(case.doCleanups)
-        case.admin, case.project, case.account, case.lease = admin, uuid4(), uuid4(), uuid4()
-        case.client = SyntheticClient()
-        case.runtime = stack.enter_context(closing(fixture_runtime(case.client)))
-        binding = CatalogBinding(case.project.hex, case.client.base_url, case.runtime.account_namespace(), "LIVE")
-        admin.execute("INSERT INTO ar.project(project_id,project_key) VALUES(%s,%s)", (case.project, case.project.hex))
-        admin.execute("""INSERT INTO ar.platform_account(account_id,origin,account_namespace,source_type,
-            runtime_id,reconciled) VALUES(%s,%s,%s,'LIVE','test-runtime',true)""",
-            (case.account, case.client.base_url, binding.account_namespace))
-        db = LegacyServices(binding)
-        case.writer = stack.enter_context(open_database_supervisor(databases=db))
-        case.catalog = stack.enter_context(open_catalog_maintenance(databases=db))
-        case.schedule = stack.enter_context(open_database_batches(databases=db))
-        case.client.data["/operators"] = [{"name": "rank", "scope": ["REGULAR"], "definition": "rank(x)"}]
-        case.refresh(CatalogKey("operators"))
-        version = case.seed()
-        case.request = resolved(RegularRequest("legacy generation", "USA", universe="TOP", max_batches=1))
-        task, grant = case.start()
-        case.schedule.freeze_scope(grant)
-        batch = case.dispatch(grant, case.schedule.reserve(grant, batch_id="old-batch"), version)
-        original = SimulationStore(db.role("RUNTIME")).context(grant, batch)
-        packet = {k: original[k] for k in ("pool_id", "settings_id", "operators_id")}
-        packet.update(policy="field_packets_10_v1", budget=None, evidence={})
-        saved = case.schedule.generation_progress(grant, batch, offset=-1, checkpoint=packet)
-        case.assertEqual(saved, packet)
-        case.finish(task, "unresolved")
-        return canonical_json_bytes(saved)
 
 
 def queued_history(admin, a, p, version, command):
@@ -101,12 +24,8 @@ def queued_history(admin, a, p, version, command):
     digest = fingerprint_json(req)
     revision = fingerprint_json({"task": tid})
 
-    def proof(owner, ref, key, kind, body, parent=None, source=None):
-        return admin.execute("SELECT ar.task_proof(%s,%s,%s,%s,%s,%s,%s,%s,%s)",
-                                  (a, p, owner, ref, key, kind, canonical_json_bytes(body),
-                                   parent, source)).fetchone()[0]
-
     with admin.transaction():
+        proof = fixture_records(admin, a, p).proof
         request = proof("task", tid, "request", "task_request", req)
         cfg = proof("task", tid, "configuration", "task_configuration", config, request, digest)
         policy = proof("research", rid, "policy", "research_policy", {}, cfg, fingerprint_json(config))

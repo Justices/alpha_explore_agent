@@ -7,6 +7,7 @@ import {forgetBrain, loginBrain} from '../../shared/api/research.js'
 import {useWorkbenchStore} from '../../shared/state/workbench.js'
 import {localTime} from '../../shared/ui/research-labels.js'
 import StatePanel from '../../shared/ui/StatePanel.vue'
+import {confirmAction} from '../../shared/ui/confirm.js'
 
 const store=useWorkbenchStore()
 const status=computed(()=>store.credentials)
@@ -20,7 +21,16 @@ function reset(){
 onUnmounted(reset)
 async function act(action){
   if(busy.value)return
-  if(action==='forget' && !window.confirm('清除本机保存的 BRAIN 凭证？原配置文件和运行中的任务不受影响。'))return
+  if(action==='forget'){
+    const ok=await confirmAction({
+      title:'清除已保存凭证',
+      message:'清除本机保存的 BRAIN 凭证？原配置文件和运行中的任务不受影响。',
+      warning:'清除后需重新登录才能继续发起受管研究或读取平台目录。',
+      tone:'danger',
+      confirmText:'确认清除'
+    })
+    if(!ok||busy.value)return
+  }
   busy.value=action
   error.value=''
   notice.value=''

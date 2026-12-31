@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test'
+import { confirmModal } from './controls.js'
 import { mockPage } from './mock-pages.js'
 
 const taskId = 'a'.repeat(32), campaignId = 'b'.repeat(32)
@@ -48,14 +49,13 @@ test('inspect unresolved calls before an explicit, versioned attribution-only ac
   await expect(panel).toContainText('1 次模型调用在途')
   await expect(panel).not.toContainText('可单独恢复')
   const button = page.getByRole('button',{name:'仅恢复归因'})
-  page.once('dialog', dialog => dialog.dismiss())
   await button.click()
+  await confirmModal(page,{accept:false})
   expect(writes).toHaveLength(0)
-  page.once('dialog', async dialog => {
-    expect(dialog.message()).toContain('不会发起回测或优化')
-    await dialog.accept()
-  })
   await button.press('Enter')
+  await confirmModal(page,{assert:async dialog=>{
+    await expect(dialog).toContainText('不会发起回测或优化')
+  }})
   await expect(button).toHaveCount(0)
   await expect(panel).not.toContainText('模型调用在途')
   await expect(panel).toContainText('结果未知')

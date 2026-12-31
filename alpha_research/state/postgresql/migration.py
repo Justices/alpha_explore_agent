@@ -1,18 +1,31 @@
 """Owner-directed, repeatable read verification. No service actions, repair or replay."""
 
+from collections import defaultdict
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from hashlib import sha256
+from operator import itemgetter
 from uuid import UUID
 
+from alpha_research.domain.operations.batch_facts import charged_by_task
+from alpha_research.domain.operations.capacity import external_capacity
+from alpha_research.domain.operations.catalog import dataset_parent_sha
+from alpha_research.domain.operations.common import encoded, wire
+from alpha_research.domain.operations.models import task_model_totals
+from alpha_research.domain.operations.probes import probe_availability
+from alpha_research.domain.operations.publications import profile_record, publication_basis
+from alpha_research.domain.operations.recovery import recovery_targets
+from alpha_research.domain.operations.reviews import review_cases, review_checks_at
+from alpha_research.domain.operations.simulation_facts import submission_manifest
+from alpha_research.domain.operations.tasks import queue_eligible
 from alpha_research.state.fingerprint import canonical_json_bytes, fingerprint_json
 from .deployment import catalog_digest
-from .migration_checks import original_inputs
+from .migration_checks import integrity_checks
 from .pool import Queries
+from .records import ResearchRecords
 from .roles import LOGINS
 from .sql import inventory
 from .sql import migration as sql
-from .sql import migration_evidence as evidence
 from .sql import migration_views as views
 from .sql.session import READ
 
@@ -25,7 +38,7 @@ COLLECTIONS = {
     "task": ("research_task", "task_execution", "research_run"),
     "plan": ("research_plan", "plan_target", "research_item", "item_dependency"),
     "schedule": ("dataset_subtask", "research_combination", "research_case", "research_batch", "optimization_branch"),
-    "model": ("model_call", "usage_correction"),
+    "model": ("model_call",),
     "simulation": ("simulation_intent", "research_expression", "expression_field", "submission_attempt",
                    "backtest_fingerprint"),
     "review": ("alpha_result", "alpha_review", "review_peer"),
@@ -35,12 +48,12 @@ COLLECTIONS = {
 OWNERS = {table: area for area, tables in COLLECTIONS.items() for table in tables}
 CODEC = "postgresql-text-utc-iso-hex-v1"
 PROJECTIONS = {
-    "catalog_parent": "jsonb-ordered-5-source-values-utf8-sha256-v1",
-    "catalog_scope": "jsonb-ordered-7-scope-values-utf8-sha256-v1",
-    "catalog_subset": "json-agg-request-order-source-ordinal-sha256-v1",
+    "catalog_parent": "canonical-json-ordered-5-source-values-utf8-sha256-v1",
+    "catalog_scope": "canonical-json-ordered-7-scope-values-utf8-sha256-v1",
+    "catalog_subset": "canonical-json-request-order-source-ordinal-sha256-v1",
     "manual_and_evidence": "original-bytes-sha256-v1",
-    "knowledge_member": "jsonb-value-utf8-sha256-v1",
-    "dispatch": "jsonb-expanded-event-details-utf8-sha256-v1",
+    "knowledge_member": "canonical-json-value-utf8-sha256-v1",
+    "dispatch": "canonical-json-event-details-utf8-sha256-v1",
     "knowledge_event": "previous-hex-text-plus-original-bytes-sha256-v1",
     "submission": "member-order-key-64-history-16-utf8-sha256-v1",
     "model": "invocation-canonical-json-utf8-sha256-v1",
@@ -62,34 +75,121 @@ def readonly_snapshot(connection):
             queries.expire()
 
 
+_SHARED = {"history", "held_key", "model", "attempt", "launch", "account_control", "publication"}
+
+
+def _account_graph(queries, account, projects, links):
+    """Build scoped reference edges from identifiers only. Never load another project's bodies."""
+    edges = defaultdict(list)
+
+    def bind(project, kind, key, *refs):
+        for relation, ref in refs:
+            if ref is not None:
+                edges[(kind, str(key))].append((str(project), relation, str(ref)))
+
+    db = ResearchRecords(queries, account, min(projects), readonly=True)
+    for proof in db.rows("research_evidence", columns=(
+            "project_id", "evidence_id", "parent_id", "kind", "selection_mode", "retention_key", "bytes_sha", "source_sha")):
+        pid, eid = proof["project_id"], proof["evidence_id"]
+        refs = [("evidence", proof["parent_id"]), ("blob", (proof["retention_key"], proof["bytes_sha"]))]
+        if proof["selection_mode"] == "SELECTED":
+            refs.append(("blob", (proof["retention_key"], proof["source_sha"])))
+        bind(pid, "evidence", eid, *refs)
+        if proof["kind"] in ("brain_occupancy_check", "queue_action", "transport_conflict"):
+            bind(pid, "account_control", eid, ("evidence", eid))
+
+    probes = {p["observation_id"]: p for p in queries.named(sql.PROBES, (account,))}
+    for oid, probe in probes.items():
+        pid = str(probe["project_id"])
+        bind(pid, "probe", oid, ("probe", probe["reused_id"]), ("evidence", probe["plan_id"]),
+             ("evidence", probe["pool_id"]), ("evidence", probe["proof_id"]))
+        if probe["reused_id"] in probes:
+            links.add((pid, str(probes[probe["reused_id"]]["project_id"]), "probe"))
+
+    profiles = {str(p["profile_id"]): p for p in queries.named(sql.PROFILES, (account,))}
+    for key, profile in profiles.items():
+        bind(profile["project_id"], "profile", key, ("profile", profile["rebound_from"]),
+             ("evidence", profile["source_id"]), ("evidence", profile["body_id"]))
+    for item in db.rows("profile_relation", columns=("profile_id", "target_profile_id")):
+        if item["target_profile_id"]:
+            key = item["profile_id"]
+            bind(profiles[key]["project_id"], "profile", key, ("profile", item["target_profile_id"]))
+    versions = defaultdict(set)
+    for publication in db.rows("profile_publication"):
+        key = publication["key_sha"]
+        pid = str(profiles[publication["profile_id"]]["project_id"])
+        versions[key].add(pid)
+        bind(pid, "publication", (key, publication["publication_no"]), ("profile", publication["profile_id"]),
+             ("profile", publication["previous_id"]), ("evidence", publication["proof_id"]))
+    for owners in versions.values():
+        links.update((x, y, "publication") for x in owners for y in owners)
+    for pid, key, profile, source in queries.all(sql.CONSUMPTION, (account,)):
+        bind(pid, "consumption", key, ("profile", profile), ("evidence", source))
+    for kind, statement in (("launch", sql.OPEN_LAUNCHES), ("model", sql.OPEN_CALLS),
+                            ("attempt", sql.OPEN_ATTEMPTS), ("held_key", sql.HELD_KEYS)):
+        for pid, key, *refs in queries.all(statement, (account,)):
+            bind(pid, kind, key, *(("evidence", ref) for ref in refs))
+    for pid, domain, contract, fingerprint, source in queries.all(sql.HISTORY, (account,)):
+        bind(pid, "history", (domain, contract, fingerprint), ("evidence", source))
+    return edges
+
+
+def _references(account, project, allowed, graph):
+    pending = [node for node, edges in graph.items() if node[0] in _SHARED or any(e[0] == project for e in edges)]
+    seen = set()
+    while pending:
+        node = pending.pop()
+        if node in seen:
+            continue
+        seen.add(node)
+        kind, key = node
+        for owner, required, ref in graph.get(node, ()):
+            pending.append((required, ref))
+            yield {
+                "project": project, "owner": owner if owner in allowed else None,
+                "outside_scope": owner not in allowed, "kind": kind,
+                "reference": fingerprint_json([account, kind, key]), "requires": required,
+                "required_reference": fingerprint_json([account, required, ref]),
+            }
+
+
 def dependency_plan(connection, projects):
     """A partial scope is never promoted to a whole-account export by following links."""
-    allowed = {UUID(str(key)) for key in projects}
+    allowed = {str(UUID(str(key))) for key in projects}
     with readonly_snapshot(connection) as queries:
-        installed = {item[0] for item in queries.all(sql.PROJECTS)}
+        keys = {key: str(pid) for pid, key in queries.all(sql.PROJECTS)}
+        installed = set(keys.values())
         if not allowed or not allowed <= installed:
             raise ValueError("Unknown or empty project scope")
-        links = queries.all(sql.DEPENDENCIES, (list(allowed), list(allowed)))
+        links = set()
+        for key, project in keys.items():
+            parent, sep, _ = key.partition("/brain/")
+            if sep and parent in keys:
+                links.add((project, keys[parent], "workspace"))
+        membership = defaultdict(set)
+        for account, project in queries.all(sql.MEMBERSHIP):
+            membership[str(account)].add(str(project))
         references = []
-        for rows in queries.batches(sql.REFERENCE_GRAPH, (list(allowed),), size=256):
-            for project, owner, account, kind, key, required, ref in rows:
-                references.append({
-                    "project": str(project), "owner": str(owner) if owner in allowed else None,
-                    "outside_scope": owner not in allowed, "kind": kind,
-                    "reference": fingerprint_json([str(account), kind, key]), "requires": required,
-                    "required_reference": fingerprint_json([str(account), required, ref]),
-                })
+        for account, members in membership.items():
+            selected = members & allowed
+            if not selected:
+                continue
+            links.update((x, y, "account") for x in members for y in members)
+            graph = _account_graph(queries, account, selected, links)
+            for project in selected:
+                references.extend(_references(account, project, allowed, graph))
         return {
             "complete_scope": allowed == installed,
             "omitted": len(installed - allowed),
-            "references": references,
+            "references": sorted(references, key=encoded),
             "partial_transfer_allowed": False,
             "dependencies": [
-                {"project": str(left if left in allowed else right),
+                {"project": left if left in allowed else right,
                  "direction": "requires" if left in allowed else "required_by",
                  "purpose": reason, "outside_scope": left not in allowed or right not in allowed,
-                 "reference": fingerprint_json([str(left), str(right), reason])}
-                for left, right, reason in links
+                 "reference": fingerprint_json([left, right, reason])}
+                for left, right, reason in sorted(links)
+                if left != right and (left in allowed or right in allowed)
             ],
         }
 
@@ -132,62 +232,185 @@ def _read_table(queries, name, layout, size):
     return {**layout, "rows": count, "chunks": blocks, "sha256": fingerprint_json(blocks)}
 
 
-def _checks(queries, size):
-    checks = original_inputs(queries, size=size)
-    for statement, keys in (
-            (sql.EVIDENCE, ("blob", "manual", "missing_original", "member_count", "catalog_scope",
-                            "full_catalog", "knowledge_member", "field_raw")),
-            (sql.EVENTS, ("event_order", "event_digest", "event_unverified")),
-            (evidence.MODEL_RECEIPTS, ("model_order", "model_receipt")),
-            (evidence.SUBMISSIONS, ("submission_binding", "held_keys_or_history")),
-            (evidence.PUBLICATIONS, ("publication_predecessor",)),
-            (evidence.FROZEN_SOURCES, ("frozen_sources",)),
-            (evidence.TASK_LIMITS, ("task_budget",)),
-            (sql.RELATIONSHIPS, ("group_members", "result_members", "conflicting_ack", "transport_conflict",
-                                 "unclosed_launch", "unsettled_simulation", "retained_ack",
-                                 "unsettled_model", "unclosed_probe", "deleted_task"))):
-        checks.update(zip(keys, queries.one(statement), strict=True))
-    return checks
+def _reviews(db, projections):
+    latest = {r["review_id"]: r for r in db.rows("alpha_latest", project_id=db.project_id)}
+    cases = review_cases(db, [r["result_id"] for r in latest.values() if r["workflow"] == "regular"])
+    valid = {v["review_id"]: v for v in review_checks_at(db, db.now()) if v["verified"]}
+    history = projections["historical_facts"]
+    heads = {}
+    for review in db.rows("alpha_review", project_id=db.project_id):
+        key = review["review_id"]
+        head = heads.get(review["result_id"])
+        if not head or review["review_no"] > head["review_no"]:
+            heads[review["result_id"]] = review
+        check = valid.get(key)
+        status = "SUPERSEDED" if key not in latest else "EVIDENCE_PENDING"
+        if check and check["evidence_sha"] == review["evidence_sha"]:
+            status = review["candidate_status"]
+        preferred = review["preferred_status"] if status in ("CANDIDATE", "EVALUATION_PENDING") else "NOT_CANDIDATE"
+        projections["review_validity"].append((db.account_id, db.project_id, key, review["review_no"],
+                                               review["policy_sha"], status, preferred, (check or {}).get("valid_until")))
+    for review in heads.values():
+        history.append(("review", db.account_id, review["result_id"], review["review_no"], review["review_id"],
+                        review["policy_sha"], review["candidate_status"], review["preferred_status"]))
+    for key, row in latest.items():
+        proof = db.one("research_evidence", project_id=db.project_id, owner_kind="review", owner_id=key,
+                       usage_key="verified", kind="qualification_check", parent_id=row["audit_id"],
+                       source_sha=row["policy_sha"], canonical_sha=row["evidence_sha"])
+        peers = None
+        if row["workflow"] == "regular" and row["result_id"] in cases:
+            peers = sorted(cases[row["result_id"]][0] - {row["alpha_id"]})
+        ref = proof["evidence_id"] if proof else None
+        history.append(("review_check", db.account_id, db.project_id, key, row["result_id"], row["policy_sha"],
+                        row["workflow"], row["evidence_sha"], ref, key in valid,
+                        db.doc(ref).get("case_peers") if ref else None, peers))
+
+
+def _tasks(db, projections):
+    tasks = db.rows("research_task", project_id=db.project_id)
+    used = charged_by_task(db, [t["task_id"] for t in tasks])
+    for task in tasks:
+        tid = task["task_id"]
+        run_ids = [r["research_id"] for r in db.rows("research_run", task_id=tid)]
+        limit = task["expression_limit"]
+        units = db.rows("simulation_intent", research_id=run_ids, columns=("status",))
+        combos = db.rows("research_combination", research_id=run_ids, columns=("combination_id",))
+        completed = {b["combination_id"] for b in db.rows("research_batch", research_id=run_ids,
+                                                         status="completed", columns=("combination_id",))}
+        projections["task_budgets"].append((
+            db.account_id, db.project_id, tid, limit, used[tid], limit - used[tid] if limit is not None else None,
+            sum(u["status"] == "READ_BACK" for u in units), sum(u["status"] == "BUDGET_SKIPPED" for u in units),
+            len(combos), sum(c["combination_id"] in completed for c in combos), task["status"],
+            task["contract_version"], task["stop_requested_at"], task["deleted_at"], task_model_totals(db, tid),
+        ))
+        summary = db.one("task_summary", project_id=db.project_id, task_id=tid)
+        if summary and summary["launch_id"] and run_ids:
+            expected = {k: summary[k] for k in ("task_id", "launch_id", "revision")}
+            projections["recovery_actions"].append((db.account_id, db.project_id, tid, recovery_targets(db, expected)))
+
+
+def _published(db, projections):
+    profiles = db.rows("data_profile", columns=("profile_id", "body_id", "key_sha", "profile_sha"))
+    bodies = {r["evidence_id"] for r in db.rows("research_evidence", project_id=db.project_id,
+                                               evidence_id=[p["body_id"] for p in profiles], columns=("evidence_id",))}
+    local = {p["profile_id"]: p for p in profiles if p["body_id"] in bodies}
+    heads = {}
+    for record in db.rows("profile_publication", profile_id=list(local)):
+        profile = local[record["profile_id"]]
+        key = record["key_sha"]
+        if record["decision"] == "PUBLISHED":
+            heads[key] = max(heads.get(key, 0), record["publication_no"])
+        basis = publication_basis(db, key)
+        current = profile_record(db, key, None)
+        selected = profile_record(db, key, profile["profile_sha"])
+        current.pop("record", None)
+        selected.pop("record", None)
+        projections["publication_visibility"].append((db.account_id, db.project_id, key, record["publication_no"],
+                                                      record["decision"], selected, current, basis))
+    for key, number in heads.items():
+        projections["historical_facts"].append(("profile", db.account_id, db.project_id, key, number,
+                                                 publication_basis(db, key)))
+    for pool in db.rows("research_evidence", project_id=db.project_id, kind="fields"):
+        members = db.rows("evidence_member", evidence_id=pool["evidence_id"])
+        scope = {k: pool[k] for k in ("dataset_id", "instrument_type", "region", "delay", "universe")}
+        current = {c["field_id"]: c for c in db.rows(
+            "current_field_profile", field_id=[m["member_key"] for m in members], **scope)}
+        for member in members:
+            field = current.get(member["member_key"], {})
+            visible = field.get("profile_id") in local
+            usable = (visible and field["catalog_fresh"] and field["profile_state"] == "PROPOSED"
+                      and field["source_sha"] == pool["source_sha"] and field["definition_sha"] == member["definition_sha"])
+            projections["field_consumption"].append((
+                db.account_id, db.project_id, pool["evidence_id"], member["member_pos"],
+                field.get("profile_state"), visible, field["profile_id"] if usable else None,
+            ))
+    details = {p["profile_id"]: p for p in profiles}
+    for frozen in db.rows("research_evidence", project_id=db.project_id, owner_kind="batch",
+                          usage_key=("generation-input", "native-generation")):
+        links = db.rows("profile_relation", batch_id=frozen["owner_id"], relation="consumed_by")
+        refs = [(r["profile_id"], details[r["profile_id"]]["key_sha"], details[r["profile_id"]]["profile_sha"],
+                 r["consumption_input_id"]) for r in sorted(links, key=itemgetter("profile_id", "relation_id"))]
+        projections["frozen_inputs"].append((
+            db.account_id, db.project_id, frozen["evidence_id"], frozen["parent_id"], frozen["bytes_sha"],
+            db.doc(frozen["evidence_id"]).get("knowledge_sources"), refs,
+        ))
+
+
+def _account(db, account, projections):
+    history = projections["historical_facts"]
+    aid = db.account_id
+    projections["account_capacity"].append((aid, account["reconciled"], account["stop_requested"],
+                                            external_capacity(db, db.now())))
+    held = {l["task_id"]: l["reserved_slots"] for l in db.rows("task_execution", closed_at=None)
+            if l["reserved_slots"] is not None}
+    pending = {r["task_id"]: r["pending_groups"] for r in db.rows("pending_capacity")}
+    for task in held.keys() | pending.keys():
+        history.append(("occupancy", aid, task, held.get(task), pending.get(task, 0),
+                        max(held.get(task, 0), pending.get(task, 0))))
+    for unit in db.rows("simulation_intent", columns=("unit_id",)):
+        history.append(("history", aid, unit["unit_id"], submission_manifest(db, unit["unit_id"])))
+    for obs in db.rows("probe_observation"):
+        available = probe_availability(db, obs["pool_id"], obs["condition_sha"], obs["probe_definition_sha"],
+                                       db.doc(obs["plan_id"]), db.now())
+        projections["probe_reuse"].append((aid, obs["observation_id"], obs["reused_id"], available))
+        expires = obs["expires_at"]
+        history.append(("probe", aid, obs["observation_id"], obs["condition_sha"], obs["status"],
+                        obs["reused_id"], expires > db.now() if expires is not None else None))
+    datasets = {d["subtask_id"]: d for d in db.rows("dataset_subtask")}
+    for combo in db.rows("combination_progress"):
+        sub = datasets[combo["subtask_id"]]
+        projections["combination_coverage"].append((combo, sub["attempt_limit"], sub["status"], sub["reason"]))
 
 
 def _projections(queries, at, size):
-    """Unsupported legacy decisions are explicit. A missing predicate cannot grant a capability."""
-    review, actions, probes, publications = queries.one(views.POLICIES)
-    plans = (
-        ("historical_facts", sql.PROJECTIONS, (at,), True),
-        ("account_capacity", sql.CAPACITY, (at,), queries.one(sql.HAS_CAPACITY)[0]),
-        ("task_budgets", views.TASKS, (), True),
-        ("combination_coverage", views.COMBINATIONS, (), True),
-        ("review_validity", views.REVIEWS, (at,), review),
-        ("recovery_actions", views.ACTIONS, (), actions),
-        ("probe_reuse", views.PROBES, (at,), probes),
-        ("publication_visibility", views.PUBLICATIONS, (), publications),
-        ("field_consumption", views.FIELD_INPUTS, (at,), True),
-        ("frozen_inputs", views.FROZEN_INPUTS, (), True),
-    )
+    """Re-evaluate read contracts with the same fixed clock in each database."""
+    names = ("historical_facts", "account_capacity", "task_budgets", "combination_coverage", "review_validity",
+             "recovery_actions", "probe_reuse", "publication_visibility", "field_consumption", "frozen_inputs")
+    projections = {key: [] for key in names}
+    for dataset in queries.named(views.PARENTS):
+        projections["historical_facts"].append(("parent", dataset["dataset_key"], dataset_parent_sha(dataset),
+                                                dataset["fields_parent_sha"]))
+    for account in queries.named(views.ACCOUNTS):
+        db = ResearchRecords(queries, account["account_id"], None, readonly=True, at=at)
+        _account(db, account, projections)
+    for aid, pid in queries.all(sql.MEMBERSHIP):
+        db = ResearchRecords(queries, aid, pid, readonly=True, at=at)
+        _reviews(db, projections)
+        _tasks(db, projections)
+        _published(db, projections)
     results = {}
-    for name, statement, values, supported in plans:
-        if not supported:
-            results[name] = None
-            continue
-        count, blocks = 0, []
-        for batch in queries.batches(statement, values, size=size):
-            count += len(batch)
-            blocks.append(_blocks(batch))
-        results[name] = {"rows": count, "sha256": fingerprint_json(blocks)}
+    for name, rows in projections.items():
+        ordered = sorted(wire(rows), key=encoded)
+        blocks = [_blocks(ordered[start:start + size]) for start in range(0, len(ordered), size)]
+        results[name] = {"rows": len(ordered), "sha256": fingerprint_json(blocks)}
     return results
 
 
 def queued_commands(queries):
     """Preserve order and manifest witnesses, sharing the runtime eligibility predicate."""
-    rows = queries.all(sql.queue_check(supported=queries.one(sql.HAS_QUEUE)[0]))
-    return [{"account": str(a), "project": str(p), "task": t, "launch": l, "version": v,
-             "manifest": str(m) if m else None, "parent": str(parent) if parent else None,
-             "sha256": proof, "eligible": ok, "generation": generation, "command": command, "target": target,
-             "command_version": semantics, "configuration": str(config), "request": str(request),
-             "policy": policy, "action": action, "execution_observed": observed}
-            for (a, p, t, l, v, m, ok, parent, proof, generation, command, target, semantics, config,
-                 request, policy, action, observed) in rows]
+    commands = []
+    for account, project, tid, launch_id in queries.all(views.QUEUED):
+        db = ResearchRecords(queries, account, project, readonly=True)
+        task = db.require("research_task", task_id=tid)
+        launch = db.require("task_execution", launch_id=launch_id)
+        manifest = launch["manifest_id"]
+        proof = db.one("research_evidence", evidence_id=manifest) or {}
+        doc = db.doc(manifest) or {}
+        observed = any(launch[key] is not None for key in (
+            "authorization_id", "process_id", "lease_token", "execution_id", "started_at",
+            "reserved_slots", "runtime_id", "runtime_epoch"))
+        commands.append({
+            "account": db.account_id, "project": db.project_id, "task": tid, "launch": launch_id,
+            "version": task["contract_version"], "manifest": manifest, "parent": proof.get("parent_id"),
+            "sha256": proof.get("bytes_sha"), "eligible": queue_eligible(db, task, launch),
+            "generation": launch["generation"], "command": doc.get("command"), "target": doc.get("target"),
+            "command_version": str(doc["command_version"]) if doc.get("command_version") is not None else None,
+            "configuration": task["configuration_id"], "request": task["request_id"], "policy": doc.get("policy_id"),
+            "action": (doc.get("action") or {}).get("action_id"),
+            "execution_observed": observed or db.exists("submission_attempt", launch_id=launch_id)
+            or db.exists("model_call", launch_id=launch_id),
+        })
+    return commands
 
 
 def capture(queries, *, as_of=None, size=128):
@@ -207,7 +430,7 @@ def capture(queries, *, as_of=None, size=128):
     projections = _projections(queries, at, size)
     queue = queued_commands(queries)
     service_roles = queries.all(sql.SERVICE_ACCESS, (list(LOGINS.values()),))
-    checks = _checks(queries, size)
+    checks = integrity_checks(queries, size=size, at=at)
     checks["queue_execution_conflict"] = sum(r["execution_observed"] for r in queue)
     checks["missing_service"] = len(set(LOGINS.values()) - {row[0] for row in service_roles})
     checks["unsafe_service"] = sum(not enabled or any(privileges)
@@ -280,7 +503,7 @@ def verify_restore(source, recovered, left):
 
 
 def invalid_evidence(manifest):
-    observations = {"unsettled_simulation", "retained_ack", "unclosed_launch", "unsettled_model", "legacy_regular_inputs",
+    observations = {"unsettled_simulation", "retained_ack", "unclosed_launch", "unsettled_model",
                     "unclosed_probe", "deleted_task", "transport_conflict"}
     return sorted(key for key, count in manifest["data"]["checks"].items()
                   if key not in observations and count)

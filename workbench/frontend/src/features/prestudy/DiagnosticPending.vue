@@ -7,6 +7,7 @@ import {readPrestudyReceipt,issueFieldPrestudy} from '../../shared/api/prestudy.
 import {reasonText,statusText} from '../../shared/catalog/field-diagnostics.js'
 import StatePanel from '../../shared/ui/StatePanel.vue'
 import OnDemandDetails from '../../shared/ui/OnDemandDetails.vue'
+import {confirmAction} from '../../shared/ui/confirm.js'
 
 const pending=diagnosticPending(useWorkbenchStore())
 const rows=ref([]), error=ref(''), busy=ref(false)
@@ -16,8 +17,21 @@ onBeforeUnmount(()=>controller.abort())
 
 async function inspect(row,admit=false){
   if(busy.value)return
-  if(admit && !(row.task?.can_continue===true &&
-    window.confirm('沿用原确认的字段、预算和计划，仅登记这个尚未受理的补测目标？')))return
+  if(admit){
+    if(row.task?.can_continue!==true)return
+    const ok=await confirmAction({
+      title:'继续受理原补测目标',
+      message:'沿用原确认的字段、预算和计划，仅登记这个尚未受理的补测目标？',
+      details:[
+        {label:'Dataset',value:row.target.dataset_id,mono:true},
+        {label:'Field ID',value:row.target.field_id,mono:true},
+        {label:'原操作号',value:row.operation_id,mono:true}
+      ],
+      tone:'warning',
+      confirmText:'确认继续受理'
+    })
+    if(!ok||busy.value||row.task?.can_continue!==true||controller.signal.aborted)return
+  }
   busy.value=true;error.value=''
   try{
     if(admit)await issueFieldPrestudy({mode:'continue_admission',operation_id:row.operation_id,

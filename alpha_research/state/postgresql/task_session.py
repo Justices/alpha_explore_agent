@@ -6,7 +6,8 @@ from dataclasses import asdict
 from alpha_research.domain.catalog_storage import CatalogStorageError
 from alpha_research.domain.research_contract import require_current_research_contract
 from alpha_research.domain.task_execution import TaskStorageError
-from alpha_research.state.fingerprint import canonical_json_text
+from alpha_research.domain.operations.common import require, wire
+from .permissions import ALLOWED
 
 
 @contextmanager
@@ -31,17 +32,20 @@ def worker_identity(grant, *, runtime_id=None):
     fields = {**asdict(grant), "lease": str(grant.lease)}
     if runtime_id is not None:
         fields["runtime_id"] = runtime_id
-    return canonical_json_text(fields)
+    return fields
 
 
-def result(session, statement, *values):
-    row = session.queries.one(statement, (session.account_id, session.project_id, *values))
-    if row is None or row["result"] is None:
-        from .sql import reviews, tasks
-        if statement in (reviews.TASK_GOAL, tasks.TASK_SNAPSHOT, tasks.OBSERVE_LAUNCH, tasks.TASK_MODEL_TOTALS):
+def result(session, operation, *values):
+    """Run an explicitly granted Python operation in this session's transaction."""
+    name = operation.__name__
+    require(session.login in ALLOWED.get(name, ()), "42501")
+    output = operation(session.records, *wire(values))
+    if output is None:
+        if name == "remedy_observation":
+            return {}
+        if name in ("task_goal", "task_snapshot", "observe_launch", "task_model_totals"):
             raise TaskStorageError("TASK_NOT_FOUND")
-        if statement in (tasks.DISPOSITION_RECEIPT, tasks.OPERATION_RECEIPT,
-                         tasks.ACTION_RECEIPT, tasks.QUEUE_RECEIPT):
+        if name in ("disposition_receipt", "operation_receipt", "action_receipt", "queue_receipt"):
             raise TaskStorageError("OPERATION_NOT_FOUND")
         raise TaskStorageError("EVIDENCE_UNAVAILABLE")
-    return row["result"]
+    return wire(output)

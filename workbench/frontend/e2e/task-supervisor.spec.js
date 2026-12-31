@@ -1,4 +1,5 @@
 import {mockPage} from './mock-pages.js'
+import {confirmModal} from './controls.js'
 import {test,expect} from '@playwright/test'
 
 const taskId='a'.repeat(32),launch='b'.repeat(32),revision='c'.repeat(64),token='d'.repeat(64),intent='e'.repeat(64)
@@ -199,17 +200,17 @@ test('cached identity cannot authorize an action or a new evidence read until re
 })
 test('recovery reconciles the current task generation',async({page})=>{
   const {writes}=await installTaskApi(page)
-  page.on('dialog',d=>d.accept())
   await openTask(page)
   await page.getByRole('button',{name:'仅核对原请求',exact:true}).click()
+  await confirmModal(page)
   await expect.poll(()=>writes.length).toBe(1)
   expect(writes[0]).toEqual({path:'/api/tasks',payload:{action:'reconcile',task_id:taskId,launch_id:launch,revision}})
 })
 test('campaign continuation preserves original task and campaign revision',async({page})=>{
   const {writes}=await installTaskApi(page)
-  page.on('dialog',d=>d.accept())
   await openTask(page)
   await page.getByRole('button',{name:'继续研究',exact:true}).click()
+  await confirmModal(page)
   await expect.poll(()=>writes.length).toBe(1)
   expect(writes[0]).toEqual({path:'/api/tasks',payload:{action:'resume',task_id:taskId,launch_id:launch,revision,action_id:expect.stringMatching(/^[a-f0-9]{32}$/),target:null}})
 })
@@ -386,13 +387,13 @@ test('member-only recovery confirms one approved step and preserves server scope
       unit_revision:4,group_sha:token,members:[{member_no:2,key_sha:intent,result_id:'result',alpha_id:'AA'}]}]}
   const {writes}=await installTaskApi(page,[{...task,available_actions:[],recovery_actions:[{action:'batch',target}]}])
   await page.goto('/#/tasks/'+taskId)
-  let prompt=''
-  page.once('dialog',async dialog=>{prompt=dialog.message();await dialog.accept()})
   await page.getByRole('button',{name:'仅补指定成员标签'}).click()
+  await confirmModal(page,{assert:async dialog=>{
+    await expect(dialog).toContainText('AA')
+    await expect(dialog).toContainText('仅执行 补标签')
+    await expect(dialog).not.toContainText('归因')
+  }})
   await expect.poll(()=>writes.length).toBe(1)
-  expect(prompt).toContain('AA')
-  expect(prompt).toContain('仅执行 补标签')
-  expect(prompt).not.toContain('归因')
   expect(writes[0].payload).toMatchObject({action:'batch',launch_id:launch,task_id:taskId,revision})
   expect(writes[0].payload.target).toEqual(target)
 })
@@ -416,15 +417,16 @@ test('a lost disposition response survives reload and only an explicit action se
     available_actions:writes.length===1?['settle_batch']:[],
     current_batch:{batch_status:writes.length===1?'pending':'stopped'}
   }}))
-  page.on('dialog',dialog=>dialog.accept())
   await page.goto('/#/tasks/'+taskId)
   await page.getByRole('button',{name:'放弃未发送组'}).click()
+  await confirmModal(page)
   await expect(page.getByText(/请核对原组状态/)).toBeVisible()
   await page.reload()
   await page.getByRole('button',{name:'核对处置回执'}).click()
   await expect(page.getByText(/待结算 · SETTLEMENT_REQUIRED/)).toBeVisible()
   expect(writes).toHaveLength(1)
   await page.getByRole('button',{name:'仅结算原批次'}).click()
+  await confirmModal(page)
   await expect(page.getByText(/当前批次 stopped/)).toBeVisible()
   expect(writes).toHaveLength(2)
   expect(writes[1]).toEqual({action:'settle_batch',task_id:taskId,operation_id:writes[0].operation_id})

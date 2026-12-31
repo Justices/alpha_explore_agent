@@ -3,9 +3,17 @@
 import unittest
 
 from scripts.check_database_storage import scan, violations
+from scripts.install_postgresql import SQL, release_scripts
 
 
 class StorageBoundaryTests(unittest.TestCase):
+    def test_postgresql_resources_match_the_install_manifest(self):
+        _, scripts = release_scripts()
+        self.assertCountEqual(
+            [path.name for path in SQL.iterdir()],
+            [f"{name}.sql" for name, _ in scripts],
+        )
+
     def test_all_runtime_modules(self):
         total, failures = scan()
         self.assertGreater(total, 0)

@@ -9,7 +9,6 @@ on:
     paths:
       - "workbench/**"
       - "alpha_research/**"
-      - "design/postgresql/**"
       - "design/RESEARCH_SCOPE.md"
       - "AGENTS.md"
       - "config*.json"
@@ -22,12 +21,12 @@ on:
       - "tests/test_postgresql_tasks.py"
       - "tests/database_case.py"
       - "tests/postgresql_instance.py"
+      - "tests/fixtures/postgresql_contract.sql"
       - "tests/manual_ui_fixture.py"
   pull_request:
     paths:
       - "workbench/**"
       - "alpha_research/**"
-      - "design/postgresql/**"
       - "design/RESEARCH_SCOPE.md"
       - "AGENTS.md"
       - "config*.json"
@@ -40,6 +39,7 @@ on:
       - "tests/test_postgresql_tasks.py"
       - "tests/database_case.py"
       - "tests/postgresql_instance.py"
+      - "tests/fixtures/postgresql_contract.sql"
       - "tests/manual_ui_fixture.py"
   workflow_dispatch:
 

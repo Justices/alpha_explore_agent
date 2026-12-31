@@ -3,15 +3,20 @@
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from threading import Lock
-from uuid import UUID
+from uuid import UUID, uuid4
+import re
+
+from alpha_research.domain.operations.common import require
 
 from alpha_research.domain.catalog_storage import CatalogStorageError
 from .pool import DatabaseError, Queries, ServicePool, role_probe, transaction
 from .roles import LOGINS
+from .records import ResearchRecords
+from .sql import records
 from .sql import session as sql
 from .sql.inventory import REGISTRY_TRUSTED
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 
 @dataclass(frozen=True)
@@ -42,14 +47,19 @@ class BoundSession:
     account_id: UUID
     source_type: str
 
-    def catalog_row(self, version, statement, parameters):
+    records: ResearchRecords = field(repr=False)
+    login: str
+
+    def check_binding(self, version):
         if (version.project_id != self.project_id or version.account_id != self.account_id
                 or version.source_type != self.source_type):
             raise CatalogStorageError("CATALOG_BINDING_MISMATCH")
+    def catalog_row(self, version, statement, parameters):
+        self.check_binding(version)
         return self.queries.one(statement, parameters)
 
 
-def _bind(queries, binding, target):
+def _bind(queries, binding, target, *, readonly=True):
     queries.run(sql.UTC)
     target.verify(queries)
     identity = queries.one(sql.BINDING, (
@@ -57,7 +67,11 @@ def _bind(queries, binding, target):
     ))
     if identity is None:
         raise CatalogStorageError("CATALOG_BINDING_NOT_FOUND")
-    return BoundSession(queries, **identity)
+    if not readonly:
+        queries.run(records.LOCK_ACCOUNT, (identity["account_id"],))
+    store = ResearchRecords(queries, identity["account_id"], identity["project_id"],
+                            readonly=readonly, login=target.login)
+    return BoundSession(queries, **identity, records=store, login=target.login)
 
 
 def _failure(exc):
@@ -93,11 +107,37 @@ def verify_roles(dsns, deployment):
 
 
 def open_brain_workspace(dsn, base, namespace, *, target):
-    """Use the supervisor's restricted admission function before borrowing bound roles."""
+    """Bind a server-derived subject to a project and its two current rule texts."""
+    require(target.login == LOGINS["SUPERVISOR"], "42501")
+    require(base and "/brain/" not in base and re.fullmatch("[0-9a-f]{64}", namespace or ""))
+    key = base + "/brain/" + namespace
+    origin = "https://api.worldquantbrain.com"
     try:
         with role_probe(dsn, readonly=False) as queries:
             target.verify(queries)
-            return queries.one(sql.OPEN_BRAIN_WORKSPACE, (base, namespace))["project_key"]
+            queries.run(records.LOCK_PROJECT, (namespace,))
+            source = queries.one(sql.FIND_PROJECT, (base,))
+            require(source)
+            account = queries.one(sql.FIND_ACCOUNT, (origin, namespace, "LIVE"))
+            project = queries.one(sql.FIND_PROJECT, (key,))
+            db = ResearchRecords(queries, account["account_id"] if account else uuid4(),
+                                 project["project_id"] if project else uuid4())
+            queries.run(records.LOCK_ACCOUNT, (db.account_id,))
+            if project:
+                require(account and all(db.exists("research_evidence", project_id=db.project_id, kind="project_rule",
+                    owner_kind="project_rule", owner_id=role) for role in ("canonical", "scope")))
+                return key
+            if not account:
+                db.insert("platform_account", origin=origin, account_namespace=namespace, source_type="LIVE",
+                          reconciled=False)
+            db.insert("project", project_key=key)
+            rules = {}
+            for rule in queries.all(sql.RULES, (source["project_id"],)):
+                rules.setdefault(rule["owner_id"], rule)
+            for role in ("canonical", "scope"):
+                require(role in rules)
+                db.proof("project_rule", role, rules[role]["usage_key"], "project_rule", rules[role]["body"])
+            return key
     except DatabaseError as exc:
         raise _failure(exc) from None
 
@@ -125,14 +165,15 @@ class _HeldSession:
                 raise CatalogStorageError("ACCOUNT_RUNTIME_LOST")
             try:
                 with self._pool.pinned(self._connection, readonly=readonly) as queries:
-                    session = _bind(queries, self._binding, self._target)
+                    session = _bind(queries, self._binding, self._target, readonly=readonly)
                     key = queries.one(sql.LOCK_KEY, (session.account_id,))["key"]
                     if self._key != key or not queries.one(sql.HOLDS_LOCK, (key, key))["ok"]:
                         self._connection = None
                         raise CatalogStorageError("ACCOUNT_RUNTIME_LOST")
                     yield session
-            except CatalogStorageError:
-                self._connection = None
+            except CatalogStorageError as exc:
+                if exc.code not in ("CATALOG_REJECTED", "CATALOG_CHANGED", "CATALOG_BUSY"):
+                    self._connection = None
                 raise
             except DatabaseError as exc:
                 if exc.code == "COMMIT_UNKNOWN":
@@ -162,7 +203,7 @@ class Transactions:
     def transaction(self, *, readonly):
         try:
             with self._pool.transaction(readonly=readonly) as queries:
-                yield _bind(queries, self._binding, self.target)
+                yield _bind(queries, self._binding, self.target, readonly=readonly)
         except DatabaseError as exc:
             raise _failure(exc) from None
 

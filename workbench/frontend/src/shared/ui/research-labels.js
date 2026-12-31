@@ -13,7 +13,12 @@ const states = {
   PENDING:'待核验', FAILED:'失败', ERROR:'出错', BLOCKED:'受阻', PAUSED:'已暂停',
   PARTIAL:'部分完成', COMPLETE:'已完成', COMPLETED:'已完成', SUCCESS:'成功',
   FIELD_PRESTUDY_COMPLETE:'字段预研任务完成', BUDGET_LIMITED:'预算受限', BUDGET_EXHAUSTED:'预算已用尽',
-  CONFLICT:'存在冲突', UNREADABLE:'无法读取', OWNERSHIP_AMBIGUOUS:'归属不明确'
+  CONFLICT:'存在冲突', UNREADABLE:'无法读取', OWNERSHIP_AMBIGUOUS:'归属不明确',
+  DELETED:'已受理，已删除', ADMITTED:'已受理', UNKNOWN:'未知',
+  IN_FLIGHT:'处理中', SUBMITTING:'发送中',
+  TERMINAL_FAILURE:'回测失败', PROVEN_UNSENT:'确认未发送', EVALUATION_PENDING:'待审核',
+  CURRENT:'有效', EXPIRED:'已过期', MISSING:'缺少画像', STALE:'定义已变化',
+  RECHECK:'需复核', PROPOSED:'已生成', REUSED:'已复用', READY:'就绪'
 }
 
 export function workflowLabel(row) {

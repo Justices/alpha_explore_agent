@@ -1,6 +1,7 @@
 <script setup>
 import { ElAlert, ElButton, ElCheckbox, ElTag } from 'element-plus'
 import OnDemandDetails from '../../shared/ui/OnDemandDetails.vue'
+import CopyText from '../../shared/ui/CopyText.vue'
 import { RouterLink } from 'vue-router'
 import 'element-plus/es/components/checkbox/style/css'
 import {computed,ref,watch} from 'vue'
@@ -59,12 +60,13 @@ const evidenceLabels = {
       </template>
       <template #cell-identity="{row}">
         <OnDemandDetails class="batch" :label="row.alpha_id || (row.group_key ? '回测组 '+row.group_key.slice(0,8) : '查看批次')">
-          <p v-if="row.group_key">回测组 {{row.group_key}}</p>
+          <p v-if="row.alpha_id">Alpha ID <CopyText :value="row.alpha_id" label="复制 Alpha ID" /></p>
+          <p v-if="row.group_key">回测组 <CopyText :value="row.group_key" label="复制回测组编号" /></p>
           <p>批次 {{row.batch_id||'未知'}}</p>
           <p v-if="row.members!=null">组内成员数 {{row.members}}</p>
           <p v-if="row.attempt_no!=null">提交尝试 {{row.attempt_no}}</p>
           <p v-if="row.evidence_id">读回证据 {{row.evidence_id}}</p>
-          <p>记录编号 {{row.id}}</p>
+          <p>记录编号 <CopyText :value="row.id" label="复制记录编号" /></p>
         </OnDemandDetails>
       </template>
       <template #cell-status="{row}">

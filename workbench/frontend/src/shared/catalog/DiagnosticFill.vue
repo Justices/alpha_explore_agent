@@ -5,6 +5,7 @@ import { previewDiagnosticFill, startDiagnosticFill, readPrestudyReceipt } from 
 import { useWorkbenchStore } from '../state/workbench.js'
 import { rejectedSubmission } from '../api/http.js'
 import OnDemandDetails from '../ui/OnDemandDetails.vue'
+import {confirmAction} from '../ui/confirm.js'
 import { diagnosticPending, confirmedDiagnostic } from './diagnostic-pending.js'
 import { conditionText, dimensions, reasonText, statusText } from './field-diagnostics.js'
 
@@ -57,10 +58,18 @@ onBeforeUnmount(()=>controller.abort())
 async function submit(){
   if(!canStart.value)return
   const count=plan.value.missing.length
-  if(!window.confirm('确认授权在 BRAIN 执行真实诊断回测？\n'+
-      [target.region,'D'+target.delay,target.universe,target.dataset_id,target.field_id].join(' / ')+
-      '\n只补测当前字段缺失的条件，最多 '+count+' 条表达式，占用 1 个共享槽位。'+
-      '已测条件不重跑，原任务保留。不会调用研究模型或提交 Alpha。'))return
+  const ok=await confirmAction({
+    title:'授权真实诊断回测',
+    message:'确认授权在 BRAIN 执行真实诊断回测？只补测当前字段缺失的条件，已测条件不重跑，原任务保留。不会调用研究模型或提交 Alpha。',
+    details:[
+      {label:'范围',value:[target.region,'D'+target.delay,target.universe].filter(Boolean).join(' / ')},
+      {label:'Dataset / Field',value:target.dataset_id+' / '+target.field_id,mono:true},
+      {label:'补测上限',value:'最多 '+count+' 条表达式 · 占用 1 个共享槽位'}
+    ],
+    tone:'warning',
+    confirmText:'授权并启动补测'
+  })
+  if(!ok||!canStart.value||controller.signal.aborted)return
   busy.value=true
   try{
     operationId.value=pending.begin(target,plan.value)

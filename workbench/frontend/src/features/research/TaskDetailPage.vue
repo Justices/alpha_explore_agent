@@ -9,6 +9,9 @@ import { readTaskDetail, issueTaskAction, readTaskAction, readDisposition } from
 import { rejectedSubmission } from '../../shared/api/http.js'
 import { localTime, statusLabel } from '../../shared/ui/research-labels.js'
 import OnDemandDetails from '../../shared/ui/OnDemandDetails.vue'
+import CopyText from '../../shared/ui/CopyText.vue'
+import StructuredDetail from '../../shared/ui/StructuredDetail.vue'
+import { confirmAction, isConfirmOpen } from '../../shared/ui/confirm.js'
 import TaskIdentity from './TaskIdentity.vue'
 import TaskState from './TaskState.vue'
 import TaskDeleteDialog from './TaskDeleteDialog.vue'
@@ -59,13 +62,22 @@ function recoveryConfirmation(plan){
   const target=plan.target
   const members=target.groups.flatMap(group=>group.members.map(member=>member.alpha_id||('成员 '+member.member_no)))
   const steps={reconcile:'核对读回',tag:'补标签',review:'补首审',settle:'结算',attribution:'归因（可能产生模型费用）'}
-  return recoveryLabel(plan)+'？\n'+(target.parent_research_id?'优化子研究':'原研究')+' · 批次 '+target.batch_id+
-    '\n'+target.groups.length+' 组，共 '+members.length+' 个成员 · '+members.join('、')+
-    '\n仅执行 '+target.steps.map(step=>steps[step]).join('、')+'。不会新建回测。'
+  return {
+    title: recoveryLabel(plan),
+    message: '仅执行 ' + target.steps.map(step=>steps[step]).join('、') + '。不会新建回测。',
+    details: [
+      { label: '目标范围', value: target.parent_research_id ? '优化子研究' : '原研究' },
+      { label: '原批次', value: target.batch_id, mono: true },
+      { label: '规模', value: target.groups.length + ' 组，共 ' + members.length + ' 个成员' },
+      { label: '成员', value: members.join('、'), mono: true }
+    ],
+    tone: target.steps.includes('attribution') ? 'warning' : 'primary',
+    confirmText: '确认执行'
+  }
 }
 let timer, disposed = false, controller
 async function refresh() {
-  if (disposed || loading.value || busy.value || deletion.value || renameTarget.value) return
+  if (disposed || loading.value || busy.value || deletion.value || renameTarget.value || isConfirmOpen()) return
   loading.value = true
   controller = new AbortController()
   try {
@@ -98,10 +110,16 @@ async function act(kind, plan=null) {
     message.value = ''
     return
   }
-  const prompt=kind==='reconcile' && row.value.task_kind==='cognition'
-    ? '只读取认知任务和模型调用的现有记录，确认核对？'
-    : plan ? recoveryConfirmation(plan) : confirmations[kind]
-  if (!window.confirm(prompt)) return
+  const config=kind==='reconcile' && row.value.task_kind==='cognition'
+    ? {title:'核对认知任务',message:'只读取认知任务和模型调用的现有记录，确认核对？',confirmText:'确认核对'}
+    : plan ? recoveryConfirmation(plan) : {
+        title:labels[kind]||'确认操作',
+        message:confirmations[kind],
+        tone:['stop','resume','continue','attribute'].includes(kind)?'warning':'primary',
+        confirmText:'确认'+ (labels[kind]||'执行')
+      }
+  const ok=await confirmAction(config)
+  if(!ok||disposed||row.value?.action_launch_id!==launch_id||row.value?.action_revision!==revision||!canAct(kind,plan))return
   busy.value = true
   message.value = ''
   try {
@@ -165,9 +183,18 @@ async function inspectDisposition(operationId){
 }
 async function lookupDisposition(operationId,settle=false){
   if(busy.value||!operationId)return
-  if(settle && (stale.value || loading.value || latestDisposition.value?.operation_id!==operationId ||
-    !latestDisposition.value.available_actions?.includes('settle_batch') ||
-    !window.confirm('确认仅结算原处置对应的批次？不会重新放弃原组或启动回测。')))return
+  if(settle){
+    if(stale.value || loading.value || latestDisposition.value?.operation_id!==operationId ||
+      !latestDisposition.value.available_actions?.includes('settle_batch'))return
+    const ok=await confirmAction({
+      title:'仅结算原批次',
+      message:'确认仅结算原处置对应的批次？不会重新放弃原组或启动回测。',
+      details:[{label:'原处置号',value:operationId,mono:true}],
+      tone:'warning',
+      confirmText:'确认结算'
+    })
+    if(!ok||disposed||busy.value||stale.value||loading.value||latestDisposition.value?.operation_id!==operationId)return
+  }
   busy.value=true
   try{
     if(settle)await issueTaskAction({action:'settle_batch',task_id:props.taskId,operation_id:operationId})
@@ -179,9 +206,19 @@ async function dispose(item,action){
   if(busy.value||loading.value||stale.value||pendingDisposition.value||pendingAction.value||
     !row.value?.targets?.includes(item)||!item.allowed_actions.includes(action))return
   const abandon=item.pending_disposition===true
-  const prompt=abandon?'确认永久放弃未发送的整组？已扣预算不会退回。':'确认仅结清已有终结依据的原诊断申领？'
-  if(!window.confirm(prompt+'\n原批次 '+item.batch_id+' · '+(item.unit_id||item.observation_id)))return
-  const data={action,task_id:props.taskId,launch_id:row.value.action_launch_id,revision:row.value.action_revision,
+  const launchId=row.value.action_launch_id,revision=row.value.action_revision
+  const ok=await confirmAction({
+    title:abandon?'放弃未发送的整组':'结清原诊断申领',
+    message:abandon?'确认永久放弃未发送的整组？已扣预算不会退回。':'确认仅结清已有终结依据的原诊断申领？',
+    details:[
+      {label:'原批次',value:item.batch_id,mono:true},
+      {label:'目标标识',value:item.unit_id||item.observation_id,mono:true}
+    ],
+    tone:abandon?'danger':'warning',
+    confirmText:abandon?'确认永久放弃':'确认结清'
+  })
+  if(!ok||disposed||busy.value||loading.value||stale.value||row.value?.action_launch_id!==launchId||row.value?.action_revision!==revision)return
+  const data={action,task_id:props.taskId,launch_id:launchId,revision,
     operation_id:crypto.randomUUID().replaceAll('-',''),reason:'user confirmed original group disposition',confirm_abandon:abandon}
   for(const key of ['research_id','batch_id','batch_revision','unit_id','unit_revision','group_sha','member_digest','observation_id'])
     data[key]=item[key]??null
@@ -310,7 +347,16 @@ onUnmounted(() => {
       </p>
       <ElButton v-if="latestDisposition.available_actions.includes('settle_batch')" :disabled="busy||loading||stale"
         @click="lookupDisposition(latestDisposition.operation_id,true)">仅结算原批次</ElButton>
-      <OnDemandDetails label="查看处置依据"><pre class="detail">{{JSON.stringify(latestDisposition,null,2)}}</pre></OnDemandDetails>
+      <StructuredDetail
+        :items="[
+          {label:'处置号',value:latestDisposition.operation_id,mono:true},
+          {label:'原决定状态',value:statusLabel(latestDisposition.status)},
+          {label:'当前批次状态',value:latestDisposition.current_batch?.batch_status?statusLabel(latestDisposition.current_batch.batch_status):'待核对'},
+          {label:'待结算原因',value:latestDisposition.current_batch?.reason||latestDisposition.pending_settlement||'',tone:'warning'}
+        ]"
+        :raw="latestDisposition"
+        raw-label="查看处置依据（原始 JSON）"
+      />
     </section>
     <template v-if="row">
       <section v-if="row.goal_criteria || row.research_stop" class="panel" aria-label="目标与停止">
@@ -332,9 +378,18 @@ onUnmounted(() => {
           </p>
           <p v-if="row.obligation_refs?.length" class="warn-text">仍有未结工作，请核对下方恢复信息。</p>
         </template>
-        <OnDemandDetails label="审核依据与未覆盖清单">
-          <pre class="detail">{{JSON.stringify({当前进度:row.goal_progress,停止决定:row.research_stop,未结工作:row.obligation_refs},null,2)}}</pre>
-        </OnDemandDetails>
+        <StructuredDetail
+          :items="[
+            {label:'进度状态',value:({met:'已达标',not_met:'未达标',pending:'证据待核'})[row.goal_progress?.status]||'进度待核'},
+            {label:'已达标数',value:row.goal_progress?.matched_count},
+            {label:'停止原因',value:row.research_stop?.reason_code==='GOAL_REACHED'?'目标已达':row.research_stop?.reason_code==='BUDGET_EXHAUSTED'?'表达式预算已用尽':row.research_stop?.reason_code},
+            {label:'未覆盖组合数',value:row.research_stop?.unexamined?.length},
+            {label:'未启动分支数',value:row.research_stop?.unstarted_branches?.length},
+            {label:'未结工作项',value:row.obligation_refs?.length}
+          ]"
+          :raw="{当前进度:row.goal_progress,停止决定:row.research_stop,未结工作:row.obligation_refs}"
+          raw-label="审核依据与未覆盖清单（原始 JSON）"
+        />
       </section>
       <p v-if="row.stop_reason && row.stop_reason!==row.research_stop?.reason_code" class="warn-text">停止原因 · {{row.stop_reason==='user requested stop'?'用户请求停止':row.stop_reason}}</p>
       <TaskPreflight :row="row"/>
@@ -359,10 +414,10 @@ onUnmounted(() => {
         <div v-for="item in row.targets" :key="item.unit_id||item.observation_id" class="pending-item">
           {{item.parent_research_id?'优化子研究':'原研究'}} · {{statusLabel(item.status)}} {{item.blocked_reason||''}}
           <p v-for="conflict in item.transport_conflicts" :key="conflict.conflict_id" class="warn-text">
-            传输证据冲突，核对号 {{conflict.conflict_id}} · 原代次 {{conflict.launch_id}} · 原尝试 {{conflict.attempt_id}}。核清前禁止重发。
+            传输证据冲突，核对号 <CopyText :value="conflict.conflict_id" label="复制核对号" /> · 原代次 {{conflict.launch_id}} · 原尝试 {{conflict.attempt_id}}。核清前禁止重发。
           </p>
           <template v-if="!item.transport_conflicts?.length">
-            <p v-for="conflict in item.transport_conflict_ids" :key="conflict" class="warn-text">传输证据冲突，核对号 {{conflict}}</p>
+            <p v-for="conflict in item.transport_conflict_ids" :key="conflict" class="warn-text">传输证据冲突，核对号 <CopyText :value="conflict" label="复制核对号" /></p>
           </template>
           <ElButton v-for="a in item.allowed_actions.filter(v=>['abandon_group','settle_probe'].includes(v))"
             :key="a" :disabled="busy||loading||stale||!!pendingAction||!!pendingDisposition" @click="dispose(item,a)">{{item.pending_disposition?'放弃未发送组':'结清原诊断'}}</ElButton>

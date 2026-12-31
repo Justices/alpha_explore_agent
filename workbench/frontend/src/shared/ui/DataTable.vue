@@ -1,14 +1,14 @@
 <script setup>
-import {computed,reactive,onUnmounted} from 'vue'
+import {computed,reactive,watch} from 'vue'
 import TableColumnSettings from './TableColumnSettings.vue'
-import {recallQuery,rememberQuery} from '../state/query-memory.js'
+import {clearTablePreferences,loadTablePreferences,saveTablePreferences} from '../state/table-preferences.js'
 const props=defineProps({
   columns:{type:Array,required:true},rows:{type:Array,required:true},
   rowKey:{type:[String,Function],default:'id'},layoutKey:{type:String,default:''},
   label:{type:String,required:true},stackOnMobile:Boolean
 })
 const defaultHidden=()=>props.columns.filter(col=>col.hiddenByDefault&&!col.required).map(col=>col.key)
-const prefs=reactive(recallQuery(props.layoutKey?'table:'+props.layoutKey:'',{hidden:defaultHidden(),widths:{}}))
+const prefs=reactive(loadTablePreferences(props.layoutKey,props.columns,{hidden:defaultHidden(),widths:{}}))
 const visible=computed(()=>props.columns.filter(col=>col.required||!prefs.hidden.includes(col.key)))
 const identity=(row,index)=>typeof props.rowKey==='function'?props.rowKey(row,index):row[props.rowKey]??index
 function toggle(col){
@@ -24,8 +24,8 @@ function sizing(col){
   const size=prefs.widths[col.key]
   return Number.isInteger(size)&&size>=80&&size<=800?{'--column-width':size+'px'}:{}
 }
-function reset(){prefs.hidden=defaultHidden();prefs.widths={}}
-onUnmounted(()=>rememberQuery(props.layoutKey?'table:'+props.layoutKey:'',prefs))
+function reset(){prefs.hidden=defaultHidden();prefs.widths={};clearTablePreferences(props.layoutKey)}
+watch(()=>({hidden:[...prefs.hidden],widths:{...prefs.widths}}),value=>saveTablePreferences(props.layoutKey,props.columns,value),{deep:true})
 </script>
 <template>
   <div class="data-table" :class="{'stack-mobile':stackOnMobile}">

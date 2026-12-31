@@ -11,7 +11,6 @@ from .deployment import inspect_schema
 from .migration import capture, isolated_target, readonly_snapshot, verify_restore
 from .pool import transaction, utility_environment
 from .sql import inventory, migration
-from .upgrade import REVISION_TWO
 
 
 def _restore_stream(source, destination, *, binaries, exported, timeout):
@@ -68,22 +67,14 @@ def _isolate(destination, origin):
             raise ValueError("Restore target isolation not confirmed")
 
 
-def rehearse(source, destination, *, binaries, size=128, timeout=900):
+def rehearse(source, destination, *, scripts, binaries, size=128, timeout=900):
     """Only a separate empty database may receive the archive. No --clean or in-place retry."""
-    status = inspect_schema(source)
-    if status.get("revision") == 2:
-        # A source approved for the previous release can supply a backup for
-        # upgrade. Its old target cannot authorize a current runtime session.
-        status = inspect_schema(source, expected_revision=2)
-        approved = [{"name": name, "sha256": digest} for name, digest in REVISION_TWO.items()]
-        if status["state"] != "active" or status["scripts"] != approved:
-            raise ValueError("Unverified revision two registration")
-    elif status["state"] not in ("active", "inspection", "unregistered"):
+    if inspect_schema(source, scripts=scripts)["state"] not in ("active", "inspection"):
         raise ValueError("Source unavailable or release has drifted")
     start = monotonic()
     with readonly_snapshot(source) as queries:
         if queries.one(inventory.REHEARSAL)[0]:
-            raise ValueError("A rehearsal database cannot be an upgrade source")
+            raise ValueError("A rehearsal database cannot be a recovery source")
         exported, = queries.one(migration.EXPORTED)
         baseline = capture(queries, size=size)
         _isolate(destination, queries.one(inventory.PHYSICAL)[0])

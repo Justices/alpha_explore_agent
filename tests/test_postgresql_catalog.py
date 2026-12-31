@@ -343,14 +343,19 @@ class PostgreSQLCatalogTests(unittest.TestCase):
     def test_only_dedicated_roles_have_publication_and_evidence_permissions(self):
         for role in ("catalog_reader", "catalog_writer", "catalog_evidence"):
             row = self.admin.execute(
-                """SELECT has_table_privilege(%s,'ar.evidence_blob','SELECT'),
-                          has_table_privilege(%s,'ar.platform_field','DELETE'),
-                          has_column_privilege(%s,'ar.platform_account','reconciled','UPDATE'),
-                          has_function_privilege(%s,'ar.publish_catalog(uuid,text,uuid,timestamptz,timestamptz,bytea,jsonb,integer,boolean)','EXECUTE'),
-                          has_function_privilege(%s,'ar.read_catalog_input(uuid,uuid,uuid,text,text,text,text)','EXECUTE')""",
-                (role,) * 5,
+                """SELECT has_table_privilege(%(role)s,'ar.platform_field','SELECT'),
+                          has_table_privilege(%(role)s,'ar.platform_field','DELETE'),
+                          has_column_privilege(%(role)s,'ar.platform_account','settings_bytes','UPDATE'),
+                          has_column_privilege(%(role)s,'ar.platform_account','reconciled','UPDATE'),
+                          has_table_privilege(%(role)s,'ar.evidence_blob','SELECT'),
+                          has_table_privilege(%(role)s,'ar.evidence_blob','INSERT'),
+                          has_table_privilege(%(role)s,'ar.evidence_payload','SELECT'),
+                          has_table_privilege(%(role)s,'ar.research_evidence','INSERT'),
+                          has_table_privilege(%(role)s,'ar.research_evidence','UPDATE,DELETE')""",
+                {"role": role},
             ).fetchone()
-            self.assertEqual(row, (False, False, False, role == "catalog_writer", role == "catalog_evidence"))
+            writer, evidence = role == "catalog_writer", role == "catalog_evidence"
+            self.assertEqual(row, (True, writer, writer, False, False, evidence, evidence, evidence, False), role)
 
     def test_rejected_connection_never_logs_the_deployment_identity(self):
         env = {**self.env, "ALPHA_RESEARCH_DB_READ_DSN": self.dsn + " user=private_unknown_role"}
@@ -391,8 +396,9 @@ class PostgreSQLCatalogTests(unittest.TestCase):
             def attempt(_):
                 document = self.runtime.catalog_maintenance.fetch_complete(OPERATORS, binding)
                 try:
+                    # Writers acquire the account lock when entering the transaction.
+                    barrier.wait(timeout=10)
                     with database.transaction(readonly=False) as session:
-                        barrier.wait(timeout=10)
                         CatalogPublisher(session).publish_catalog(original, document)
                     return "COMMITTED"
                 except CatalogStorageError as exc:
@@ -401,10 +407,11 @@ class PostgreSQLCatalogTests(unittest.TestCase):
                 self.assertCountEqual(workers.map(attempt, range(2)), ["40001", "COMMITTED"])
         with closing(Transactions(self.env["ALPHA_RESEARCH_DB_READ_DSN"], binding,
                                   target=RoleTarget.configured(self.env["ALPHA_RESEARCH_DB_TARGET"], "READ"))) as database:
+            current = self.page(OPERATORS)["version"]
             with self.assertRaisesRegex(CatalogStorageError, "DATABASE_ACCESS_DENIED"):
                 with database.transaction(readonly=False) as session:
                     CatalogPublisher(session).publish_catalog(
-                        original, self.runtime.catalog_maintenance.fetch_complete(OPERATORS, binding))
+                        current, self.runtime.catalog_maintenance.fetch_complete(OPERATORS, binding))
             with database.transaction(readonly=True) as session:
                 from alpha_research.state.postgresql.sql import Statement
                 self.assertEqual(session.queries.one(Statement("SHOW transaction_read_only"))["transaction_read_only"], "on")

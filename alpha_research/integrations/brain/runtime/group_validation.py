@@ -5,24 +5,21 @@ from alpha_research.domain.simulation_limits import GROUP_SIZE
 from alpha_research.integrations.brain.common import PlatformError
 from alpha_research.integrations.brain.runtime.admission import SimulationAdmission
 from alpha_research.integrations.brain.runtime.settings import SimulationSettings
-from alpha_research.simulation.cache import BacktestCache
-from alpha_research.simulation.platform_cache import cache_record, submission_key
+from alpha_research.simulation.platform_cache import member_fingerprints, submission_key
 from alpha_research.simulation.settings import simulation_payload
 from alpha_research.domain.inline_secrets import refuse_inline_secrets
 from alpha_research.state.fingerprint import fingerprint_json
 
 
 def _member(request, variant, payload, validation, kind):
-    regular = payload["type"] == "REGULAR"
-    history = BacktestCache.fingerprint(**cache_record(payload)) if regular else None
-    settings = request["settings"]
-    local = (BacktestCache.fingerprint(payload["regular"], request["dataset_id"], settings, settings)
-             if kind in {"regular", "diagnostic"} else None)
+    history, local = member_fingerprints(
+        payload, dataset_id=request["dataset_id"],
+        settings=request["settings"] if kind in {"regular", "diagnostic"} else None,
+    )
     return {
         "variant": variant, "validation": validation, "fields": validation.get("fields", []),
         "payload": payload, "payload_sha": fingerprint_json(payload), "key_sha": submission_key(payload),
-        "history": None if history is None else f"{history:016x}",
-        "local": None if local is None else f"{local:016x}",
+        "history": history, "local": local,
     }
 
 

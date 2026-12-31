@@ -8,6 +8,7 @@ import { useWorkbenchStore } from '../../shared/state/workbench.js'
 import { localTime } from '../../shared/ui/research-labels.js'
 import { listModels, saveCredentials, issueTaskAction, readQueueAction } from '../../shared/api/research.js'
 import StatePanel from '../../shared/ui/StatePanel.vue'
+import { confirmAction } from '../../shared/ui/confirm.js'
 import CapacitySummary from '../../shared/ui/CapacitySummary.vue'
 import LaunchMonitorPanel from '../research/LaunchMonitorPanel.vue'
 import BrainLogin from './BrainLogin.vue'
@@ -44,8 +45,17 @@ const queueOperation=ref(pendingSlot.get())
 async function queueAction(action){
   if(queueBusy.value||store.errors.slots)return
   const expected=queue.value?.queue_revision
-  if(action==='resume-queue' && (!Number.isSafeInteger(expected) || queueOperation.value ||
-      !window.confirm('解除本次账号暂停并检查当前项目队列？')))return
+  if(action==='resume-queue'){
+    if(!Number.isSafeInteger(expected) || queueOperation.value)return
+    const ok=await confirmAction({
+      title:'恢复任务队列',
+      message:'解除本次账号暂停并检查当前项目队列？',
+      details:[{label:'当前队列版本',value:expected,mono:true}],
+      tone:'warning',
+      confirmText:'确认恢复队列'
+    })
+    if(!ok||queueBusy.value||store.errors.slots||queue.value?.queue_revision!==expected||queueOperation.value)return
+  }
   queueBusy.value=true;queueError.value=''
   try{
     if(action==='check-queue')await issueTaskAction({action})

@@ -1,54 +1,144 @@
 /* Keep teleported menus and drawers on the same palette as the page. */
 html.dark {
-  --el-font-family: system-ui, "Microsoft YaHei", sans-serif;
-  --el-bg-color-page: var(--bg);
-  --el-bg-color: var(--panel);
-  --el-bg-color-overlay: #172335;
-  --el-fill-color-blank: #0e1725;
+  --el-font-family: var(--font-sans);
+  --el-bg-color-page: var(--bg-canvas);
+  --el-bg-color: var(--bg-surface);
+  --el-bg-color-overlay: var(--bg-elevated);
+  --el-fill-color-blank: var(--bg-sunken);
   --el-fill-color: #22334a;
   --el-fill-color-light: #1c2b40;
   --el-fill-color-lighter: #1a2638;
   --el-fill-color-dark: #2a3b53;
-  --el-text-color-primary: var(--text);
-  --el-text-color-regular: #cbd8e8;
-  --el-text-color-secondary: var(--muted);
-  --el-text-color-placeholder: #899bb3;
-  --el-text-color-disabled: #8193ab;
-  --el-border-color: #34465e;
-  --el-border-color-light: var(--line);
-  --el-border-color-lighter: var(--line);
-  --el-border-color-hover: #5e8298;
-  --el-border-radius-base: 8px;
-  --el-color-primary: var(--teal);
-  --el-color-primary-light-3: #80edda;
-  --el-color-primary-light-5: #419f94;
-  --el-color-primary-light-7: #295e5c;
-  --el-color-primary-light-8: #1f4647;
-  --el-color-primary-light-9: #143638;
-  --el-color-primary-dark-2: #43c9b4;
-  --el-color-success: #68dfbb;
-  --el-color-success-light-9: #153c38;
-  --el-color-success-light-8: #24564f;
-  --el-color-warning: #f4ca79;
-  --el-color-warning-light-9: #392e20;
-  --el-color-warning-light-8: #614b2e;
-  --el-color-info: #b4c7df;
-  --el-color-info-light-9: #1b2a3f;
-  --el-color-info-light-8: #30435f;
-  --el-color-danger: var(--red);
-  --el-color-error: var(--red);
-  --el-color-error-light-9: #3a202c;
+  --el-text-color-primary: var(--text-primary);
+  --el-text-color-regular: var(--text-regular);
+  --el-text-color-secondary: var(--text-secondary);
+  --el-text-color-placeholder: var(--text-placeholder);
+  --el-text-color-disabled: var(--text-disabled);
+  --el-border-color: var(--border-default);
+  --el-border-color-light: var(--border-subtle);
+  --el-border-color-lighter: var(--border-subtle);
+  --el-border-color-hover: var(--border-hover);
+  --el-border-radius-base: var(--radius-md);
+  --el-color-primary: var(--color-primary);
+  --el-color-primary-light-3: var(--color-primary-hover);
+  --el-color-primary-light-5: var(--color-primary-mid);
+  --el-color-primary-light-7: var(--color-primary-soft-3);
+  --el-color-primary-light-8: var(--color-primary-soft-2);
+  --el-color-primary-light-9: var(--color-primary-soft);
+  --el-color-primary-dark-2: var(--color-primary-active);
+  --el-color-success: var(--color-success);
+  --el-color-success-light-9: var(--color-success-soft);
+  --el-color-success-light-8: var(--color-success-soft-2);
+  --el-color-warning: var(--color-warning);
+  --el-color-warning-light-9: var(--color-warning-soft);
+  --el-color-warning-light-8: var(--color-warning-soft-2);
+  --el-color-info: var(--color-info);
+  --el-color-info-light-9: var(--color-info-soft);
+  --el-color-info-light-8: var(--color-info-soft-2);
+  --el-color-danger: var(--color-danger);
+  --el-color-error: var(--color-danger);
+  --el-color-error-light-9: var(--color-danger-soft);
   --el-mask-color: rgb(4 9 17 / 66%);
 }
 
 html.dark .el-button--primary:not(.is-text,.is-link,.is-plain) {
-  --el-button-text-color:#06241f;
-  --el-button-hover-text-color:#06241f;
-  --el-button-active-text-color:#06241f;
+  --el-button-text-color: var(--text-on-accent);
+  --el-button-hover-text-color: var(--text-on-accent);
+  --el-button-active-text-color: var(--text-on-accent);
   --el-button-disabled-text-color:#b1c9c7;
   --el-button-disabled-bg-color:#24444b;
   --el-button-disabled-border-color:#24444b;
   font-weight:650;
+}
+
+html.dark .el-button--warning:not(.is-text,.is-link,.is-plain) {
+  --el-button-text-color: #241907;
+  --el-button-hover-text-color: #241907;
+  --el-button-active-text-color: #241907;
+  font-weight: 650;
+}
+
+html.dark .el-button--danger:not(.is-text,.is-link,.is-plain) {
+  --el-button-text-color: #2c0910;
+  --el-button-hover-text-color: #2c0910;
+  --el-button-active-text-color: #2c0910;
+  font-weight: 650;
+}
+
+html.dark .el-message-box.workbench-confirm {
+  width: min(480px, calc(100vw - 24px));
+  max-width: calc(100vw - 24px);
+  padding: 18px 20px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-lg);
+}
+.workbench-confirm .el-message-box__title {
+  color: var(--text-primary);
+  font-size: 16px;
+  font-weight: 650;
+}
+.workbench-confirm .el-message-box__content {
+  color: var(--text-regular);
+  font-size: 14px;
+  line-height: 1.6;
+  padding-block: 10px 14px;
+}
+.workbench-confirm__body {
+  display: grid;
+  gap: 10px;
+}
+.workbench-confirm__body p {
+  margin: 0;
+  color: var(--text-regular);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.workbench-confirm__warning {
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-warning-soft-2);
+  background: var(--color-warning-soft);
+  color: var(--color-warning);
+  font-size: 13px;
+}
+.workbench-confirm__warning--danger {
+  border-color: rgb(255 156 170 / 40%);
+  background: var(--color-danger-soft);
+  color: var(--color-danger);
+}
+.workbench-confirm__details {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 6px 12px;
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-sunken);
+  font-size: 13px;
+}
+.workbench-confirm__details dt {
+  color: var(--text-secondary);
+}
+.workbench-confirm__details dd {
+  margin: 0;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+.workbench-confirm__details dd.mono {
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+.workbench-confirm .el-message-box__btns {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+html.dark .el-message {
+  background: var(--bg-elevated);
+  border-color: var(--border-default);
 }
 .el-button+.el-button{margin-left:0}
 .el-button>span,.el-alert__content,.el-checkbox__label,.el-radio__label{min-width:0;overflow-wrap:anywhere}

@@ -28,6 +28,10 @@ def run_disposition(args):
 
 def run_application(args, arguments):
     command = args.command
+    if command == "sync-backtest-cache":
+        from alpha_research.application.history import sync_backtest_cache
+
+        return sync_backtest_cache()
     if command in ("abandon-group", "settle-probe", "settle-batch"):
         return run_disposition(args)
     if command in {"knowledge", "evidence-validity"}:

@@ -2,7 +2,8 @@
 
 import re
 
-from alpha_research.integrations.brain.common import PlatformError, SIMULATION_TERMINAL_FAILURES
+from alpha_research.domain.simulation_limits import SIMULATION_TERMINAL_FAILURES
+from alpha_research.integrations.brain.common import PlatformError
 from alpha_research.integrations.brain.runtime.evidence import simulation_path
 from alpha_research.simulation.tags import research_tags
 from alpha_research.simulation.members import member_payload, readback_metrics, verify_definition

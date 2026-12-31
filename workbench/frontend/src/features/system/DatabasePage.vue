@@ -5,6 +5,7 @@ import 'element-plus/es/components/dialog/style/css'
 import {useWorkbenchStore} from '../../shared/state/workbench.js'
 import {databasePage, deleteDatabaseTask, exportDatabaseRecord} from '../../shared/api/database.js'
 import {localTime, simulationStatusLabel, statusLabel} from '../../shared/ui/research-labels.js'
+import CopyText from '../../shared/ui/CopyText.vue'
 import StatePanel from '../../shared/ui/StatePanel.vue'
 import DataTable from '../../shared/ui/DataTable.vue'
 
@@ -30,14 +31,6 @@ const fields = {
   field_count:'平台字段数',cached_field_count:'缓存字段数',fields_status:'字段目录状态',
   fields_observed_at:'字段采集时间',observed_at:'目录采集时间',alpha_count:'Alpha 数量',type:'字段类型',coverage:'覆盖率',description:'说明',diagnostic_at:'诊断时间'
 }
-const states = {
-  running:'运行中',recovering:'恢复中',completed:'已完成',queued:'排队中',pending:'待处理',stopped:'已停止',
-  failed:'失败',cancelled:'已取消',unresolved:'待核对',execution_unknown:'执行状态未知',deleted:'已受理，已删除',
-  admitted:'已受理',UNKNOWN:'未知',IN_FLIGHT:'处理中',SUBMITTING:'发送中',SUBMITTED:'已发送',COMPLETE:'已返回',
-  TERMINAL_FAILURE:'回测失败',PROVEN_UNSENT:'确认未发送',READ_BACK:'已读回',EVALUATION_PENDING:'待审核',
-  current:'有效',expired:'已过期',MISSING:'缺少画像',STALE:'定义已变化',RECHECK:'需复核',
-  PROPOSED:'已生成',REUSED:'已复用',CONFLICT:'版本冲突',PARTIAL:'部分完成',READY:'就绪'
-}
 const columns = [
   {key:'label',label:'对象',required:true},{key:'state',label:'状态',required:true},
   {key:'summary',label:'关键信息'}, {key:'stamp',label:'记录时间'}, {key:'actions',label:'操作',required:true}
@@ -52,7 +45,9 @@ let controller
 function show(value) {
   if(Array.isArray(value))return value.map(show).join('、') || '无'
   if(typeof value==='object' && value)return value.dataset_id || value.id || JSON.stringify(value)
-  return value === true ? '是' : value === false ? '否' : states[value] || String(value)
+  if(value === true)return '是'
+  if(value === false)return '否'
+  return typeof value==='string' ? statusLabel(value) : String(value)
 }
 function recordState(row) {
   if (area.value==='tasks') return statusLabel(row.state)
@@ -160,7 +155,7 @@ async function remove(){
       <template #detail="{row}">
         <details><summary>查看明细</summary>
           <dl><div v-for="[key,value] in details(row)" :key="key"><dt>{{fields[key]}}</dt><dd>{{show(value)}}</dd></div>
-            <div><dt>记录编号</dt><dd>{{row.identity}}</dd></div>
+            <div><dt>记录编号</dt><dd><CopyText :value="row.identity" label="复制记录编号" /></dd></div>
           </dl>
         </details>
       </template>

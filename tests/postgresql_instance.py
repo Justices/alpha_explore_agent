@@ -13,7 +13,12 @@ from alpha_research.state.paths import expand_path
 from scripts.install_postgresql import CATALOG_ROLES, TASK_ROLES, install
 
 
-SQL = Path(__file__).resolve().parents[1] / "design" / "postgresql"
+def fixture_records(admin, account, project):
+    """Use the same transaction-bound record adapter with a disposable database owner."""
+    from alpha_research.state.postgresql.pool import Queries
+    from alpha_research.state.postgresql.records import ResearchRecords
+
+    return ResearchRecords(Queries(admin), account, project)
 
 
 @contextmanager
@@ -46,7 +51,6 @@ def temporary_postgres(*, task_services=False, restore_checks=None, empty=False)
                     connection.execute(f"CREATE ROLE {role} LOGIN")
                 if not empty:
                     install(connection, task_services=task_services)
-                    connection.execute((SQL / "contract_examples.sql").read_text(encoding="utf-8"))
                 yield dsn, connection
         finally:
             run("pg_ctl", "-D", data, "-w", "-m", "fast", "stop")

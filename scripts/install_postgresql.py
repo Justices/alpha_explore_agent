@@ -1,10 +1,11 @@
 """Deploy one fresh PostgreSQL research schema. No migration, role creation or account reconciliation."""
 
-from contextlib import closing
 import argparse
 import os
-from pathlib import Path
 import sys
+from contextlib import closing
+from importlib.resources import files
+from pathlib import Path
 
 from alpha_research.domain.catalog_storage import CatalogBinding
 from alpha_research.knowledge.common import rule_document
@@ -13,23 +14,20 @@ from alpha_research.state.postgresql.pool import deployment_connection
 from alpha_research.state.postgresql.roles import CATALOG, TASKS
 
 
-_MODULE = Path(__file__).resolve()
-_WHEEL = _MODULE.parent.name == "db_admin"
-_ASSETS = _MODULE.parents[1] / ("resources" if _WHEEL else "design")
-SQL = _ASSETS / "postgresql"
+_RESOURCES = files("alpha_research") / "resources"
+SQL = _RESOURCES / "postgresql"
 CATALOG_ROLES = tuple(CATALOG.values())
 TASK_ROLES = tuple(TASKS.values())
-SERVICES = ("task", "batch", "model", "simulation", "profile", "workbench", "auxiliary", "knowledge")
 
 
-def release_scripts(*, task_services=True, root=SQL):
+def release_scripts(*, task_services=True):
     roles = CATALOG_ROLES + (TASK_ROLES if task_services else ())
     scripts = ["research_schema", "catalog_access"]
     if task_services:
-        scripts.extend([name + "_service" for name in SERVICES] + ["task_access", "brain_workspace_access"])
+        scripts.append("task_access")
     statements = []
     for name in scripts:
-        source = (root / (name + ".sql")).read_text(encoding="utf-8")
+        source = (SQL / (name + ".sql")).read_text(encoding="utf-8")
         if name.endswith("_access"):
             for role in roles:
                 source = source.replace(f':"{role}"', role)
@@ -44,9 +42,14 @@ def install(connection, *, task_services=True, binding=None):
 
 
 def rules():
-    rules = {"canonical": (_ASSETS if _WHEEL else _ASSETS.parent) / "AGENTS.md",
-             "scope": _ASSETS / "RESEARCH_SCOPE.md"}
-    return [rule_document(name, path.read_bytes()) for name, path in rules.items()]
+    module = Path(__file__).resolve()
+    if module.parent.name == "db_admin":
+        root = scope = _RESOURCES
+    else:
+        root = module.parents[1]
+        scope = root / "design"
+    return [rule_document("canonical", (root / "AGENTS.md").read_bytes()),
+            rule_document("scope", (scope / "RESEARCH_SCOPE.md").read_bytes())]
 
 
 def deployment_binding(environment):

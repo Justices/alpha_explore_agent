@@ -18,7 +18,7 @@ class CognitionAdmissionTests(ProfileCase):
             running.append(task)
             self.assertEqual(task["reserved_slots"], 0)
         self.assertEqual(self.occupied(), 8)
-        self.assertEqual(self.sql("SELECT zero_slot_tasks FROM ar.account_capacity WHERE account_id=%s"), 2)
+        self.assertEqual(self.reader.capacity()["zero_slot_tasks"], 2)
         self.preview(operation_id=uuid4().hex)
         third = self.accept()
         with self.assertRaises(TaskStorageError):

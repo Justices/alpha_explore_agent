@@ -3,6 +3,8 @@
 import hashlib
 import json
 
+from alpha_research.simulation.cache import BacktestCache
+
 
 def _normalize(value):
     if isinstance(value, dict):
@@ -19,6 +21,19 @@ def cache_record(payload):
     return {"expression": payload["regular"], "dataset_id": "PLATFORM_REGULAR",
             "scope": {key: settings[key] for key in ("region", "delay", "universe")},
             "settings": settings}
+
+
+def platform_fingerprint(payload):
+    return f"{BacktestCache.fingerprint(**cache_record(payload)):016x}"
+
+
+def member_fingerprints(payload, *, dataset_id=None, settings=None):
+    """Account history covers Regular requests. Local history belongs to a frozen field pool."""
+    history = platform_fingerprint(payload) if payload["type"] == "REGULAR" else None
+    local = None
+    if settings is not None:
+        local = f"{BacktestCache.fingerprint(payload['regular'], dataset_id, settings, settings):016x}"
+    return history, local
 
 
 def submission_key(payload):

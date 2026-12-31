@@ -3,6 +3,8 @@ from alpha_research.domain.catalog_storage import CATALOG_KINDS
 from alpha_research.domain.task_execution import DATABASE_REPORTS
 
 def register_maintenance_commands(sub):
+    sub.add_parser("sync-backtest-cache", allow_abbrev=False,
+                   help="只读同步当前 BRAIN 账号的 IS 和 OS 历史，登记已完成的 Regular 回测指纹")
     for name in ("abandon-group", "settle-probe"):
         command = sub.add_parser(name, allow_abbrev=False, help="依据原任务和回测组回执处置，禁止重新派发")
         command.add_argument("--request", required=True, help="包含操作号、原代次与修订的 JSON")

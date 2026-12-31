@@ -115,14 +115,24 @@ class DatabaseCase(unittest.TestCase):
 
     def external_occupancy(self, slots):
         """A later observation may exhaust capacity while the current task holds its allocation."""
-        from alpha_research.state.fingerprint import canonical_json_bytes
-
         stamp = "2025-12-01T11:22:33.000000Z"
-        body = canonical_json_bytes(occupancy_snapshot(self.account, {"checked_at": stamp},
-                                                       ["2099-01-01T00:00:00Z"] * slots))
-        self.admin.execute("""SELECT ar.task_proof(%s,%s,'platform_account',%s,%s,'brain_occupancy_check',%s,
-            protocol=>'brain_occupancy_check_v2',metadata=>%s::jsonb)""",
-            (self.account, self.project, str(self.account), stamp, body, body.decode()))
+        body = occupancy_snapshot(self.account, {"checked_at": stamp}, ["2099-01-01T00:00:00Z"] * slots)
+        self.record_occupancy(stamp, body)
+
+    def record_occupancy(self, stamp, body, account=None):
+        from tests.postgresql_instance import fixture_records
+
+        with self.admin.transaction():
+            db = fixture_records(self.admin, account or self.account, self.project)
+            db.proof("platform_account", db.account_id, stamp, "brain_occupancy_check", body,
+                     protocol="brain_occupancy_check_v2", metadata=body)
+
+    def proof_body(self, kind, **keys):
+        from tests.postgresql_instance import fixture_records
+
+        db = fixture_records(self.admin, self.account, self.project)
+        ref = db.require("research_evidence", project_id=db.project_id, kind=kind, **keys)
+        return db.doc(ref["evidence_id"])
 
     def action(self, task_id):
         row = self.reader.inspect(task_id)
@@ -177,7 +187,7 @@ class DatabaseCase(unittest.TestCase):
         return self.admin.execute(query, (self.account, *args)).fetchone()[0]
 
     def occupied(self):
-        return self.sql("SELECT occupied FROM ar.account_capacity WHERE account_id=%s")
+        return self.reader.capacity()["occupied"]
 
     def refresh(self, key):
         return self.catalog.refresh(key, self.runtime.catalog_maintenance)["version"]

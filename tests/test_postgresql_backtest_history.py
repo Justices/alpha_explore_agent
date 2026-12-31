@@ -1,0 +1,113 @@
+"""Account history from verified GETs through the actual submission gates."""
+
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
+
+from alpha_research.application.database import database_scope
+from alpha_research.application.history import synchronize_account_history
+from alpha_research.cli_commands.parser import build_parser
+from alpha_research.domain.task_execution import TaskStorageError
+from alpha_research.integrations.brain.runtime import history
+from alpha_research.simulation.settings import simulation_payload
+from alpha_research.state.postgresql.simulations import SimulationStore
+from tests.database_case import DatabaseCase
+from tests.postgresql_instance import fixture_records
+
+
+class AccountHistoryTests(DatabaseCase):
+    def sync(self, pages, details=None):
+        def respond(method, path):
+            self.assertEqual(method, "GET")
+            url = urlsplit(path)
+            if url.path.startswith("/alphas/"):
+                body = details[url.path]
+            else:
+                self.assertEqual(url.path, "/users/self/alphas")
+                params = {k: v[0] for k, v in parse_qs(url.query).items()}
+                if callable(pages):
+                    body = pages(params)
+                else:
+                    rows = pages[params["stage"]]
+                    body = dict(results=rows, count=len(rows))
+            return SimpleNamespace(status_code=200, json=lambda: body)
+
+        with patch.object(self.client, "request", side_effect=respond), database_scope(self.env) as db:
+            return synchronize_account_history(self.runtime, db)
+
+    def regular(self, alpha="A"):
+        return dict(simulation_payload("REGULAR", self.settings, self.variant()), id=alpha)
+
+    def test_completed_regular_only_replay_and_precharge_deduplication(self):
+        self.assertEqual(build_parser().parse_args(["sync-backtest-cache"]).command, "sync-backtest-cache")
+        self.setup_groups()
+        version = self.seed()
+        _, grant = self.start()
+        self.schedule.freeze_scope(grant)
+        batch = self.dispatch(grant, self.schedule.reserve(grant, batch_id="history"), version)
+        self.seal_transport_plan(grant, batch, self.settings, "one", [self.variant()])
+        packet = self.groups.publish(grant, batch, group_key="one", settings=self.settings, variants=[self.variant()])
+        prepared = self.groups.prepare(grant, batch, packet)
+        rows = {"IS": [{"id": "A"}, {"id": "B", "type": "SUPER"}], "OS": [self.regular()]}
+        detail = {"/alphas/A": self.regular()}
+        first = self.sync(rows, detail)
+        self.assertEqual(first["scanned"], {"IS": 2, "OS": 1})
+        self.assertEqual((first["indexed"], first["skipped"], first["duplicate_across_stages"]), (1, 1, 1))
+        self.assertEqual(self.sync(rows, detail)["indexed"], 0)
+        db = fixture_records(self.admin, self.account, self.project)
+        proof = db.require("research_evidence", owner_kind="account", project_id=db.project_id, kind="history_sync")
+        self.assertEqual(db.doc(proof["evidence_id"])["entries"][0]["alpha_id"], "A")
+        self.assertEqual(db.require("backtest_fingerprint", domain_key="PLATFORM_REGULAR")["source_id"],
+                         proof["evidence_id"])
+        with self.assertRaises(TaskStorageError):
+            self.groups.charge(grant, batch, prepared)
+        self.assertIsNone(self.groups.read(grant.research_id, "one")["charged_at"])
+        self.assertFalse(db.exists("submission_attempt"))
+
+    def test_intervening_sync_blocks_original_sender_without_marking_or_freeing_its_slot(self):
+        grant, charged = self.charged()
+        mark = SimulationStore.mark
+
+        def sync_then_mark(store, *args):
+            self.assertEqual(self.sync({"IS": [self.regular()], "OS": []})["indexed"], 1)
+            self.assertEqual(self.reader.inspect(self.task["task_id"])["pending_groups"], 1)
+            return mark(store, *args)
+
+        with patch.object(SimulationStore, "mark", sync_then_mark):
+            result = self.groups.submit(grant, charged)
+        self.assertIsNone(result["marker_id"])
+        self.assertEqual((result["attempt_status"], result["charged_at"]), ("PROVEN_UNSENT", charged["charged_at"]))
+        self.assertEqual(self.reader.inspect(self.task["task_id"])["pending_groups"], 0)
+        self.assertEqual(self.posts, [])
+
+    def test_missing_page_rejects_entire_scan_and_incomplete_definition_stays_unresolved(self):
+        self.setup_groups()
+        with self.assertRaisesRegex(TaskStorageError, "HISTORY_PAGE_INCOMPLETE"):
+            self.sync(lambda p: dict(count=1, results=[self.regular()] if p["stage"] == "IS" else []))
+        self.assertEqual(self.sql("SELECT count(*) FROM ar.backtest_fingerprint WHERE account_id=%s"), 0)
+        missing = self.regular()
+        del missing["settings"]["delay"]
+        result = self.sync({"IS": [missing], "OS": []}, {"/alphas/A": missing})
+        self.assertEqual((result["status"], result["indexed"]), ("PARTIAL", 0))
+        self.assertEqual(result["unresolved"], [dict(alpha_id="A", stage="IS", reason="HISTORY_DEFINITION_INCOMPLETE")])
+
+    def test_partition_capped_history_and_detect_unsplittable_window(self):
+        self.setup_groups()
+        base = datetime.now(timezone.utc) - timedelta(days=6)
+        records = [dict(self.regular(str(i)), dateCreated=base + timedelta(days=i)) for i in range(4)]
+
+        def capped(params):
+            start = datetime.fromisoformat(params.get("dateCreated>", "2000-01-01T00:00:00Z"))
+            end = datetime.fromisoformat(params["dateCreated<"])
+            matches = [dict(row, dateCreated=row["dateCreated"].isoformat()) for row in records
+                       if params["stage"] == "IS" and start < row["dateCreated"] < end]
+            return dict(count=min(2, len(matches)), results=matches[:2])
+
+        with patch.object(history, "HISTORY_CAP", 2):
+            result = self.sync(capped)
+            self.assertEqual((result["scanned"], result["eligible"], result["indexed"]), ({"IS": 4, "OS": 0}, 4, 1))
+            for row in records:
+                row["dateCreated"] = base
+            with self.assertRaisesRegex(TaskStorageError, "HISTORY_WINDOW_UNRESOLVED"):
+                self.sync(capped)

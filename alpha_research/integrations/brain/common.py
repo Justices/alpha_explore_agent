@@ -18,11 +18,6 @@ class PlatformNetworkError(PlatformError):
         super().__init__(NETWORK_FAILURE_MESSAGES[code])
 
 
-SIMULATION_TERMINAL_FAILURES = frozenset({
-    "ERROR", "FAIL", "FAILED", "CANCELLED", "CANCELED", "REJECTED", "KILLED",
-})
-
-
 def path_component(value, label):
     if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", value):
         raise PlatformError(f"invalid {label}")

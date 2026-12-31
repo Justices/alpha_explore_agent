@@ -1,4 +1,4 @@
-import {choose,chooseScope,dropdown} from './controls.js'
+import {choose,chooseScope,confirmModal,dropdown} from './controls.js'
 import { test, expect } from '@playwright/test'
 import { mockPage, mockDatasetPage } from './mock-pages.js'
 
@@ -372,14 +372,13 @@ test('diagnostic fill submits only after confirmation and keeps the source resul
   await modal.getByText(/待补测 9 条/).click()
   await expect(modal.locator('.fd-missing')).toContainText('距上次变化 < 21 日')
   await expect(modal.locator('.fd-missing')).not.toContainText('距上次变化 < 5 日')
-  page.once('dialog',dialog=>dialog.dismiss())
   await action.click()
+  await confirmModal(page,{accept:false})
   expect(posts).toHaveLength(0)
-  page.once('dialog',async dialog=>{
-    expect(dialog.message()).toContain('真实诊断回测')
-    await dialog.accept()
-  })
   await action.click()
+  await confirmModal(page,{assert:async dialog=>{
+    await expect(dialog).toContainText('真实诊断回测')
+  }})
   await expect(modal.getByRole('link',{name:'查看补测任务'})).toHaveAttribute('href',new RegExp('/tasks/'+receiptId+'$'))
   await expect(action).toHaveCount(0)
   await expect(modal).toContainText('六维诊断未完成')

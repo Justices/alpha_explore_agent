@@ -5,8 +5,19 @@ from dataclasses import dataclass
 from . import Statement
 
 
-READ_CATALOG_INPUT = Statement("SELECT * FROM ar.read_catalog_input(%s,%s,%s,%s,%s,%s,%s)")
-FREEZE_CATALOG_INPUT = Statement("SELECT ar.freeze_catalog_input(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s::text[]) AS id")
+READ_CATALOG_INPUT = Statement("""
+    SELECT e.*, b.body, m.member_keys, m.source_ordinals, m.definitions
+    FROM ar.research_evidence e JOIN ar.evidence_payload b USING(account_id,evidence_id,bytes_sha)
+    CROSS JOIN LATERAL (
+        SELECT array_agg(i.member_key ORDER BY i.member_pos) AS member_keys,
+               array_agg(i.source_ordinal ORDER BY i.member_pos) AS source_ordinals,
+               array_agg(i.definition_sha::text ORDER BY i.member_pos) AS definitions
+        FROM ar.evidence_member i WHERE i.account_id=e.account_id AND i.evidence_id=e.evidence_id
+    ) m
+    WHERE e.account_id=%s AND e.project_id=%s AND e.evidence_id=%s
+      AND e.owner_kind=%s AND e.owner_id=%s AND e.usage_key=%s AND e.retention_key=%s
+      AND e.selection_mode IS NOT NULL
+""")
 
 # All fragments are closed sets of schema identifiers. Values always use parameters.
 _PARTITIONS = {
@@ -69,29 +80,17 @@ SCOPE = Statement("""
       AND region=%s AND delay=%s AND universe=%s
 """)
 DATASET = Statement("""
-    SELECT scope_id, dataset_key, settings_at, datasets_at, source_consistent
+    SELECT scope_id, dataset_key, settings_at, datasets_at, fields_parent_sha,
+           name, category_id, category_name, subcategory_id, subcategory_name
     FROM ar.current_dataset WHERE account_id=%s AND instrument_type='EQUITY'
       AND region=%s AND delay=%s AND universe=%s AND dataset_id=%s
 """)
 STATUS = Statement("""
-    SELECT observed_at, observed_at + interval '168 hours' AS expires_at,
-           ar.catalog_fresh_at(observed_at,t,'choice') AS choice_fresh,
-           ar.catalog_fresh_at(observed_at,t,'snapshot') AS snapshot_fresh,
-           ar.catalog_fresh_at(settings_at,t,'choice') AS scope_fresh,
-           ar.catalog_fresh_at(datasets_at,t,'choice') AS dataset_fresh,
-           ar.catalog_fresh_at(settings_at,t,'snapshot') AS scope_snapshot_fresh,
-           ar.catalog_fresh_at(datasets_at,t,'snapshot') AS dataset_snapshot_fresh
-    FROM ar.platform_catalog
-    CROSS JOIN (SELECT transaction_timestamp() AS t,
-                       %s::timestamptz AS settings_at, %s::timestamptz AS datasets_at) times
-    WHERE account_id=%s AND kind=%s AND catalog_id=%s
+    SELECT observed_at FROM ar.platform_catalog WHERE account_id=%s AND kind=%s AND catalog_id=%s
 """)
 SETTINGS = Statement("""
     SELECT setting_key,instrument_type,region,choices,value_type,
            min_value,max_value,default_value
     FROM ar.platform_simulation_setting WHERE account_id=%s
     ORDER BY setting_key,instrument_type,region
-""")
-PUBLISH = Statement("""
-    SELECT ar.publish_catalog(%s,%s,%s,%s,%s,%s,%s::jsonb,%s,true) AS observed_at
 """)

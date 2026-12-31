@@ -639,7 +639,7 @@ class PostgreSQLTasks(DatabaseCase):
             grant, batch_id="s", run_id="super", inputs={"objective": "combo"}, dispatch_id="d"
         )
         # Invalid partial intents cannot be persisted or reported as readbacks.
-        with self.assertRaises(psycopg.errors.NoDataFound):
+        with self.assertRaises(psycopg.errors.NotNullViolation):
             self.admin.execute(
                 "INSERT INTO ar.simulation_intent(account_id,research_id,status) VALUES(%s,%s,'READ_BACK')",
                 (self.account, grant.research_id),
@@ -788,10 +788,9 @@ class PostgreSQLTasks(DatabaseCase):
         self.assertEqual(seed["evidence"]["z"]["evidence"], preview["z"]["evidence"])
         self.assertEqual(seed, self.schedule.generation_progress(grant, batch)["input"])
         self.assertEqual(len(seed["knowledge_sources"]), 1)
-        for fn in ("consume_fields", "consume_advisories"):
-            self.assertFalse(self.admin.execute(
-                "SELECT has_function_privilege('task_dispatcher', %s, 'EXECUTE')",
-                (f"ar.{fn}(uuid,uuid,jsonb,text)",)).fetchone()[0])
+        from alpha_research.state.postgresql.permissions import ALLOWED
+        for internal in ("consume_fields", "consume_advisories"):
+            self.assertNotIn(internal, ALLOWED)
 
     def test_prestudy(self):
         from alpha_research.application.task_composition import open_database_profiles
@@ -910,11 +909,11 @@ class PostgreSQLTasks(DatabaseCase):
         }
         self.assertEqual(app.remove(removal)["cleanup"], "completed")
         self.assertEqual(len(app.report({"area": "tasks"})["rows"]), 1)
-        self.assertFalse(
-            self.admin.execute(
-                "SELECT has_function_privilege('task_reader','ar.read_group(uuid,uuid,text,text)','execute')"
-            ).fetchone()[0]
-        )
+        from alpha_research.state.postgresql.permissions import ALLOWED
+        self.assertNotIn("task_reader", ALLOWED["read_group"])
+        self.assertFalse(self.admin.execute(
+            "SELECT has_table_privilege('task_reader','ar.submission_attempt','INSERT,UPDATE')"
+        ).fetchone()[0])
         self.assertFalse((self.root / "state" / "workbench" / "records.json").exists())
 
     def test_lost_receipt(self):
@@ -1125,15 +1124,10 @@ class PostgreSQLTasks(DatabaseCase):
 
         def restored(dsn, connection):
             self.assertEqual(connection.execute(statement, (self.account,)).fetchone(), expected)
-            self.assertEqual(
-                connection.execute(
-                    "SELECT occupied FROM ar.account_capacity WHERE account_id=%s", (self.account,)
-                ).fetchone()[0],
-                capacity,
-            )
             with open_database_tasks(
                 environment={**self.env, "ALPHA_RESEARCH_DB_TASK_READ_DSN": dsn + " user=task_reader"}
             ) as reader:
+                self.assertEqual(reader.capacity()["occupied"], capacity)
                 self.assertEqual(reader.report("pending"), pending)
                 self.assertEqual(reader.inspect(self.task["task_id"]), snapshot)
             with psycopg.connect(dsn, user="task_reader", autocommit=True) as limited:
@@ -1316,8 +1310,7 @@ class PostgreSQLTasks(DatabaseCase):
         self.assertEqual(batch["round_no"], 2)
         self.assertEqual(batch, self.schedule.reserve(grant, batch_id="next"))
         self.assertEqual(batch["combination_id"], self.batch["combination_id"])
-        proof = self.sql("""SELECT ar.evidence_json(account_id,evidence_id) FROM ar.research_evidence
-                            WHERE account_id=%s AND kind='continuation_checkpoint'""")
+        proof = self.proof_body("continuation_checkpoint")
         self.assertEqual(proof["completed_batch_refs"], [self.batch["batch_id"]])
         self.assertEqual(proof["facts"]["next_combinations"], [batch["combination_id"]])
         self.assertEqual(proof["next_attempts"], [2])
@@ -2254,13 +2247,19 @@ class PostgreSQLTasks(DatabaseCase):
             self.assertEqual(json.loads(output)["rows"], [])
         self.assertEqual(self.client.calls, [])
         self.assertEqual(self.reader.inspect(queued["task_id"]), queued)
-        for role in ("task_reader", "task_supervisor", "task_dispatcher", "task_model"):
+        for role, writable in {
+            "task_reader": {},
+            "task_supervisor": {"task_execution": "iu", "platform_account": "i"},
+            "task_dispatcher": {"research_event": "i"},
+            "task_model": {"research_event": "i"},
+        }.items():
             for table in ("task_execution", "simulation_intent", "research_event", "platform_account"):
-                self.assertFalse(
-                    self.admin.execute(
-                        "SELECT has_table_privilege(%s,%s,'INSERT, UPDATE, DELETE')", (role, "ar." + table)
-                    ).fetchone()[0]
-                )
+                grants = self.admin.execute(
+                    "SELECT has_table_privilege(%s,%s,privilege) "
+                    "FROM unnest(ARRAY['INSERT','UPDATE','DELETE']) AS privilege", (role, "ar." + table)
+                ).fetchall()
+                self.assertEqual([r[0] for r in grants], [p in writable.get(table, "") for p in "iud"],
+                                 (role, table))
             self.assertFalse(
                 self.admin.execute(
                     "SELECT has_table_privilege(%s,'ar.evidence_blob','SELECT')", (role,)

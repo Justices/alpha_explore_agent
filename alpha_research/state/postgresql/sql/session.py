@@ -17,7 +17,16 @@ BINDING = Statement("""
            OR (a.source_type='LIVE' AND a.origin='https://api.worldquantbrain.com'
                AND split_part(p.project_key,'/brain/',2)=a.account_namespace))
 """)
-OPEN_BRAIN_WORKSPACE = Statement("SELECT ar.open_brain_workspace(%s,%s) AS project_key")
+FIND_PROJECT = Statement("SELECT project_id FROM ar.project WHERE project_key=%s")
+FIND_ACCOUNT = Statement("""
+    SELECT account_id FROM ar.platform_account WHERE origin=%s AND account_namespace=%s AND source_type=%s
+""")
+RULES = Statement("""
+    SELECT e.owner_id,e.usage_key,b.body FROM ar.research_evidence e
+        JOIN ar.evidence_payload b USING(account_id,evidence_id,bytes_sha)
+    WHERE e.project_id=%s AND e.kind='project_rule' AND e.owner_kind='project_rule'
+    ORDER BY e.saved_at DESC,e.evidence_id
+""")
 LOCK_KEY = Statement("SELECT hashtextextended(%s::text,0) AS key")
 TRY_LOCK = Statement("SELECT pg_try_advisory_lock(%s::bigint) AS ok")
 UNLOCK = Statement("SELECT pg_advisory_unlock(%s::bigint) AS ok")

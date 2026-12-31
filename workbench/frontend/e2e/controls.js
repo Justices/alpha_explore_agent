@@ -38,3 +38,12 @@ export async function chooseScope(page,region,delay,universe){
   await choose(page,'Delay',delay)
   await choose(page,'Universe',universe)
 }
+
+export async function confirmModal(page,{accept=true,assert}={}){
+  const dialog=page.locator('.workbench-confirm')
+  await expect(dialog).toBeVisible()
+  if(assert)await assert(dialog)
+  const selector=accept?'.el-message-box__btns .el-button:last-child':'.el-message-box__btns .el-button:first-child'
+  await dialog.locator(selector).click()
+  await expect(dialog).toBeHidden()
+}

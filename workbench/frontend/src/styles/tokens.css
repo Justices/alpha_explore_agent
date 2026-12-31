@@ -1,0 +1,82 @@
+/* Unified semantic design tokens for the Alpha Research Workbench (dark theme). */
+:root {
+  color-scheme: dark;
+
+  /* Background layers */
+  --bg-canvas: #0c111b;
+  --bg-sidebar: #101925;
+  --bg-surface: #121a28;
+  --bg-surface-alt: #101826;
+  --bg-elevated: #172335;
+  --bg-sunken: #0e1725;
+  --bg-hover: #1a293b;
+  --bg-active-soft: #173a3b;
+
+  /* Borders */
+  --border-subtle: #263447;
+  --border-default: #34465e;
+  --border-hover: #5e8298;
+  --border-accent: #2a6a67;
+
+  /* Text */
+  --text-primary: #edf3fb;
+  --text-regular: #cbd8e8;
+  --text-secondary: #96a7bd;
+  --text-placeholder: #899bb3;
+  --text-disabled: #8193ab;
+  --text-on-accent: #06241f;
+  --text-accent-bright: #75efda;
+
+  /* Semantic accents */
+  --color-primary: #59e3cc;
+  --color-primary-hover: #80edda;
+  --color-primary-active: #43c9b4;
+  --color-primary-soft: #143638;
+  --color-primary-soft-2: #1f4647;
+  --color-primary-soft-3: #295e5c;
+  --color-primary-mid: #419f94;
+
+  --color-success: #68dfbb;
+  --color-success-soft: #153c38;
+  --color-success-soft-2: #24564f;
+
+  --color-warning: #f4ca79;
+  --color-warning-soft: #392e20;
+  --color-warning-soft-2: #614b2e;
+
+  --color-danger: #ff9caa;
+  --color-danger-soft: #3a202c;
+
+  --color-info: #b4c7df;
+  --color-info-soft: #1b2a3f;
+  --color-info-soft-2: #30435f;
+
+  /* Spacing scale */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+
+  /* Radii */
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-pill: 999px;
+
+  /* Typography */
+  --font-sans: system-ui, "Microsoft YaHei", sans-serif;
+  --font-mono: ui-monospace, Consolas, monospace;
+
+  /* Legacy aliases kept for incremental migration across feature stylesheets */
+  --bg: var(--bg-canvas);
+  --panel: var(--bg-surface);
+  --line: var(--border-subtle);
+  --muted: var(--text-secondary);
+  --text: var(--text-primary);
+  --teal: var(--color-primary);
+  --red: var(--color-danger);
+
+  font: 14px/1.6 var(--font-sans);
+}

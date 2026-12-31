@@ -11,7 +11,6 @@ on:
     paths:
       - "workbench/**"
       - "alpha_research/**"
-      - "design/postgresql/**"
       - "design/RESEARCH_SCOPE.md"
       - "AGENTS.md"
       - "config*.json"
@@ -27,7 +26,6 @@ on:
     paths:
       - "workbench/**"
       - "alpha_research/**"
-      - "design/postgresql/**"
       - "design/RESEARCH_SCOPE.md"
       - "AGENTS.md"
       - "config*.json"

@@ -6,7 +6,7 @@
 | --- | --- |
 | 了解支持的研究范围和限制 | [研究范围](design/RESEARCH_SCOPE.md) · [项目契约](AGENTS.md) · [数据画像需求](design/DATA_PROFILE_REQUIREMENTS.md) |
 | 追踪任务、回测和资格判断 | [系统架构](design/CURRENT_DESIGN.md) · [中断后如何恢复](design/CURRENT_DESIGN.md#ar-recovery) |
-| 部署、升级或恢复研究库 | [PostgreSQL 操作指南](deploy/POSTGRESQL.md) |
+| 安装、重建或恢复研究库 | [PostgreSQL 操作指南](deploy/POSTGRESQL.md) |
 | 开发和运行工作台 | [前端指南](workbench/frontend/README.md) |
 | 核对测试覆盖和未决事项 | [验收记录](design/OFFLINE_VALIDATION.md) |
 

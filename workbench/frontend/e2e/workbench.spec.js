@@ -1,4 +1,4 @@
-import {checkboxControl,checkOption,choose,chooseScope,dropdown} from './controls.js'
+import {checkboxControl,checkOption,choose,chooseScope,confirmModal,dropdown} from './controls.js'
 import {pageByName} from '../src/app/navigation.js'
 import {mockPage,mockDatasetPage} from './mock-pages.js'
 import { test, expect } from '@playwright/test'
@@ -573,10 +573,10 @@ test('JSON export and merge import preserve v1 records and reject ID conflicts w
     alphas:[{id:'alpha-imported',caseId:'case-imported',name:'Imported Alpha',
       expression:'rank(close)',fields:'close',operators:'rank',metrics:{sharpe:1.4}}]
   }
-  page.once('dialog',dialog=>dialog.accept())
   await page.locator('input[type="file"]').setInputFiles({
     name:'records.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(imported))
   })
+  await confirmModal(page)
   await expect(page.locator('.notice[role="status"]')).toContainText('服务端原子保存成功')
   expect(writes).toHaveLength(1)
   expect(writes[0].headers['if-match']).toBe(recordEtag(initialRecords))
@@ -646,11 +646,11 @@ test('feedback review requires a note and explicit confirmation, then locks writ
   await expect(page.getByRole('alert')).toContainText('复核依据不能为空')
   expect(writes).toHaveLength(0)
   await page.getByLabel('复核依据（必填）').fill('已核对原任务冻结证据；仅作为建议性知识，不代表预测效应。')
-  page.once('dialog',dialog=>dialog.dismiss())
   await accept.click()
+  await confirmModal(page,{accept:false})
   expect(writes).toHaveLength(0)
-  page.once('dialog',dialog=>dialog.accept())
   await accept.click()
+  await confirmModal(page)
   await expect(page.locator('p.notice[role="status"]')).toContainText('REVIEW_RECORDED')
   await expect(page.getByText(/上次写入已发出或结果未知/)).toBeVisible()
   await expect(accept).toBeDisabled()
@@ -732,11 +732,11 @@ test('task stop requires confirmation and original task generation',async({page}
   await link.click()
   const button=page.getByRole('button',{name:'停止',exact:true})
   await expect(button).toBeEnabled()
-  page.once('dialog',dialog=>dialog.dismiss())
   await button.click()
+  await confirmModal(page,{accept:false})
   expect(writes).toHaveLength(0)
-  page.once('dialog',dialog=>dialog.accept())
   await button.click()
+  await confirmModal(page)
   await expect(page.locator('.notice[role="status"]')).toContainText('已提交停止请求，请核对任务状态。（运行中）')
   await expect(button).toHaveCount(0)
   expect(writes).toEqual([expect.objectContaining({path:'/api/tasks',payload:{action:'stop',task_id:'1'.repeat(32),launch_id:'2'.repeat(32),revision:'3'.repeat(64)}})])

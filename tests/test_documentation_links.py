@@ -20,20 +20,12 @@ LINK = re.compile(r"\]\(([^)\s]+)(?:\s+[^)]*)?\)")
 
 class CurrentDocumentationLinks(unittest.TestCase):
     def test_canonical_design_documents_only(self):
-        actual = {
-            path.relative_to(ROOT).as_posix()
-            for directory in (ROOT / "design", ROOT / "docs")
-            for path in directory.rglob("*")
-            if path.is_file() and path.suffix.lower() in {".md", ".rst", ".adoc"}
-        }
-        expected = {name for name in ACTIVE if name.startswith("design/")}
-        self.assertEqual(actual, expected, "Merge new design material into the canonical documents")
-        reports = ROOT / "design/validation"
-        self.assertEqual(
-            [p.name for p in reports.glob("*_20??????.*") if p.is_file()],
-            [],
-            "Keep dated reports in the test output directory",
-        )
+        expected = {ROOT / name for name in ACTIVE if name.startswith("design/")}
+        self.assertEqual(set((ROOT / "design").iterdir()), expected,
+                         "Keep only the canonical documents in design/")
+        duplicates = [path for path in (ROOT / "docs").rglob("*")
+                      if path.is_file() and path.suffix.lower() in {".md", ".rst", ".adoc"}]
+        self.assertEqual(duplicates, [], "Merge design material into the canonical documents")
 
     def test_local_links_resolve(self):
         for name in ACTIVE:

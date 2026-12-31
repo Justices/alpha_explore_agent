@@ -4,6 +4,9 @@ from contextlib import contextmanager
 from dataclasses import replace
 
 from alpha_research.domain.catalog_storage import CatalogStorageError, CatalogVersion
+from alpha_research.domain.operations.catalog import catalog_status, dataset_parent_sha
+from alpha_research.domain.operations.catalog_publish import publish_catalog
+from alpha_research.domain.operations.common import reject, require
 from .sql import catalog as sql
 
 
@@ -34,6 +37,10 @@ def _partition(session, key):
         )
     if parent is None:
         raise CatalogStorageError("CATALOG_PARENT_NOT_FOUND")
+    if "dataset_key" in parent:
+        parent = dict(scope_id=parent["scope_id"], dataset_key=parent["dataset_key"],
+                      settings_at=parent["settings_at"], datasets_at=parent["datasets_at"],
+                      source_consistent=parent["fields_parent_sha"] == dataset_parent_sha(parent))
     scope_id = parent.pop("scope_id")
     return parent.pop("dataset_key", scope_id), scope_id, parent
 
@@ -47,24 +54,13 @@ class CatalogQueries:
         catalog_id, scope_id, parent = _partition(session, key)
         facts = session.queries.one(
             sql.STATUS,
-            (parent.get("settings_at"), parent.get("datasets_at"),
-             session.account_id, key.kind, catalog_id),
+            (session.account_id, key.kind, catalog_id),
         )
         if facts is None:
             raise CatalogStorageError("CATALOG_NOT_FOUND")
         version = CatalogVersion(session.project_id, session.account_id, session.source_type,
                                  key, catalog_id, facts.pop("observed_at"), scope_id)
-        for column, label in (("settings_at", "scope"), ("datasets_at", "dataset")):
-            if column not in parent:
-                del facts[label + "_fresh"], facts[label + "_snapshot_fresh"]
-        consistent = parent.get("source_consistent", True) is True
-        return version, {
-            **parent, **facts, "complete": version.observed_at is not None,
-            "catalog_fresh": consistent and facts["choice_fresh"]
-            and facts.get("scope_fresh", True) and facts.get("dataset_fresh", True),
-            "catalog_snapshot_fresh": consistent and facts["snapshot_fresh"]
-            and facts.get("scope_snapshot_fresh", True) and facts.get("dataset_snapshot_fresh", True),
-        }
+        return version, catalog_status(parent, version.observed_at, session.records.now())
 
     def document(self, key, *, choice=False):
         import json
@@ -106,12 +102,12 @@ class CatalogPublisher:
         self._session = session
 
     def publish_catalog(self, version, document):
+        require(self._session.login == "catalog_writer", "42501")
         if version.key != document.key:
             raise CatalogStorageError("CATALOG_BINDING_MISMATCH")
-        result = self._session.catalog_row(
-            version,
-            sql.PUBLISH,
-            (version.account_id, version.key.kind, version.catalog_id, version.observed_at,
-             document.observed_at, document.raw, document.members_json, document.count),
-        )
-        return replace(version, observed_at=result["observed_at"])
+        self._session.check_binding(version)
+        try:
+            observed = publish_catalog(self._session.records, version, document)
+        except (ValueError, KeyError, TypeError, AttributeError, OverflowError):
+            reject()
+        return replace(version, observed_at=observed)

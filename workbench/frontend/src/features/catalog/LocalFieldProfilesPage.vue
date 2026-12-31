@@ -1,6 +1,7 @@
 <script setup>
 import { ElAlert, ElButton, ElInput } from 'element-plus'
 import OnDemandDetails from '../../shared/ui/OnDemandDetails.vue'
+import {confirmAction} from '../../shared/ui/confirm.js'
 import 'element-plus/es/components/input/style/css'
 import FieldDiagnostics from '../../shared/catalog/FieldDiagnostics.vue'
 import {classificationText,statusText,timeText} from '../../shared/catalog/field-diagnostics.js'
@@ -104,9 +105,18 @@ function changeScope(value){
 }
 async function prepare(){
   if(preparing.value||busy.value||!ready.value||!dataset.value||!store.credentials?.configured)return
-  if(!window.confirm('明确准备当前 Dataset 的字段目录？仅平台元数据，不发起 Simulation 或模型。'))return
-  preparing.value=true;message.value='';error.value=''
   const selected={...queryScope.value},id=dataset.value
+  const ok=await confirmAction({
+    title:'准备平台字段目录',
+    message:'仅读取平台元数据，不发起 Simulation 或模型调用。',
+    details:[
+      {label:'Dataset',value:id,mono:true},
+      {label:'范围',value:scopeLabel(selected)}
+    ],
+    confirmText:'确认准备'
+  })
+  if(!ok||disposed||preparing.value||busy.value||!ready.value||dataset.value!==id)return
+  preparing.value=true;message.value='';error.value=''
   try{
     const result=await prepareFieldCatalog(selected,id)
     if(dataset.value===id&&JSON.stringify(selected)===JSON.stringify(queryScope.value)){

@@ -7,6 +7,7 @@ import 'element-plus/es/components/radio-group/style/css'
 import 'element-plus/es/components/radio/style/css'
 import SelectField from '../../shared/ui/SelectField.vue'
 import OnDemandDetails from '../../shared/ui/OnDemandDetails.vue'
+import {confirmAction} from '../../shared/ui/confirm.js'
 import {computed,onUnmounted,ref,watch} from 'vue'
 import {useRoute} from 'vue-router'
 import {useWorkbenchStore} from '../../shared/state/workbench.js'
@@ -162,11 +163,21 @@ function buildMembers(family){
 }
 async function updateRules(){
   if(!canBuild.value||busy.value||publishing.value||!profile.value.taxonomy_sha256)return
-  if(!window.confirm('使用当前已发布规则增量分类？不调用模型或 Simulation。'))return
-  const target={...verifiedTarget.value},selected={...scope.value}
+  const target={...verifiedTarget.value},selected={...scope.value},expectedSha=profile.value.taxonomy_sha256,expectedNo=profile.value.taxonomy_publication_no
+  const ok=await confirmAction({
+    title:'使用现有规则增量归类',
+    message:'使用当前已发布规则执行增量分类，不调用模型或 Simulation。',
+    details:[
+      {label:'范围',value:[selected.region,'D'+selected.delay,selected.universe].filter(Boolean).join(' / ')},
+      {label:'目标',value:target.dataset_id||target.category_id||'全范围',mono:true},
+      {label:'当前版本',value:expectedSha.slice(0,16),mono:true}
+    ],
+    confirmText:'确认归类'
+  })
+  if(!ok||disposed||!canBuild.value||busy.value||publishing.value||profile.value?.taxonomy_sha256!==expectedSha)return
   publishing.value=true;error.value='';notice.value=''
   try{
-    const expected=taxonomyPredecessor(profile.value.taxonomy_sha256,profile.value.taxonomy_publication_no)
+    const expected=taxonomyPredecessor(expectedSha,expectedNo)
     const result=await refreshTaxonomy(selected,target,expected)
     notice.value='分类更新 '+result.status+' · 复用 '+(result.reused??'未知')+' · 重新分类 '+(result.classified??'未知')
     profile.value=null

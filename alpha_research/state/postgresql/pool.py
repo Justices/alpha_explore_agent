@@ -247,6 +247,28 @@ class Queries:
         with self._execute(statement, values) as cursor:
             return cursor.fetchall()
 
+    def named(self, statement, values=()):
+        """Share typed projections between owner connections and service pools."""
+        from psycopg.rows import dict_row
+        with self._execute(statement, values) as cursor:
+            cursor.row_factory = dict_row
+            return cursor.fetchall()
+
+    def many(self, statement, values):
+        if self._connection is None or not isinstance(statement, Statement):
+            raise DatabaseError("DATABASE_SESSION_EXPIRED")
+        with self._connection.cursor() as cursor:
+            cursor.executemany(statement.text, values)
+
+    @contextmanager
+    def savepoint(self):
+        from psycopg import Error
+        try:
+            with self._connection.transaction():
+                yield
+        except Error as exc:
+            raise _driver_error(exc) from None
+
     def batches(self, statement, values=(), *, size):
         """Read a bounded deployment snapshot. This cursor cannot outlive the transaction."""
         if self._connection is None:

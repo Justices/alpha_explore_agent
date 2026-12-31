@@ -1,6 +1,7 @@
 <script setup>
 import { ElAlert, ElButton } from 'element-plus'
 import OnDemandDetails from '../../shared/ui/OnDemandDetails.vue'
+import StructuredDetail from '../../shared/ui/StructuredDetail.vue'
 import {ref, watch} from 'vue'
 import {useWorkbenchStore} from '../../shared/state/workbench.js'
 import {readAgentStatus} from '../../shared/api/workbench.js'
@@ -38,8 +39,14 @@ watch([policyOpen,()=>store.refreshVersion],async ([open],_,onCleanup)=>{
     <p v-if="loading" role="status">正在读取策略…</p>
     <ElAlert v-else-if="error" type="error" :closable="false" show-icon :title="error" />
     <template v-else-if="policy">
-      <p>当前版本 {{policy.version||'未标注'}}</p>
-      <OnDemandDetails label="完整策略参数"><pre class="detail">{{JSON.stringify(policy,null,2)}}</pre></OnDemandDetails>
+      <StructuredDetail
+        :items="[
+          {label:'策略版本',value:policy.version||'未标注',mono:true},
+          {label:'状态',value:policy.status||'available'}
+        ]"
+        :raw="policy"
+        raw-label="完整策略参数（原始 JSON）"
+      />
     </template>
     <p v-else>当前策略不可用。</p>
   </OnDemandDetails>

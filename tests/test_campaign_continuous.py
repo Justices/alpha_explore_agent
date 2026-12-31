@@ -17,9 +17,7 @@ from tests.database_case import resolved
 class CampaignContinuousTests(CampaignCase):
     def test_continues_after_coverage_with_unknown_slot_and_new_feedback(self):
         self.continuous_round()
-        proof = self.sql(
-            "SELECT ar.evidence_json(account_id,evidence_id) FROM ar.research_evidence WHERE account_id=%s AND kind='continuation_checkpoint'"
-        )
+        proof = self.proof_body("continuation_checkpoint")
         self.assertEqual(proof["completed_batch_refs"], [self.batch["batch_id"]])
         self.assertEqual(proof["next_attempts"], [2])
 

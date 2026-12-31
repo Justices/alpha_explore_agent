@@ -2,6 +2,10 @@
 
 from hashlib import sha256
 import json
+from uuid import UUID
+
+from alpha_research.domain.operations.catalog import freeze_catalog_input
+from alpha_research.domain.operations.common import require
 
 from alpha_research.domain.catalog_storage import CatalogStorageError, FrozenCatalog
 from alpha_research.state.fingerprint import fingerprint_json
@@ -66,8 +70,7 @@ class CatalogInputReader:
             (self._session.account_id, self._session.project_id, evidence_id,
              owner.kind, owner.owner_id, use.usage_key, owner.retention_key),
         )
-        if record is None:
-            raise _invalid()
+        require(record is not None and record["kind"] in sql.PARTITIONS)
         return _verify(evidence_id, use, record)
 
 
@@ -77,13 +80,10 @@ class CatalogEvidence:
         self._reader = CatalogInputReader(session)
 
     def freeze_catalog_input(self, owner, use):
+        require(self._session.login in ("catalog_evidence", "task_profile", "task_dispatcher"), "42501")
         version = use.version
-        result = self._session.catalog_row(
-            version,
-            sql.FREEZE_CATALOG_INPUT,
-            (version.account_id, version.project_id, version.key.kind, version.catalog_id,
-             version.observed_at, owner.kind, owner.owner_id, use.usage_key, owner.retention_key,
-             list(use.members) if use.members is not None else None),
-        )
+        self._session.check_binding(version)
+        eid = freeze_catalog_input(self._session.records, version.key.kind, version.catalog_id, version.observed_at,
+                                   owner.kind, owner.owner_id, use.usage_key, owner.retention_key, use.members)
         # In particular, verify a replay against its original owner, scope and members.
-        return self._reader.read_input(result["id"], owner, use)
+        return self._reader.read_input(UUID(eid), owner, use)

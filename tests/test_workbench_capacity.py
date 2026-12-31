@@ -45,11 +45,7 @@ class WorkbenchCapacityTests(DatabaseCase):
         record = occupancy_snapshot(account, summary, deadlines)
         if alter:
             alter(record)
-        self.admin.execute(
-            """SELECT ar.task_proof(%s,%s,'platform_account',%s,%s,'brain_occupancy_check',%s,
-                   protocol=>'brain_occupancy_check_v2',metadata=>%s::jsonb)""",
-            (account, self.project, str(account), stamp, canonical_json_bytes(record),
-             canonical_json_bytes(record).decode()))
+        self.record_occupancy(stamp, record, account)
 
     def test_newest_unproven_coverage_cannot_clear_external_occupancy(self):
         future = "2099-01-01T00:00:00Z"
@@ -184,11 +180,12 @@ class WorkbenchCapacityTests(DatabaseCase):
     def test_last_check_is_project_scoped_and_does_not_enable_slots(self):
         def publish(project, when, processing):
             summary = dict(checked_at=when, processing=processing, unreadable=4, missing_location=1)
-            self.admin.execute(
-                """SELECT ar.task_proof(%s,%s,'platform_account',%s,%s,'brain_occupancy_check',%s,
-                     metadata=>%s::jsonb)""",
-                (self.account, project, str(self.account), when, canonical_json_bytes(summary),
-                 canonical_json_bytes(dict(summary=summary, internal="private")).decode()))
+            from tests.postgresql_instance import fixture_records
+
+            with self.admin.transaction():
+                db = fixture_records(self.admin, self.account, project)
+                db.proof("platform_account", db.account_id, when, "brain_occupancy_check", summary,
+                         metadata=dict(summary=summary, internal="private"))
             return summary
 
         self.assertIsNone(self.views.slots().get("last_capacity_check"))

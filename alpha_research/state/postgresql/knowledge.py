@@ -5,9 +5,11 @@ from uuid import uuid4
 from alpha_research.domain.catalog import CatalogVersionChanged
 from alpha_research.domain.task_execution import TaskStorageError
 from alpha_research.knowledge.intelligence_contracts import KnowledgeKey, digest_value, predecessor_digest, proposal
-from alpha_research.state.fingerprint import canonical_json_bytes, canonical_json_text, fingerprint_json
+from alpha_research.state.fingerprint import canonical_json_bytes, fingerprint_json
 from alpha_research.state.postgresql.profiles import PlanningInputs, catalog_rows, profile_record
-from .sql import knowledge as sql
+from alpha_research.domain.operations import (
+    publications,
+)
 from .task_session import result, task_transaction
 
 
@@ -46,7 +48,7 @@ class KnowledgeStore:
                                dataset_id, "field_semantics", field["id"])
             keys[fingerprint_json(key.payload())] = field["id"]
         with task_transaction(self._reader, readonly=True) as session:
-            sources = result(session, sql.FIELD_PROFILE_SOURCES, list(keys))
+            sources = result(session, publications.field_profile_sources, list(keys))
         return {keys[key]: {"evidence": source} for key, source in sources.items()}
 
     def verified(self, evidence):
@@ -64,8 +66,6 @@ class KnowledgeStore:
         self._check_scope(key.payload())
         if expected is not None:
             predecessor_digest(expected)
-            if isinstance(expected, dict):
-                expected = canonical_json_text(expected)
         if record != proposal(key, record["evidence"], record["body"], record["producer"]):
             raise ValueError("Invalid proposal")
         with task_transaction(self._publisher) as session:
@@ -73,7 +73,7 @@ class KnowledgeStore:
             view = inputs.fields(key.scope, key.dataset_id) if key.dataset_id else inputs.current(key.scope)
             if view["snapshot_sha256"] != record["evidence"]["sha256"]:
                 raise CatalogVersionChanged("目录已经更新")
-            return result(session, sql.PUBLISH_KNOWLEDGE,
+            return result(session, publications.publish_knowledge,
                           next(iter(inputs.refs.values())), fingerprint_json(key.payload()),
                           canonical_json_bytes(record), expected)
 
@@ -88,7 +88,7 @@ class KnowledgeStore:
             raise ValueError("Invalid knowledge page")
         self._check_scope(key.payload())
         with task_transaction(self._reader, readonly=True) as session:
-            page = result(session, sql.KNOWLEDGE_HISTORY,
+            page = result(session, publications.knowledge_history,
                           fingerprint_json(key.payload()), conflicts, offset, limit)
         current = page["current"]
         for item in page["items"]:
@@ -138,8 +138,8 @@ class KnowledgeStore:
         self._check_scope(evidence)
         params = dict(evidence["scope"], dataset_id=evidence.get("dataset_id"), kind=kind)
         with task_transaction(self._reader, readonly=True) as session:
-            rows = result(session, sql.KNOWLEDGE_SCAN,
-                          canonical_json_text(params), after, limit+1)
+            rows = result(session, publications.knowledge_scan,
+                          params, after, limit+1)
         items = [{"entity_id": row["entity_id"], "sha256": row["profile_sha"], "body": row["content"],
                   "status": ("HISTORICAL" if kind == "native_research_feedback" else
                              "AVAILABLE" if row["bytes_sha"] == partition["snapshot_sha256"] else "STALE")}

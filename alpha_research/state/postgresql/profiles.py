@@ -6,10 +6,12 @@ import json
 from alpha_research.domain.catalog_storage import CatalogKey, CatalogUse, EvidenceOwner
 from alpha_research.domain.research_contract import RESEARCH_CONTRACT_VERSION
 from alpha_research.domain.task_execution import TaskStorageError
-from alpha_research.state.fingerprint import canonical_json_bytes, canonical_json_text, fingerprint_json
+from alpha_research.state.fingerprint import canonical_json_bytes, fingerprint_json
 from alpha_research.state.postgresql.catalog import CatalogQueries
 from alpha_research.state.postgresql.catalog_evidence import CatalogEvidence
-from .sql import profiles as sql
+from alpha_research.domain.operations import (
+    profile_plans, profiles, publications,
+)
 from .task_session import result, task_transaction, worker_identity
 
 
@@ -57,22 +59,22 @@ class PlanningInputs:
         return CatalogEvidence(self.session).freeze_catalog_input(self.owner, CatalogUse(version, ref, tuple(members)))
 
     def load(self):
-        return result(self.session, sql.LOAD_PLAN, self.owner.owner_id)
+        return result(self.session, profile_plans.load_plan, self.owner.owner_id)
 
     def save(self, plan):
-        return result(self.session, sql.SAVE_PLAN, canonical_json_bytes(plan))
+        return result(self.session, profile_plans.save_plan, canonical_json_bytes(plan))
 
     def accept(self, command, config, workspace):
-        return result(self.session, sql.ACCEPT_PLAN,
+        return result(self.session, profile_plans.accept_plan,
                       canonical_json_bytes(command), canonical_json_bytes(config), workspace, RESEARCH_CONTRACT_VERSION)
 
 
 def profile_record(session, key, digest):
-    return result(session, sql.PROFILE_RECORD, fingerprint_json(key.payload()), digest)
+    return result(session, publications.profile_record, fingerprint_json(key.payload()), digest)
 
 
 def catalog_rows(session, evidence):
-    doc = result(session, sql.PLAN_CATALOG, evidence["sha256"])
+    doc = result(session, publications.plan_catalog, evidence["sha256"])
     return doc["fields" if evidence["kind"] == "field_catalog" else "rows"]
 
 
@@ -92,18 +94,18 @@ class ProfileStore:
 
     def record_failure(self, operation, child, code):
         with task_transaction(self._database) as session:
-            return result(session, sql.PRESTUDY_FAILURE, operation, child, code)
+            return result(session, profile_plans.record_prestudy_failure, operation, child, code)
 
     def prestudy_receipt(self, operation):
         with task_transaction(self._database, readonly=True) as session:
-            return result(session, sql.PRESTUDY_RECEIPT, operation) or None
+            return result(session, profile_plans.prestudy_receipt, operation) or None
 
     def latest(self, key):
         return self.version(key, None)
 
     def frozen(self, plan_id, expected):
         with task_transaction(self._database, readonly=True) as session:
-            plan = result(session, sql.LOAD_PLAN, plan_id)
+            plan = result(session, profile_plans.load_plan, plan_id)
             if plan.get("state_sha256") != expected or not expected:
                 raise TaskStorageError("PROFILE_PLAN_CHANGED")
             rows = {ref: catalog_rows(session, source) for ref, source in plan["sources"].items()}
@@ -111,25 +113,25 @@ class ProfileStore:
                 rows["category"] = [row for row in rows["scope"] if row["id"] in plan["member_ids"]]
             return plan, rows
 
-    def _write(self, statement, grant, *params):
+    def _write(self, operation, grant, *params):
         with task_transaction(self._database) as session:
-            return result(session, statement, worker_identity(grant), *params)
+            return result(session, operation, worker_identity(grant), *params)
 
     def step(self, grant, position, change=None):
-        return self._write(sql.PROFILE_STEP, grant, position,
-                           canonical_json_text(change) if change else None)
+        return self._write(profiles.profile_step, grant, position,
+                           change if change else None)
 
     def progress(self, task_id, position=None):
         with task_transaction(self._database, readonly=True) as session:
-            return result(session, sql.PROFILE_PROGRESS, task_id, position)
+            return result(session, profiles.profile_progress, task_id, position)
 
     def expand(self, grant, position, manifest=None):
-        return self._write(sql.PROFILE_EXPAND, grant, position,
-                           canonical_json_text(manifest) if manifest else None)
+        return self._write(profiles.profile_expand, grant, position,
+                           manifest if manifest else None)
 
     def usage(self, grant):
-        return self._write(sql.PROFILE_USAGE, grant)
+        return self._write(profiles.profile_usage, grant)
 
     def commit(self, grant, key, record):
-        return self._write(sql.PROFILE_PUBLISH, grant,
+        return self._write(profiles.profile_publish, grant,
                            fingerprint_json(key.payload()), canonical_json_bytes(record))

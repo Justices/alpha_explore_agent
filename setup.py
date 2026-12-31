@@ -14,9 +14,6 @@ class BuildResearchPackage(build_py):
             yield project / relative, target / Path(relative).name
         for name in ("install_postgresql.py", "postgresql_transfer.py"):
             yield project / "scripts" / name, package / "db_admin" / name
-        for glob in ("research_schema.sql", "*_service.sql", "*_access.sql"):
-            for source in sorted((project / "design" / "postgresql").glob(glob)):
-                yield source, target / "postgresql" / source.name
 
     def run(self):
         super().run()

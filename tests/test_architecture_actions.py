@@ -237,11 +237,7 @@ class ActionContracts(DatabaseCase):
     def test_bad_external_snapshot_blocks_admission_and_is_not_empty(self):
         stamp = "2026-12-28T00:00:00Z"
         body = dict(summary=dict(checked_at=stamp), active_until=["unknown"])
-        self.admin.execute(
-            """SELECT ar.task_proof(%s,%s,'platform_account',%s,%s,'brain_occupancy_check',%s,
-                   protocol=>'brain_occupancy_check_v2',metadata=>%s::jsonb)""",
-            (self.account, self.project, str(self.account), stamp, canonical_json_bytes(body),
-             canonical_json_bytes(body).decode()))
+        self.record_occupancy(stamp, body)
         state = self.reader.capacity()
         self.assertIsNone(state["occupied"])
         self.assertEqual(state["capacity_basis"], "INVALID")

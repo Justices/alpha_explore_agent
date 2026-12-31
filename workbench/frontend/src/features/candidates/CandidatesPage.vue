@@ -4,6 +4,7 @@ import 'element-plus/es/components/input/style/css'
 import 'element-plus/es/components/checkbox/style/css'
 import SelectField from '../../shared/ui/SelectField.vue'
 import OnDemandDetails from '../../shared/ui/OnDemandDetails.vue'
+import CopyText from '../../shared/ui/CopyText.vue'
 import DataTable from '../../shared/ui/DataTable.vue'
 import { computed, reactive, ref, watch, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
@@ -115,7 +116,7 @@ const agentColumns=[{"key":"c0","label":"Alpha ID","required":true,"class":"mono
     <p v-if="agentAvailable && !visibleAgents.length">没有匹配的{{viewTitle}}。</p>
     <BulkSelection :keys="visibleAgents.map(row=>row.key)" :selected="selected" :limit="4" :busy="agentLoading||!agentAvailable" @select-page="selected=mergeSelection(selected,visibleAgents.map(row=>row.key),4)||selected" @deselect-page="selected=removeSelectionKeys(selected,visibleAgents.map(row=>row.key))" @clear="selected=[]"/>
     <DataTable stack-on-mobile v-if="agentAvailable && visibleAgents.length" :columns="agentColumns" :rows="visibleAgents" row-key="key" layout-key="candidate-agent" label="Agent Candidate 池">
-      <template #cell-c0="{row}">{{ row.alphaId }}</template>
+      <template #cell-c0="{row}"><CopyText :value="row.alphaId" label="复制 Alpha ID" /></template>
       <template #cell-c1="{row}">{{ row.workflow || '—' }} / {{ row.region || '—' }}</template>
       <template #cell-c2="{row}"><ElTag round type="info">{{ row.status || '未知' }}</ElTag></template>
       <template #cell-c3="{row}"><ElTag round type="info">{{ row.preferred || '未知' }}</ElTag></template>

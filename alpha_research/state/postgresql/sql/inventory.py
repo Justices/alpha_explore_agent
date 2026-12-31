@@ -10,8 +10,6 @@ from . import Statement
 # PG ACLs contain OIDs and may appear in different orders after a restore.
 # Use the server's precedence-aware rendering for checks and views. Dump/restore
 # flattens the nested AND nodes produced by BETWEEN and multi-column equality.
-# A legacy second UNION member has no alias for its typed NULL. pg_dump/pg_restore
-# adds "AS int2" on reparse. The output names still come from the first member.
 OBJECTS = """
     WITH relations AS (
         SELECT * FROM pg_class WHERE relnamespace='ar'::regnamespace
@@ -22,11 +20,7 @@ OBJECTS = """
         UNION ALL
         SELECT 'relation',relname,jsonb_build_array(relkind,relpersistence,relrowsecurity,
                relforcerowsecurity,pg_get_userbyid(relowner),reloptions,
-               CASE WHEN relkind='v' AND relname='account_capacity'
-                    THEN replace(pg_get_viewdef(oid,true),
-                        E'NULL::smallint AS int2,\\n            pending_capacity.pending_groups',
-                        E'NULL::smallint,\\n            pending_capacity.pending_groups')
-                    WHEN relkind='v' THEN pg_get_viewdef(oid,true)
+               CASE WHEN relkind='v' THEN pg_get_viewdef(oid,true)
                     WHEN relkind='i' THEN pg_get_indexdef(oid) END)
         FROM relations
         UNION ALL
@@ -147,7 +141,6 @@ DEPLOYMENT = Statement("""
     CREATE TABLE ar_deploy.release (
         target uuid PRIMARY KEY DEFAULT gen_random_uuid(),
         revision integer NOT NULL,
-        previous text NOT NULL,
         scripts jsonb NOT NULL,
         catalog_sha text NOT NULL,
         structure_sha text NOT NULL,
@@ -156,20 +149,10 @@ DEPLOYMENT = Statement("""
         endpoint jsonb NOT NULL,
         services name[] NOT NULL,
         installed_at timestamptz NOT NULL DEFAULT clock_timestamp(),
-        decision text NOT NULL CHECK (decision IN ('active','suspended','inspection')),
-        basis text NOT NULL
+        decision text NOT NULL CHECK (decision IN ('active','suspended','inspection'))
     );
     CREATE UNIQUE INDEX one_active_release ON ar_deploy.release ((true)) WHERE decision <> 'suspended';
 """)
-
-
-def release_registry(existing):
-    """Keep prior targets when refreshing an approved revision two installation."""
-    if existing:
-        yield Statement("ALTER TABLE ar_deploy.release ADD COLUMN IF NOT EXISTS structure_sha text")
-    else:
-        yield DEPLOYMENT
-    yield REGISTRY_PROGRAM
 
 
 REGISTRY_PROGRAM = Statement("""
@@ -212,22 +195,19 @@ REGISTRY_PROGRAM = Statement("""
     REVOKE ALL ON ALL FUNCTIONS IN SCHEMA ar_deploy FROM PUBLIC;
 """)
 NEW_RELEASE = Statement("""
-    INSERT INTO ar_deploy.release(revision,previous,scripts,catalog_sha,structure_sha,access_sha,release_sha,
-                                  endpoint,services,decision,basis)
-    VALUES (%s,%s,%s::jsonb,%s,ar_deploy.structure_stamp(),ar_deploy.access_stamp(),%s,(
+    INSERT INTO ar_deploy.release(revision,scripts,catalog_sha,structure_sha,access_sha,release_sha,
+                                  endpoint,services,decision)
+    VALUES (%s,%s::jsonb,%s,ar_deploy.structure_stamp(),ar_deploy.access_stamp(),%s,(
 """ + ENDPOINT + """
-    ),%s::name[],%s,%s) RETURNING target
+    ),%s::name[],'active') RETURNING target
 """)
 RELEASE = Statement("""
     SELECT target,revision,scripts,catalog_sha,release_sha,decision,services::text[],
            endpoint=(
 """ + ENDPOINT + """
-    ) AS local,access_sha=(
+    ) AS local,structure_sha ~ '^[0-9a-f]{64}$' AND access_sha=(
 """ + ACCESS_STAMP + """
     ) FROM ar_deploy.release WHERE decision<>'suspended'
-""")
-SUSPEND = Statement("""
-    UPDATE ar_deploy.release SET decision='suspended' WHERE target=%s AND decision<>'suspended'
 """)
 REGISTRY = Statement("SELECT to_regnamespace('ar_deploy')")
 REHEARSAL = Statement("SELECT to_regnamespace('ar_rehearsal') IS NOT NULL")
@@ -260,24 +240,15 @@ REGISTRY_READY = Statement("""
        AND attname IN ('target','revision','scripts','catalog_sha','access_sha','release_sha',
                        'endpoint','services','decision')
 """)
-REGISTRY_VERSION = Statement("SELECT revision FROM ar_deploy.release WHERE decision<>'suspended'")
-STRUCTURE_PRESENT = Statement("""
-    SELECT structure_sha ~ '^[0-9a-f]{64}$' FROM ar_deploy.release WHERE decision<>'suspended'
-""")
 
 
-def registry_contract(*, historical=False):
-    """Inspect only pg_catalog before calling any function owned by ar_deploy.
-
-    The approved procedure bodies come from the installer in this package.
-    Revision two is never executable. Its older bodies are replaced on upgrade.
-    """
+def registry_contract():
+    """Check ownership, permissions and the exact installer program in pg_catalog before use."""
     programs = re.findall(r"FUNCTION ar_deploy\.(\w+)\(.*? AS \$(\w+)\$(.*?)\$\2\$;",
                           REGISTRY_PROGRAM.text, re.S)
     if {name for name, _, _ in programs} != {"accepted", "inventory", "structure_stamp", "access_stamp"}:
         raise ValueError("Incomplete deployment program")
     bodies = ",".join(f"('{name}','{sha256(body.encode()).hexdigest()}')" for name, _, body in programs)
-    prior = "true" if historical else "false"
     return Statement(f"""
       WITH ns AS (
         SELECT d.oid,d.nspowner AS owner,d.nspacl AS acl,a.nspacl AS service_acl
@@ -312,19 +283,16 @@ def registry_contract(*, historical=False):
         AND NOT EXISTS (SELECT FROM pg_rewrite WHERE ev_class IN (SELECT oid FROM objects))
         AND (SELECT count(*)=2 AND bool_and(i.indisunique AND i.indisvalid AND i.indisready)
               FROM pg_index i JOIN objects o ON o.oid=i.indrelid)
-        AND (SELECT count(*)=CASE WHEN {prior} AND NOT EXISTS (
-                   SELECT FROM pg_attribute WHERE attrelid=to_regclass('ar_deploy.release')
-                     AND attname='structure_sha' AND NOT attisdropped) THEN 12 ELSE 13 END
+        AND (SELECT count(*)=11
                AND bool_and((attname,atttypid) IN (('target','uuid'::regtype),('revision','integer'::regtype),
-                 ('previous','text'::regtype),('scripts','jsonb'::regtype),('catalog_sha','text'::regtype),
+                 ('scripts','jsonb'::regtype),('catalog_sha','text'::regtype),
                  ('structure_sha','text'::regtype),('access_sha','text'::regtype),('release_sha','text'::regtype),
                  ('endpoint','jsonb'::regtype),('services','name[]'::regtype),
-                 ('installed_at','timestamptz'::regtype),('decision','text'::regtype),('basis','text'::regtype))
-                 AND (attnotnull OR attname='structure_sha'))
+                 ('installed_at','timestamptz'::regtype),('decision','text'::regtype))
+                 AND attnotnull)
               FROM pg_attribute WHERE attrelid=to_regclass('ar_deploy.release')
                 AND attnum>0 AND NOT attisdropped)
-        AND (SELECT count(*)=count(DISTINCT proname) AND count(*) BETWEEN
-                  CASE WHEN {prior} THEN 3 ELSE 4 END AND 4
+        AND (SELECT count(*)=count(DISTINCT proname) AND count(*)=4
               AND bool_and(e.name IS NOT NULL AND f.proowner=(SELECT owner FROM ns)
                   AND f.prokind='f' AND f.prolang=(SELECT oid FROM pg_language WHERE lanname='sql')
                   AND f.provolatile='s' AND f.prosecdef=(f.proname='accepted')
@@ -332,9 +300,9 @@ def registry_contract(*, historical=False):
                   AND CASE WHEN f.proname='accepted' THEN
                        f.proargtypes='2950 25 23 16'::oidvector AND f.prorettype='boolean'::regtype
                        ELSE f.pronargs=0 AND f.prorettype='text'::regtype END
-                  AND ({prior} OR (coalesce(replace(f.proconfig[1],' ',''),'')='search_path=pg_catalog,pg_temp'
+                  AND coalesce(replace(f.proconfig[1],' ',''),'')='search_path=pg_catalog,pg_temp'
                        AND cardinality(f.proconfig)=CASE WHEN f.proname='inventory' THEN 6 ELSE 1 END
-                       AND encode(sha256(convert_to(f.prosrc,'UTF8')),'hex')=e.digest)))
+                       AND encode(sha256(convert_to(f.prosrc,'UTF8')),'hex')=e.digest)
              FROM funcs f LEFT JOIN expected e ON e.name=f.proname::text)
         AND NOT EXISTS ((TABLE actual EXCEPT TABLE allowed) UNION ALL (TABLE allowed EXCEPT TABLE actual))
         AS ok
@@ -342,9 +310,7 @@ def registry_contract(*, historical=False):
 
 
 REGISTRY_TRUSTED = registry_contract()
-LEGACY_REGISTRY = registry_contract(historical=True)
 ADMIN_LOCK = Statement("SELECT pg_advisory_xact_lock(hashtextextended('ar.deployment',0))")
-EXECUTABLE_CONTRACT = Statement("SELECT ar.executable_contract()")
 BASE_OBJECTS = Statement("""
     SELECT count(*) FILTER (WHERE relkind='r'),count(*) FILTER (WHERE relkind='v')
     FROM pg_class WHERE relnamespace='ar'::regnamespace
@@ -382,10 +348,6 @@ ISOLATED = Statement("""
       AND NOT EXISTS (SELECT FROM pg_prepared_xacts WHERE database=current_database())
       AND NOT EXISTS (SELECT FROM pg_namespace WHERE nspname IN ('ar_deploy','research_authority'))
     FROM pg_database d WHERE datname=current_database()
-""")
-OPEN_LEASES = Statement("""
-    SELECT count(*) FROM ar.task_execution WHERE closed_at IS NULL
-        AND (reserved_slots IS NOT NULL OR status<>'queued')
 """)
 
 

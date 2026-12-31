@@ -1,6 +1,8 @@
 <script setup>
 import { ElAlert, ElButton, ElCheckbox, ElInput, ElOption, ElSelect, ElSwitch } from 'element-plus'
 import OnDemandDetails from '../../shared/ui/OnDemandDetails.vue'
+import CopyText from '../../shared/ui/CopyText.vue'
+import { confirmAction } from '../../shared/ui/confirm.js'
 import 'element-plus/es/components/checkbox/style/css'
 import 'element-plus/es/components/input/style/css'
 import 'element-plus/es/components/select/style/css'
@@ -215,7 +217,17 @@ async function prepareSelectedFieldCatalog() {
     }
   }
   if (!groups.size) { directoryError.value = '所选 Dataset 没有可核验的有效 Universe 归属，不能准备字段目录'; return }
-  if (!window.confirm('按平台返回的 Dataset / Universe 归属准备字段目录？仅读取元数据，不调用模型、不发起 Simulation。')) return
+  const ok = await confirmAction({
+    title: '预先准备字段目录',
+    message: '按平台返回的 Dataset / Universe 归属准备字段目录？仅读取元数据，不调用模型、不发起 Simulation。',
+    details: [
+      { label: 'Region', value: region },
+      { label: 'Universe 分区数', value: groups.size },
+      { label: '已选 Dataset 数', value: selectedIds.length }
+    ],
+    confirmText: '确认准备'
+  })
+  if (!ok || disposed || fieldPreparationBusy.value || operatorPreparationBusy.value) return
   fieldPreparationBusy.value = true; directoryError.value = ''; directoryNotice.value = ''
   try {
     for (const [universe,ids] of groups) await prepareFieldCatalog({region,delay:1,universe},[...ids])
@@ -225,7 +237,12 @@ async function prepareSelectedFieldCatalog() {
 }
 async function prepareOperatorDirectory() {
   if (operatorPreparationBusy.value || fieldPreparationBusy.value || !store.credentials?.configured) return
-  if (!window.confirm('准备并缓存 BRAIN 算子目录？仅读取平台元数据，不调用模型、不发起 Simulation。')) return
+  const ok = await confirmAction({
+    title: '预先准备算子目录',
+    message: '准备并缓存 BRAIN 算子目录？仅读取平台元数据，不调用模型、不发起 Simulation。',
+    confirmText: '确认准备'
+  })
+  if (!ok || disposed || operatorPreparationBusy.value || fieldPreparationBusy.value) return
   operatorPreparationBusy.value = true; directoryError.value = ''; directoryNotice.value = ''
   try {
     const result = await prepareOperatorCatalog()
@@ -237,17 +254,37 @@ async function submit(kind) {
   if (kind === 'plan' ? !planReady.value : !researchReady.value) return
   error.value = ''
   const payload = kind === 'plan' ? makeResearchRequest(form, selected.value, kind) : researchRequest.value
-  const scope=payload.workflow==='regular' ? '\n'+[payload.region,payload.universe,payload.category].filter(Boolean).join(' / ')+
-    '\n'+(payload.dataset_ids ? '仅研究以下 '+payload.dataset_ids.length+' 个 Dataset：'+payload.dataset_ids.join('、')
-      : '未限定 Dataset，将按有效范围和配置探索全部符合条件的数据集。') : ''
-  const notice=kind==='plan' ? '范围预检会读取平台目录并保存研究证据，但不会发起 Simulation。确认执行？'
-    : '即将启动真实 BRAIN 研究，可能调用模型并发起 Simulation，但绝不会自动提交 Alpha。请确认所选硬约束、模型和预算。'
   const confirmTarget = kind === 'research' && allowRepeat.value ? repeatTarget.value : null
-  const repeat = confirmTarget ? '已有相同参数的任务 '+confirmTarget+'。确认另建独立任务并再次使用预算？\n' : ''
-  if (!window.confirm(repeat + notice + scope)) {
+  const datasetSummary = payload.workflow === 'regular'
+    ? (payload.dataset_ids ? '仅研究以下 ' + payload.dataset_ids.length + ' 个 Dataset：' + payload.dataset_ids.join('、')
+      : '未限定 Dataset，将按有效范围和配置探索全部符合条件的数据集。')
+    : ''
+  const confirmDetails = payload.workflow === 'regular'
+    ? [
+        { label: '范围', value: [payload.region, payload.universe, payload.category].filter(Boolean).join(' / ') },
+        { label: 'Dataset', value: datasetSummary },
+        ...(kind === 'research' ? [{ label: '回测槽位', value: form.simulation_slots + ' 槽' }] : [])
+      ]
+    : [
+        { label: '工作流', value: payload.workflow === 'optimization' ? '指定 Alpha 优化' : 'Super Alpha' },
+        ...(payload.region ? [{ label: 'Region', value: payload.region }] : []),
+        ...(payload.alpha_id ? [{ label: '来源 Alpha', value: payload.alpha_id, mono: true }] : [])
+      ]
+  const ok = await confirmAction({
+    title: kind === 'plan' ? '确认范围预检' : (confirmTarget ? '确认另建相同参数任务' : '确认启动真实研究'),
+    message: kind === 'plan'
+      ? '范围预检会读取平台目录并保存研究证据，但不会发起 Simulation。'
+      : '即将启动真实 BRAIN 研究，可能调用模型并发起 Simulation，但绝不会自动提交 Alpha。请确认所选硬约束、模型和预算。',
+    details: confirmDetails,
+    warning: confirmTarget ? '已有相同参数的任务 ' + confirmTarget + '。确认另建独立任务并再次使用预算？' : '',
+    tone: kind === 'research' ? 'warning' : 'primary',
+    confirmText: kind === 'plan' ? '确认预检' : '授权并启动研究'
+  })
+  if (!ok) {
     if (confirmTarget) allowRepeat.value = false
     return
   }
+  if (disposed || (kind === 'plan' ? !planReady.value : !researchReady.value)) return
   activity.value = kind
   planResult.value = null
   let operationId
@@ -493,7 +530,7 @@ onUnmounted(() => {disposed=true;clearTimeout(datasetSearchTimer);cancelDatasetB
     <p v-if="pendingId && activity!=='research'" class="notice launch-receipt" role="status">
       <span v-if="activity==='restore' || (activity==='lookup' && lookup===pendingId)">正在核对原研究请求…</span>
       <span v-else class="warn-text">尚未确认研究请求是否受理。请按原号核对，勿重复提交。</span>
-      <span class="mono wrap">原操作号 {{pendingId}}</span>
+      <CopyText :value="pendingId" :display="'原操作号 '+pendingId" label="复制原操作号" />
       <ElButton :disabled="busy" @click="reconcile(pendingId)">刷新本地状态并核对</ElButton>
     </p>
     <OnDemandDetails label="按原操作号查询启动回执">

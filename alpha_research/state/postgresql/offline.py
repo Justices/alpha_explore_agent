@@ -1,7 +1,9 @@
 """Append-only offline research checkpoints, isolated from live tasks."""
 
 from alpha_research.state.fingerprint import canonical_json_bytes
-from .sql import offline as sql
+from alpha_research.domain.operations import (
+    offline,
+)
 from .task_session import result, task_transaction
 from alpha_research.state.sealed import seal_state
 
@@ -15,12 +17,12 @@ class OfflineCheckpoints:
 
     def read(self, research_id):
         with task_transaction(self.database, readonly=True) as session:
-            return result(session, sql.READ_CHECKPOINT,
+            return result(session, offline.offline_checkpoint,
                           research_id)["state"]
 
     def save(self, state):
         sealed = seal_state(dict(state))
         with task_transaction(self.database) as session:
-            result(session, sql.SAVE_CHECKPOINT,
+            result(session, offline.offline_checkpoint,
                    state["request"]["research_id"], state.get("state_sha256"), canonical_json_bytes(sealed))
         state["state_sha256"] = sealed["state_sha256"]

@@ -100,8 +100,7 @@ class CampaignFeedbackTests(CampaignCase):
         self.assertEqual(previous["model_interpretation"], "refutation")
         self.assertEqual(previous["research_focus"], "investigate_failed_checks")
         self.assertEqual([v["expression"] for v in calls[4].context["variants"]], ["z"])
-        rejected = self.sql("SELECT ar.evidence_json(account_id,evidence_id)->'unselected' FROM ar.research_evidence "
-                            "WHERE account_id=%s AND owner_id=%s AND kind='generation_segment'", second["batch_id"])
+        rejected = self.proof_body("generation_segment", owner_id=second["batch_id"])["unselected"]
         self.assertEqual([r["expressions"] for r in rejected if r["reason"] == "duplicate_request"],
                          [["rank(z)"], [" z "]])
 

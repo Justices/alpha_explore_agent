@@ -16,6 +16,7 @@ import { assertEnvelope, mergeRecords, createManualCase, createManualAlpha, upda
 import RecordAlphaEditor from './RecordAlphaEditor.vue'
 import RecordCaseEditor from './RecordCaseEditor.vue'
 import StatePanel from '../../shared/ui/StatePanel.vue'
+import { confirmAction } from '../../shared/ui/confirm.js'
 import './records.css'
 
 const store=useWorkbenchStore()
@@ -63,7 +64,15 @@ async function openEditor(kind,row=null){
 }
 async function resetSnapshot(){
   if(busy.value)return
-  if(editorOpen.value&&!window.confirm('重新读取版本会丢弃当前未保存的编辑，确认？'))return
+  if(editorOpen.value){
+    const ok=await confirmAction({
+      title:'放弃未保存编辑？',
+      message:'重新读取版本会丢弃当前未保存的编辑，确认继续？',
+      tone:'warning',
+      confirmText:'放弃并刷新'
+    })
+    if(!ok||busy.value)return
+  }
   closeEditor();await refreshLists()
 }
 const caseForm=reactive({name:'',workflow:'regular',region:'',dataset:'',category:'',delay:'1',universe:'',
@@ -155,7 +164,17 @@ async function importRecords(event){
     await loadSnapshot()
     const incoming=assertEnvelope(JSON.parse(await file.text()))
     const merged=mergeRecords(snapshot.value.records,incoming)
-    if(!window.confirm('将导入的记录与本地项目状态合并。同 ID 冲突会拒绝覆盖，服务端将完整验证。确认继续？'))return
+    const ok=await confirmAction({
+      title:'确认合并导入',
+      message:'将导入的记录与本地项目状态合并。同 ID 冲突会拒绝覆盖，服务端将完整验证。',
+      details:[
+        {label:'导入文件名',value:file.name},
+        {label:'合并后任务数',value:merged.cases?.length??0},
+        {label:'合并后 Alpha 数',value:merged.alphas?.length??0}
+      ],
+      confirmText:'确认合并导入'
+    })
+    if(!ok)return
     busy.value=false
     await persist(merged)
   } catch(e) { if(!error.value)error.value='导入失败：'+e.message }

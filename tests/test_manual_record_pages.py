@@ -27,6 +27,13 @@ class ManualRecordPageTests(unittest.TestCase):
                                     "ALPHA_RESEARCH_DB_MANUAL_DSN": dsn + " user=task_manual"})
             with closing(db):
                 self.check_snapshot(db)
+            revision, reader_can_write, editor_can_rename = admin.execute(
+                """SELECT manual_revision,
+                          has_column_privilege('task_reader','ar.project','manual_bytes','UPDATE'),
+                          has_column_privilege('task_manual','ar.project','project_key','UPDATE')
+                     FROM ar.project WHERE project_id=%s""", (project,),
+            ).fetchone()
+            self.assertEqual((revision, reader_can_write, editor_can_rename), (3, False, False))
 
     def check_snapshot(self, db):
         cases = [{"id": f"case-{i:03d}", "name": f"Case {i}", "workflow": "regular",

@@ -6,10 +6,12 @@ from alpha_research.domain.inline_secrets import refuse_inline_secrets
 from alpha_research.domain.catalog_storage import CatalogUse, EvidenceOwner
 from alpha_research.domain.task_execution import IncompleteScope, TaskStorageError, required_id
 from alpha_research.domain.optimization import source_properties_digest
-from alpha_research.state.fingerprint import canonical_json_bytes, canonical_json_text, fingerprint_json
+from alpha_research.state.fingerprint import canonical_json_bytes, fingerprint_json
 from alpha_research.state.postgresql.catalog import CatalogQueries
 from alpha_research.state.postgresql.catalog_evidence import CatalogEvidence
-from .sql import batches as sql
+from alpha_research.domain.operations import (
+    advisories, batches, generation, native, probes, schedule, selection,
+)
 from .task_session import result, task_transaction, worker_identity
 
 
@@ -41,16 +43,16 @@ class ResearchBatchStore:
 
     def cursor(self, grant):
         with task_transaction(self._database) as session:
-            return result(session, sql.SCHEDULE_CURSOR, worker_identity(grant))
+            return result(session, schedule.schedule_cursor, worker_identity(grant))
 
     def freeze_scope(self, grant):
         worker = worker_identity(grant)
         with task_transaction(self._database) as session:
-            source = result(session, sql.REGULAR_SCOPE_INPUT, worker)
+            source = result(session, schedule.regular_scope_input, worker)
             plan = source["saved"]
             if plan is None:
                 plan = self._discover(grant.research_id, source["request"], _ScopeInputs(session, grant.research_id))
-                plan = result(session, sql.SAVE_REGULAR_SCOPE, worker, canonical_json_bytes(plan))
+                plan = result(session, schedule.save_regular_scope, worker, canonical_json_bytes(plan))
         # Keep the original evidence even when no position can be authorized.
         if plan["unresolved"]:
             raise IncompleteScope(plan["unresolved"])
@@ -59,18 +61,18 @@ class ResearchBatchStore:
     def native_evidence(self, grant, position):
         bid, _ = _position(grant, position)
         with task_transaction(self._database) as session:
-            return result(session, sql.NATIVE_EVIDENCE, worker_identity(grant), bid)
+            return result(session, advisories.native_evidence, worker_identity(grant), bid)
 
     def reserve(self, grant, *, batch_id, hold=False):
         if type(hold) is not bool:
             raise ValueError("Invalid held reservation")
         with task_transaction(self._database) as session:
             args = worker_identity(grant), required_id(batch_id), hold
-            position = result(session, sql.RESERVE_REGULAR, *args, None)
+            position = result(session, schedule.reserve_regular, *args, None)
             if "continuation" not in position:
                 return position
             checkpoint = self._continuation(position["continuation"])
-            return result(session, sql.RESERVE_REGULAR, *args, canonical_json_text(checkpoint))
+            return result(session, schedule.reserve_regular, *args, checkpoint)
 
     def dispatch(self, grant, position, *, dispatch_id, field_version, fields, case_key, platform_run_id):
         bid, revision = _position(grant, position)
@@ -107,7 +109,7 @@ class ResearchBatchStore:
 
     def prestudy(self, grant, *, batch_id, dispatch_id, platform_run_id):
         with task_transaction(self._database) as session:
-            return result(session, sql.DISPATCH_PRESTUDY,
+            return result(session, probes.dispatch_prestudy,
                           worker_identity(grant), required_id(batch_id), required_id(dispatch_id), required_id(platform_run_id))
 
     def redispatch(self, grant, position, *, dispatch_id):
@@ -118,11 +120,11 @@ class ResearchBatchStore:
     def dataset_selection(self, grant, position):
         bid, _ = _position(grant, position)
         with task_transaction(self._database) as session:
-            return result(session, sql.DATASET_SELECTION, worker_identity(grant), bid)
+            return result(session, selection.dataset_selection, worker_identity(grant), bid)
 
     def recovery_child(self, grant, target):
         with task_transaction(self._database) as session:
-            row = result(session, sql.RECOVERY_CHILD, worker_identity(grant), required_id(target))
+            row = result(session, selection.recovery_child, worker_identity(grant), required_id(target))
         if row:
             return replace(grant, research_id=row["research_id"]), row
 
@@ -131,7 +133,7 @@ class ResearchBatchStore:
         if type(iterations) is not int or not 1 <= iterations <= 20:
             raise ValueError("Invalid iteration limit")
         with task_transaction(self._database) as session:
-            research_id = result(session, sql.OPEN_CHILD,
+            research_id = result(session, selection.open_child,
                                  worker_identity(grant), bid, result_id, required_id(business_id), iterations)
         return replace(grant, research_id=research_id) if research_id else None
 
@@ -149,8 +151,8 @@ class ResearchBatchStore:
                 owner = EvidenceOwner("batch", batch_id, "execution:" + str(session.project_id))
                 pool_id = CatalogEvidence(session).freeze_catalog_input(
                     owner, CatalogUse(field_version, "field-pool", tuple(fields))).evidence_id
-            return result(session, sql.START_NATIVE,
-                          worker, canonical_json_text(spec), pool_id)
+            return result(session, native.start_native,
+                          worker, spec, pool_id)
 
     def native_action(self, grant, position, *, action, branch_id=None, source=None, proposal=None,
                       platform_batch_id=None, dispatch_id=None):
@@ -168,21 +170,21 @@ class ResearchBatchStore:
             raise ValueError("Invalid native action")
         refuse_inline_secrets(doc)
         with task_transaction(self._database) as session:
-            return result(session, sql.NATIVE_ACTION,
-                          worker_identity(grant), bid, action, canonical_json_text(doc))
+            return result(session, native.native_action,
+                          worker_identity(grant), bid, action, doc)
 
     def generation(self, grant, position, plan=None):
         bid, _ = _position(grant, position)
         refuse_inline_secrets(plan)
         with task_transaction(self._database) as session:
-            return result(session, sql.GENERATION_PLAN,
+            return result(session, generation.generation_plan,
                           worker_identity(grant), bid, canonical_json_bytes(plan) if plan is not None else None)
 
     def generation_progress(self, grant, position, *, offset=None, checkpoint=None):
         bid, _ = _position(grant, position)
         refuse_inline_secrets(checkpoint)
         with task_transaction(self._database, readonly=False) as session:
-            return result(session, sql.GENERATION_PROGRESS,
+            return result(session, generation.generation_progress,
                           worker_identity(grant), bid, offset, canonical_json_bytes(checkpoint) if checkpoint is not None else None)
 
     def complete(self, grant, position, *, cursor, report):
@@ -191,29 +193,29 @@ class ResearchBatchStore:
             raise ValueError("Generation cursor and report required")
         refuse_inline_secrets(report)
         with task_transaction(self._database) as session:
-            return result(session, sql.COMPLETE_POSITION,
-                          worker_identity(grant), bid, revision, cursor, canonical_json_text(report))
+            return result(session, batches.complete_position,
+                          worker_identity(grant), bid, revision, cursor, report)
 
     def attributions(self, grant, position):
         bid, _ = _position(grant, position)
         with task_transaction(self._database) as session:
-            return result(session, sql.BATCH_ATTRIBUTIONS,
+            return result(session, selection.batch_attributions,
                           worker_identity(grant), bid)
 
     def complete_scope(self, grant, position):
         bid, _ = _position(grant, position)
         with task_transaction(self._database) as session:
-            return result(session, sql.COMPLETE_SCOPE, worker_identity(grant), bid)
+            return result(session, batches.complete_scope, worker_identity(grant), bid)
 
     def change(self, grant, position, *, status, reason=None):
         bid, revision = _position(grant, position)
         with task_transaction(self._database) as session:
-            return result(session, sql.CHANGE_POSITION,
+            return result(session, batches.change_position,
                           worker_identity(grant), bid, revision, status, reason)
 
 
 def _dispatch_position(session, worker, bid, case_key, platform_run_id):
-    return result(session, sql.DISPATCH_POSITION,
+    return result(session, batches.dispatch_position,
                   worker, bid, required_id(case_key), required_id(platform_run_id))
 
 
@@ -227,5 +229,5 @@ def _freeze_pool(session, position, version, fields):
 
 
 def _dispatch(session, worker, bid, revision, dispatch_id, pool_id, case_key, platform_run_id):
-    return result(session, sql.DISPATCH_REGULAR,
+    return result(session, batches.dispatch_regular,
                   worker, bid, revision, required_id(dispatch_id), pool_id, case_key, platform_run_id)

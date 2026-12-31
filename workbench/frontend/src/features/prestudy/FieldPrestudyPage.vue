@@ -4,6 +4,7 @@ import 'element-plus/es/components/input/style/css'
 import 'element-plus/es/components/checkbox/style/css'
 import SelectField from '../../shared/ui/SelectField.vue'
 import OnDemandDetails from '../../shared/ui/OnDemandDetails.vue'
+import { confirmAction } from '../../shared/ui/confirm.js'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useWorkbenchStore } from '../../shared/state/workbench.js'
 import { catalogSettings, catalogDatasetPage, catalogFields } from '../../shared/api/catalog.js'
@@ -225,7 +226,20 @@ async function submit(){
   let request
   try{request=makePrestudyRequest(scope.value,selection.value,budgetCap.value,simulationSlots.value)}
   catch(e){error.value=e.message;return}
-  if(!window.confirm('明确授权：为 '+selectedCount.value+' 个字段按探针计划执行 BRAIN 真实诊断 Simulation？最多 '+previewProbeBudget(request.groups,request.simulation_budget_cap).total+' 条候选表达式，每个 Dataset 申请 '+request.simulation_slots+' 个共享回测槽位。目录证据和缓存可减少实际提交量。本操作不调用研究模型、不自动生成候选、不提交 Alpha。确认已核对冻结字段摘要与账号槽位？'))return
+  const budget=previewProbeBudget(request.groups,request.simulation_budget_cap)
+  const ok=await confirmAction({
+    title:'授权真实字段诊断',
+    message:'明确授权：为 '+selectedCount.value+' 个字段按探针计划执行 BRAIN 真实诊断 Simulation？目录证据和缓存可减少实际提交量。本操作不调用研究模型、不自动生成候选、不提交 Alpha。',
+    details:[
+      {label:'已选规模',value:selectedCount.value+' 个字段 / '+request.groups.length+' 个 Dataset'},
+      {label:'诊断上限',value:'最多 '+budget.total+' 条候选表达式'},
+      {label:'回测槽位',value:'每个 Dataset 申请 '+request.simulation_slots+' 个共享回测槽位'}
+    ],
+    warning:'确认已核对冻结字段摘要与账号槽位。',
+    tone:'warning',
+    confirmText:'授权并启动诊断'
+  })
+  if(!ok||busy.value||bulkBusy.value||blocked.value||directoryLoading.value||!store.credentials?.configured||!validScope.value||directory.value?.complete!==true)return
   busy.value=true;error.value='';message.value=''
   let sent=false
   try{
@@ -263,7 +277,15 @@ async function inspectBeforeRetry(){
 }
 async function continueAdmission(){
   const targets=remaining.value.map(t=>t.operation_id)
-  if(busy.value||!targets.length||!window.confirm('确认沿用原预算和字段定义，仅继续受理未登记的 '+targets.length+' 个目标？'))return
+  if(busy.value||!targets.length)return
+  const ok=await confirmAction({
+    title:'继续受理未登记目标',
+    message:'确认沿用原预算和字段定义，仅继续受理未登记的 '+targets.length+' 个目标？',
+    details:[{label:'原操作号',value:operation.id,mono:true},{label:'待受理目标数',value:targets.length}],
+    tone:'warning',
+    confirmText:'确认继续受理'
+  })
+  if(!ok||busy.value||!remaining.value.length)return
   busy.value=true
   try{
     lastReceipt.value=await issueFieldPrestudy({mode:'continue_admission',operation_id:operation.id,

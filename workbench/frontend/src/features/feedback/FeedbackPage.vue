@@ -6,6 +6,7 @@ import { useWorkbenchStore } from '../../shared/state/workbench.js'
 import { feedbackInbox, feedbackDecision } from '../../shared/api/intelligence.js'
 import {scopeLabel,workflowLabel} from '../../shared/ui/research-labels.js'
 import OnDemandDetails from '../../shared/ui/OnDemandDetails.vue'
+import {confirmAction} from '../../shared/ui/confirm.js'
 import StatePanel from '../../shared/ui/StatePanel.vue'
 import './feedback.css'
 
@@ -47,7 +48,19 @@ async function decide(source,item,decision){
   const note=(notes[key(source,item)]||'').trim()
   if(!note){error.value='复核依据不能为空';return}
   if(note.length>1200){error.value='复核依据不能超过 1200 字符';return}
-  if(!window.confirm('确认对已核验来源的反馈作出 '+decision+' 决定？'))return
+  const decisionLabel={accept:'接受',REJECTED:'拒绝',NEEDS_EVIDENCE:'待补证据'}[decision]||decision
+  const ok=await confirmAction({
+    title:'确认反馈复核决定',
+    message:'确认对已核验来源的反馈作出 '+decision+'（'+decisionLabel+'）决定？',
+    details:[
+      {label:'来源任务',value:source.task_id,mono:true},
+      {label:'决定',value:decisionLabel},
+      {label:'复核依据',value:note.length>120?note.slice(0,120)+'…':note}
+    ],
+    tone:decision==='REJECTED'?'warning':'primary',
+    confirmText:'确认'+decisionLabel
+  })
+  if(!ok||!available.value||submitting.value||unknown.value)return
   submitting.value=true;error.value='';message.value=''
   try{
     const result=await feedbackDecision({source,item,decision,reviewNote:note})

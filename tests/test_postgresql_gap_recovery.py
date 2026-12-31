@@ -21,6 +21,7 @@ from alpha_research.application.qualification_review import RecordedReviews
 from alpha_research.application.database import database_scope
 from alpha_research.application.task_composition import database_application, observation_service
 from alpha_research.domain.catalog_storage import CatalogKey, CatalogStorageError
+from alpha_research.domain.operations.access import execution_scope_permitted
 from alpha_research.domain.requests import RegularRequest
 from alpha_research.domain.task_execution import TaskStorageError
 from alpha_research.integrations.brain.runtime.database_groups import DatabaseGroups
@@ -29,6 +30,7 @@ from alpha_research.state.postgresql.batches import ResearchBatchStore
 from alpha_research.state.postgresql.simulations import SimulationStore
 from alpha_research.workflows.regular.batch_feedback import request_key
 from tests.database_case import DatabaseCase, resolved
+from tests.postgresql_instance import fixture_records
 from workbench.application.database_views import DatabaseViews
 
 
@@ -240,9 +242,9 @@ class GapRecoveryTests(DatabaseCase):
         self.assertEqual(detail["scope_issues"], snapshot["scope_issues"])
         self.assertIn("没有符合范围的 Dataset", detail["stop_reason"])
         self.assertFalse({"resume", "continue"}.intersection(detail["available_actions"]))
-        self.assertEqual(self.sql("""
-            SELECT ar.evidence_json(account_id,evidence_id)->>'reason' FROM ar.research_evidence
-            WHERE account_id=%s AND kind='empty_scope' AND usage_key='no-dataset'"""), "NO_ELIGIBLE_DATASET")
+        db = fixture_records(self.admin, self.account, self.project)
+        proof = db.require("research_evidence", kind="empty_scope", usage_key="no-dataset")
+        self.assertEqual(db.doc(proof["evidence_id"])["reason"], "NO_ELIGIBLE_DATASET")
         provider.assert_not_called()
         self.assertEqual(self.posts, [])
 
@@ -392,21 +394,20 @@ class GapRecoveryTests(DatabaseCase):
         self.assertEqual((closed["status"], closed["attribution"]), ("completed", "pending"))
         # Replay the permission matrix on the immutable manifest from this real recovery.
         # A completed launch cannot itself issue another operation.
-        self.assertTrue(self.sql("""
-            SELECT ar.execution_scope_permitted(l,r,'reconcile',l.target_ref,u.intent_id)
-                AND ar.execution_scope_permitted(l,r,'review',l.target_ref,u.intent_id)
-                AND ar.execution_scope_permitted(l,r,'dispatch',l.target_ref)
-                AND NOT ar.execution_scope_permitted(l,r,'reconcile',l.target_ref,gen_random_uuid())
-                AND NOT ar.execution_scope_permitted(l,r,'reconcile','wrong-batch',u.intent_id)
-                AND NOT EXISTS (SELECT FROM unnest(ARRAY['submit','charge','publish','model','attribution']) op
-                    WHERE ar.execution_scope_permitted(l,r,op,l.target_ref,u.intent_id))
-                AND EXISTS (SELECT FROM ar.research_event d
-                    WHERE d.account_id=l.account_id AND d.launch_id=l.launch_id
-                      AND d.kind IN ('regular.batch_resumed','batch.resumed'))
-            FROM ar.task_execution l JOIN ar.research_run r USING(account_id,research_id)
-            JOIN ar.simulation_intent u ON u.account_id=l.account_id AND u.batch_id=l.target_ref
-            WHERE l.account_id=%s AND l.task_id=%s AND l.command_kind='batch' AND u.kind='regular'
-        """, tid))
+        db = fixture_records(self.admin, self.account, self.project)
+        launch = db.require("task_execution", task_id=tid, command_kind="batch")
+        run = db.require("research_run", research_id=launch["research_id"])
+        bid = launch["target_ref"]
+        intent = db.require("simulation_intent", batch_id=bid, kind="regular")["intent_id"]
+        for op in ("reconcile", "review"):
+            self.assertTrue(execution_scope_permitted(db, launch, run, op, bid, intent))
+        self.assertTrue(execution_scope_permitted(db, launch, run, "dispatch", bid))
+        self.assertFalse(execution_scope_permitted(db, launch, run, "reconcile", bid, str(uuid4())))
+        self.assertFalse(execution_scope_permitted(db, launch, run, "reconcile", "wrong-batch", intent))
+        for op in ("submit", "charge", "publish", "model", "attribution"):
+            self.assertFalse(execution_scope_permitted(db, launch, run, op, bid, intent))
+        self.assertTrue(db.exists("research_event", launch_id=launch["launch_id"],
+                                  kind=("regular.batch_resumed", "batch.resumed")))
         self.assertIsNone(self.reader.inspect(tid)["research_stop"])
         scope = self.recovery_target(tid, batch["batch_id"], steps=["attribution", "settle"])
         app.supervisor.resume(tid, command="batch", target=scope, **self.action(tid))

@@ -4,8 +4,8 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
 from datetime import datetime, timedelta, timezone
 import os
-from pathlib import Path
 from threading import Barrier
+import time
 import unittest
 from unittest.mock import patch
 from uuid import uuid4
@@ -15,21 +15,30 @@ from alpha_research.state.postgresql.catalog_evidence import CatalogEvidence
 from alpha_research.application.catalog_composition import open_catalog_maintenance
 from alpha_research.application.database import ResearchDatabases
 from alpha_research.domain.catalog_storage import CatalogStorageError, CatalogUse, EvidenceOwner
+from alpha_research.domain.operations.catalog import freeze_catalog_input
+from alpha_research.domain.operations.common import instant, wire
+from alpha_research.domain.operations.models import reserve_model_decision
+from alpha_research.domain.operations.offline import offline_checkpoint
+from alpha_research.domain.operations.profiles import reusable_profile_input
+from alpha_research.domain.operations.publications import profile_record, publish_profile
+from alpha_research.domain.operations.simulation_attempts import members_available
+from alpha_research.domain.operations.simulations import admit_group
 from alpha_research.state.fingerprint import canonical_json_bytes, fingerprint_json
-from alpha_research.state.postgresql.deployment import inspect_schema, install_schema, script_manifest
+from alpha_research.state.postgresql.deployment import inspect_schema, install_schema
 from alpha_research.state.postgresql.migration import compare, dependency_plan, discrepancies, snapshot
+from alpha_research.state.postgresql.permissions import ALLOWED
+from alpha_research.state.postgresql.pool import Queries
 from alpha_research.state.postgresql.recovery import rehearse
 from alpha_research.state.postgresql.roles import LOGINS
-from alpha_research.state.postgresql.upgrade import INITIAL_V6_MEDIA, baseline_scripts, upgrade_schema
+from alpha_research.state.postgresql.sql.records import LOCK_ACCOUNT
 from alpha_research.state.sealed import seal_state
 from scripts.install_postgresql import install, release_scripts
-from tests.postgresql_instance import fixture_runtime, fixture_target, temporary_postgres
+from tests.postgresql_instance import fixture_records, fixture_runtime, fixture_target, temporary_postgres
 from tests.test_postgresql_catalog import DATASETS, FIELDS, SETTINGS, SyntheticClient
 
 
 BIN = os.environ.get("ALPHA_RESEARCH_TEST_PG_BIN")
 TOOLS = os.environ.get("ALPHA_RESEARCH_TEST_PG_TOOLS") or BIN
-LEGACY = os.environ.get("ALPHA_RESEARCH_TEST_SQL_BASELINE")
 
 
 def database(cluster, case):
@@ -73,22 +82,20 @@ def prior_profile(admin, account, workspace, proof, *, previous=None):
     packet = {"key": key, "body": body}
     profile = uuid4()
     digest = fingerprint_json(packet)
-    fields = admin.execute("""SELECT ar.task_proof(%s,%s,'profile',%s,'body','profile_body',
-                              %s,%s,%s,%s)""",
-                           (account, workspace, str(profile), canonical_json_bytes(packet), proof,
-                            fingerprint_json(key), digest)).fetchone()[0]
-    admin.execute("""
-        INSERT INTO ar.data_profile(account_id,profile_id,key_sha,profile_sha,kind,scope_sha,dataset_id,
-            entity_id,definition_sha,input_sha,contract,source_id,body_id,status,content,created_at,
-            region,delay,universe)
-        SELECT e.account_id,%s,%s,%s,'field_semantics',e.query_sha,e.dataset_id,m.member_key,
-               m.definition_sha,%s,'fixture_v1',e.evidence_id,%s,'PROPOSED',%s::jsonb,now(),
-               e.region,e.delay,e.universe
-          FROM ar.research_evidence e JOIN ar.evidence_member m USING(account_id,evidence_id)
-         WHERE e.account_id=%s AND e.evidence_id=%s AND e.project_id=%s AND m.member_key='z'
-    """, (profile, fingerprint_json(key), digest, fingerprint_json(key), fields,
-          canonical_json_bytes(body).decode(), account, proof, workspace))
-    verdict = admin.execute("SELECT ar.publish_profile(%s,%s,%s)", (account, profile, previous)).fetchone()[0]
+    with admin.transaction():
+        db = fixture_records(admin, account, workspace)
+        fields = db.proof("profile", str(profile), "body", "profile_body", packet, proof,
+                          fingerprint_json(key), digest)
+        source = db.require("research_evidence", project_id=str(workspace), evidence_id=proof)
+        member = db.require("evidence_member", evidence_id=proof, member_key="z")
+        row = db.insert("data_profile", profile_id=str(profile), key_sha=fingerprint_json(key),
+                        profile_sha=digest, kind="field_semantics", scope_sha=source["query_sha"],
+                        dataset_id=source["dataset_id"], entity_id=member["member_key"],
+                        definition_sha=member["definition_sha"], input_sha=fingerprint_json(key),
+                        contract="fixture_v1", source_id=source["evidence_id"], body_id=fields,
+                        status="PROPOSED", content=body, created_at=db.now(), region=source["region"],
+                        delay=source["delay"], universe=source["universe"])
+        verdict, _ = publish_profile(db, row, previous)
     if verdict != "PUBLISHED":
         raise AssertionError("Historical fixture did not establish an account publication")
     return profile, digest, fingerprint_json(key), model
@@ -98,6 +105,7 @@ def prior_profile(admin, account, workspace, proof, *, previous=None):
 class DeploymentTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        _, cls.scripts = release_scripts()
         cls.source = cls.enterClassContext(temporary_postgres(task_services=True, empty=True))
         cls.target = cls.enterClassContext(temporary_postgres(task_services=True, empty=True))
         for _, admin in (cls.source, cls.target):
@@ -114,13 +122,28 @@ class DeploymentTests(unittest.TestCase):
         self.assertEqual(inspect_schema(copy)["state"], "fresh")
         target = install_schema(copy, roles, scripts)
         report = inspect_schema(copy, scripts=scripts)
-        self.assertEqual((report["state"], report["tables"], report["target"]), ("active", 38, target))
-        self.assertIsNone(copy.execute(
-            "SELECT to_regprocedure('ar.mark_launch_unknown(uuid,uuid,jsonb,uuid,text)')").fetchone()[0])
+        self.assertEqual((report["state"], report["tables"], report["target"]), ("active", 37, target))
+        self.assertEqual(copy.execute("""
+            SELECT proname FROM pg_proc WHERE pronamespace='ar'::regnamespace AND prorettype<>'trigger'::regtype
+        """).fetchall(), [])
+        self.assertEqual(ALLOWED["observe_launch"], ("task_reader",))
+        for operation in ("claim_launch", "prepare_launch", "confirm_launch", "close_launch", "mark_group"):
+            self.assertEqual(ALLOWED[operation], ("task_supervisor",))
+        self.assertEqual(copy.execute("""
+            SELECT has_table_privilege('task_reader','ar.task_execution','SELECT'),
+                   has_table_privilege('task_reader','ar.task_execution','UPDATE'),
+                   has_table_privilege('task_supervisor','ar.task_execution','UPDATE'),
+                   has_column_privilege('task_runtime','ar.submission_attempt','marker_id','UPDATE'),
+                   has_column_privilege('task_supervisor','ar.submission_attempt','marker_id','UPDATE')
+        """).fetchone(), (True, False, True, False, True))
         self.assertEqual(set(report["roles"]), set(LOGINS.values()))
         with self.assertRaises(ValueError):
             install(copy)
         self.assertEqual(inspect_schema(copy, scripts=broken)["state"], "drift")
+        _, untouched = database(self.source, self)
+        with self.assertRaisesRegex(ValueError, "Source unavailable"):
+            rehearse(copy, untouched, scripts=broken, binaries=TOOLS)
+        self.assertEqual(inspect_schema(untouched)["state"], "fresh")
         copy.execute("GRANT SELECT ON ar.evidence_blob TO task_reader")
         self.assertEqual(inspect_schema(copy)["state"], "drift")
         _, partial = database(self.target, self)
@@ -142,8 +165,9 @@ class DeploymentTests(unittest.TestCase):
                        "SET search_path=pg_catalog,pg_temp AS $$ SELECT true $$",
                        "DROP FUNCTION ar_deploy.structure_stamp()",
                        "ALTER TABLE ar_deploy.release DROP COLUMN structure_sha",
-                       "CREATE OR REPLACE FUNCTION ar.executable_contract() RETURNS integer "
-                       "LANGUAGE sql IMMUTABLE AS $$ SELECT 991 $$",
+                       "CREATE OR REPLACE FUNCTION ar.verify_member_count() RETURNS trigger "
+                       "LANGUAGE plpgsql AS $$ BEGIN RETURN NULL; END $$",
+                       "UPDATE ar_deploy.release SET revision=2",
                        "UPDATE ar_deploy.release SET decision='suspended'"):
             dsn, owner = database(self.source, self)
             pin = install(owner)
@@ -206,7 +230,8 @@ class DeploymentTests(unittest.TestCase):
         initial = {"mode": "offline_mock", "request": {"research_id": "001"}, "status": "open",
                    "evidence": [None, 0, "", [], '"反斜线\\', 1.2345678901234567]}
         raw = canonical_json_bytes(seal_state(initial))
-        original.execute("SELECT ar.offline_checkpoint(%s,%s,'001',NULL,%s)", (account, offline, raw))
+        with original.transaction():
+            offline_checkpoint(fixture_records(original, account, offline), "001", None, raw)
 
         client = SyntheticClient()
         client.data["/data-sets"][0].update(name='样本"\\', category={"id": "001", "name": "试验"})
@@ -227,9 +252,9 @@ class DeploymentTests(unittest.TestCase):
                                              CatalogUse(fields, "selection", selection))
         peer = uuid4()
         original.execute("INSERT INTO ar.project(project_id,project_key) VALUES(%s,%s)", (peer, peer.hex))
-        other_input = original.execute("""
-            SELECT ar.freeze_catalog_input(%s,%s,'fields',%s,%s,'plan','peer','selection','private',%s)
-        """, (a, peer, fields.catalog_id, fields.observed_at, list(selection))).fetchone()[0]
+        with original.transaction():
+            other_input = freeze_catalog_input(fixture_records(original, a, peer), "fields", fields.catalog_id,
+                                              fields.observed_at, "plan", "peer", "selection", "private", selection)
         _, prior, _, _ = prior_profile(original, a, peer, other_input)
         profile, latest, profile_key, model = prior_profile(original, a, p, old.evidence_id, previous=prior)
         observed_calls = list(client.calls)
@@ -239,9 +264,9 @@ class DeploymentTests(unittest.TestCase):
         self.assertTrue(dependency_plan(original, [p, peer, offline])["complete_scope"])
         verdicts = []
         formal_address, formal = database(self.target, self)
-        proof = rehearse(original, formal, binaries=TOOLS, size=1)
+        proof = rehearse(original, formal, scripts=self.scripts, binaries=TOOLS, size=1)
         self.assertTrue(proof["verified"], (proof["differences"], proof["integrity_failures"]))
-        self.assertEqual(len(proof["source"]["data"]["columns_and_rows"]), 38)
+        self.assertEqual(len(proof["source"]["data"]["columns_and_rows"]), 37)
         self.assertFalse(proof["active"])
         self.assertTrue(proof["target_isolated"])
         self.assertFalse(proof["source_fence_verified"])
@@ -252,24 +277,25 @@ class DeploymentTests(unittest.TestCase):
                     self.fail("Ordinary role reached the comparison database")
         self.assertEqual(inspect_schema(formal)["state"], "rehearsal")
         with self.assertRaises(ValueError):
-            rehearse(original, formal, binaries=TOOLS)
+            rehearse(original, formal, scripts=self.scripts, binaries=TOOLS)
         with closing(ResearchDatabases({**env, "ALPHA_RESEARCH_DB_CATALOG_DSN": formal_address + " user=catalog_writer"})) as db:
             with self.assertRaises(CatalogStorageError):
                 db.preflight()
 
         for _ in range(2):
             address, copy = database(self.target, self)
-            self.assertTrue(rehearse(original, copy, binaries=TOOLS, size=2)["verified"])
+            self.assertTrue(rehearse(original, copy, scripts=self.scripts, binaries=TOOLS, size=2)["verified"])
 
             def freeze(owner, members):
                 with trial_role(address, "catalog_evidence") as limited:
-                    return limited.execute("""
-                        SELECT ar.freeze_catalog_input(%s,%s,'fields',%s,%s,'plan',%s,'selection','fixture',%s)
-                    """, (a, p, fields.catalog_id, fields.observed_at, owner, members)).fetchone()[0]
+                    Queries(limited).run(LOCK_ACCOUNT, (a,))
+                    return freeze_catalog_input(fixture_records(limited, a, p), "fields", fields.catalog_id,
+                                                fields.observed_at, "plan", owner, "selection", "fixture", members)
 
-            self.assertEqual(freeze("legacy", list(selection)), old.evidence_id)
-            with self.assertRaises(psycopg.errors.CheckViolation):
+            self.assertEqual(freeze("legacy", list(selection)), str(old.evidence_id))
+            with self.assertRaises(CatalogStorageError) as failure:
                 freeze("legacy", ["z", "a"])
+            self.assertEqual(failure.exception.sqlstate, "23514")
             same = freeze("new", list(selection))
             other = freeze("reversed", ["z", "a"])
             full = freeze("full", None)
@@ -314,8 +340,7 @@ class DeploymentTests(unittest.TestCase):
             self.assertEqual(signature(full)[1], signature(same)[2])
             with trial_role(address, "task_reader") as reader:
                 def read(workspace, digest=None):
-                    return reader.execute("SELECT ar.profile_record(%s,%s,%s,%s)",
-                                          (a, workspace, profile_key, digest)).fetchone()[0]
+                    return profile_record(fixture_records(reader, a, workspace), profile_key, digest)
                 self.assertTrue(read(p)["write_basis"])
                 self.assertEqual(read(p)["sha256"], latest)
                 self.assertEqual(read(peer)["sha256"], prior)
@@ -323,14 +348,10 @@ class DeploymentTests(unittest.TestCase):
                 self.assertEqual(read(peer, latest)["status"], "NOT_FOUND")
 
             def reusable(proof, contract=model):
-                return copy.execute("""
-                    SELECT ar.reusable_profile_input(d,
-                        jsonb_populate_record(NULL::ar.research_item,jsonb_build_object(
-                            'stage','field_semantics','input_id',%s::uuid,
-                            'input_sha',d.input_sha,'account_id',d.account_id)),
-                        jsonb_build_object('model_contract_sha256',%s::text))
-                    FROM ar.data_profile d WHERE d.account_id=%s AND d.profile_id=%s
-                """, (proof, contract, a, profile)).fetchone()[0]
+                records = fixture_records(copy, a, p)
+                row = records.require("data_profile", profile_id=profile)
+                return reusable_profile_input(records, row, dict(stage="field_semantics", input_id=proof,
+                                              input_sha=row["input_sha"], model_contract_sha256=contract))
             self.assertTrue(reusable(same))
             self.assertFalse(reusable(other))
             self.assertFalse(reusable(full))
@@ -339,11 +360,11 @@ class DeploymentTests(unittest.TestCase):
             successor = canonical_json_bytes(seal_state(dict(initial, status="closed")))
             def append(previous):
                 with trial_role(address, "task_offline") as limited:
-                    return limited.execute("SELECT ar.offline_checkpoint(%s,%s,'001',%s,%s)",
-                                           (account, offline, previous, successor)).fetchone()[0]
+                    return offline_checkpoint(fixture_records(limited, account, offline), "001", previous, successor)
             self.assertEqual(append(initial["state_sha256"])["sequence"], 2)
-            with self.assertRaises(psycopg.errors.SerializationFailure):
+            with self.assertRaises(CatalogStorageError) as stale:
                 append(initial["state_sha256"])
+            self.assertEqual(stale.exception.sqlstate, "40001")
             chain = copy.execute("SELECT seq,previous_sha,event_sha FROM ar.research_event ORDER BY seq").fetchall()
             self.assertEqual(len(chain), 2)
             self.assertEqual(chain[0][2], chain[1][1])
@@ -359,7 +380,6 @@ class DeploymentTests(unittest.TestCase):
         self.assertTrue(compare(original, formal)["verified"])
 
     def test_first_registration_still_refuses_a_member_in_synchronized_history(self):
-        import psycopg
         from alpha_research.state.postgresql.task_session import worker_identity
         from tests.simulation_case import SimulationCase
 
@@ -372,23 +392,28 @@ class DeploymentTests(unittest.TestCase):
         packet = sample.charge()
         account = sample.account
         history = sample.sql("SELECT history_fingerprint FROM ar.research_expression WHERE account_id=%s")
-        proof = original.execute("""SELECT ar.task_proof(%s,%s,'account',%s,'history','history_sync',%s)""",
-                                 (account, sample.project, str(account), canonical_json_bytes({"member": history}))).fetchone()[0]
+        with original.transaction():
+            proof = fixture_records(original, account, sample.project).proof(
+                "account", str(account), "history", "history_sync", {"member": history})
         original.execute("""INSERT INTO ar.backtest_fingerprint(account_id,domain_key,contract,fingerprint,
             source_id,observed_at) VALUES(%s,'PLATFORM_REGULAR','backtest_v2',%s,%s,clock_timestamp())""",
                          (account, history, proof))
         worker = worker_identity(sample.grant, runtime_id="test-runtime")
         reference = {k: packet[k] for k in ("unit_id", "batch_id", "research_id", "group_sha", "intent_id", "request_sha")}
         self.assertTrue(sample.doCleanups())
-        # Compare identical baselines. Exercise the installed database guard with the runtime role,
+        # Compare identical baselines. Exercise the submission policy with the runtime role,
         # without activating either destination or constructing any network transport.
         for _ in range(2):
             address, trial = database(self.target, self)
-            self.assertTrue(rehearse(original, trial, binaries=TOOLS)["verified"])
+            self.assertTrue(rehearse(original, trial, scripts=self.scripts, binaries=TOOLS)["verified"])
             with trial_role(address, "task_runtime") as limited:
-                with self.assertRaisesRegex(psycopg.errors.CheckViolation, "Known backtest member"):
-                    limited.execute("SELECT ar.admit_group(%s,%s,%s::jsonb,%s::jsonb,NULL)",
-                                    (account, sample.project, worker, canonical_json_bytes(reference).decode()))
+                records = fixture_records(limited, account, sample.project)
+                run = records.require("research_run", research_id=reference["research_id"])
+                unit = records.require("simulation_intent", unit_id=reference["unit_id"])
+                self.assertFalse(members_available(records, run, unit, held=False))
+                with self.assertRaises(CatalogStorageError) as failure:
+                    admit_group(records, wire(worker), wire(reference), None)
+                self.assertEqual(failure.exception.sqlstate, "23514")
             self.assertEqual(trial.execute("SELECT count(*) FROM ar.submission_attempt").fetchone(), (0,))
             self.assertTrue(compare(original, trial)["verified"])
         self.assertEqual(sample.posts, [])
@@ -415,15 +440,15 @@ class DeploymentTests(unittest.TestCase):
         self.addCleanup(sample.doCleanups)
         sample.setUp()
         fields = sample.seed()
-        for key in ("first", "second"):
-            original.execute("""
-                SELECT ar.freeze_catalog_input(%s,%s,'fields',%s,%s,'plan',%s,'selection','shared',%s)
-            """, (sample.account, sample.project, fields.catalog_id, fields.observed_at, key, ["a"]))
+        with original.transaction():
+            for key in ("first", "second"):
+                freeze_catalog_input(fixture_records(original, sample.account, sample.project), "fields",
+                                     fields.catalog_id, fields.observed_at, "plan", key, "selection", "shared", ["a"])
         sample.client.data["/data-fields"][0]["description"] = "different later definition"
         sample.refresh(FIELDS)
         self.assertTrue(sample.doCleanups())
         _, restored = database(self.target, self)
-        proof = rehearse(original, restored, binaries=TOOLS)
+        proof = rehearse(original, restored, scripts=self.scripts, binaries=TOOLS)
         self.assertTrue(proof["verified"], proof["integrity_failures"])
         self.assertEqual(restored.execute("""
             SELECT count(*),count(DISTINCT b.bytes_sha) FROM ar.research_evidence e
@@ -451,15 +476,17 @@ class DeploymentTests(unittest.TestCase):
         self.assertTrue(sample.doCleanups())
         # The old writer keyed each ACK by its own attempt. Preserve both original
         # markers and inject the historical collision through immutable task proofs.
-        rows = original.execute("""
-            SELECT ar.task_proof(t.account_id,%s,'submission_attempt',t.attempt_id::text,'ack','transport_ack',
-                convert_to('{"http_status":201,"location":"/simulations/shared"}','UTF8'),t.marker_id,u.request_sha)
-            FROM ar.submission_attempt t JOIN ar.simulation_intent u USING(account_id,unit_id)
-            WHERE t.account_id=%s
-        """, (sample.project, sample.account)).fetchall()
+        rows = []
+        with original.transaction():
+            records = fixture_records(original, sample.account, sample.project)
+            for attempt in records.rows("submission_attempt"):
+                unit = records.require("simulation_intent", unit_id=attempt["unit_id"])
+                rows.append(records.proof("submission_attempt", attempt["attempt_id"], "ack", "transport_ack",
+                                          {"http_status": 201, "location": "/simulations/shared"},
+                                          attempt["marker_id"], unit["request_sha"]))
         self.assertEqual(len(rows), 2)
         _, restored = database(self.target, self)
-        report = rehearse(original, restored, binaries=TOOLS)
+        report = rehearse(original, restored, scripts=self.scripts, binaries=TOOLS)
         self.assertFalse(report["verified"])
         self.assertFalse(report["takeover_authorized"])
         self.assertEqual(report["differences"], [])
@@ -476,15 +503,15 @@ class DeploymentTests(unittest.TestCase):
         install(source)
         address, backup = database(self.target, self)
         with psycopg.connect(address, user="task_runtime"), self.assertRaisesRegex(ValueError, "without clients"):
-            rehearse(source, backup, binaries=TOOLS)
+            rehearse(source, backup, scripts=self.scripts, binaries=TOOLS)
         grant = sql.SQL("GRANT CONNECT ON DATABASE {} TO task_runtime").format(sql.Identifier(backup.info.dbname))
         revoke = sql.SQL("REVOKE CONNECT ON DATABASE {} FROM task_runtime").format(sql.Identifier(backup.info.dbname))
         backup.execute(grant)
         with self.assertRaisesRegex(ValueError, "permits other logins"):
-            rehearse(source, backup, binaries=TOOLS)
+            rehearse(source, backup, scripts=self.scripts, binaries=TOOLS)
         self.assertEqual(inspect_schema(backup)["state"], "fresh")
         backup.execute(revoke)
-        self.assertTrue(rehearse(source, backup, binaries=TOOLS)["verified"])
+        self.assertTrue(rehearse(source, backup, scripts=self.scripts, binaries=TOOLS)["verified"])
         backup.execute(grant)
         report = compare(source, backup)
         self.assertFalse(report["verified"])
@@ -534,32 +561,41 @@ class DeploymentTests(unittest.TestCase):
             context = canonical_json_bytes(sample.request.context) + (b"" if bad_identity else b" ")
             spec["context_sha"] = sha256(context).hexdigest()
             raw = canonical_json_bytes(spec) + (b" " if bad_identity else b"")
-            received = original.execute("""
-                SELECT ar.reserve_model_decision(%s,%s,%s::jsonb,%s,%s,%s,NULL)
-            """, (sample.account, sample.project, worker_identity(sample.grant), raw, context,
-                  sample.batch["dispatch_id"])).fetchone()[0]
+            with original.transaction():
+                received = reserve_model_decision(
+                    fixture_records(original, sample.account, sample.project), wire(worker_identity(sample.grant)),
+                    raw, context, sample.batch["dispatch_id"])
             received.pop("delivery_permit")
             sample.model.settle(received, response=sample.response)
         fields = sample.field_version
-        source = original.execute("""
-            SELECT ar.freeze_catalog_input(%s,%s,'fields',%s,%s,'plan','exact','selection','fixture',%s)
-        """, (sample.account, sample.project, fields.catalog_id, fields.observed_at, ["a", "z"])).fetchone()[0]
+        with original.transaction():
+            source = freeze_catalog_input(fixture_records(original, sample.account, sample.project), "fields",
+                                          fields.catalog_id, fields.observed_at, "plan", "exact", "selection",
+                                          "fixture", ["a", "z"])
         # Construct a consistent blob and relation with the wrong selection
         # bytes, then a second one with inverted source positions. Keep all
-        # immutable and deferred protections in force.
+        # immutable and deferred protections in force. The third copy lacks
+        # the source in its retention domain even though the cache matches.
         with original.transaction():
             wrong = original.execute("""
                 INSERT INTO ar.evidence_blob(account_id,retention_key,bytes_sha,body,byte_count)
                 VALUES(%s,'fixture',encode(sha256('[]'::bytea),'hex'),'[]'::bytea,2) RETURNING bytes_sha
             """, (sample.account,)).fetchone()[0]
-            for index in range(2):
+            original.execute("""
+                INSERT INTO ar.evidence_blob(account_id,retention_key,bytes_sha,body,byte_count)
+                SELECT b.account_id,'selection-only',b.bytes_sha,b.body,b.byte_count
+                FROM ar.research_evidence e JOIN ar.evidence_blob b USING(account_id,retention_key,bytes_sha)
+                WHERE e.account_id=%s AND e.evidence_id=%s
+            """, (sample.account, source))
+            for index in range(3):
                 key = uuid4()
                 original.execute("""
                     INSERT INTO ar.research_evidence
                     SELECT (jsonb_populate_record(e,jsonb_build_object('evidence_id',%s::uuid,'owner_id',%s::text,
+                        'retention_key',CASE WHEN %s THEN 'selection-only' ELSE e.retention_key END,
                         'bytes_sha',coalesce(%s::text,e.bytes_sha)))).*
                     FROM ar.research_evidence e WHERE e.account_id=%s AND e.evidence_id=%s
-                """, (key, key.hex, wrong if index == 0 else None, sample.account, source))
+                """, (key, key.hex, index == 2, wrong if index == 0 else None, sample.account, source))
                 original.execute("""
                     INSERT INTO ar.evidence_member
                     SELECT (jsonb_populate_record(m,jsonb_build_object('evidence_id',%s::uuid,'source_ordinal',
@@ -569,11 +605,11 @@ class DeploymentTests(unittest.TestCase):
         self.assertTrue(sample.doCleanups())
         _, restored = database(self.target, self)
         with patch.dict(LOGINS, {"MISSING": "missing_required_login"}):
-            report = rehearse(original, restored, binaries=TOOLS)
+            report = rehearse(original, restored, scripts=self.scripts, binaries=TOOLS)
         self.assertFalse(report["verified"])
         self.assertEqual(report["differences"], [])
         self.assertEqual(set(report["integrity_failures"]), {
-            "catalog_subset", "catalog_member", "model_invocation", "model_context", "missing_service"})
+            "catalog_subset", "catalog_member", "catalog_source", "model_invocation", "model_context", "missing_service"})
         self.assertTrue(all(report["recovered"]["data"]["checks"][failure] == 1
                             for failure in report["integrity_failures"]))
 
@@ -599,11 +635,11 @@ class DeploymentTests(unittest.TestCase):
         before = snapshot(original, as_of=judgement)["data"]["projections"]
         peer = uuid4()
         original.execute("INSERT INTO ar.project(project_id,project_key) VALUES(%s,%s)", (peer, peer.hex))
-        other_input = original.execute("""
-            SELECT ar.freeze_catalog_input(account_id,%s,'fields',source_catalog_id,observed_at,
-                'plan','peer','selection','private',%s)
-            FROM ar.research_evidence WHERE account_id=%s AND evidence_id=%s
-        """, (peer, ["a", "z"], a, pool)).fetchone()[0]
+        with original.transaction():
+            records = fixture_records(original, a, peer)
+            old = records.require("research_evidence", evidence_id=pool)
+            other_input = freeze_catalog_input(records, "fields", old["source_catalog_id"], old["observed_at"],
+                                               "plan", "peer", "selection", "private", ["a", "z"])
         _, current, _, _ = prior_profile(original, a, peer, other_input, previous=prior)
         self.assertEqual(seed, sample.schedule.generation_progress(sample.grant, sample.batch)["input"])
         self.assertTrue(sample.doCleanups())
@@ -615,14 +651,14 @@ class DeploymentTests(unittest.TestCase):
                             for x in scope["references"]))
         self.assertNotIn(str(peer), str(scope))
         _, restored = database(self.target, self)
-        report = rehearse(original, restored, binaries=TOOLS)
+        report = rehearse(original, restored, scripts=self.scripts, binaries=TOOLS)
         self.assertTrue(report["verified"], (report["differences"], report["integrity_failures"]))
         after = snapshot(restored, as_of=judgement)["data"]["projections"]
         self.assertEqual(before["frozen_inputs"]["rows"], 1)
         self.assertEqual(before["frozen_inputs"], after["frozen_inputs"])
         self.assertNotEqual(before["field_consumption"], after["field_consumption"])
         for workspace, digest, writable in ((p, prior, False), (peer, current, True)):
-            profile = restored.execute("SELECT ar.profile_record(%s,%s,%s,NULL)", (a, workspace, key)).fetchone()[0]
+            profile = profile_record(fixture_records(restored, a, workspace), key, None)
             self.assertEqual((profile["sha256"], profile["write_basis"]), (digest, writable))
 
     def test_restore_keeps_terminal_and_unknown_intents_unattached_ack_and_queue(self):
@@ -676,21 +712,26 @@ class DeploymentTests(unittest.TestCase):
         for item in reversed(scenarios):
             self.assertTrue(item.doCleanups())
         before = [list(item.posts) for item in scenarios if hasattr(item, "posts")]
+        def expirations(connection):
+            evidence = connection.execute("""
+                SELECT account_id,project_id,owner_id,evidence_id FROM ar.research_evidence
+                WHERE kind='qualification_check'
+            """).fetchall()
+            return {owner: instant(fixture_records(connection, account, project).doc(ref)["valid_until"])
+                    for account, project, owner, ref in evidence}
+
         # A fast host may have created all four receipts inside the first review's lifetime.
-        original.execute("""SELECT pg_sleep(greatest(0, least(4, extract(epoch FROM
-            (ar.evidence_json(account_id,evidence_id)->>'valid_until')::timestamptz - clock_timestamp()))))
-            FROM ar.research_evidence WHERE owner_id=%s AND kind='qualification_check'""", (str(expired),))
+        remaining = (expirations(original)[str(expired)] - datetime.now(timezone.utc)).total_seconds()
+        time.sleep(max(0, min(4, remaining)))
         _, restored = database(self.target, self)
-        report = rehearse(original, restored, binaries=TOOLS)
+        report = rehearse(original, restored, scripts=self.scripts, binaries=TOOLS)
         self.assertTrue(report["verified"], (report["differences"], report["integrity_failures"]))
         facts = report["recovered"]["data"]
         for name in ("review_validity", "task_budgets", "combination_coverage", "recovery_actions",
                      "probe_reuse", "publication_visibility", "field_consumption"):
             self.assertGreater(facts["projections"][name]["rows"], 0, name)
-        expiry = restored.execute("""
-            SELECT (ar.evidence_json(account_id,evidence_id)->>'valid_until')::timestamptz
-              FROM ar.research_evidence WHERE owner_id=%s AND kind='qualification_check'
-        """, (str(near),)).fetchone()[0]
+        deadlines = expirations(restored)
+        expiry = deadlines[str(near)]
         def reviews(at):
             return snapshot(restored, as_of=at)["data"]["projections"]["review_validity"]
         self.assertNotEqual(reviews(expiry - timedelta(microseconds=1)), reviews(expiry))
@@ -712,10 +753,8 @@ class DeploymentTests(unittest.TestCase):
             WHERE o.status='REUSED' AND src.status='PARTIAL'""").fetchone(), (1,))
         self.assertEqual(restored.execute("SELECT count(*) FROM ar.profile_publication WHERE decision='PUBLISHED'")
                          .fetchone(), (2,))
-        self.assertEqual(dict(restored.execute("""
-            SELECT e.owner_id,(ar.evidence_json(e.account_id,e.evidence_id)->>'valid_until')::timestamptz
-                > %s::timestamptz FROM ar.research_evidence e WHERE e.kind='qualification_check'
-        """, (facts["as_of"],)).fetchall()), {str(expired): False, str(near): True})
+        self.assertEqual({owner: expiry > instant(facts["as_of"]) for owner, expiry in deadlines.items()},
+                         {str(expired): False, str(near): True})
         self.assertEqual(dict(restored.execute("SELECT attempt_id::text,status FROM ar.submission_attempt "
                                                "WHERE settled_at IS NULL").fetchall()),
                          {str(lost["attempt_id"]): "UNKNOWN", str(marked["attempt_id"]): "SUBMITTING"})
@@ -767,7 +806,7 @@ class DeploymentTests(unittest.TestCase):
         self.assertEqual(case.schedule.native_evidence(child, position), feedback)
         self.assertTrue(case.doCleanups())
         _, restored = database(self.target, self)
-        report = rehearse(original, restored, binaries=TOOLS)
+        report = rehearse(original, restored, scripts=self.scripts, binaries=TOOLS)
         self.assertTrue(report["verified"], report["integrity_failures"])
         self.assertEqual(restored.execute("""
             SELECT b.pool_id<>b.inputs_id,t.consumption_input_id=b.pool_id,e.parent_id=b.inputs_id
@@ -776,137 +815,3 @@ class DeploymentTests(unittest.TestCase):
               AND e.owner_kind='batch' AND e.usage_key='native-generation'
             WHERE b.batch_id='child-batch' AND t.relation='consumed_by'
         """).fetchall(), [(True, True, True)])
-
-    @unittest.skipUnless(os.environ.get("ALPHA_RESEARCH_TEST_SQL_V3"), "prior revision three release media required")
-    def test_recognized_revision_three_refreshes_without_rewriting_originals(self):
-        for path in os.environ["ALPHA_RESEARCH_TEST_SQL_V3"].split(os.pathsep):
-            with self.subTest(release=path):
-                self.refresh_release(Path(path))
-
-    def refresh_release(self, old_root):
-        from tempfile import TemporaryDirectory
-        from zipfile import ZipFile
-
-        roles, scripts = release_scripts()
-        if old_root.suffix == ".whl":
-            folder = Path(self.enterContext(TemporaryDirectory()))
-            with ZipFile(old_root) as archive:
-                for name, _ in scripts:
-                    (folder / (name + ".sql")).write_bytes(archive.read("alpha_research/resources/postgresql/" + name + ".sql"))
-            old_root = folder
-        _, old = release_scripts(root=old_root)
-        _, live = database(self.source, self)
-        _, backup = database(self.target, self)
-        _, reference = database(self.target, self)
-        from tests.migration_case import queued_history
-        version = 6 if {r["name"]: r["sha256"] for r in script_manifest(old)} == INITIAL_V6_MEDIA else 5
-        with patch("alpha_research.state.postgresql.deployment.RESEARCH_CONTRACT_VERSION", version):
-            first = install_schema(live, roles, old)
-        p, a = project(live, "prior-three")
-        launch = queued_history(live, a, p, version, "start")
-        retired = "SELECT to_regprocedure('ar.mark_launch_unknown(uuid,uuid,jsonb,uuid,text)')"
-        if version == 6:
-            self.assertIsNotNone(live.execute(retired).fetchone()[0])
-        self.assertTrue(rehearse(live, backup, binaries=TOOLS)["verified"])
-        result = upgrade_schema(live, backup, reference, roles=roles, scripts=scripts, legacy_scripts=old)
-        self.assertTrue(result["changed"])
-        self.assertNotEqual(result["target"], first)
-        self.assertIsNone(live.execute(retired).fetchone()[0])
-        expected = "normal_checks" if version == 6 else "hold_original"
-        self.assertEqual([(row["launch"], row["disposition"]) for row in result["queue"]], [(launch, expected)])
-        self.assertEqual(live.execute("SELECT contract_version FROM ar.research_task WHERE account_id=%s", (a,)).fetchone(), (version,))
-        self.assertEqual(live.execute("SELECT project_id,account_id FROM ar.project CROSS JOIN ar.platform_account")
-                         .fetchall(), [(p, a)])
-        self.assertEqual(live.execute("SELECT decision FROM ar_deploy.release WHERE target=%s", (first,)).fetchone(),
-                         ("suspended",))
-        self.assertEqual(inspect_schema(live, scripts=scripts)["state"], "active")
-
-    @unittest.skipUnless(os.environ.get("ALPHA_RESEARCH_TEST_SQL_V2"), "revision two release media required")
-    def test_registered_upgrade_preserves_prior_target_and_invalidates_old_login(self):
-        _, live = database(self.source, self)
-        _, backup = database(self.target, self)
-        _, reference = database(self.target, self)
-        roles, scripts = release_scripts()
-        _, old = release_scripts(root=Path(os.environ["ALPHA_RESEARCH_TEST_SQL_V2"]))
-        with patch("alpha_research.state.postgresql.deployment.SCHEMA_VERSION", 2), \
-                patch("alpha_research.state.postgresql.deployment.RESEARCH_CONTRACT_VERSION", 5):
-            previous = install_schema(live, roles, old)
-        # Exercise a previous registry that predates the fast structure check.
-        live.execute("ALTER TABLE ar_deploy.release DROP COLUMN structure_sha")
-        project(live, "prior-release")
-        self.assertTrue(rehearse(live, backup, binaries=TOOLS)["verified"])
-        with self.assertRaisesRegex(ValueError, "Unrecognized revision two release"):
-            upgrade_schema(live, backup, reference, roles=roles, scripts=scripts, legacy_scripts=scripts)
-        result = upgrade_schema(live, backup, reference, roles=roles, scripts=scripts, legacy_scripts=old)
-        self.assertEqual(inspect_schema(live, scripts=scripts)["state"], "active")
-        self.assertNotEqual(result["target"], previous)
-        self.assertEqual(live.execute("SELECT revision,decision FROM ar_deploy.release ORDER BY revision").fetchall(),
-                         [(2, "suspended"), (3, "active")])
-        self.assertFalse(live.execute(
-            "SELECT ar_deploy.accepted(%s,current_user::text,2,true)", (previous,)).fetchone()[0])
-
-    @unittest.skipUnless(LEGACY, "old deployment media required")
-    def test_known_release_upgrade_preserves_originals_and_rejects_drift(self):
-        from tests.migration_case import legacy_generation, queued_history
-
-        dsn, live = database(self.source, self)
-        _, backup = database(self.target, self)
-        _, reference = database(self.target, self)
-        roles, scripts = release_scripts()
-        _, old = release_scripts(root=Path(LEGACY))
-        with live.transaction():
-            for statement in baseline_scripts(old):
-                live.execute(statement.text)
-        # Seed the original installation with its own writer contract. The upgrade and all
-        # subsequent reads run under the current version without re-signing any old task.
-        self.assertEqual(live.execute("SELECT ar.executable_contract()").fetchone(), (5,))
-        with patch("alpha_research.domain.research_contract.RESEARCH_CONTRACT_VERSION", 5), \
-                patch("alpha_research.application.database_tasks.RESEARCH_CONTRACT_VERSION", 5):
-            generation = legacy_generation(dsn, live)
-        p, a = project(live, "legacy")
-        legacy = canonical_json_bytes(seal_state(dict(request={"research_id": "legacy"}, mode="offline_mock")))
-        live.execute("SELECT ar.offline_checkpoint(%s,%s,'legacy',NULL,%s)", (a, p, legacy))
-        retired = queued_history(live, a, p, 5, "reconcile")
-        old_version = queued_history(live, a, p, 5, "start")
-        from alpha_research.domain.research_contract import RESEARCH_CONTRACT_VERSION
-        compatible = queued_history(live, a, p, RESEARCH_CONTRACT_VERSION, "start")
-        proof = rehearse(live, backup, binaries=TOOLS)
-        self.assertTrue(proof["verified"], proof["integrity_failures"])
-        self.assertEqual(proof["source"]["data"]["checks"]["legacy_regular_inputs"], 1)
-        self.assertEqual(inspect_schema(backup)["state"], "rehearsal")
-        _, third = database(self.source, self)
-        with self.assertRaises(ValueError):
-            rehearse(backup, third, binaries=TOOLS)
-        self.assertEqual(inspect_schema(third)["state"], "fresh")
-        with self.assertRaises(ValueError):
-            upgrade_schema(backup, third, reference, roles=roles, scripts=scripts, legacy_scripts=old)
-        self.assertIsNone(backup.execute("SELECT to_regnamespace('ar_deploy')").fetchone()[0])
-        before = proof["source"]["data"]["queue"]
-        self.assertTrue(all(row["eligible"] is None for row in before))
-
-        def upgrade():
-            return upgrade_schema(live, backup, reference, roles=roles, scripts=scripts, legacy_scripts=old)
-        live.execute("GRANT SELECT ON ar.evidence_blob TO task_reader")
-        with self.assertRaisesRegex(ValueError, "approved legacy"):
-            upgrade()
-        live.execute("REVOKE SELECT ON ar.evidence_blob FROM task_reader")
-        upgraded = upgrade()
-        self.assertTrue(upgraded["changed"])
-        self.assertEqual([(row["launch"], row["command"], row["disposition"]) for row in upgraded["queue"]],
-                         [(retired, "reconcile", "hold_original"), (old_version, "start", "hold_original"),
-                          (compatible, "start", "normal_checks")])
-        self.assertFalse(upgrade()["changed"])
-        self.assertEqual(inspect_schema(live, scripts=scripts)["state"], "active")
-        self.assertEqual(live.execute("SELECT DISTINCT queue_revision FROM ar.platform_account").fetchall(), [(0,)])
-        self.assertEqual(live.execute("""
-            SELECT b.body FROM ar.research_evidence e JOIN ar.evidence_blob b USING(account_id,retention_key,bytes_sha)
-            WHERE e.usage_key='generation-input'
-        """).fetchone(), (generation,))
-        self.assertEqual(live.execute("SELECT count(*) FROM ar.model_call").fetchone(), (0,))
-        self.assertEqual(live.execute("SELECT body FROM ar.evidence_blob WHERE body=%s", (legacy,)).fetchone(), (legacy,))
-        after = snapshot(live)["data"]["queue"]
-        self.assertEqual([(r["launch"], r["eligible"]) for r in after],
-                         [(retired, False), (old_version, False), (compatible, True)])
-        self.assertEqual([dict(row, eligible=None) for row in after], before)
-        self.assertFalse(live.execute("""SELECT has_function_privilege('task_runtime',
-            'ar.mark_group(uuid,uuid,jsonb,jsonb)','execute')""").fetchone()[0])

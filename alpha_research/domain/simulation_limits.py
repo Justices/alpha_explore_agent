@@ -2,6 +2,9 @@
 
 MAX_SLOTS = 8
 GROUP_SIZE = 8
+SIMULATION_TERMINAL_FAILURES = frozenset({
+    "ERROR", "FAIL", "FAILED", "CANCELLED", "CANCELED", "REJECTED", "KILLED",
+})
 
 
 def simulation_slots(value):
